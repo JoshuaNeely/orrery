@@ -139,8 +139,13 @@ def test_the_store_outlet_streams_every_nth_capture_and_only_once(tmp_path: Path
     from sim.eds_link import decode_cam_state
 
     class FakeRecorder:
+        """A capture recorder the world can drain: tags in, emptied out."""
+
         def __init__(self) -> None:
             self.timeTag: list[float] = []
+
+        def clear(self) -> None:
+            self.timeTag = []
 
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
     assert camera_body._eyes
@@ -153,7 +158,7 @@ def test_the_store_outlet_streams_every_nth_capture_and_only_once(tmp_path: Path
         "mode": "cadence",
         "rate": 2,
         "dir": store_dir,
-        "sent": [],
+        "sent": set(),
         "count": 0,
         # Shutter-pulse state: this outlet runs cadence-only, but a store
         # dict without the pulse keys is not well-formed
@@ -200,6 +205,85 @@ def test_the_store_outlet_streams_every_nth_capture_and_only_once(tmp_path: Path
     (store_dir / "6.000000.png").write_bytes(small)
     frame4 = decode_cam_state(camera_body.cam_state_bytes(8.0, 8)[0])
     assert frame4.frames_recorded == 3, "the file landed; the capture is finally recorded"
+
+
+def test_a_published_frame_costs_the_new_captures_only(tmp_path: Path) -> None:
+    """CamState reads what arrived since its last publish, not the whole flight.
+
+    The capture recorder holds one entry per estimator tick, so a provider that
+    rebuilds its capture list from that log prices every published frame by the
+    mission's length. The drain and the outlet's cursor are what hold the price
+    at the new captures: a flight 20,000 captures deep must look at four.
+    """
+    from sim.eds_link import decode_cam_state
+
+    class DrainRecorder:
+        def __init__(self) -> None:
+            self.timeTag: list[float] = []
+
+        def clear(self) -> None:
+            self.timeTag = []
+
+    (camera_body,) = build_bodies(CAMERA_SCENARIO)
+    fake = DrainRecorder()
+    eye = list(camera_body._eyes[0])
+    eye[5] = fake
+    store_dir = tmp_path / "settled"
+    store_dir.mkdir()
+    eye[6] = {
+        "mode": "cadence",
+        "rate": 2,
+        "dir": store_dir,
+        "sent": {f"{t:.6f}.png" for t in range(1, 20_001)},
+        "count": 0,
+        "pumped": 0,
+        "pending": [],
+        "snap": [],
+        "snaps": 0,
+        "steady_shutter": 1,
+    }
+    camera_body._eyes = [tuple(eye)]
+    camera_body.attach_store_emitter(lambda _payload: None)
+
+    looked: list[int] = []
+    real = camera_body._send_capture
+
+    def counting(
+        camera_id: int,
+        ordinal: int,
+        t: float,
+        store: dict,
+        *,
+        note: str = "",
+    ) -> str:
+        looked.append(ordinal)
+        return real(camera_id, ordinal, t, store, note=note)
+
+    camera_body._send_capture = counting
+
+    # A flight 20,000 captures deep, every one of them already out the door.
+    for t in range(1, 20_001):
+        fake.timeTag.append(t * 1e9)
+    decode_cam_state(camera_body.cam_state_bytes(598.0, 0)[0])
+
+    # Four captures arrive; two of them fall on the cadence door.
+    looked.clear()
+    for t in (20_001.0, 20_002.0, 20_003.0, 20_004.0):
+        fake.timeTag.append(t * 1e9)
+    (store_dir / "20002.000000.png").write_bytes(b"png")
+
+    frame = decode_cam_state(camera_body.cam_state_bytes(600.0, 1)[0])
+    assert looked == [20_002, 20_004], "the door captures that are new, and no other"
+    assert frame.captured == 20_004
+    assert frame.frames_recorded == 1, "a capture with no file on disk is not recorded"
+
+    # The next publish retries the capture whose file landed, and nothing else.
+    looked.clear()
+    (store_dir / "20004.000000.png").write_bytes(b"png")
+    frame2 = decode_cam_state(camera_body.cam_state_bytes(602.0, 2)[0])
+    assert looked == [20_004], "only the retry of the absent capture, not a walk of the flight"
+    assert frame2.frames_recorded == 2
+    assert frame2.captured == 20_004
 
 
 def test_the_store_outlet_is_silent_when_the_scenario_said_no() -> None:

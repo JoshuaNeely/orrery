@@ -112,7 +112,7 @@ def _body(tmp: Path, rate: int = 100, mode: str = "cadence") -> Any:  # noqa: AN
         "mode": mode,
         "rate": rate,
         "dir": tmp,
-        "sent": [],
+        "sent": set(),
         "count": 0,
         "snap": [],
         "snaps": 0,
@@ -165,7 +165,7 @@ def test_a_pulse_waits_patiently_and_holds_the_shutter(tmp_path: Path) -> None:
 def test_an_ask_never_buys_two_frames(tmp_path: Path) -> None:
     """A standing send satisfies the ask without a second frame leaving."""
     body, store, emitted, eye, captures = _body(tmp_path)
-    store["sent"].append("3.000000.png")  # already out the door
+    store["sent"].add("3.000000.png")  # already out the door
     store["snap"].append({"baseline": 2, "deadline_s": 999.0})
     assert body._pump_snap(eye, captures, sim_time_s=10.0) == 1
     assert emitted == [], "a standing send was re-sent for the same ask"

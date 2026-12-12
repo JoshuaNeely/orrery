@@ -612,6 +612,11 @@ class ForgeBody:
         # One chain per mounted camera, ascending camera id: the order the
         # CAMSTATE stream rides the wire (append-only, deterministic).
         self._eyes: list[Any] = []
+        # The capture ledger and the newest limb record per camera. Their
+        # recorders are drained on each publish, so a published frame costs a
+        # tick rather than the length of the mission.
+        self._captures: dict[int, list[float]] = {}
+        self._limb: dict[int, tuple[tuple[float, ...], int, int, int]] = {}
         self._cam_stats = {
             "applied": 0,
             "refused_id": 0,
@@ -714,8 +719,13 @@ class ForgeBody:
                     "mode": record_mode,
                     "rate": record_rate,
                     "dir": store_dir,
-                    "sent": [],
+                    "sent": set(),
                     "count": 0,
+                    # The outlet's place in the capture ledger, and the captures
+                    # whose PNG had not landed when their turn came: both spare
+                    # it walking captures it has already settled.
+                    "pumped": 0,
+                    "pending": [],
                     # shutter-pulse state: outstanding SNAP asks (each carries
                     # the capture count at its command instant), the delivered
                     # total, and the shutter to restore when the queue drains
@@ -825,14 +835,20 @@ class ForgeBody:
         assert self._eyes, "opnav_state_bytes without a rendered eye"
         camera_id, _, _, _, recorder, _, _ = self._eyes[0]
         if recorder.size():
-            latest = recorder.size() - 1
-            los = tuple(float(v) for v in recorder.r_BN_B[latest])
-            planet_id = int(recorder.planetID[latest])
-            valid = int(bool(recorder.valid[latest]))
-            faulted = int(bool(recorder.faultDetected[latest]))
-        else:
+            # Newest, then empty: a field read converts every entry the
+            # recorder holds, so its log has to stay one tick long.
+            self._limb[camera_id] = (
+                tuple(float(v) for v in recorder.r_BN_B[-1]),
+                int(recorder.planetID[-1]),
+                int(bool(recorder.valid[-1])),
+                int(bool(recorder.faultDetected[-1])),
+            )
+            recorder.clear()
+        newest = self._limb.get(camera_id)
+        if newest is None:
             # No frame has come back yet: the channel reports its own silence.
-            los, planet_id, valid, faulted = (0.0, 0.0, 0.0), OPNAV_PLANET_TARGET, 0, 0
+            newest = ((0.0, 0.0, 0.0), OPNAV_PLANET_TARGET, 0, 0)
+        los, planet_id, valid, faulted = newest
         return encode_container(
             "BSK_LINK/OpNavState",
             {
@@ -875,6 +891,29 @@ class ForgeBody:
             for eye in sorted(self._eyes, key=lambda e: e[0])
         ]
 
+    def _drain_captures(
+        self,
+        camera_id: int,
+        image_recorder: Any,  # noqa: ANN401 - swig recorder
+    ) -> list[float]:
+        """Append this camera's new captures to its ledger, then empty the recorder.
+
+        The recorder holds one entry per estimator tick. Its timeTags are
+        non-decreasing, so appending the values newer than the ledger's last
+        entry keeps the ledger the ordered distinct set of captures.
+        """
+        ledger = self._captures.setdefault(camera_id, [])
+        last = ledger[-1] if ledger else None
+        for tag in image_recorder.timeTag:
+            if tag <= 0:
+                continue
+            capture_s = tag / 1e9
+            if capture_s != last:
+                ledger.append(capture_s)
+                last = capture_s
+        image_recorder.clear()
+        return ledger
+
     def _cam_state_bytes_one(
         self,
         eye: Any,  # noqa: ANN401 - camera tuple
@@ -888,7 +927,7 @@ class ForgeBody:
         # values at recorder granularity is the honest capture door
         # (CameraImageMsg carries no writeTime - the recorder's payload fields
         # are exactly the message's, proven the hard way by a live flight).
-        captures = sorted({t / 1e9 for t in image_recorder.timeTag if t > 0.0})
+        captures = self._drain_captures(camera_id, image_recorder)
         captured = len(captures)
         # The store outlet rides this same per-tick door: every Nth
         # capture's PNG bytes go out as IMG chunks before the state is packed,
@@ -982,7 +1021,7 @@ class ForgeBody:
                 "on this eye (record_rate = 0)"
             )
             return
-        baseline = len({t for t in image_recorder.timeTag if t > 0.0})
+        baseline = len(self._drain_captures(camera_id, image_recorder))
         # The frame must RENDER before it can leave: an open shutter meets
         # vizInterface's rate modulo, so the deadline gives six render periods
         # and a floor of eight seconds.
@@ -1048,7 +1087,7 @@ class ForgeBody:
             emit = self._store_emit
             if emit is not None:  # the outlet has no voice before loop wiring
                 emit(header + part)
-        store["sent"].append(name)
+        store["sent"].add(name)
         store["count"] += 1
         # The source file name is printed beside the ordinal on purpose: it is
         # the outlet's own claim of WHICH render it read, so a byte-rule bench
@@ -1079,10 +1118,20 @@ class ForgeBody:
         if store["mode"] == "snap":
             return int(store["count"])
         rate = store["rate"]
-        for ordinal, t in enumerate(capture_times, start=1):
-            if ordinal % rate != 0:
+        # Captures already settled sit behind the cursor; one whose file had not
+        # landed waits in `pending` and is retried ahead of newer captures, so
+        # sends leave in ordinal order.
+        pending: list[tuple[int, float]] = store.setdefault("pending", [])
+        for ordinal, t in list(pending):
+            if self._send_capture(camera_id, ordinal, t, store) != "absent":
+                pending.remove((ordinal, t))
+        for ordinal in range(int(store.get("pumped", 0)) + 1, len(capture_times) + 1):
+            if ordinal % rate:
                 continue
-            self._send_capture(camera_id, ordinal, t, store)
+            t = capture_times[ordinal - 1]
+            if self._send_capture(camera_id, ordinal, t, store) == "absent":
+                pending.append((ordinal, t))
+        store["pumped"] = len(capture_times)
         return int(store["count"])
 
     def _pump_snap(
