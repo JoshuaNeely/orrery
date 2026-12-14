@@ -113,10 +113,33 @@ def test_effector_runs_before_the_spacecraft_after_the_build_fix() -> None:
 
 
 def test_bskforge_fsw_stack_is_rejected(tmp_path: Path) -> None:
-    """A TOML that grows an onboard rule cannot be loaded."""
+    """A TOML that grows an onboard rule other than an estimate cannot be loaded."""
     path = _write(tmp_path, _MINIMAL_TOML + "[spacecraft.fsw]\n")
     with pytest.raises(fz.ForgeError, match="control law lives"):
         fz.ForgeScenario(path)
+
+
+def test_bskforge_fsw_control_is_rejected_by_name(tmp_path: Path) -> None:
+    """A plant that grows an attitude control law is refused, naming that section."""
+    path = _write(tmp_path, _MINIMAL_TOML + '[spacecraft.fsw.control]\ntype = "mrpFeedback"\n')
+    with pytest.raises(fz.ForgeError, match=r"\[spacecraft\.fsw\.control\]"):
+        fz.ForgeScenario(path)
+
+
+def test_bskforge_fsw_estimator_is_allowed(tmp_path: Path) -> None:
+    """An estimate is a number and not a torque, so a plant may declare one.
+
+    The gate guards the commanded torque; the section it lets through publishes
+    where the vehicle is, which is what the camera's horizon estimator reads.
+    """
+    path = _write(tmp_path, _MINIMAL_TOML + '[spacecraft.fsw.estimator]\ntype = "simpleNav"\n')
+    scenario = fz.ForgeScenario(path)
+    tags = [
+        model.ModelPtr.ModelTag
+        for task in scenario.sim.TaskList
+        for model in task.TaskData.TaskModels
+    ]
+    assert "sc1_nav" in tags, "the declared estimator was built but never scheduled"
 
 
 def test_multi_vehicle_scenario_is_rejected(tmp_path: Path) -> None:

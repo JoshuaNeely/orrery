@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 from Basilisk.architecture import messaging
 from Basilisk.fswAlgorithms import horizonOpNav, limbFinding
+from Basilisk.simulation import simpleNav
 from Basilisk.utilities import macros
 from bskforge import ScenarioRunner
 from bskforge.build.context import DYN_PROCESS
@@ -283,12 +284,24 @@ def restore_effector_order(sim: Any, ext_ft: Any) -> None:  # noqa: ANN401 - SWI
 
 
 def _reject_fsw(sc_cfg: Any, scenario_path: str | Path) -> None:  # noqa: ANN401 - bskforge model
-    """Per vehicle: the control law is flight software, never the plant."""
-    if sc_cfg.fsw is not None:
+    """Per vehicle: the control law is flight software, never the plant.
+
+    ``[spacecraft.fsw.estimator]`` is the section a plant may declare: it
+    publishes an attitude message and commands nothing, so it informs the
+    world's knowledge channels instead of flying the vehicle. Any other field
+    the plant set is refused, and a field bskforge adds later falls on the
+    flight-software side of the line until it is named here on purpose.
+    """
+    if sc_cfg.fsw is None:
+        return
+    refused = sorted(set(sc_cfg.fsw.model_fields_set) - {"estimator"})
+    if refused or sc_cfg.fsw.estimator is None:
+        named = f"[spacecraft.fsw.{refused[0]}]" if refused else "[spacecraft.fsw]"
         raise ForgeError(
-            f"[spacecraft.fsw] in {sc_cfg.name!r} ({scenario_path}): the control "
+            f"{named} in {sc_cfg.name!r} ({scenario_path}): the control "
             "law lives in cFS fcs_app, not in the simulator; "
-            "delete the [spacecraft.fsw] section"
+            "delete it ([spacecraft.fsw.estimator] is the one section a plant "
+            "may declare)"
         )
 
 
@@ -632,6 +645,35 @@ class ForgeBody:
         if cams:
             self._eyes = self._build_eyes(ctx, cams)
 
+    def _attitude_source(
+        self,
+        ctx: Any,  # noqa: ANN401 - bskforge SimContext (SWIG types inside)
+        suffix: str,
+    ) -> tuple[Any, Any, str]:
+        """The attitude this body's camera estimators navigate by, and how it is made.
+
+        A declared estimator is the plant's own navigation module: bskforge wires
+        it to the star trackers in the fsw task, and its attitude message is what
+        a horizon reads. A plain plant gets a ``SimpleNav`` pass on the plant
+        state. Neither commands a torque, so the trajectory is the same either
+        way, and a camera's line of sight costs an attitude source or it costs
+        nothing at all.
+        """
+        est = self.bundle.fsw.get("estimator")
+        if est is not None:
+            nav_msg = getattr(est, "navStateOutMsg", None) or getattr(est, "attOutMsg", None)
+            if nav_msg is None:
+                raise ForgeError(
+                    f"{self.name}: the declared estimator {est.ModelTag!r} publishes "
+                    "no attitude message a horizon can read"
+                )
+            return nav_msg, None, str(est.ModelTag)
+        truth = simpleNav.SimpleNav()
+        truth.ModelTag = f"{self.name}_opnavTruth{suffix}"
+        truth.scStateInMsg.subscribeTo(self.bundle.sc.scStateOutMsg)
+        ctx.register_tag(truth.ModelTag, truth)
+        return truth.attOutMsg, truth, "plant truth"
+
     def _build_eyes(
         self,
         ctx: Any,  # noqa: ANN401 - bskforge SimContext (SWIG types inside)
@@ -641,12 +683,12 @@ class ForgeBody:
 
         The trimmed wheel's spellings are the API (``limbFinding.LimbFinding``,
         ``horizonOpNav.horizonOpNav`` - proven on the matched wheel), and
-        ``attInMsg`` wants a ``NavAttMsg`` the harness writes per tick from
-        the plant state: this wheel ships no relative-navigation module to
-        build one, and the lockstep harness is the only party holding tick
-        truth anyway. The estimators ride their own task at the render rate,
-        created after the forge's camera task so the frame they read was
-        received in the same tick.
+        ``attInMsg`` wants a ``NavAttMsg``: a plant that declares
+        ``[spacecraft.fsw.estimator]`` feeds it from its own navigation module,
+        and a plain plant gets a truth pass mounted in the estimator's task. The
+        build line names which one a camera is flying. The estimators ride their
+        own task at the render rate, created after the forge's camera task so the
+        frame they read was received in the same tick.
 
         Returns one tuple per camera, ascending ``camera_id`` - the order the
         CAMSTATE stream rides the wire: ``(camera_id, camera module, horizon
@@ -678,17 +720,22 @@ class ForgeBody:
             limb.ModelTag = f"{self.name}_limbFinder{suffix}"
             horizon = horizonOpNav.horizonOpNav()
             horizon.ModelTag = f"{self.name}_horizonNav{suffix}"
+            # The estimator's attitude input: the plant's own navigation module
+            # when it declares one, a pass on the plant state when it does not.
+            att_msg, truth, att_from = self._attitude_source(ctx, suffix)
             limb.imageInMsg.subscribeTo(cam_module.imageOutMsg)
             horizon.limbInMsg.subscribeTo(limb.opnavLimbOutMsg)
             horizon.cameraConfigInMsg.subscribeTo(cam_module.cameraConfigOutMsg)
-            att_msg = messaging.NavAttMsg()
             horizon.attInMsg.subscribeTo(att_msg)
             horizon.planetTarget = OPNAV_PLANET_TARGET
             task = f"{self.name}OpNavTask{suffix}"
             process = ctx.ensure_process(DYN_PROCESS, priority=3)
             process.addTask(ctx.sim.CreateNewTask(task, macros.sec2nano(cam.render_rate)))
+            if truth is not None:
+                ctx.sim.AddModelToTask(task, truth)
             ctx.sim.AddModelToTask(task, limb)
             ctx.sim.AddModelToTask(task, horizon)
+            print(f"{self.name}: camera{cam.camera_id} estimates against {att_from}")
             # This wheel's Python read door is msg.recorder() (field arrays on
             # the recorder); addSubscriber does not exist on OpNavMsg_C. The
             # recorder rides last in the task so each tick records the write
@@ -742,7 +789,15 @@ class ForgeBody:
                 )
                 print(f"{self.name}: camera{cam.camera_id} store outlet ON ({door} -> {store_dir})")
             eyes.append(
-                (int(cam.camera_id), cam_module, horizon, att_msg, recorder, image_recorder, store)
+                (
+                    int(cam.camera_id),
+                    cam_module,
+                    horizon,
+                    att_msg,
+                    recorder,
+                    image_recorder,
+                    store,
+                )
             )
         return eyes
 

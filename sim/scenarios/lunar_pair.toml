@@ -388,6 +388,12 @@ velocity = [-7549.072278, 0.0, 0.754907]
 sigma_BN = [0.41421356, 0.00002071, -0.00002071]
 omega_BN_B = [0.0, 0.0, 0.0]
 
+[spacecraft.fsw.estimator]
+# The star-tracker filter her horizon estimator navigates by. An estimate is a
+# number and not a torque, so declaring it does not cross the line the control
+# law holds: deputy's torque still comes from cFS fcs_app through the lockstep.
+type = "inertialUKF"
+
 [spacecraft.power]
 [spacecraft.power.battery]
 capacity_ws = 1800000.0

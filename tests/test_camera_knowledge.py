@@ -7,6 +7,7 @@ viz scenario would block waiting for the renderer's handshake.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -19,18 +20,15 @@ CAMERA_SCENARIO = REPO / "sim" / "scenarios" / "camera_ops.toml"
 TWIN_SCENARIO = REPO / "sim" / "scenarios" / "twin_ops.toml"
 TWO_EYES_SCENARIO = REPO / "sim" / "scenarios" / "two_eyes.toml"
 FORMATION_EYE_SCENARIO = REPO / "sim" / "scenarios" / "formation_eye.toml"
+LUNAR_PAIR_SCENARIO = REPO / "sim" / "scenarios" / "lunar_pair.toml"
 
 
-def build_bodies(path: Path) -> list[fz.ForgeBody]:
-    """Build every body of a scenario without initializing the sim.
-
-    The same construction path ForgeScenario and ForgeFleet take, truncated before
-    InitializeSimulation: the window where the estimators join the graph.
-    """
+def build_world(path: Path) -> tuple[Any, list[fz.ForgeBody]]:
+    """`build_bodies` with the build context, which names the mounted modules."""
     config = load_scenario(path)
     built = fz.ScenarioRunner(config).build()
     ctx = built.context
-    return [
+    return ctx, [
         fz.ForgeBody(
             ctx,
             sc_cfg,
@@ -40,6 +38,15 @@ def build_bodies(path: Path) -> list[fz.ForgeBody]:
         )
         for sc_cfg in config.spacecraft
     ]
+
+
+def build_bodies(path: Path) -> list[fz.ForgeBody]:
+    """Build every body of a scenario without initializing the sim.
+
+    The same construction path ForgeScenario and ForgeFleet take, truncated before
+    InitializeSimulation: the window where the estimators join the graph.
+    """
+    return build_world(path)[1]
 
 
 def test_the_camera_world_builds_its_estimators() -> None:
@@ -58,6 +65,59 @@ def test_the_camera_world_builds_its_estimators() -> None:
     assert recorder is not None, "the knowledge output was never recorded"
     assert image_recorder is not None, "the captured witness was never wired"
     assert body.sim_time_s == 0.0  # built, never run
+
+
+def test_the_estimator_is_told_where_the_vehicle_is_pointing() -> None:
+    """The horizon's attitude input is the plant state, written before it reads.
+
+    A NavAttMsg nobody writes reads back as a zero MRP - an identity attitude -
+    and horizonOpNav still sets valid=1. A silent attitude is therefore not a
+    crash: it is a line of sight rotated by nothing, riding the wire as
+    knowledge. This is the plain plant: no estimator declared, so the world
+    mounts the pass that turns its own state into that message.
+    """
+    from Basilisk.architecture import messaging
+    from Basilisk.utilities import macros
+
+    ctx, (body,) = build_world(CAMERA_SCENARIO)
+    _, _, horizon, att_src, *_ = body._eyes[0]
+    truth = ctx.modules_by_tag.get(f"{body.name}_opnavTruth")
+    assert truth is not None, "the estimator has no attitude source mounted"
+    assert horizon.attInMsg.isSubscribedTo(truth.attOutMsg)
+    assert horizon.attInMsg.isSubscribedTo(att_src), "the eye carries another message"
+    assert not horizon.attInMsg.headerPointer.isWritten, "nothing has ticked yet"
+
+    # SWIG ships this name as both module and class in the stub; the class is
+    # what calls at runtime.
+    state = messaging.SCStatesMsgPayload()  # ty: ignore[not-callable]
+    state.r_BN_N = [7000e3, 0.0, 0.0]
+    state.v_BN_N = [0.0, 7.5e3, 0.0]
+    state.sigma_BN = [0.1, -0.2, 0.05]
+    body.bundle.sc.scStateOutMsg.write(state, 0, macros.sec2nano(10.0))
+    truth.SelfInit()
+    truth.Reset(1)
+    truth.UpdateState(macros.sec2nano(10.0))
+
+    assert horizon.attInMsg.headerPointer.isWritten, "the estimator read a silent attitude"
+    seen = [float(x) for x in horizon.attInMsg.read().sigma_BN]
+    assert seen == pytest.approx([0.1, -0.2, 0.05])
+
+
+def test_a_declared_estimator_replaces_the_truth_pass() -> None:
+    """A plant that declares an estimator feeds its camera from that filter.
+
+    lunar_pair's deputy is the craft carrying both a camera and a navigation
+    module: her horizon reads the filter's attitude and no truth pass is mounted
+    beside it, because two attitudes for one camera is one too many to trace.
+    """
+    ctx, bodies = build_world(LUNAR_PAIR_SCENARIO)
+    (deputy,) = [body for body in bodies if body._eyes]
+    assert deputy.name == "deputy", "the camera of this scenario moved craft"
+    _, _, horizon, att_src, *_ = deputy._eyes[0]
+    ukf = ctx.modules_by_tag["deputy_ukf"]
+    assert horizon.attInMsg.isSubscribedTo(ukf.navStateOutMsg)
+    assert horizon.attInMsg.isSubscribedTo(att_src), "the eye carries another message"
+    assert f"{deputy.name}_opnavTruth" not in ctx.modules_by_tag
 
 
 def test_the_camera_line_claims_the_part_in_the_fit() -> None:
