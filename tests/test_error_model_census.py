@@ -93,6 +93,34 @@ def _bounded_fields() -> frozenset[str]:
     return frozenset(value for row in load_registry() for value in row.declared.values())
 
 
+def _written_disturbances() -> frozenset[str]:
+    """Every ``disturbance-type`` the plants declare."""
+    kinds: set[str] = set()
+    for path in sorted(SCENARIOS.glob("*.toml")):
+        with path.open("rb") as handle:
+            document = tomllib.load(handle)
+        for vehicle in document.get("spacecraft", []):
+            if not isinstance(vehicle, dict):
+                continue
+            for disturbance in vehicle.get("disturbances", []):
+                if isinstance(disturbance, dict):
+                    kinds.add(str(disturbance.get("type", "?")))
+    return frozenset(kinds)
+
+
+def test_no_plant_declares_an_uncommanded_torque() -> None:
+    """Nothing pushes a yard craft without an actuator, and the reason is a boundary law.
+
+    A disturbance enters the dynamics rather than an instrument, so the flight-minus-truth
+    gap every truth row grades is unchanged by it: `tests/test_disturbance_plant.py` seats
+    that at 1e-12 rad/s while the vehicle's rate moves by 2e-5. Grading one needs truth
+    compared against a predicted `torque / inertia`, which is a target the ground does not
+    keep. A plant that declares a torque has therefore bought a row of a new kind, not
+    extra coverage on an existing one.
+    """
+    assert _written_disturbances() == frozenset(), sorted(_written_disturbances())
+
+
 def test_the_plants_declare_exactly_the_censused_error_terms() -> None:
     """No plant picks up a new instrument error term without being noticed."""
     assert _written_terms() == DECLARED_TERMS, (

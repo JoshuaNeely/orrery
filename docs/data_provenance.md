@@ -323,6 +323,32 @@ one, the bound has to be told three things the registry does not store — the d
 factor, the rate it multiplies and the horizon it integrates over — or the row has to
 say, as `fuel` and `power` do, that it promises no verdict.
 
+### An uncommanded torque is invisible to a truth row
+
+`[[spacecraft.disturbances]]` pushes a vehicle with no actuator behind it and publishes
+no message, so it reaches the ground only by moving the vehicle. Measured on the bench,
+seats in `tests/test_disturbance_plant.py`:
+
+- `type = "externalTorque"` with `torque_B = [0, 0, 1e-4]` on an axis of `izz = 540`
+  accelerates at 1.8510e-7 rad/s² against the promised 1.8519e-7, and the drift is still
+  a straight line at the end of the horizon: nothing saturates or settles it.
+- `type = "torquePulse"` reverses its amplitude, so its net impulse is zero. It leaves
+  6e-9 rad/s of rate against the steady push's 2.2e-5, while shaking the rate at
+  1.8e-6 rad/s — a hundred times the steady push's own shake. Drift and jitter are the
+  only thing that tells the two apart; a row reporting one number would merge them.
+- The gyro's report minus the true rate is unchanged by the push to 1e-12 rad/s while
+  the vehicle's rate moves by 2e-5.
+
+That last point is the boundary's, not the plant's. Every truth row ships a flight
+reading next to the truth for the same instant, and acceptance reads the gap. A
+disturbance moves both sides together, so the gap it produces is zero: a disturbance
+cannot be graded that way at all. Its verdict would be truth against a predicted
+`torque × horizon² / 2I` — a target the ground does not keep, since the prediction needs
+the declared torque and the horizon, and neither is a measurement. So the yard declares
+no disturbance, which `tests/test_error_model_census.py` pins across the plants, and a
+scenario that wants one is asking for a new class of row rather than more coverage on an
+old one.
+
 ## What the boundary does not yet hold
 
 Three gaps are known and named rather than papered over:
