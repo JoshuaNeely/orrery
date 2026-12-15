@@ -41,19 +41,53 @@ def test_every_door_that_raises_craft_passes_the_provenance_gate() -> None:
     door = DOOR.read_text(encoding="utf-8")
     up_case = _body(door, "    up)\n", "    down)\n")
     assert "firmware.sh" not in up_case, "a gate inside one case label is a gate `run` walks past"
-    up = _body(door, "scenario_up() {", "\n    scenario_facts\n")
-    assert "firmware_gate" in up, "the raising door no longer asks what this tree built"
+    up = _body(door, "scenario_up() {", "legacy_pids_down() {")
+    assert "plane_inventory" in up, "the raising door no longer asks what this tree built"
+    assert 'ORRERY_VEHICLE="$_v" bash "$REPO/scripts/firmware.sh" check' in up, (
+        "a craft is no longer graded against its own plane's stamp"
+    )
 
 
-def test_a_teardown_restores_the_plane_the_swept_tree_describes() -> None:
-    """The stamp counts the applist fragment as an input, so sweeping it moves the tree."""
+def test_a_teardown_sweeps_every_cut_and_reinstalls_no_binary() -> None:
+    """A quiet tree carries no scenario's cuts, and there is no default plane to restore.
+
+    `up` lands this world's fragment and store header before it asks what is
+    stale, so sweeping at teardown costs a rebuild only when the world actually
+    moved. The all-parts list in targets.cmake belongs to a build that named no
+    vehicle, which no fleet service mounts.
+    """
     door = DOOR.read_text(encoding="utf-8")
     down = _body(door, "fleet_down() {", "scenario_status() {")
-    assert 'scripts/mission_build.sh" install' in down, (
-        "a swept tree left with a scenario-cut plane"
-    )
-    assert down.index("emit_applist --sweep-all") < down.index('scripts/mission_build.sh" install')
+    assert "emit_applist --sweep-all" in down, "a quiet tree kept a scenario's build list"
+    assert "codegen.emit_store >/dev/null" in down, "a dead scenario's sizes survive"
+    assert "mission_build.sh" not in down, "a teardown restored a binary no face asked for"
     assert 'inc/orrery_store.h" ]' not in down, "a build re-lands the header: it can be no trigger"
+
+
+def test_the_door_names_no_shared_plane() -> None:
+    """Every firmware path in the launcher is ONE bird's plane.
+
+    The all-parts list survives in targets.cmake, for a build that named no
+    vehicle. A launcher that could touch `mission/build` is a launcher that
+    could fly a binary no scenario cut, which is the failure this whole change
+    is about - so it is pinned as an absence rather than as a comment.
+    """
+    door = DOOR.read_text(encoding="utf-8")
+    assert "mission/build/" not in door, "the launcher reaches the all-parts plane"
+    assert "ORRERY_VEHICLES=" in door, "the init is no longer told which planes to build"
+    assert "--vehicle" in door, "a wake table or fragment is no longer landed per bird"
+
+
+def test_a_teardown_says_which_planes_it_left_behind() -> None:
+    """Planes are kept on purpose - a current one flies, a stale one rebuilds.
+
+    Kept space has to be named where the operator can see it, or the next
+    `df` is a surprise and the first `rm -rf` that follows it is the one that
+    costs a rebuild nobody meant to pay for.
+    """
+    door = DOOR.read_text(encoding="utf-8")
+    down = _body(door, "fleet_down() {", "scenario_status() {")
+    assert "planes on disk:" in down, "the teardown stopped naming what it kept"
 
 
 def test_the_stop_reaches_the_core_it_signals() -> None:

@@ -2,12 +2,12 @@
 
 Rung two of the source-of-truth ladder (docs/what_the_scenario_rules.md). The
 wake list already decides what the core boots (codegen/emit_startup); it now
-also decides what the mission COMPILES. The orrery door lands this fragment
-naming the apps the flying scenario can wake, and targets.cmake builds exactly
-those - so a scenario that never grew the camera carries no cam object file to
-boot, to link, or to lose. Remove the fragment and the mission builds the
-all-parts union: the same fallback rule as the build-time startup table, so a
-hand-run compose orrery still finds a complete spacecraft waiting.
+also decides what the mission COMPILES. The orrery door lands one fragment per
+vehicle naming the apps THAT bird's scenario can wake, and its plane builds
+exactly those - so a bird that never grew the camera carries no cam object file
+to boot, to link, or to lose. A hand-run `cfs_mission/build.sh` that named no
+vehicle reads no fragment: targets.cmake then builds its all-parts list, which
+is a build with no spacecraft to cut by rather than a fleet face.
 
 The entailments are the build door for free: select_apps refuses, before cmake
 ever runs, a vehicle that asks for a service its wake list cannot serve. What
@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-import tomllib
 from pathlib import Path
 
 from codegen.emit_startup import AppRow, StartupDoorError, load_apps, select_apps
@@ -44,13 +43,13 @@ def checked_vehicle(vehicle: str) -> str:
 
 
 def fragment_path(vehicle: str | None = None) -> Path:
-    """The fragment feeding one plane: the union face or one factory plane.
+    """The fragment feeding one plane, or the all-parts file with no vehicle.
 
     Two names live side by side in the same defs dir and cannot poison each
     other: a plane's cmake globs only the name IT was configured with, so a
-    stale `mission_applist_chief.cmake` is invisible to the union plane -
-    the poisoning-incident class, deleted structurally rather than torn down
-    into safety.
+    stale `mission_applist_chief.cmake` is invisible to a build that named no
+    vehicle - the poisoning-incident class, deleted structurally rather than
+    torn down into safety.
     """
     if vehicle is None:
         return APPLIST_FRAGMENT
@@ -58,83 +57,43 @@ def fragment_path(vehicle: str | None = None) -> Path:
 
 
 def vehicle_apps(apps: list[AppRow], parts: list[Part], scenario: Path, vehicle: str) -> list[str]:
-    """The apps ONE bird's factory plane compiles, in inventory order.
+    """The apps ONE bird's plane compiles, in inventory order.
 
     Same door as the boot table - select_apps, entailments and all - so the
     plane cannot compile an organ whose service it would fail to boot. Core
-    shipped apps answer for themselves, exactly as in the fleet union.
+    shipped apps answer for themselves: the core or the per-CPU lists build them.
     """
     rows = select_apps(apps, parts, scenario, checked_vehicle(vehicle))
     return [row.name for row in rows if not row.core_shipped]
 
 
-def build_apps(apps: list[AppRow], parts: list[Part], scenario: Path) -> list[str]:
-    """The apps this scenario's fleet may compile to, in inventory order.
-
-    One vehicle waking an app is enough to build it (a fleet shares one build
-    plane); no vehicle waking it means no object file anywhere. Core-shipped
-    apps answer for themselves - the core or the per-CPU lists build them -
-    and every vehicle's entailments are checked on the way, so the door
-    speaks for the build exactly as it speaks for the boot.
-    """
-    with scenario.open("rb") as fh:
-        doc = tomllib.load(fh)
-    crafts = [str(craft["name"]) for craft in doc.get("spacecraft", [])]
-    if not crafts:
-        raise StartupDoorError(f"{scenario.name}: no [[spacecraft]] to build for")
-    woken: set[str] = set()
-    for craft in crafts:
-        woken.update(row.name for row in select_apps(apps, parts, scenario, craft))
-    return [row.name for row in apps if not row.core_shipped and row.name in woken]
-
-
-def render(names: list[str], vehicle: str | None = None) -> str:
+def render(names: list[str], vehicle: str) -> str:
     """The cmake fragment: one list, one header, no ceremony.
 
     No scenario name inside - the stamp is a content fact, and two scenarios
-    that compile the same organs deserve the same provenance. The vehicle
-    changes only the header's RULE sentence: the union face falls back when
-    absent, a factory plane refuses (targets.cmake enforces; the header is
-    where a human reader learns which rule governs the file in hand).
+    that compile the same organs deserve the same provenance.
     """
-    law = (
-        "# The factory plane for ONE vehicle; a build configured for this\n"
-        "# fragment REFUSES when it is absent - a per-vehicle image never\n"
-        "# silently falls back to the union.\n"
-        if vehicle
-        else "# The yard door lands this fragment for the flying scenario; with it\n"
-        "# absent, targets.cmake builds the all-parts union.\n"
-    )
     return (
         "# AUTO-GENERATED by codegen/emit_applist - DO NOT EDIT\n"
-        + law
-        + "set(ORRERY_SCENARIO_APPLIST "
-        + " ".join(names)
-        + ")\n"
+        "# The plane for ONE vehicle: a build configured for this fragment\n"
+        "# REFUSES when it is absent, so a per-vehicle image never falls back\n"
+        "# to the all-parts list.\n"
+        "set(ORRERY_SCENARIO_APPLIST " + " ".join(names) + ")\n"
     )
 
 
 def write_fragment(
     scenario: Path,
+    vehicle: str,
     apps: list[AppRow] | None = None,
     parts: list[Part] | None = None,
     path: Path | None = None,
-    vehicle: str | None = None,
 ) -> Path:
-    """Land one build list beside the defs, clearing whatever came before.
-
-    ``vehicle=None`` is the fleet-union face (one list for the shared plane);
-    a named vehicle writes that bird's factory fragment and nothing else.
-    """
+    """Land one vehicle's build list beside the defs, clearing what came before."""
     apps = apps if apps is not None else load_apps()
     parts = parts if parts is not None else load_registry()
     dest = path if path is not None else fragment_path(vehicle)
-    names = (
-        build_apps(apps, parts, scenario)
-        if vehicle is None
-        else vehicle_apps(apps, parts, scenario, vehicle)
-    )
-    dest.write_text(render(names, vehicle), encoding="utf-8")
+    dest.write_text(render(vehicle_apps(apps, parts, scenario, vehicle), vehicle), encoding="utf-8")
     return dest
 
 
@@ -144,11 +103,12 @@ def sweep_fragment(path: Path | None = None, vehicle: str | None = None) -> None
 
 
 def sweep_all_fragments() -> list[str]:
-    """Every fragment, union face and factory face alike; returns the names.
+    """Every fragment on disk, the all-parts file included; returns the names.
 
-    Step (1b)'s orrery-down hook: factory fragments are harmless to any plane
-    they do not name, but a quiet tree means NO fragments at all, and a
-    teardown that leaves names behind breeds folklore about which are live.
+    The orrery-down hook: a plane's fragment is harmless to any build it does
+    not name, but a quiet tree means NO fragments at all, and a teardown that
+    leaves names behind breeds folklore about which are live. The next `up` lands
+    what its own planes need before it asks what is stale.
     """
     swept = sorted(p.name for p in DEFS.glob("mission_applist*.cmake"))
     for p in DEFS.glob("mission_applist*.cmake"):
@@ -157,29 +117,30 @@ def sweep_all_fragments() -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry: land or teardown a build fragment - the union's or one bird's."""
+    """CLI entry: land or teardown a build fragment for one vehicle's plane."""
     ap = argparse.ArgumentParser(
         prog="emit_applist",
-        description="cut the mission's app list to one scenario (rung two), "
-        "or to ONE VEHICLE of it (factory face)",
+        description="cut a mission app list to ONE VEHICLE of one scenario (rung two)",
     )
     ap.add_argument("--scenario", type=Path, help="scenario TOML to build for")
     ap.add_argument(
         "--vehicle",
-        help="one [[spacecraft]] name: write that bird's factory fragment",
+        help="one [[spacecraft]] name: write that bird's fragment",
     )
     ap.add_argument(
         "--out",
         type=Path,
-        help="fragment path override (default: the fragment this face names)",
+        help="fragment path override (default: the fragment this vehicle names)",
     )
     ap.add_argument(
-        "--sweep", action="store_true", help="remove the fragment this face names, and exit"
+        "--sweep",
+        action="store_true",
+        help="remove the fragment --vehicle names (the all-parts file without it), and exit",
     )
     ap.add_argument(
         "--sweep-all",
         action="store_true",
-        help="remove EVERY fragment (union face and every factory face), and exit",
+        help="remove EVERY fragment (every plane's, and the all-parts file), and exit",
     )
     args = ap.parse_args(argv)
     if args.sweep_all:
@@ -190,24 +151,20 @@ def main(argv: list[str] | None = None) -> int:
         sweep_fragment(args.out, args.vehicle)
         return 0
     if args.scenario is None:
-        ap.error("one is needed: --scenario names the world to build for, --sweep sweeps it")
+        ap.error("one is needed: --scenario with --vehicle builds, --sweep sweeps")
     if not args.scenario.is_file():
         print(f"emit_applist: no scenario at {args.scenario}", file=sys.stderr)
         return 2
+    if args.vehicle is None:
+        ap.error("--scenario needs --vehicle: every plane is cut for one bird")
     try:
-        apps, parts = load_apps(), load_registry()
-        names = (
-            build_apps(apps, parts, args.scenario)
-            if args.vehicle is None
-            else vehicle_apps(apps, parts, args.scenario, args.vehicle)
-        )
+        names = vehicle_apps(load_apps(), load_registry(), args.scenario, args.vehicle)
     except StartupDoorError as exc:
         print(f"emit_applist: {exc}", file=sys.stderr)
         return 1
-    path = args.out if args.out is not None else fragment_path(args.vehicle)
-    path.write_text(render(names, args.vehicle), encoding="utf-8")
-    face = f"vehicle {args.vehicle}" if args.vehicle else "fleet union"
-    print(f"emit_applist: {args.scenario.name} ({face}) -> {path.name} ({len(names)} apps)")
+    dest = args.out if args.out is not None else fragment_path(args.vehicle)
+    dest.write_text(render(names, args.vehicle), encoding="utf-8")
+    print(f"emit_applist: {args.scenario.name} {args.vehicle} -> {dest.name} ({len(names)} apps)")
     return 0
 
 

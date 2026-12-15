@@ -10,7 +10,7 @@ Anything else is an UNKNOWN bird, and for those this module WRITES AN
 OVERLAY: one service pair per bird, generated from chief's shape with its
 name, ports and truth-gateway instance swapped in.
 
-The overlay is a factory face in the planes doctrine's own idiom: a
+The overlay is a derived face in the planes doctrine's own idiom: a
 generated file, written by the launcher, never hand-edited, and never a
 second authority - the scenario remains the only thing a human types.
 
@@ -132,9 +132,9 @@ def _bird_service(v: Vehicle) -> str:
     working_dir: /work
     volumes:
       - ${{ORRERY_REPO:-.}}:/work
-      # factory face: this bird's plane stacked OVER the shared build path,
-      # the identical law chief and deputy ride - unset env means the union
-      - ${{ORRERY_PLANE_{s}:-./cfs_mission/mission/build}}:/work/cfs_mission/mission/build
+      # this bird's own plane, stacked OVER the shared build path: the
+      # identical law chief and deputy ride, and the default names THIS vehicle
+      - ${{ORRERY_PLANE_{s}:-./cfs_mission/mission/build-{v.name}}}:/work/cfs_mission/mission/build
     environment:
       HOME: /tmp
       ORRERY_VEHICLE: {v.name}

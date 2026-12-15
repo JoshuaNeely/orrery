@@ -37,8 +37,10 @@ tree built has been compiled and stamped, and nothing Python-side boots before
 the Basilisk engine and the EDS binding exist:
 
 1. **`mission`** builds `orrery-cfs:dev`, fetches the cFS core pinned by
-   `cfs_mission/cfs.lock`, builds the mission, and stamps the binary with a
-   content hash of the sources it was built from. Incremental on a warm tree.
+   `cfs_mission/cfs.lock`, builds each named vehicle's plane
+   (`cfs_mission/mission/build-<vehicle>`) from the app list that vehicle's
+   scenario implies, and stamps each binary with a content hash of the sources
+   it was built from. Incremental on a warm tree.
 2. **`sync`** builds the Basilisk engine image, resolves `uv.lock` into the
    engine volume, and builds the EdsLib binding inside that same interpreter.
 
@@ -157,7 +159,9 @@ traffic must leave the cadence untouched. What every flight prints as its
 |omega|)`, hashed — which is exactly what those pairings grade; `sim/lockstep.py`
 is the one definition. Paired benches are where digests meet: no history file
 stands between the physics and its verdict, so each run carries its own anchor.
-The launch still refuses to boot firmware its own build did not stamp.
+The launch refuses to boot firmware its own build did not stamp, and each craft's
+stamp covers that craft's own app list — a heterogeneous fleet flies binaries as
+different as its parts.
 
 ## Data paths and ports
 

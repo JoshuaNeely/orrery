@@ -104,9 +104,11 @@ each other:
 1. **The spacecraft wakes up from the TOML** (`emit_startup` above): the startup table is a deploy-time artifact generated per
    vehicle and landed by the fleet launcher; `container-start` boots a vehicle's
    own table or refuses, and says on the record which table it booted. The
-   image's own build-time table stays as the honest fallback for a hand-run
-   `docker compose up`, byte-identical to the all-parts union — a test pins
-   the two sources of the grammar to each other.
+   image's own build-time table stays as what a craft boots when no vehicle
+   table landed — a fleet boot refuses exactly that, and says which table it
+   woke. It is byte-identical to the all-parts list, which is what a hand-run
+   `cfs_mission/build.sh` compiles; a test pins the two sources of the grammar
+   to each other.
 2. **The ground is cut from the same TOML**: `eds2cosmos --scope-scenario`
    cuts a vehicle's COSMOS dictionary to the apps its scenario wakes — no
    command for an organ the vehicle never grew. The scope is a filter over the
@@ -128,21 +130,23 @@ each other:
    a scenario might not have grown, which is exactly what lets a
    per-scenario flight image leave a declared app out without stranding
    a timer that talks to it.
-3. **The binary is cut from the TOML**: the manifest feeds the
-   mission's app list. The fleet launcher lands a build fragment naming the apps
-   the flying fleet can wake (`codegen/emit_applist` beside the startup
-   tables), and `targets.cmake` compiles exactly those — a scenario that
-   never grew the camera carries no `cam` object file to boot, to link, or to
-   lose. The image's own wake-up table follows the same list, so a build-time
-   fallback can never promise an organ the build never compiled. No fragment,
-   the all-parts union: the same fallback rule as the startup table, and a test
-   pins the union literal to the inventory. The entailments are the build
-   door for free — what the manifest cannot serve, it must not compile.
-   Provenance multiplies honestly: the fragment enters the stamp, so an image
-   built for one scenario's list fails another's check, and `down` clears the
-fragment back to the union. The cut shows in the world it builds: a cut
-world carries no `cam` object file while the beacon streams everything but the
-camera, a whole world answers CAM_HK, and the quiet fleet boots the union.
+3. **The binary is cut from the TOML, one bird at a time**: the manifest feeds
+   each vehicle's app list. The launcher lands one build fragment per vehicle
+   naming the apps THAT bird wakes (`codegen/emit_applist` beside the startup
+   tables), the mission init builds one plane per named vehicle, and
+   `targets.cmake` compiles exactly that list — a bird that never grew the
+   camera carries no `cam` object file to boot, to link, or to lose. The
+   image's own wake-up table follows the same list, so a build-time fallback
+   can never promise an organ the build never compiled. A hand-run
+   `cfs_mission/build.sh` that names no vehicle reads no fragment and compiles
+   the all-parts list, which no fleet service mounts; a test pins that literal
+   to the inventory. The entailments are the build door for free — what the
+   manifest cannot serve, it must not compile. Provenance multiplies honestly:
+   the fragment and the recorder header both enter the stamp, so a plane built
+   for one bird's organs fails another's check, and `down` sweeps the cuts. The
+   cut shows in the world it builds: chief's plane carries `cam.so` and its
+   blind twin's does not, and `scripts/planes_proof.sh` reads both answers from
+   inside the containers that booted them.
 
 ## The three clocks a schedule rides
 

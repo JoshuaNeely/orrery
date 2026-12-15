@@ -69,8 +69,9 @@ GATES=(
     "offline|types|no untyped drift in the harness|uv run ty check .|"
     "build|cfs-pin|the core on disk IS the pinned core: right commit, pristine, complete|bash scripts/fetch_cfs.sh --verify|"
     "build|edslink|EDS database + binding: each container's REAL size, checked against struct.pack|bash edslink/build.sh all|"
-    "build|mission-build|cFS builds, every registry row resolves against the linked schema|bash scripts/mission_build.sh|"
+    "build|mission-build|the planes the live gates boot build from this tree and stamp themselves; chief's list is the whole shipped inventory|bash scripts/planes_build.sh|"
     "live|mission|one satellite, ten features, one report: identity, the loop, the door, imaging, the store, a file down, the ladder, comms, scope, reboot|bash scripts/mission.sh|"
+    "live|planes|two birds boot two binaries: each container's own compile list, stamp and wake table, read inside the container|bash scripts/planes_proof.sh|"
 )
 
 declare -A TIER_RANK=([offline]=1 [build]=2 [live]=3)

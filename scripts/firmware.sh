@@ -5,6 +5,9 @@
 #                               at the end of every successful build)
 #   scripts/firmware.sh check   refuse if the stamp disagrees (every launcher
 #                               of container-start does this)
+#   scripts/firmware.sh current ask the same question without the refusal: exit
+#                               0 when the plane on disk matches this tree, so a
+#                               launcher rebuilds only what disagrees
 #   scripts/firmware.sh hash    print the provenance hash
 #   scripts/firmware.sh inputs  print what the hash is taken over
 #
@@ -33,10 +36,11 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Factory face: ORRERY_VEHICLE aims this guard at
-# ONE bird's plane - `mission/build-<vehicle>/` - exactly as build.sh built it.
-# Unset is orrery's union face, paths and all, byte-for-byte the historic
-# behavior. The name is checked before it can touch any path.
+# ORRERY_VEHICLE aims this guard at ONE bird's plane -
+# `mission/build-<vehicle>/` - exactly as build.sh built it. Unset grades the
+# all-parts plane at `mission/build`, which is what cfs_mission/build.sh
+# compiles when no vehicle was named. The name is checked before it can touch
+# any path.
 ORRERY_VEHICLE="${ORRERY_VEHICLE:-}"
 if [ -n "$ORRERY_VEHICLE" ] && ! [[ "$ORRERY_VEHICLE" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
     echo "firmware.sh: ORRERY_VEHICLE=$ORRERY_VEHICLE names no plane" \
@@ -79,7 +83,12 @@ cfs_checkout() {
 
 
 # What the stamp is taken over: tracked files under cfs_mission/ that the
-# compiler actually reads. Two exclusions, both deliberate and both tested:
+# compiler actually reads, plus the generated files it reads that git does not
+# track - the applist fragment (which organs this plane compiles) and
+# inc/orrery_store.h (the recorder sizes bsk_link compiles in). A scenario fact
+# that reaches the binary must move the stamp, or the guard blesses a build that
+# was made from a different world. Tracked inputs exclude two things, both
+# deliberate and both tested:
 #
 #   *.md            prose is not an input. Documentation lives next to the code
 #                   and gets edited far more often than it; grounding the whole
@@ -112,6 +121,13 @@ provenance_inputs() {
                 printf '%s\0' "$frag"
             elif [ -f cfs_mission/mission/orrery_defs/mission_applist.cmake ]; then
                 printf 'cfs_mission/mission/orrery_defs/mission_applist.cmake\0'
+            fi
+            # The recorder sizes reach the binary through bsk_link's own
+            # #include, so a `[[store]]` capacity is as much an input as the C
+            # file that reads it. Generated, therefore untracked, therefore
+            # named here - hashed whenever the tree carries one.
+            if [ -f cfs_mission/mission/orrery_defs/inc/orrery_store.h ]; then
+                printf 'cfs_mission/mission/orrery_defs/inc/orrery_store.h\0'
             fi
             # The marker is what cmake ACTUALLY read - the per-CPU passes
             # take their fragment from this file, not from any -D. While it
@@ -223,9 +239,8 @@ case "$cmd" in
         want=$(provenance) || exit 1
         if [ ! -x "$EXE_DIR/core-cpu1" ]; then
             echo "firmware: nothing built at $EXE_DIR"
-            echo "          build it:  docker run --rm --user \"\$(id -u):\$(id -g)\" -e HOME=/tmp \\"
-            echo "                       -v \"$REPO\":/work orrery-cfs:dev \\"
-            echo "                       bash -c \"cd /work/cfs_mission && ./build.sh all\""
+            echo "          build it:  ORRERY_VEHICLE=${ORRERY_VEHICLE:-<vehicle>} scripts/mission_build.sh all"
+            echo "          or fly the world that names it: scripts/fleet.sh up <scenario.toml>"
             exit 1
         fi
         if [ ! -f "$STAMP_FILE" ]; then
@@ -247,7 +262,21 @@ case "$cmd" in
         check_core || exit 1
         echo "firmware: provenance OK ${want:0:12} (cFS $(cfs_pin | cut -c1-7))"
         ;;
+    current)
+        # The launcher's stale-only question: exit 0 means the plane on disk came
+        # from this tree, so nothing is built for it. Silence is the point -
+        # `check` is the sentence a human reads, this verb is the yes/no the
+        # mission init is asked before it compiles.
+        if [ "${ORRERY_ALLOW_STALE:-0}" = 1 ]; then
+            exit 0
+        fi
+        want=$(provenance) || exit 1
+        [ -x "$EXE_DIR/core-cpu1" ] || exit 1
+        [ -f "$STAMP_FILE" ] || exit 1
+        [ "$(head -n1 "$STAMP_FILE")" = "$want" ] || exit 1
+        check_core >/dev/null || exit 1
+        ;;
     *)
-        die "unknown verb '$cmd' (stamp, check, hash, inputs)"
+        die "unknown verb '$cmd' (stamp, check, current, hash, inputs)"
         ;;
 esac

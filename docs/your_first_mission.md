@@ -145,14 +145,14 @@ name = "mag"
 Save it as `sim/scenarios/my_first_bird.toml`, and launch:
 
 ```bash
-ORRERY_FACTORY=1 scripts/fleet.sh up sim/scenarios/my_first_bird.toml
+scripts/fleet.sh up sim/scenarios/my_first_bird.toml
 ```
 
 Read the run as product, not noise: the launcher says `generated services:
 wren` (compose learned your bird from the file), the mission init says
-`building plane wren` (a stranger's bird flies its own firmware, never the
-shared union — that is why `ORRERY_FACTORY=1` belongs on a new name), the
-boot door says `startup table: scenario door (wren)` (it woke the wake list
+`[plane] building wren` (every bird flies the firmware cut for it, and a new
+name is built rather than borrowed), the boot door says
+`startup table: scenario door (wren)` (it woke the wake list
 your mounts imply, and the run refuses if it woke anything else), and the
 ground opens `gs_tcp downlink :5050`. Then `fleet.sh status` while it
 flies, `down` when done — which prints the trajectory fingerprint of the
@@ -209,10 +209,9 @@ blocks on purpose, not by accident.
 1. **Fly longer or shorter** — `duration`.
 2. **Rename a vehicle** — change its `name` once. A *brand-new* name the
    orrery has never launched needs nothing else either: `up` generates its
-   container services from the scenario itself, on the factory face
-   (`ORRERY_FACTORY=1 scripts/fleet.sh up ...`) — a stranger's bird always
-   flies its own build plane, never the shared all-parts union. The door
-   refuses a new name without that word and names the cure;
+   container services from the scenario itself and builds its plane —
+   every bird flies the firmware cut for it, and there is no shared binary
+   for a new name to fall back on.
    [adding a spacecraft](adding_a_spacecraft.md) walks the whole circuit.
 3. **Take a device away** — delete its `[[spacecraft.sensors]]` or
    `[[spacecraft.effectors]]` block. This is a real edit, not a visual one:
@@ -261,7 +260,7 @@ another shell raised.
 
 | It says | It means |
 | --- | --- |
-| `'x' is not a compose bird; ... ask for the factory face` | new vehicle name: relaunch with `ORRERY_FACTORY=1` — its services are generated from the scenario ([adding a spacecraft](adding_a_spacecraft.md)) |
+| `ORRERY_VEHICLES names no vehicle` | compose was raised without the launcher — `docker compose up` refuses to guess a fleet: use `scripts/fleet.sh up <scenario.toml>` |
 | an unknown device `type` at world build | the word isn't in `registry/parts.toml` — check spelling against a `bskforge_type` row |
 | too many mounts of one type | the registry caps that part per vehicle — merge blocks or use a different name/type |
 | an entailment refusal at `up` | a part you mounted needs an onboard service this fleet can't serve — the sentence names both halves |

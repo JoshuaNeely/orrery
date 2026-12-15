@@ -23,10 +23,10 @@ from sim.parts import REPO, Part, load_registry, registry_digest
 
 REGISTRY = REPO / "registry" / "parts.toml"
 
-# The order orrery has flown since before the factory existed: the OBC's
-# own view leads, gnss rides second. The registry FILE starts with gnss -
-# the two orders legitimately differ, which is exactly why the stream
-# order is legislated by slot and not inherited from file trivia. The tail
+# The order orrery flies: the OBC's own view leads, gnss rides second. The
+# registry FILE starts with gnss - the two orders legitimately differ, which
+# is exactly why the stream order is legislated by slot and not inherited from
+# file trivia. The tail
 # is the append-only rule in action: sunaspect joined as slot eight without
 # any earlier frame moving - a mid-chain move is what this pin turns red.
 FLOWN_ORDER = [

@@ -16,15 +16,15 @@ module's docstrings are where the prose lives. A wake list must also be
 bus, or the door refuses with a named sentence - "you asked for the
 manifest but no file-transfer engine" is caught here, not at request time.
 
-The build-time default table (``generate_startup.cmake``, the fallback for a
-hand-run compose orrery) is pinned equal to this generator's all-parts union
-by tests/test_startup_table.py: two sources of one grammar, checked against
+The build-time default table (``generate_startup.cmake``, what a craft boots
+when no vehicle table landed) is pinned equal to this generator's all-parts
+list by tests/test_startup_table.py: two sources of one grammar, checked against
 each other, like every other surface here.
 
-    uv run python -m codegen.emit_startup                       # the union
+    uv run python -m codegen.emit_startup                       # the all-parts table
     uv run python -m codegen.emit_startup --scenario s.toml --vehicle chief
-    uv run python -m codegen.emit_startup --scenario s.toml \
-        --write cfs_mission/mission/build/exe/cpu1/cf   # orrery door's step
+    uv run python -m codegen.emit_startup --scenario s.toml --vehicle chief \
+        --write cfs_mission/mission/build-chief/exe/cpu1/cf   # orrery door's step
 """
 
 from __future__ import annotations
@@ -217,7 +217,7 @@ def write_yard(out_dir: Path, scenario: Path, vehicles: list[str] | None = None)
     scenario would wake the next same-named vehicle on the last world's
     authority list - the one failure mode a deploy-time artifact invites.
 
-    ``vehicles`` narrows the fleet to one bird (the factory face): a plane
+    ``vehicles`` narrows the fleet to one bird: a plane
     is ONE vehicle's facts, tables included, so fleet.sh lands each
     vehicle's table into that vehicle's own plane directory. The teardown
     stays fleet-wide for the directory it lands in - a plane must not keep

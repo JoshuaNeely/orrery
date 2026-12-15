@@ -72,22 +72,21 @@ services:
       # the container's OWN edslink cache: the host one carries the CPython
       # binding, and a CMake cache refuses to be reinterpreted across worlds
       EDSLINK_BUILD_DIR: /work/edslink/build-fsw
-      # factory face: space-separated vehicle names, each built as its own
-      # plane with its own fragment (cfs_mission/build.sh ORRERY_VEHICLE).
-      # Empty means the all-parts union build - orrery's face until a
-      # launcher opts into planes, exactly as the fleet doctrine demands.
-      ORRERY_FACTORY_VEHICLES: "${ORRERY_FACTORY_VEHICLES:-}"
+      # The planes to build, space-separated: one per [[spacecraft]] in the
+      # flying scenario. Empty is REFUSED, not read as "build the all-parts
+      # union" - a bring-up that skipped scripts/fleet.sh must build the right
+      # planes or fail, because a plane no vehicle asked for is a binary no
+      # stamp check will ever grade.
+      ORRERY_VEHICLES: "${ORRERY_VEHICLES:-}"
     command:
       [
         "bash",
         "-c",
-        # $$ escapes compose's config-time interpolation: the loop word and
-        # the vehicle name belong to BASH inside the container (the env map
-        # above hands the value across). One bare $ there and compose eats
-        # it before bash ever wakes - the loop then built the UNION N times
-        # and no plane at all - unnoticed until a flight actually trusted this
-        # door instead of building its own planes.
-        "scripts/fetch_cfs.sh && cd cfs_mission && if [ -n \"$$ORRERY_FACTORY_VEHICLES\" ]; then for v in $$ORRERY_FACTORY_VEHICLES; do echo \"[factory] building plane $$v\" && ORRERY_VEHICLE=\"$$v\" ./build.sh all || exit 1; done; else ./build.sh all; fi",
+        # $$ escapes compose's config-time interpolation: the loop word and the
+        # vehicle name belong to bash INSIDE the container (the env map above
+        # hands the value across). A bare $ there is eaten by compose before
+        # bash wakes, and the loop silently builds nothing.
+        "scripts/fetch_cfs.sh && cd cfs_mission && if [ -z \"$$ORRERY_VEHICLES\" ]; then echo \"[mission] ORRERY_VEHICLES names no vehicle: say which planes to build (scripts/fleet.sh up <scenario.toml>)\" >&2; exit 1; fi; for v in $$ORRERY_VEHICLES; do echo \"[plane] building $$v\" && ORRERY_VEHICLE=\"$$v\" ./build.sh all || exit 1; done",
       ]
 
   # the engine-side init: the only ROOT service (named volumes are born
@@ -158,11 +157,11 @@ services:
     working_dir: /work
     volumes:
       - ${ORRERY_REPO:-.}:/work
-      # factory face: this bird's plane stacked OVER the shared build path,
-      # so container-start and every /work-relative rule stay path-ignorant.
-      # The default IS the shared plane: unset env means byte-identical
-      # union behavior (compose mounts a directory over itself, a no-op).
-      - ${ORRERY_PLANE_CHIEF:-./cfs_mission/mission/build}:/work/cfs_mission/mission/build
+      # This bird's own plane, stacked OVER the shared build path, so
+      # container-start and every /work-relative rule stay path-ignorant. The
+      # default is the plane for THIS service's vehicle: a bare
+      # `docker compose up` cannot hand a craft a binary another bird built.
+      - ${ORRERY_PLANE_CHIEF:-./cfs_mission/mission/build-chief}:/work/cfs_mission/mission/build
     environment:
       HOME: /tmp
       ORRERY_VEHICLE: chief
@@ -214,8 +213,8 @@ services:
     working_dir: /work
     volumes:
       - ${ORRERY_REPO:-.}:/work
-      # factory face, same rule as chief: its plane at its path, or the union
-      - ${ORRERY_PLANE_DEPUTY:-./cfs_mission/mission/build}:/work/cfs_mission/mission/build
+      # its own plane, same rule as chief
+      - ${ORRERY_PLANE_DEPUTY:-./cfs_mission/mission/build-deputy}:/work/cfs_mission/mission/build
     environment:
       HOME: /tmp
       ORRERY_VEHICLE: deputy

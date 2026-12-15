@@ -104,7 +104,9 @@ def test_the_fleet_door_boots_every_world_on_an_empty_store() -> None:
     own shape is pinned in test_store_stage.py.
     """
     door = (REPO / "scripts" / "fleet.sh").read_text(encoding="utf-8")
-    assert 'CF_STAGE="cfs_mission/mission/build/exe/cpu1/cf"' in door
+    assert '--stage "cfs_mission/mission/build-$_v/exe/cpu1/cf"' in door, (
+        "the sweep is not aimed at each bird's own plane"
+    )
     assert re.search(r"store_stage\.sh sweep", door), (
         "fleet.sh no longer sweeps the store stage inside up"
     )

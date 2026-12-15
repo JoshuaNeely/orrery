@@ -57,12 +57,15 @@ def test_the_table_is_not_empty_or_hollow() -> None:
         "the ladder schedules in exactly three tiers; a fifth would be work that no "
         "test knows to run and no map knows to owe"
     )
-    # THE one live check. This is the whole point of the rework, so it is pinned:
-    # forty-eight gates each raising their own satellite became one mission flown
-    # through the project's capabilities. A second live entry is allowed only when
-    # someone can say out loud why one timeline could not carry the claim.
+    # THE live checks, and the reason each is its own timeline: `mission` flies
+    # ONE craft through the project's capabilities, so it cannot show that a
+    # SECOND craft booted a DIFFERENT binary. `planes` grades that, witness by
+    # witness, inside both containers. A further live entry is allowed only when
+    # someone can say out loud why these two timelines could not carry it.
     live = [g["name"] for g in checks if g["tier"] == "live"]
-    assert live == ["mission"], f"the live tier must be the mission alone, found {live}"
+    assert live == ["mission", "planes"], (
+        f"the live tier is the mission and the planes bench, found {live}"
+    )
 
 
 def test_no_gate_depends_on_the_runners_own_environment() -> None:

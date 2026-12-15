@@ -303,33 +303,65 @@ def test_bash_actually_sees_the_loop_compose_does_not_eat_it() -> None:
         capture_output=True,
         text=True,
         timeout=60,
-        env={**IDS, "ORRERY_FACTORY_VEHICLES": "sparrow"},
+        env={**IDS, "ORRERY_VEHICLES": "sparrow"},
     )
     assert 'The "v" variable is not set' not in out.stderr
     doc = json.loads(out.stdout)
     script = doc["services"]["mission"]["command"][2]
-    assert "for v in $$ORRERY_FACTORY_VEHICLES" in script
+    assert "for v in $$ORRERY_VEHICLES" in script
     assert 'ORRERY_VEHICLE="$$v"' in script
 
 
-def test_the_factory_face_mounts_each_birds_plane_and_builds_planes_by_name() -> None:
-    """ORRERY_FACTORY fan-out, pinned as a document fact.
+def test_the_init_builds_named_planes_and_each_bird_mounts_its_own() -> None:
+    """Planes by name, pinned as a document fact.
 
-    The mission init loops over the vehicles its launcher names (an empty
-    environment means the all-parts union, the unchanged default face), and each
-    craft's service mounts ${ORRERY_PLANE_<BIRD>} OVER the shared build path: the
-    container-visible world does not change, only whose build output answers at
-    that path. The defaults are the union, so an unset environment leaves this
-    document's behavior byte-identical.
+    The mission init loops over the vehicles its launcher names. Each craft's
+    service mounts ${ORRERY_PLANE_<BIRD>} OVER the shared build path, and the
+    default is THAT bird's plane: the container-visible world does not change,
+    only whose build output answers at that path, and a bare `docker compose
+    up` cannot hand a craft a binary another bird built.
     """
     mission = SERVICES["mission"]
-    assert mission["environment"]["ORRERY_FACTORY_VEHICLES"] == "${ORRERY_FACTORY_VEHICLES:-}"
+    assert mission["environment"]["ORRERY_VEHICLES"] == "${ORRERY_VEHICLES:-}"
     script = mission["command"][2]
-    assert "for v in $$ORRERY_FACTORY_VEHICLES" in script
+    assert "for v in $$ORRERY_VEHICLES" in script
     assert 'ORRERY_VEHICLE="$$v"' in script
-    assert "else ./build.sh all; fi" in script  # the union remains the fallback
+    assert "./build.sh all" in script
     for bird in ("chief", "deputy"):
         vols = SERVICES[bird]["volumes"]
         assert "${ORRERY_REPO:-.}:/work" in vols, f"{bird} lost the repo mount"
         plane = next(v for v in vols if v.endswith(":/work/cfs_mission/mission/build"))
-        assert plane.startswith(f"${{ORRERY_PLANE_{bird.upper()}:-./cfs_mission/mission/build}}")
+        assert plane.startswith(
+            f"${{ORRERY_PLANE_{bird.upper()}:-./cfs_mission/mission/build-{bird}}}"
+        ), f"{bird} would mount a plane no one built for it"
+
+
+def test_an_unnamed_vehicle_list_refuses_instead_of_building_the_all_parts_plane() -> None:
+    """The door that makes "always the factory" true off the launcher.
+
+    A bring-up that skipped scripts/fleet.sh either builds the planes this
+    world names or fails: an empty list is a refusal with a cure, never the
+    all-parts binary wearing a fleet's badge. Graded on the command as the
+    container's bash receives it: compose prints `$$` back to itself so its own
+    output stays re-feedable, and hands bash one `$` per pair.
+    """
+    out = subprocess.run(
+        ["docker", "compose", "-f", str(REPO / "compose.yml"), "config", "--format", "json"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**IDS, "ORRERY_VEHICLES": ""},
+    )
+    script = json.loads(out.stdout)["services"]["mission"]["command"][2].replace("$$", "$")
+    done = subprocess.run(
+        ["bash", "-c", script[script.index("if [") :]],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "ORRERY_VEHICLES": ""},
+    )
+    assert done.returncode != 0, "an empty list built something"
+    assert "names no vehicle" in done.stderr
+    assert "scripts/fleet.sh" in done.stderr, "the refusal names no cure"
+    assert "[plane]" not in done.stdout, "the loop ran anyway"

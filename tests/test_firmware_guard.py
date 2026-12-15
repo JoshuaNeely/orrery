@@ -324,6 +324,33 @@ def test_the_hash_covers_the_inputs_that_change_the_binary() -> None:
         assert path in tracked, f"{path} is no longer tracked - the stamp cannot see it"
 
 
+def test_the_recorder_sizes_are_a_stamp_input() -> None:
+    """A `[[store]]` capacity reaches the binary, so it must move the stamp.
+
+    `orrery_defs/inc/orrery_store.h` is generated and git-ignored, exactly like
+    the applist fragment, and bsk_link includes it: a plane built with one
+    recorder table and flown for another world is the same lie as a plane built
+    for the wrong organ list. The guard is the only reader that matters, so the
+    seat asks it - and lands the two headers the yard itself lands.
+    """
+    from codegen.emit_store import write_header
+
+    header = "cfs_mission/mission/orrery_defs/inc/orrery_store.h"
+    assert header in _guard("inputs").stdout.split(), "the recorder table left the input set"
+
+    had = (REPO / header).read_text(encoding="utf-8") if (REPO / header).exists() else None
+    try:
+        write_header(None)  # the union default: no vehicle claims a recorder
+        quiet = _guard("hash").stdout.strip()
+        write_header(REPO / "sim" / "scenarios" / "camera_record.toml")
+        assert _guard("hash").stdout.strip() != quiet, "the stamp ignored a recorder size"
+    finally:
+        if had is not None:
+            (REPO / header).write_text(had, encoding="utf-8")
+        else:
+            (REPO / header).unlink(missing_ok=True)
+
+
 def test_an_unstamped_tree_is_refused(tmp_path: Path) -> None:
     """A binary with no stamp is not trusted, just because it exists.
 
@@ -368,6 +395,33 @@ def test_a_matching_stamp_launches_and_records_which_firmware(tmp_path: Path) ->
     assert result.returncode == 0, result.stdout + result.stderr
     assert "provenance OK" in result.stdout
     assert want[:12] in result.stdout
+
+
+@needs_core
+def test_current_says_yes_in_silence_and_no_without_a_sentence(tmp_path: Path) -> None:
+    """The question the mission init asks before it compiles anything.
+
+    `check` is the sentence a human reads at boot; `current` is the same
+    comparison as an exit status, because a launcher that rebuilds what already
+    matches this tree pays minutes for nothing, and one that prints a refusal
+    every warm launch trains nobody to read refusals.
+    """
+    env = _fake_yard(tmp_path)
+    assert _guard("stamp", env).returncode == 0
+    fresh = _guard("current", env)
+    assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+    assert fresh.stdout == "" and fresh.stderr == "", f"the yes spoke: {fresh.stdout!r}"
+
+    Path(env["STAMP_FILE"]).write_text("0" * 64 + "\n", encoding="utf-8")
+    assert _guard("current", env).returncode != 0, "a stale plane read as current"
+
+    missing = _guard("current", _fake_yard(tmp_path / "bare", with_binary=False))
+    assert missing.returncode != 0, "nothing built is not a plane to fly"
+
+    # the operator's override means the same thing here as it does at boot:
+    # fly the old binary knowingly, which is also "build nothing".
+    overridden = _guard("current", {**env, "ORRERY_ALLOW_STALE": "1"})
+    assert overridden.returncode == 0, "the override still forced a rebuild"
 
 
 def test_the_override_flies_with_a_banner(tmp_path: Path) -> None:
@@ -476,16 +530,16 @@ def test_the_eds_archive_is_rebuilt_when_the_xml_moves(tmp_path: Path) -> None:
     assert fresh.returncode != 0, "an archive newer than every XML must not rebuild"
 
 
-# --- the factory face: one stamp per bird ---------------
+# --- one stamp per bird ---------------
 
 
 def test_a_vehicle_stamp_hashes_its_own_fragment(tmp_path: Path) -> None:
     """ORRERY_VEHICLE swaps the hashed fragment: chief's stamp over chief's organs.
 
-    The union face's rule (the fragment is part of the stamped fact while it
-    exists) re-lands per bird, and the two faces must not see each other's
-    lists: a vehicle stamp never carries the union fragment, the union stamp
-    never carries a vehicle's.
+    The fragment is part of the stamped fact while it exists, per bird, and the
+    two faces must not see each other's lists: a vehicle stamp never carries
+    the all-parts fragment, and a stamp with no vehicle named never carries a
+    bird's.
     """
     frag = REPO / "cfs_mission" / "mission" / "orrery_defs" / "mission_applist_testveh.cmake"
     env = {"ORRERY_VEHICLE": "testveh"}
@@ -518,12 +572,13 @@ def test_a_vehicle_name_that_names_no_plane_is_refused(tmp_path: Path) -> None:
         assert result.returncode != 0, f"{bad!r} reached a path unchecked"
 
 
-def test_the_union_face_is_untouched_by_the_factory_face() -> None:
-    """Step (1a) is additive: no ORRERY_VEHICLE, every historic path applies.
+def test_a_guard_with_no_vehicle_grades_the_all_parts_plane() -> None:
+    """The hand-run plane is graded too, and never reads one bird's list.
 
-    The union stamp still lands at mission/build/, still hashes the union
-    fragment alone (when orrery has landed one), and equals its own twin
-    run for run - orrery the fleet is standing in did not move.
+    `cfs_mission/build.sh` with no vehicle named compiles targets.cmake's
+    all-parts list, and that binary answers at mission/build: the same guard
+    stamps and checks it, deterministically, with no plane's fragment in its
+    inputs - a build that named no bird cannot be graded against one.
     """
     first = _guard("hash")
     second = _guard("hash")
@@ -532,45 +587,32 @@ def test_the_union_face_is_untouched_by_the_factory_face() -> None:
     assert not any("mission_applist_" in p for p in listed)
 
 
-def test_the_factory_face_is_a_launcher_fact_not_a_mount_accident() -> None:
-    """ORRERY_FACTORY is read once, defaults OFF, and drives every per-bird door.
+def test_a_plane_is_a_launcher_fact_not_a_mount_accident() -> None:
+    """Every bird's plane is DECLARED, and both ends of the handover say so.
 
-    Step (1b)'s rules, pinned as document facts on both launchers. The face
-    must never be autodetected from planes that happen to exist on disk -
-    that coincidence is the poisoning doctrine's named enemy - so the
-    switch's default is the test's first demand. Then the doors: the
-    factory face lands per-bird fragments and tables (a union fragment
-    beside a factory up would be a second authority nobody invoked), the
-    boot door grades every craft against ITS OWN plane's stamp, and a
-    factory container mounts its plane and must SAY the scenario-door
-    sentence in its boot log - a factory boot that is not on a plane is
-    a refused boot, not a badge. (The badge once flew without the plane:
-    the first factory-labeled fly mounted only the repo, and the run
-    silently flew the union. This test is why that cannot recur.)
+    A mount that happens to exist is the poisoning doctrine's named enemy: the
+    badge once flew without the plane, wearing a factory label and booting the
+    all-parts binary. So the launcher declares each bird's plane, compose
+    defaults that declaration to the bird's OWN plane, the boot wait demands the
+    scenario-door sentence, and every craft is graded against its own stamp -
+    asserted at both ends because either half alone can be true by accident.
     """
-    text = (SCRIPTS / "fleet.sh").read_text()
-    assert "ORRERY_FACTORY:-0" in text, "fleet.sh never reads the switch or defaults it wrong"
-
     fleet = (SCRIPTS / "fleet.sh").read_text()
-    assert 'ORRERY_VEHICLE="${_fact%% *}" bash "$REPO/scripts/firmware.sh" check' in fleet
-    assert "emit_applist --sweep-all" in fleet, "down left factory fragments standing"
-
-    # The orrery is the only launcher, so the rule is pinned where it lives: the
-    # launcher DECLARES each bird's plane and compose mounts that declaration.
-    # A mount that happens to exist
-    # is the poisoning doctrine's named enemy, which is why both ends of the handover are
-    # asserted rather than one.
+    assert 'ORRERY_VEHICLE="$_v" bash "$REPO/scripts/firmware.sh" check' in fleet
+    assert "emit_applist --sweep-all" in fleet, "down left plane fragments standing"
+    assert "ORRERY_FACTORY" not in fleet, "a flag still chooses between build faces"
+    assert "ORRERY_VEHICLES=" in fleet, "the launcher no longer names the planes to build"
     assert "ORRERY_PLANE_" in fleet and "mission/build-" in fleet, (
-        "fleet.sh no longer declares each factory bird's plane: the face would be chosen by "
+        "fleet.sh no longer declares each bird's plane: the plane would be chosen by "
         "which build directory happens to be on disk"
     )
     compose = (REPO / "compose.yml").read_text(encoding="utf-8")
     assert (
-        "${ORRERY_PLANE_CHIEF:-./cfs_mission/mission/build}:/work/cfs_mission/mission/build"
-        in compose
-    ), "compose no longer mounts the declared plane: a factory boot would silently fly the union"
-    # and the boot wait still demands the sentence that proves the craft woke through
-    # the scenario door rather than a table somebody left on disk
+        "${ORRERY_PLANE_CHIEF:-./cfs_mission/mission/build-chief}"
+        ":/work/cfs_mission/mission/build" in compose
+    ), "compose no longer mounts the declared plane: a craft would silently boot another's binary"
+    # the boot wait demands the sentence proving the craft woke through its own
+    # scenario table, not one somebody left on disk
     assert 'grep -q "startup table: scenario door"' in fleet, (
         "the boot wait stopped demanding the door"
     )

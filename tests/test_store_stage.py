@@ -211,7 +211,9 @@ def test_both_doors_speak_the_law_and_neither_invents_its_own() -> None:
 
     yard = YARD_DOOR.read_text(encoding="utf-8")
     assert "bash scripts/store_stage.sh sweep" in yard, "the yard door no longer sweeps on up"
-    assert '--stage "$CF_STAGE"' in yard, "the sweep is not aimed at the door's own stage"
+    assert '--stage "cfs_mission/mission/build-$_v/exe/cpu1/cf"' in yard, (
+        "the sweep is not aimed at each bird's own plane"
+    )
     assert '--scenario "$SCENARIO"' in yard, (
         "a sweep that cannot see the scenario cannot scope a named override"
     )

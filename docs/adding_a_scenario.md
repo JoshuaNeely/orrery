@@ -91,7 +91,8 @@ the organ leaves the vehicle's wake-up table (it never boots), the build list
 (its object file is never compiled into the image), and that vehicle's ground
 dictionary (ground cannot command what does not exist). The bench has flown
 this with the camera: the cut plane streams its beacon with no imager
-housekeeping frame at all; the all-parts plane carries it.
+housekeeping frame at all; a plane cut for a bird that does mount the eye
+carries it.
 
 Three boundaries on the promise:
 
@@ -130,20 +131,24 @@ stamps the binary with the list it built from, and launches; then waits for
 **each craft's own boot sentence** — a vehicle quietly booting the image's
 fallback table is a refused boot, not a coincidence.
 
-`down` clears the scenario's build fragment and reinstalls the all-parts plane:
-a quiet orrery is a complete orrery, and the stamp always describes the tree it
-sits in. The reinstall is not politeness — the stamp gate counts the fragment as
-an input (`scripts/firmware.sh`, `provenance_inputs`), so a tree swept without a
-rebuild is a tree its own binary can no longer account for, and the next `up`
-refuses it.
+`down` clears every scenario build fragment and lands a recorder header that
+claims nothing: a quiet tree carries no world's cuts. It reinstalls no binary —
+the all-parts list in `targets.cmake` is what a hand-run `cfs_mission/build.sh`
+compiles when no vehicle was named, and no fleet service mounts it. The next
+`up` lands its own fragments and header before it asks which planes are stale,
+so the world you re-fly costs a stamp read and the world you moved costs a
+build.
 
-`ORRERY_FACTORY=1` flies the same document on **per-vehicle planes**: `up`
-lands one build fragment per craft, compose builds each bird's plane
-(`mission/build-<vehicle>`) and mounts it over that container's build path,
-and the boot door grades every craft against **its own** plane's stamp — a
-heterogeneous fleet flies binaries as different as its parts. It is a
-launcher fact, never a mount accident: unset the variable and orrery is
-the shared all-parts union, byte-for-byte what it was before planes existed.
+Every craft flies a plane built from this tree for that craft alone: `up` lands
+one build fragment per vehicle, the mission init builds each bird's plane
+(`mission/build-<vehicle>`) and mounts it over that container's build path, and
+the boot door grades every craft against **its own** plane's stamp — a
+heterogeneous fleet flies binaries as different as its parts. The plane list is
+a launcher fact, never a mount accident: the init refuses an empty list, and the
+craft services default their mount to their own bird's plane, so a bring-up that
+skipped `scripts/fleet.sh` builds the right firmware or fails loudly.
+`scripts/planes_proof.sh` is the bench that reads all of this from inside the
+running containers, where each claim is either true or false.
 
 ## 5. Accept it like the bench does
 
@@ -177,7 +182,7 @@ extension surface for exactly one kind of question:
 
 The tail that is not TOML, so you know what you are not forgetting: a
 **new vehicle name** orrery has never launched now needs nothing beyond
-its scenario line — `ORRERY_FACTORY=1` generates its services
+its scenario line — `up` generates its services
 ([adding a spacecraft](adding_a_spacecraft.md) walks what the generator
 promises); a **new part's bytes** enter through the EDS contracts in
 `cfs_mission/mission/orrery_defs/eds/`; a **new organ** is app source beside

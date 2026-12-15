@@ -66,16 +66,17 @@ fi
 
 # The recorder sizes the flying scenario declared must be on disk before cmake
 # sees the app that includes them (codegen/emit_store). A scenario's own header
-# is left exactly as orrery door landed it; an absent one lands as the union
-# default - no vehicle claims a recorder - because a quiet orrery means the union,
-# and a build that failed for a missing generated file teaches nothing about
-# the flight software it never reached.
+# is left exactly as orrery door landed it; an absent one lands as the default
+# where no vehicle claims a recorder, because a build that names no vehicle
+# compiles no one's bytes, and a build that failed for a missing generated
+# file teaches nothing about the flight software it never reached.
 [ -f "$REPO/cfs_mission/mission/orrery_defs/inc/orrery_store.h" ] ||
     (cd "$REPO" && uv run python -m codegen.emit_store >/dev/null)
 
-# Factory face: `ORRERY_VEHICLE=chief` in the host
-# environment builds ONE bird's plane (`mission/build-chief`) instead of the
-# shared one. The name is checked here so the host refuses its own typos
+# One plane per bird: `ORRERY_VEHICLE=chief` builds that
+# bird's plane (`mission/build-chief`); unset builds the all-parts plane, which
+# is what a hand-run build compiles and no fleet service mounts. The name is
+# checked here so the host refuses its own typos
 # before a container starts; build.sh re-checks in case it was run directly.
 RUN_ARGS=()
 if [ -n "${ORRERY_VEHICLE:-}" ]; then

@@ -14,8 +14,8 @@ this is the copy of the rule that lives on our side of the dependency, so a
 bump upstream cannot quietly soften it.
 
 With no scenario named (a hand-run build) the header carries no rows, which
-means no vehicle claims a recorder: the same "union default" the applist
-fragment uses, stated in the file rather than assumed.
+means no vehicle claims a recorder: the same all-parts default the applist
+fragment keeps, stated in the file rather than assumed.
 """
 
 from __future__ import annotations
