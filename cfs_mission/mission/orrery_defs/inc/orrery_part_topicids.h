@@ -36,4 +36,7 @@
 /* part: power - electrical budget (battery books, array watts, load sides, on the bus) */
 #define CFE_MISSION_BSK_LINK_POWER_STATE_TLM_TOPICID 220
 
+/* part: thermal - temperature gauge (one thermometer's report of one node, in Celsius) */
+#define CFE_MISSION_BSK_LINK_THERMAL_STATE_TLM_TOPICID 222
+
 #endif /* ORRERY_PART_TOPICIDS_H */

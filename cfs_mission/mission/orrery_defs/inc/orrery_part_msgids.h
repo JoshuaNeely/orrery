@@ -38,4 +38,7 @@
 /** \brief electrical budget (battery books, array watts, load sides, on the bus) (part "power") */
 #define BSK_LINK_POWER_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_POWER_STATE_TLM_TOPICID)
 
+/** \brief temperature gauge (one thermometer's report of one node, in Celsius) (part "thermal") */
+#define BSK_LINK_THERMAL_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_THERMAL_STATE_TLM_TOPICID)
+
 #endif /* ORRERY_PART_MSGIDS_H */

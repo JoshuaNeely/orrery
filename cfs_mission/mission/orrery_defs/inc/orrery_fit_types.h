@@ -33,6 +33,9 @@
 /* type: starTracker */
 #define BSK_FIT_TYPE_STAR_TRACKER 7
 
-#define BSK_LINK_FIT_TYPE_COUNT 8
+/* type: thermal */
+#define BSK_FIT_TYPE_THERMAL 8
+
+#define BSK_LINK_FIT_TYPE_COUNT 9
 
 #endif /* ORRERY_FIT_TYPES_H */

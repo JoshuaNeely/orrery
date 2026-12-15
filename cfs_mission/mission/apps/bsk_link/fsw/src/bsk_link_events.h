@@ -43,6 +43,7 @@
 #define BSK_LINK_TIME_SET_ERR_EID        36 /* clock cmd refused (mode/dir/schema)   */
 #define BSK_LINK_TIME_SET_OFF_INF_EID    37 /* set accepted but OFF the frame time   */
 #define BSK_LINK_TIME_SYNC_INF_EID       38 /* time authority changed by the ground  */
+#define BSK_LINK_THERMAL_STATE_INF_EID   39 /* basilisk temperature gauge (thermal)  */
 #define BSK_LINK_SUN_ASPECT_INF_EID      33 /* basilisk sun aspect                  */
 
 #endif /* BSK_LINK_EVENTS_H */

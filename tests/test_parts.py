@@ -394,6 +394,7 @@ def test_presence_type_order_is_the_pinned_vocabulary() -> None:
         "power",
         "reactionWheels",
         "starTracker",
+        "thermal",
     ]
 
 
@@ -413,7 +414,8 @@ def test_generated_presence_header_spells_every_type() -> None:
         "BSK_FIT_TYPE_POWER": 5,
         "BSK_FIT_TYPE_REACTION_WHEELS": 6,
         "BSK_FIT_TYPE_STAR_TRACKER": 7,
-        "BSK_LINK_FIT_TYPE_COUNT": 8,
+        "BSK_FIT_TYPE_THERMAL": 8,
+        "BSK_LINK_FIT_TYPE_COUNT": 9,
     }
     for macro, bit in expected.items():
         assert re.search(rf"#define {macro} {bit}\n", header), f"{macro} != {bit}"

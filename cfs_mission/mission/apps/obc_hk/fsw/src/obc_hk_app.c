@@ -168,6 +168,7 @@ static int32 OBC_HK_AppInit(void)
     OBC_HK_AppData.HkTlm.Payload.FittedPower            = 255;
     OBC_HK_AppData.HkTlm.Payload.FittedReactionWheels   = 255;
     OBC_HK_AppData.HkTlm.Payload.FittedStarTracker      = 255;
+    OBC_HK_AppData.HkTlm.Payload.FittedThermal          = 255;
 
     CFE_EVS_SendEvent(OBC_HK_INIT_INF_EID, CFE_EVS_EventType_INFORMATION,
                       "OBC HK App Initialized. Version %u.%u.%u, listening on 7 MsgIds", OBC_HK_APP_VERSION,
@@ -327,6 +328,8 @@ void OBC_HK_AppMain(void)
                                 (uint8)((Types >> BSK_FIT_TYPE_REACTION_WHEELS) & 1u);
                             OBC_HK_AppData.HkTlm.Payload.FittedStarTracker =
                                 (uint8)((Types >> BSK_FIT_TYPE_STAR_TRACKER) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.FittedThermal     =
+                                (uint8)((Types >> BSK_FIT_TYPE_THERMAL) & 1u);
                         }
                     }
                     else

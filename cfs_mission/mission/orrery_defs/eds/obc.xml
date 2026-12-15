@@ -176,6 +176,17 @@
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
+          <Entry name="FittedThermal" type="BASE_TYPES/uint8" shortDescription="temperature gauge presence">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="UNFITTED" value="0" />
+                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="UNKNOWN" value="255" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
           <Entry name="FittedPad" type="BASE_TYPES/uint8" shortDescription="EDS pad before the ages" />
           <!-- Staleness ages in whole world frames, measured on the 1 Hz HK
                wake against the newest frame known (AgeMaxFrame): sources

@@ -384,3 +384,40 @@ subscribers = []                       # watt-blind by design aboard (fuel's sha
 #                                       says a dead battery is a loud fact, not a rudder, and
 #                                       enforcement would be its own schema decision. The
 #                                       OPERATOR keeps the books from downlink bytes alone.
+
+[[part]]
+name = "thermal"
+display = "temperature gauge (one thermometer's report of one node, in Celsius)"
+landed = true                          # the circuit exists end to end
+bskforge_type = "thermal"              # the CRAFT-LEVEL block [spacecraft.thermal]: nodes and
+#                                       gauges share one section, so the section is the
+#                                       presence - a vehicle claims this row exactly when a
+#                                       thermometer was built (absence, never zero-filled).
+plant_output = "tempOutMsg"            # the gauge's own report. The node's temperature is the
+#                                       simulation's number: it belongs to the truth channel, so
+#                                       it never rides this wire (sensor data -> FSW -> downlink).
+zmq_topic = "THERMALSTATE"
+stream_slot = 10                       # the stream's tail: new frames join last
+presence = "plant_thermal"
+provider = "thermal_state"
+eds_container = "BSK_LINK/ThermalState"
+container_bytes = 32                   # SimTimeS + Frame + GaugeId + Temp_C, every field an
+#                                       8-byte scalar, so the wire is sequential with no padding
+topic_offset = 222                     # 220 power, 221 GS_VCC: a retired id stays retired
+topic_name = "BSK_LINK_THERMAL_STATE_TLM_TOPICID"
+mid_name = "BSK_LINK_THERMAL_STATE_TLM"
+evs_info = "BSK_LINK_THERMAL_STATE_INF_EID"
+evs_info_id = 39                       # 34 power, 35-38 time authority (36 is an error voice)
+evs_label = "temperature gauge"
+consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
+subscribers = []                       # no thermal actuator exists aboard, so a hot panel is a
+#                                       loud fact for the operator, not a rudder for the craft
+#                                       GaugeId names the gauge inside the payload itself; the
+#                                       row carries no instance_field because the declared-id
+#                                       region is for parts the ground aims knowledge AT, and a
+#                                       thermometer is read-only in both directions
+instances = { thermal = 4 }            # four thermometers per vehicle: the cap the container,
+#                                       the ground screens and the forge's mount check share
+# No [part.exhibit]: the gauge's truth is the node it reads, and no truth packet
+# carries degrees. tests/test_thermal_exhibit.py grades that pair where both
+# numbers exist - in the plant - rather than inventing a wire to compare on.

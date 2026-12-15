@@ -116,6 +116,7 @@ STREAM_FACTS: dict[str, Callable[[ForgeBody], bool]] = {
     "plant_contact": lambda b: b.has_plant_contact,
     "plant_css": lambda b: b.has_plant_css,
     "plant_power": lambda b: b.has_plant_power,
+    "plant_thermal": lambda b: b.has_plant_thermal,
 }
 STREAM_PROVIDERS: dict[str, str] = {
     "onboard_state": "onboard_state_bytes",
@@ -127,6 +128,7 @@ STREAM_PROVIDERS: dict[str, str] = {
     "contact_state": "contact_state_bytes",
     "css_state": "css_state_bytes",
     "power_state": "power_state_bytes",
+    "thermal_state": "thermal_state_bytes",
 }
 
 # The row names land BEFORE the loop trusts them: a registry row that
@@ -558,6 +560,19 @@ class ForgeBody:
                 "wheels": [load.nodePowerOutMsg.addSubscriber() for load in wheels],
             }
 
+        # THERMAL rung: the declared thermometers, found by exact tag in
+        # declaration order. The gauge IS the declaration - a scenario that never
+        # speaks of degrees leaves ``thermal`` unset, builds no gauge, and its bus
+        # ships no thermal frame. A declared gauge with no module is a build bug,
+        # not an absence, so its tag is indexed, not fetched. Only gauges are
+        # sampled: a node's temperature is the simulation's number, which stays
+        # off the flight wire.
+        section = self.bundle.config.thermal
+        self._thermal = [
+            ctx.modules_by_tag[f"{self.name}_{gauge.name}"].tempOutMsg.addSubscriber()
+            for gauge in (section.gauges if section is not None else [])
+        ]
+
         # Knowledge: the TOML decides too. A fitted plant IMU becomes the
         # satellite's rate source - its bias and random walk belong to the
         # plant (deterministic per scenario, no Python RNG: the walk rides
@@ -833,6 +848,16 @@ class ForgeBody:
         frame - absence declared, never zero-filled.
         """
         return self._power is not None
+
+    @property
+    def has_plant_thermal(self) -> bool:
+        """Whether the plant declared thermometers that feed THERMALSTATE.
+
+        The tell is the wiring: ``_thermal`` is one entry per gauge the bskforge
+        thermal phase built, which is one per gauge ``[spacecraft.thermal]``
+        declared. A scenario that never speaks of degrees ships no thermal frame.
+        """
+        return bool(self._thermal)
 
     @property
     def has_plant_fuel(self) -> bool:
@@ -1370,6 +1395,30 @@ class ForgeBody:
                 "WheelsW": wheels_w,
             },
         )
+
+    def thermal_state_bytes(self, sim_time_s: float, frame: int) -> list[bytes]:
+        """Pack one ``ThermalState`` per gauge: the instrument's report, nothing else.
+
+        Only the gauge is read. The node's temperature is the simulation's own
+        number and belongs to the truth channel, so copying it onto this wire
+        would make the frame a tautology with a unit attached. Multi-instance
+        frames ride their topic append-only; ``GaugeId`` is the gauge's 1-based
+        declaration index, so the frame naming a stuck thermometer is the frame
+        that came from it.
+        """
+        assert self._thermal, "thermal_state_bytes without a declared thermometer"
+        return [
+            encode_container(
+                "BSK_LINK/ThermalState",
+                {
+                    "SimTimeS": float(sim_time_s),
+                    "Frame": int(frame),
+                    "GaugeId": index,
+                    "Temp_C": float(sub.read().temperature),
+                },
+            )
+            for index, sub in enumerate(self._thermal, start=1)
+        ]
 
     def fuel_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
         """Pack one ``FuelState``: the tank's ledger, sampled not derived.

@@ -216,6 +216,17 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "FuelTicksThrottled": 5,
         },
     ),
+    # The thermometer's own report: GaugeId picks the gauge, Temp_C is
+    # its reading, and the node's temperature never rides the frame.
+    "ThermalState": (
+        "<dQQd",
+        {
+            "SimTimeS": 61.75,
+            "Frame": 61,
+            "GaugeId": 1,
+            "Temp_C": 18.4,
+        },
+    ),
 }
 
 

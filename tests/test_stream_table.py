@@ -39,6 +39,7 @@ FLOWN_ORDER = [
     "contact",
     "sunaspect",
     "power",
+    "thermal",
 ]
 
 

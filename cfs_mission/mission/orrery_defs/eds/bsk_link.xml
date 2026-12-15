@@ -187,6 +187,15 @@
         </EntryList>
       </ContainerDataType>
 
+      <ContainerDataType name="ThermalState" shortDescription="One thermometer reporting one node for one sim instant">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
+          <Entry name="GaugeId" type="uint64" shortDescription="1-based index of the gauge within the vehicle's declared thermometers" />
+          <Entry name="Temp_C" type="float64" shortDescription="the gauge's report [deg C]; the node's own temperature is the simulation's number and never rides this wire" />
+        </EntryList>
+      </ContainerDataType>
+
       <!-- Basilisk -> ground: the ACCESS VERDICT for one sim instant (contact
            rung). The world computes it at ground stations the vehicle never
            claims as hardware; the row is infrastructure, not a part: the craft
@@ -572,6 +581,12 @@
         </EntryList>
       </ContainerDataType>
 
+      <ContainerDataType name="ThermalStateTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="ThermalState" />
+        </EntryList>
+      </ContainerDataType>
+
       <ContainerDataType name="AttitudeStateTlm" baseType="CFE_HDR/TelemetryHeader">
         <EntryList>
           <Entry name="Payload" type="AttitudeState" />
@@ -740,6 +755,11 @@
               <GenericTypeMap name="TelemetryDataType" type="PowerStateTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="THERMAL_STATE_TLM" shortDescription="Software bus ingested temperature gauge report" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="ThermalStateTlm" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="ATTITUDE_STATE_TLM" shortDescription="Software bus ingested star tracker attitude fix (opinion, never truth)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="AttitudeStateTlm" />
@@ -805,6 +825,7 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SunAspectTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_SUN_ASPECT_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="ContactStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CONTACT_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="PowerStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_POWER_STATE_TLM_TOPICID}" />
+          <Variable type="BASE_TYPES/uint16" readOnly="true" name="ThermalStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_THERMAL_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="AttitudeStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_ATTITUDE_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="OpNavStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_OPNAV_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CamStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CAM_STATE_TLM_TOPICID}" />
@@ -825,6 +846,7 @@
             <ParameterMap interface="SUN_ASPECT_TLM" parameter="TopicId" variableRef="SunAspectTlmTopicId" />
             <ParameterMap interface="CONTACT_STATE_TLM" parameter="TopicId" variableRef="ContactStateTlmTopicId" />
             <ParameterMap interface="POWER_STATE_TLM" parameter="TopicId" variableRef="PowerStateTlmTopicId" />
+          <ParameterMap interface="THERMAL_STATE_TLM" parameter="TopicId" variableRef="ThermalStateTlmTopicId" />
             <ParameterMap interface="ATTITUDE_STATE_TLM" parameter="TopicId" variableRef="AttitudeStateTlmTopicId" />
             <ParameterMap interface="OPNAV_STATE_TLM" parameter="TopicId" variableRef="OpNavStateTlmTopicId" />
             <ParameterMap interface="CAM_STATE_TLM" parameter="TopicId" variableRef="CamStateTlmTopicId" />
