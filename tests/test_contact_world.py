@@ -94,7 +94,7 @@ def station(
     return row
 
 
-DEAF = {"directivity_db": 9.1, "tx_power": 20.0, "noise_temperature": 30000.0}
+DEAF = {"directivity_db": 9.1, "tx_power": 20.0, "noise_temperature_K": 30000.0}
 
 
 def doc(vehicles: list[dict], stations: list[dict] | None = None) -> Any:  # noqa: ANN401
