@@ -67,8 +67,9 @@ from sim import gcc_link, mission_chapters  # noqa: E402
 from sim.cam_probe import set_config as cam_set_config  # noqa: E402
 from sim.cam_probe import snap as cam_snap  # noqa: E402
 from sim.command_count import FCS_ENABLE_FC, FCS_NOOP_FC, FcsCounters  # noqa: E402
-from sim.fcs_probe import FrameLog  # noqa: E402
+from sim.fcs_probe import FrameLog, wire_float  # noqa: E402
 from sim.ground_probe import CFS, MISSION_DEFS, GroundClient, build_cmd  # noqa: E402
+from sim.scheduled_flight import ScHk  # noqa: E402
 
 SEND_VCC_FC = 1  # gs_tcp.xml: FC 1 asks the craft for one fresh count row now
 CAM_SEND_HK_FC = 0  # cam_app.xml: FC 0 answers with instrument housekeeping
@@ -111,6 +112,7 @@ class Mission:
         self._vcc_pkt: bytes | None = None
         self._cam_pkt: bytes | None = None
         self._fcs_pkt: bytes | None = None
+        self._sc_pkt: bytes | None = None
         self._cam_seen: list[bytes] = []
         self._manifest_rows: list[str] = []
         self.started = time.monotonic()
@@ -264,12 +266,37 @@ class Mission:
             return None
         return FcsCounters(self._fcs_pkt, self.pkts["FCS_HK_TLM"]).command
 
+    def ats_count(self) -> int | None:
+        """The sequencer's own ledger: entries it put on the bus itself.
+
+        `AtsCmdCtr` moves on every stored entry that runs and never on a skipped
+        one. The value is a housekeeping snapshot, so a delta of 0 does not refute
+        an entry the craft narrated: the newest row can predate the entry.
+        """
+        if self._sc_pkt is None:
+            return None
+        return ScHk(self._sc_pkt, self.pkts["SC_HK_TLM"]).ats
+
+    def fcs_kp(self) -> tuple[float, float, float] | None:
+        """The gain the craft declares it is running, off its own housekeeping.
+
+        The inferred gain (torque / rate) is the stronger claim while there is rate
+        to divide by; a damped closed loop leaves none, and this field is what
+        remains to say which rule the loop obeys.
+        """
+        if self._fcs_pkt is None:
+            return None
+        hk = self.pkts["FCS_HK_TLM"]
+        kx, ky, kz = (wire_float(self._fcs_pkt, hk.byte_offset(f".Kp_{i}")) for i in range(3))
+        return kx, ky, kz
+
     def watch_telemetry(self, seconds: float) -> int:
         """Collect, and remember the newest row of each packet we grade against."""
         want = {
             self.pkts["GS_TCP_VCC_TLM"].msgid: "_vcc_pkt",
             self.pkts["CAM_HK_TLM"].msgid: "_cam_pkt",
             self.pkts["FCS_HK_TLM"].msgid: "_fcs_pkt",
+            self.pkts["SC_HK_TLM"].msgid: "_sc_pkt",
         }
         deadline = time.monotonic() + seconds
         seen = 0
@@ -439,6 +466,19 @@ class Mission:
             json.dumps({"wall_s": round(wall, 1), "results": self.results}, indent=2),
             encoding="utf-8",
         )
+        # A run's verdict must outlive bundle.json, which holds only the latest run:
+        # one appended line per run answers "was this ever green?" from the record.
+        history = self.out / "history.jsonl"
+        summary = {
+            "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "wall_s": round(wall, 1),
+            "passed": n_ok,
+            "of": n_all,
+            "subset": n_all < len(FEATURES),
+            "failed": [r["feature"] for r in failed],
+        }
+        with history.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(summary) + "\n")
         print(f"\n  evidence bundle: {bundle}")
         return 1 if failed else 0
 
@@ -773,6 +813,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"       └─ {r['why']}")
         return 1 if bad else 0
 
+    wanted = [f.strip() for f in args.only.split(",") if f.strip()]
+    unmet = [w for w in wanted if not any(w in name for name, _fn in FEATURES)]
+    if unmet:
+        # A fragment matching nothing silently flies the rest and grades a subset as
+        # if it were the whole ladder, so the request is refused, not ignored.
+        print(
+            f"sim.mission: --only names nothing to run: {', '.join(unmet)}\n"
+            f"  features: {', '.join(name for name, _fn in FEATURES)}"
+        )
+        return 2
     if not args.container:
         print("sim.mission: --container is required (scripts/mission.sh raises the plant)")
         return 2

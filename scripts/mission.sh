@@ -9,6 +9,8 @@
 #
 #    bash scripts/mission.sh                     fly it, then stand orrery down
 #    bash scripts/mission.sh --only "command door"   a subset (debugging)
+#    bash scripts/mission.sh --only "boot identity" --only "command door"
+#        repeated --only accumulates; a name matching no feature is refused
 #    bash scripts/mission.sh --keep-going        leave the plant up afterwards
 #
 # The downlink is addressed to the station's CFDP entity, read from the CFDP plugin's
@@ -37,12 +39,12 @@ SENSOR_PORT=5580
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-150}"
 STATE_DIR="${STATE_DIR:-$REPO/state}"
 OUT="${OUT:-$STATE_DIR/mission}"
-ONLY=""
+ONLY=()
 KEEP=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --only) ONLY="${2:?--only wants a feature-name fragment list}"; shift 2 ;;
+        --only) ONLY+=("${2:?--only wants a feature-name fragment list}"); shift 2 ;;
         --keep-going) KEEP=1; shift ;;
         -h|--help) awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "mission.sh: unknown option $1 (try --help)" >&2; exit 2 ;;
@@ -177,7 +179,7 @@ while [ "$waited" -lt "$BOOT_TIMEOUT" ]; do
 done
 
 ARGS=(--container "$CRAFT" --runtime "$RUNTIME" --out "$OUT")
-[ -n "$ONLY" ] && ARGS+=(--only "$ONLY")
+[ ${#ONLY[@]} -gt 0 ] && ARGS+=(--only "$(IFS=,; echo "${ONLY[*]}")")
 rc=0
 uv run python -m sim.mission "${ARGS[@]}" || rc=$?
 
