@@ -173,3 +173,115 @@ MRP at tick-exact epochs, both bounded by the manifest's own numbers
 refused and logged; zero UNKNOWN-packet lines across all interfaces.
 The def-side half of the same rule is pinned offline (every MsgId on the beacon against its own definition): every MsgId on the beacon is
 byte-exact against its generated definition.
+
+## Three things can be said about a number
+
+The interface a value arrives on answers *where it came from*. A second, smaller
+vocabulary answers *what kind of claim it is*. Every row belongs to exactly one
+class; the ledger does not store that field yet, and the gap is named at the end
+of this document, so today the class is what a reviewer enforces on a new row.
+
+**measurement** — the vehicle's own hardware produced it. A transducer, an ADC, a
+tracker, a receiver. Its class is `measurement`, whatever interface it lands on: a
+calorimetric tank reading that reaches the ground through the ground station is
+still a measurement, because the craft's hardware made it.
+
+**truth** — the simulation declared it. No instrument exists for it anywhere. It
+never enters the flight software, and it never reaches the FSW image; that is the
+socket rule the harness checks. A plant book that rides the telemetry family —
+the tank, the battery — is truth on the wire, and it is tolerated exactly where
+the row makes no measurement claim. The taxonomy's job is to keep that visible,
+not to pretend the socket is the whole story.
+
+**derived** — computed from other rows by a stated formula. It adds no evidence.
+A derived value keeps the classes of its parents visible through `inputs`, and
+agreement with truth is a result, not a class: no amount of accuracy turns a
+computation into a measurement.
+
+The same part can be measured on one spacecraft and truth on another: `mag_field`
+is a measurement from a boom magnetometer and truth for a vehicle that senses no
+field. That is why a class belongs on the row, not on the part.
+
+Every row also states **presence**: a named plant condition — `plant_fuel`,
+`plant_css` — so a vehicle claims a row exactly when the module was built.
+Silence is then the plant's own wiring, not a zero-filled frame, and a reader can
+ask which message would have carried the value.
+
+## Fuel, charge and the power budget
+
+A mission asks two questions of these signals, not one: what did the spacecraft
+report, and what was actually in the tank. The yard answers the second well and
+the first not at all, and the difference is not cosmetic.
+
+Both ledgers are landed and ride the bus: `fuel` (`FuelState`, 48 bytes —
+remaining, spent, starved, throttled) from the tank's `fuelTankOutMsg`, and
+`power` (`PowerState`, 56 bytes — level, net, array, hk, wheels) from the
+battery's `batPowerOutMsg`, with the Basilisk sign rule intact so the four
+spend/earn fields sum to the battery net. Presence for both is the plant's own
+wiring: no tank, no battery, no frame — absence rather than zeros.
+
+The underlying Basilisk messages carry more than the containers do:
+
+| Signal | Message | Fields |
+| --- | --- | --- |
+| propellant | `FuelTankMsgPayload` from `FuelTank.fuelTankOutMsg` | `fuelMass`, `fuelMassDot`, `maxFuelMass` |
+| battery | `PowerStorageStatusMsgPayload` from `SimpleBattery.batPowerOutMsg` | `storageLevel`, `storageCapacity`, `currentNetPower` |
+| per-load demand | `PowerNodeUsageMsgPayload` from array, sink, wheel node | `netPower` |
+| bus at the wheels | FSW `rwMotorVoltage` | `v_bus`, `v_hat` |
+| wheel hardware | `RWConfigLogMsgPayload` | `Omega`, `u_current`, `u_max`, `frictionTorque` |
+
+**None of these is a measurement.** `SimpleBattery`, `SimpleSolarPanel`,
+`SimplePowerSink`, `ReactionWheelPower` and `FuelTank` carry no error model of any
+kind — no `AMatrix`/`PMatrix`, no noise std, no bounds, no seed, checked field by
+field on `bsk 2.12.2`. The sensors are modelled as instruments with datasheets; the
+power and propellant systems are modelled as perfect books. The number that reaches
+the operator's fuel row is the simulation's own, with no transducer between plant
+and packet.
+
+The registry knows this and says so: both parts are titled *ledger* and *books*, and
+neither carries a `truth_pair` exhibit — `gnss`, `attitude` and `opnav` are the only
+rows with one. That refusal is the correct discipline: a delta between a plant
+number and the same plant number is a residual of zero by construction, and an
+exhibit that shows it is measuring its own arithmetic.
+
+So the honest options for a mission that wants a fuel or charge *reading*:
+
+1. **Keep the books, class them as plant state.** Cheap, true, and it forbids the
+   delta exhibit forever: there is no second number to differ from.
+2. **Build the instrument.** A gauge is a bskforge-side sensor whose input is one
+   of the messages above and whose output is a seeded, noisy telemetry copy:
+   `noise_sigma` fractional of span (how a fuel gauge's datasheet error is
+   quoted), `bias_fraction` for a gauge that reads high all mission, `rng_seed`
+   per instrument — every Basilisk sensor ships the same default seed, so two
+   vehicles' instruments are correlated by default. Then the bus carries a
+   measurement, the exact books go to the ground target, and the delta plot is
+   real: reported minus `fuelMass`, bounded by the declared sigma.
+
+Option 2 is what makes a fuel or battery row join the ladder at `truth_pair`, and
+nothing in Basilisk will supply it: the gauge is our work, and the doc says so.
+Until it exists, no fuel or charge row may claim `measurement`. Omitted means no
+module and no new column, the same absence law the sensors keep.
+
+Battery **faults** are plant events, not gauge errors: a load that refuses and a
+bus that browns out change what the vehicle does. A gauge that lies changes only
+what the operator sees. The rows stay apart so the ladder can say which rung each
+is on, and a brownout exhibit never gets to borrow a sensor's error budget.
+
+## What the boundary does not yet hold
+
+Three gaps are known and named rather than papered over:
+
+- **The classes above are prose.** `registry/parts.toml` records presence, plant
+  output, provider and container; it has no per-row class field. A row that says
+  `kind = "truth_pair"` has an exhibit; nothing states that the row is a
+  measurement. Until the class is a field with a check, this section is a
+  convention the reviewer enforces, not the suite.
+- **A plant book has no class that fits it.** `fuel` and `power` are truth shipped
+  over the telemetry family because no gauge exists. They are titled ledger and
+  books, and they carry no `truth_pair` — correctly, since a number cannot differ
+  from itself. The day a mission buys a fuel gauge, that row becomes a measurement
+  with a sigma and a residual, and only then.
+- **Nothing in the flight software notices a stale input.** The FSW fuses what
+  arrives; an instrument that freezes and an instrument that goes silent look the
+  same to the estimator, and no yard row records the difference. Input age is a
+  property the yard can state and cannot yet prove.
