@@ -349,6 +349,31 @@ no disturbance, which `tests/test_error_model_census.py` pins across the plants,
 scenario that wants one is asking for a new class of row rather than more coverage on an
 old one.
 
+### A joint ships its own state, and no verdict with it
+
+`[[spacecraft.hinge]]` gives the dynamics a second body: an array on a root spring, with
+angle and rate as its states and `BSK_LINK/HingeState` carrying both. Nothing measures
+them, so the frame is not a measurement and the row promises no verdict — the class of
+`fuel` and `power`, a shipper of truth. What it does promise is physics, and
+`tests/test_hinge_plant.py` seats each number against the declaration:
+
+- The beat is `2·pi·sqrt((I + m·d²)/k)`, to half a percent. The parallel-axis term is not
+  decoration: the same array with its mass 1 m out from the root beats 1.73 times slower
+  than bolted at the hinge, so an author who reads `inertia_kg_m2` as inertia about the
+  hinge gets a joint that swings nearly twice as slowly as the one they sized for.
+- Declared damping decays the envelope with time constant `2I/c`: 99.8 s measured against
+  100.0 s promised.
+- The swing writes itself on the bus. Held, with `k = 0.05` and `I = 1`, the peak
+  counter-rate is 6.2916e-5 rad/s against the momentum-conserving
+  `I_panel · thetaDot / I_yy` of 6.2997e-5 — ratio 0.9987, on the hinge axis only, opposite
+  in sign. That is a joint's claim on a byte: a flexible bird is inferable from rate data
+  the ground already receives, and the frame says which joint makes the wobble.
+
+One field the schema offers is neither flown nor believed: `angle_ref_deg` moves nothing,
+because the builder hands the value to Basilisk's effector, which never reads it, and no
+motor stage is built. A hinge frame reports where a joint is, never where it is being held,
+and the seat that pins that is written to be deleted the day a motor lands.
+
 ## What the boundary does not yet hold
 
 Three gaps are known and named rather than papered over:

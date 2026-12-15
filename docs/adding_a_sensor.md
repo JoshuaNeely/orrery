@@ -237,7 +237,10 @@ Hardware declared as a craft-level section (`[spacecraft.power]`,
 `bskforge_type` to the presence mask: it joins `ForgeBody.fitted_types` where power
 joins it, or the operator's screen reads a part the craft carries as `UNFITTED`.
 The same shape is why such a type's `instances` cap has to be counted in the mount
-law walk by hand — the walk reads sensor and effector blocks.
+law walk by hand — the walk reads sensor and effector blocks. A craft-level *list*
+(`[[spacecraft.hinge]]`) is the same problem with its own twist: its entries carry no
+`type` field, so the list being non-empty is the whole declaration, and both the mask
+and the cap read `len(...)` of it.
 
 Two properties come with that shape. `encode_container` looks its container up in
 the *landed* rows and raises if the name is not there, so a provider cannot invent

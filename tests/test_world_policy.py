@@ -52,6 +52,7 @@ GRANDFATHERED = frozenset(
 # What each kernels world asks the ephemeris for, so the reader who wonders what
 # pulls on a scenario has the answer without opening it.
 KERNELS_BODIES = {
+    "hinge_probe.toml": ["earth", "moon", "sun"],
     "lunar_pair.toml": ["earth", "moon", "sun"],
     "lunar_speed.toml": ["earth", "moon", "sun"],
     "thermal_probe.toml": ["earth", "moon", "sun"],

@@ -150,7 +150,11 @@ def test_a_joint_with_no_stiffness_keeps_the_rate_it_was_given(tmp_path: Path) -
 
 
 def test_a_stiff_joint_swings_at_the_period_its_numbers_promise(tmp_path: Path) -> None:
-    """2*pi*sqrt(I/k) over the measured beat, and the amplitude is good to 5 %."""
+    """2*pi*sqrt(I/k) over the measured beat, and the amplitude is good to 5 %.
+
+    At the default ``com_distance_m`` of zero: with an offset mass the joint carries a
+    second term, seated below.
+    """
     block = _hinge_block(
         mass_kg=MASS_KG,
         inertia_kg_m2=INERTIA,
@@ -233,6 +237,40 @@ def test_the_bus_shows_the_swing_at_the_size_the_inertia_ratio_promises(
         assert max(abs(row[axis]) for row in hub) == 0.0, (
             f"axis {axis} moves with a joint on axis 1 and no other torque declared"
         )
+
+
+def test_the_offset_mass_adds_its_parallel_axis_term_to_the_beat(tmp_path: Path) -> None:
+    """The beat is ``2*pi*sqrt((I + m*d^2)/k)``: the declared inertia is about the panel itself.
+
+    ``inertia_kg_m2`` names the array's own inertia and the mass standing ``d`` metres
+    out from the root adds ``m*d^2`` to what the spring has to turn. Measured at
+    ``com_distance_m`` of 0 and 1.0 with the same spring and the same array, the period
+    ratio is sqrt(3) to within three percent. A reader who takes the field as inertia
+    about the hinge designs a joint twice as stiff as intended, so this is seated and not
+    footnoted.
+    """
+
+    def block(distance: float) -> str:
+        return _hinge_block(
+            mass_kg=MASS_KG,
+            inertia_kg_m2=INERTIA,
+            angle_init_deg=10.0,
+            stiffness_Nm_per_rad=STIFFNESS,
+            com_distance_m=distance,
+        )
+
+    root, _root_rate, _root_hub = _fly_held(tmp_path, "root", block(0.0))
+    tip, _tip_rate, _tip_hub = _fly_held(tmp_path, "tip", block(1.0))
+    root_beats, tip_beats = _crossings(root), _crossings(tip)
+    assert len(root_beats) >= 4 and len(tip_beats) >= 3, "neither swing completed enough beats"
+    root_period = (root_beats[-1] - root_beats[0]) / (len(root_beats) - 1)
+    tip_period = (tip_beats[-1] - tip_beats[0]) / (len(tip_beats) - 1)
+    promised = math.sqrt((INERTIA[1] + MASS_KG * 1.0**2) / INERTIA[1])
+    measured = tip_period / root_period
+    assert abs(measured - promised) <= 0.03 * promised, (
+        f"moving the array to 1 m changed the beat by {measured:.4f}x, not the "
+        f"{promised:.4f}x that m*d^2 adds to {INERTIA[1]} kg*m^2"
+    )
 
 
 def test_the_declared_reference_angle_moves_nothing(tmp_path: Path) -> None:
