@@ -13,7 +13,7 @@
 
 #include "cfe.h"
 #include "orrery_msgids.h"
-#define BSK_LINK_FRAME_ROWS 11
+#define BSK_LINK_FRAME_ROWS 12
 #define BSK_LINK_FRAME_MAX_PAYLOAD 128
 #define BSK_LINK_FIT_ID_SLOTS 4
 
@@ -23,7 +23,7 @@
  * FitManifest; a mismatch means one side is stale, which no size check
  * can see (a stale binary is perfectly self-consistent). Rebuild:
  * uv run python -m codegen.emit_frames, then cfs_mission/build.sh. */
-#define BSK_LINK_FIT_REGISTRY_HASH 0x2b6cb939u
+#define BSK_LINK_FIT_REGISTRY_HASH 0x3f21b3c9u
 
 typedef struct
 {
@@ -92,6 +92,11 @@ static const BskLink_WorldFrameDef_t BskLink_WorldFrames[BSK_LINK_FRAME_ROWS] = 
     { "HINGESTATE", "BSK_LINK/HingeState", BSK_LINK_HINGE_STATE_TLM_MID,
       /* evs */ 40, 40 /* BSK_LINK_HINGE_STATE_INF_EID */,
       "hinge angle",
+      /* id */ NULL, -1 },
+    /* name: downlink - downlink queue ledger (bytes waiting, rate moving, counters since t=0) */
+    { "DOWNLINKSTATE", "BSK_LINK/DownlinkState", BSK_LINK_DOWNLINK_STATE_TLM_MID,
+      /* evs */ 80, 41 /* BSK_LINK_DOWNLINK_STATE_INF_EID */,
+      "downlink ledger",
       /* id */ NULL, -1 },
 };
 

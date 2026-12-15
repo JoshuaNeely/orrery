@@ -213,6 +213,44 @@
         </EntryList>
       </ContainerDataType>
 
+      <!-- Basilisk -> ground: the DOWNLINK LEDGER for one declared tie. The
+           plant holds a finite queue and drains it at the rate the path
+           supports; this row is that book, shipped. It reports bytes and the
+           rate moving now, never a claim about the sky: visibility is
+           ContactState's, and the counters are zero-growth while the door is
+           shut because the plant asks for nothing in the dark.
+           RemovalPolicy is published so the ledger reads itself: under
+           ATTEMPTED, Removed counts every packet the radio spent a retry on
+           and so sits at or above Delivered; under DELIVERED ONLY, nothing
+           leaves storage until it lands and Removed equals Delivered. The
+           module's own droppedDataRate is absent by decision: its unit changes
+           with this same policy, so a reader could not tell bytes from
+           attempts, which is a field that cannot be published. -->
+      <ContainerDataType name="DownlinkState" shortDescription="Downlink queue ledger for one declared tie (bytes, rate, cumulative counters)">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
+          <Entry name="DownlinkId" type="uint64" shortDescription="1-based index of the drain within the vehicle's declared [[downlinks]] rows" />
+          <Entry name="LinkActive" type="uint64" shortDescription="1 = the drain is working the queue this step; tracks the ask, not whether a packet landed on this exact step">
+            <States>
+              <State name="IDLE" value="0" />
+              <State name="TRANSMITTING" value="1" />
+            </States>
+          </Entry>
+          <Entry name="RemovalPolicy" type="uint64" shortDescription="when a packet leaves storage; sets which ledger law applies">
+            <States>
+              <State name="ATTEMPTED" value="0" />
+              <State name="DELIVERED ONLY" value="1" />
+            </States>
+          </Entry>
+          <Entry name="BitRateRequestBps" type="float64" shortDescription="rate the drain asks for [bit/s]; 0 while the site is below its horizon (the gate's own output)" />
+          <Entry name="DeliveredDataRateBps" type="float64" shortDescription="rate landing this step [bit/s]" />
+          <Entry name="QueuedBits" type="float64" shortDescription="bits still held in the queue [bit]" />
+          <Entry name="CumulativeDeliveredBits" type="float64" shortDescription="bits landed since t=0 [bit]" />
+          <Entry name="CumulativeRemovedBits" type="float64" shortDescription="bits that left storage since t=0 [bit]; read it with RemovalPolicy" />
+        </EntryList>
+      </ContainerDataType>
+
       <!-- Basilisk -> ground: the ACCESS VERDICT for one sim instant (contact
            rung). The world computes it at ground stations the vehicle never
            claims as hardware; the row is infrastructure, not a part: the craft
@@ -614,6 +652,12 @@
         </EntryList>
       </ContainerDataType>
 
+      <ContainerDataType name="DownlinkStateTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="DownlinkState" />
+        </EntryList>
+      </ContainerDataType>
+
       <ContainerDataType name="AttitudeStateTlm" baseType="CFE_HDR/TelemetryHeader">
         <EntryList>
           <Entry name="Payload" type="AttitudeState" />
@@ -792,6 +836,11 @@
               <GenericTypeMap name="TelemetryDataType" type="HingeStateTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="DOWNLINK_STATE_TLM" shortDescription="Software bus ingested downlink queue ledger (bytes, rate, cumulative counters)" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="DownlinkStateTlm" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="ATTITUDE_STATE_TLM" shortDescription="Software bus ingested star tracker attitude fix (opinion, never truth)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="AttitudeStateTlm" />
@@ -859,6 +908,7 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="PowerStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_POWER_STATE_TLM_TOPICID}" />
           <Variable type="BASE_TYPES/uint16" readOnly="true" name="ThermalStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_THERMAL_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="HingeStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_HINGE_STATE_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="DownlinkStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_DOWNLINK_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="AttitudeStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_ATTITUDE_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="OpNavStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_OPNAV_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CamStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CAM_STATE_TLM_TOPICID}" />
@@ -881,6 +931,7 @@
             <ParameterMap interface="POWER_STATE_TLM" parameter="TopicId" variableRef="PowerStateTlmTopicId" />
           <ParameterMap interface="THERMAL_STATE_TLM" parameter="TopicId" variableRef="ThermalStateTlmTopicId" />
             <ParameterMap interface="HINGE_STATE_TLM" parameter="TopicId" variableRef="HingeStateTlmTopicId" />
+            <ParameterMap interface="DOWNLINK_STATE_TLM" parameter="TopicId" variableRef="DownlinkStateTlmTopicId" />
             <ParameterMap interface="ATTITUDE_STATE_TLM" parameter="TopicId" variableRef="AttitudeStateTlmTopicId" />
             <ParameterMap interface="OPNAV_STATE_TLM" parameter="TopicId" variableRef="OpNavStateTlmTopicId" />
             <ParameterMap interface="CAM_STATE_TLM" parameter="TopicId" variableRef="CamStateTlmTopicId" />

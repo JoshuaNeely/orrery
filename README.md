@@ -194,6 +194,16 @@ a horizon. The behavior is enforced by the code path and its offline pins only.
 Stated here rather than implied, because prose that claims coverage nobody runs
 is worse than a named gap.
 
+**The plant's own drain obeys the same verdict.** Finite traffic on a station tie
+(`[[downlinks]]`) gets a queue and a drain, and the drain asks for nothing while the site
+sits below its elevation floor. `BSK_LINK/DownlinkState` carries that book — the ask, the
+rate landing now, the bits still held, and the two cumulative counters, with the removal
+policy beside them so a reader knows whether removed equals delivered or merely exceeds it.
+The flight software is told neither about the queue nor about the door: a craft that cannot
+hear the station does not learn it either. `sim/scenarios/downlink_probe.toml` is the bench
+that grades the drain against its own horizon, offline. A plant that declares no traffic
+builds no drain and ships no ledger.
+
 One box, one wire plan; port numbers are vehicle slot 0 (`chief`), each block
 derived from its scenario position.
 

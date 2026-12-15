@@ -462,3 +462,56 @@ instances = { hinge = 2 }              # two joints per vehicle: the pair of arr
 # 2*pi*sqrt(I/k), the damped envelope falls with time constant 2I/c, and the bus counter-rotates
 # by I_panel*thetaDot/I_hub. What the row must NEVER promise is a held reference: the schema's
 # angle_ref_deg moves nothing, because no motor stage is built - see the same test.
+
+[[part]]
+name = "downlink"
+display = "downlink queue ledger (bytes waiting, rate moving, counters since t=0)"
+landed = true                          # the circuit exists end to end
+#                                       NO bskforge_type: a [[downlinks]] row is traffic over a
+#                                       tie, not a device the craft carries, so it claims no
+#                                       presence bit - the mask speaks hardware types only, and
+#                                       inventing a type for a byte count would cost every type
+#                                       that sorts after it a bit. Presence here is the plant's
+#                                       own wiring: a vehicle claims this frame exactly when a
+#                                       drain was built for it, so a scenario that never speaks
+#                                       of bits ships no ledger (absence, never zero-filled).
+plant_output = "downlinkOutMsg"        # the drain's own report, one artifact per declared tie
+zmq_topic = "DOWNLINKSTATE"
+stream_slot = 12                       # the stream's tail: new frames join last
+presence = "plant_downlink"
+provider = "downlink_state"
+eds_container = "BSK_LINK/DownlinkState"
+container_bytes = 80                   # SimTimeS + Frame + DownlinkId + LinkActive + Policy +
+#                                       ask + delivered rate + queued + two cumulative counters,
+#                                       every field an 8-byte scalar: sequential, no padding
+topic_offset = 224                     # 223 hinge: a retired id stays retired
+topic_name = "BSK_LINK_DOWNLINK_STATE_TLM_TOPICID"
+mid_name = "BSK_LINK_DOWNLINK_STATE_TLM"
+evs_info = "BSK_LINK_DOWNLINK_STATE_INF_EID"
+evs_info_id = 41                       # 40 hinge
+evs_label = "downlink ledger"
+consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
+subscribers = []                       # nothing aboard reads its own queue. The flight software
+#                                       flies the same loop whether 2e6 bits wait or none do, and
+#                                       the horizon verdict that rules the drain is likewise never
+#                                       sent onboard - a craft that cannot hear the station does
+#                                       not learn it either, which is what a real blackout looks
+#                                       like from inside.
+#   The ledger reads itself through RemovalPolicy: DELIVERED ONLY puts nothing past the radio
+#   until it lands, so Removed == Delivered; ATTEMPTED clears a packet as soon as the radio spent
+#   a retry on it, so Removed sits at or above Delivered. Both counters ship because the pair is
+#   the conservation law. The module's droppedDataRate ships with neither: its unit changes with
+#   this same policy - bytes under one declaration, attempts under the other - and a field whose
+#   unit depends on a sibling declaration cannot be published at all.
+#   BitRateRequestBps is the horizon gate's own output: the declared rate while the site clears
+#   its elevation floor, 0 while it does not. A frame that reported bits delivered to a site
+#   which cannot hear the craft would contradict the contact frame beside it.
+#   DownlinkId names the drain inside the payload, 1-based over the vehicle's declared rows, so
+#   the frame naming a half-emptied queue is the frame from the tie that holds it. No
+#   instance_field: the declared-id region is for parts the ground aims knowledge AT, and a
+#   drain is read-only in both directions - no command in the yard starts or stops a playback.
+# No [part.declared] and no truth_pair: this is plant truth in the class of fuel and power - the
+# queue is the simulation's own state, shipped once, so it cannot differ from itself. What the
+# row promises instead is arithmetic, and tests/test_downlink_exhibit.py seats it: what leaves
+# storage equals what landed plus what was given up on, to the last bit, and no byte moves while
+# the site's verdict is false.

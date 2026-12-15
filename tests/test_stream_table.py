@@ -41,6 +41,7 @@ FLOWN_ORDER = [
     "power",
     "thermal",
     "hinge",
+    "downlink",
 ]
 
 

@@ -26,6 +26,7 @@ differs in — copy the nearest and edit, don't write from scratch:
 | `lunar_pair.toml` | two vehicles bound to each other in a SPICE world of Earth, Moon and Sun — the ephemeris record |
 | `lunar_speed.toml` | `lunar_pair`'s physics with the imagery off: the pace bench, seconds of world per second of wall |
 | `thermal_probe.toml` | one vehicle, one panel, one thermometer, into a shadow the kernels cast: the smallest kernels world and the yard's fast-scenario shape |
+| `downlink_probe.toml` | one vehicle, one site, one queue: 2e6 bits waiting on a 47 s pass — the traffic record, and the only plant that declares `[[downlinks]]` |
 
 Every plant opens with the same three sections — `[simulation]` (duration, the
 world tick), `[world]` (one sun), `[environment]` (one magnetic field) — and

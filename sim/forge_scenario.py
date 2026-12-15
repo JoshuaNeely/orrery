@@ -118,6 +118,7 @@ STREAM_FACTS: dict[str, Callable[[ForgeBody], bool]] = {
     "plant_power": lambda b: b.has_plant_power,
     "plant_thermal": lambda b: b.has_plant_thermal,
     "plant_hinge": lambda b: b.has_plant_hinge,
+    "plant_downlink": lambda b: b.has_plant_downlink,
 }
 STREAM_PROVIDERS: dict[str, str] = {
     "onboard_state": "onboard_state_bytes",
@@ -131,6 +132,7 @@ STREAM_PROVIDERS: dict[str, str] = {
     "power_state": "power_state_bytes",
     "thermal_state": "thermal_state_bytes",
     "hinge_state": "hinge_state_bytes",
+    "downlink_state": "downlink_state_bytes",
 }
 
 # The row names land BEFORE the loop trusts them: a registry row that
@@ -593,6 +595,17 @@ class ForgeBody:
             for joint in sc_cfg.hinge
         ]
 
+        # DOWNLINK rung: the declared traffic, in declaration order, by exact tag. A drain and
+        # its queue are built from [[downlinks]] over a tie that already exists, so a vehicle
+        # that never speaks of bits builds neither and ships no ledger. The drain's own report
+        # is the only thing read here: it carries the queue depth and both cumulative counters,
+        # so the frame cannot restate the book from a second source and disagree with it.
+        self._downlinks = [
+            ctx.modules_by_tag[f"{self.name}_{link.name}"].downlinkOutMsg.addSubscriber()
+            for link in ctx.config.downlinks
+            if link.parent == self.name
+        ]
+
         # Knowledge: the TOML decides too. A fitted plant IMU becomes the
         # satellite's rate source - its bias and random walk belong to the
         # plant (deterministic per scenario, no Python RNG: the walk rides
@@ -921,6 +934,17 @@ class ForgeBody:
         declared, never zero-filled.
         """
         return bool(self._contact_pairs)
+
+    @property
+    def has_plant_downlink(self) -> bool:
+        """Whether this vehicle has finite traffic queued on a station tie.
+
+        The tell is the drains themselves: ``_downlinks`` is non-empty exactly when the
+        TOML declared ``[[downlinks]]`` for this parent and the world built the queue and
+        the drain. A vehicle that never speaks of bits ships no ledger - absence declared,
+        never zero-filled.
+        """
+        return bool(self._downlinks)
 
     @property
     def has_plant_attitude(self) -> bool:
@@ -1484,6 +1508,39 @@ class ForgeBody:
             )
             for index, sub in enumerate(self._hinge, start=1)
         ]
+
+    def downlink_state_bytes(self, sim_time_s: float, frame: int) -> list[bytes]:
+        """Pack one ``DownlinkState`` per declared drain: the module's own book, shipped.
+
+        Every field comes off the drain's report, queue depth included, so the frame cannot
+        re-derive a byte count and disagree with the module that owns it. The module's
+        ``droppedDataRate`` is absent on purpose - its unit changes with the removal policy -
+        so the two cumulative counters ship instead, with that policy published beside them
+        to say which ledger law applies. Multi-instance frames ride their topic append-only;
+        ``DownlinkId`` is the drain's 1-based declaration index.
+        """
+        assert self._downlinks, "downlink_state_bytes without a declared downlink"
+        frames: list[bytes] = []
+        for index, sub in enumerate(self._downlinks, start=1):
+            report = sub()
+            frames.append(
+                encode_container(
+                    "BSK_LINK/DownlinkState",
+                    {
+                        "SimTimeS": float(sim_time_s),
+                        "Frame": int(frame),
+                        "DownlinkId": index,
+                        "LinkActive": int(bool(report.linkActive)),
+                        "RemovalPolicy": int(report.removalPolicy),
+                        "BitRateRequestBps": float(report.bitRateRequest),
+                        "DeliveredDataRateBps": float(report.deliveredDataRate),
+                        "QueuedBits": float(report.availableDataBits),
+                        "CumulativeDeliveredBits": float(report.cumulativeDeliveredBits),
+                        "CumulativeRemovedBits": float(report.cumulativeRemovedBits),
+                    },
+                )
+            )
+        return frames
 
     def fuel_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
         """Pack one ``FuelState``: the tank's ledger, sampled not derived.

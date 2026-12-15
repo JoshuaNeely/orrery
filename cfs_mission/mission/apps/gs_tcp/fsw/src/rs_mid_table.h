@@ -51,8 +51,9 @@ static const RsMidEntry_t ORRERY_MID_TABLE[] = {
     {0x08DD, "GS_TCP_VCC_TLM"},
     {0x08DE, "BSK_LINK_THERMAL_STATE_TLM"},
     {0x08DF, "BSK_LINK_HINGE_STATE_TLM"},
+    {0x08E0, "BSK_LINK_DOWNLINK_STATE_TLM"},
 };
 
-#define ORRERY_MID_COUNT 37
+#define ORRERY_MID_COUNT 38
 
 #endif /* RS_MID_TABLE_H */

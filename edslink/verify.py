@@ -239,6 +239,24 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "AngleRate_dps": -2.24,
         },
     ),
+    # The drain's own book, for one declared tie: RemovalPolicy travels with the two
+    # cumulative counters, because which ledger law applies is a declaration, not a fact
+    # a reader can infer from the numbers.
+    "DownlinkState": (
+        "<dQQQQddddd",
+        {
+            "SimTimeS": 61.75,
+            "Frame": 61,
+            "DownlinkId": 1,
+            "LinkActive": 1,
+            "RemovalPolicy": 1,
+            "BitRateRequestBps": 1.0e6,
+            "DeliveredDataRateBps": 1.0e6,
+            "QueuedBits": 1.998e6,
+            "CumulativeDeliveredBits": 2.0e3,
+            "CumulativeRemovedBits": 2.0e3,
+        },
+    ),
 }
 
 

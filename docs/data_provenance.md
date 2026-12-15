@@ -417,10 +417,19 @@ The yard's plant scans with `bskforge.step_processes` (`sim/lockstep.py`), which
 `TotalSim.SingleStepProcesses()` plus that check. A harness that steps the plant by hand and
 omits it watches a drain that never opens, which reads as a radio failure and is not one.
 
-Queue state could go on the wire with those meanings — `delivered` would be bytes received
-while the site was up — and no yard scenario declares a downlink, so no frame carries it.
-What the plant does with traffic is graded in the exhibit, which is also where a change
-upstream would be noticed.
+That book is on the wire. `BSK_LINK/DownlinkState` (80 bytes, registry row `downlink`) ships the
+drain's own report: the ask, the delivered rate, the bits still queued, and both cumulative
+counters, with `RemovalPolicy` beside them so a reader knows which ledger law applies — under
+`DELIVERED ONLY` the two counters are one number, under `ATTEMPTED` removed sits at or above
+delivered. `droppedDataRate` is absent because its unit depends on that same declaration.
+Presence is the plant's wiring: a vehicle claims the frame exactly when the world built a drain for
+it. `sim/scenarios/downlink_probe.toml` is the one bench that hands the gate a job — 2e6 bits
+waiting on a 47.1 s pass whose best elevation is 89.27 deg: the site clears its 75 deg door at
+t=49.9 s, the drain asks on the next step, the queue is empty at t=52.0 s and the site stays up to
+t=96.9 s, so a finished transfer cannot be mistaken for a cut one.
+`tests/test_downlink_scenario.py` compares the frame with the module's report on every step. Every
+other bench declares no traffic and ships no ledger, which is the same absence the fleet flies: the
+shipped digests do not move.
 
 ## What the boundary does not yet hold
 

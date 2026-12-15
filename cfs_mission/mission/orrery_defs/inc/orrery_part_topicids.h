@@ -42,4 +42,7 @@
 /* part: hinge - hinged appendage (one joint's angle and rate, in degrees) */
 #define CFE_MISSION_BSK_LINK_HINGE_STATE_TLM_TOPICID 223
 
+/* part: downlink - downlink queue ledger (bytes waiting, rate moving, counters since t=0) */
+#define CFE_MISSION_BSK_LINK_DOWNLINK_STATE_TLM_TOPICID 224
+
 #endif /* ORRERY_PART_TOPICIDS_H */

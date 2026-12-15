@@ -45,6 +45,7 @@
 #define BSK_LINK_TIME_SYNC_INF_EID       38 /* time authority changed by the ground  */
 #define BSK_LINK_THERMAL_STATE_INF_EID   39 /* basilisk temperature gauge (thermal)  */
 #define BSK_LINK_HINGE_STATE_INF_EID     40 /* basilisk hinged appendage (structure) */
+#define BSK_LINK_DOWNLINK_STATE_INF_EID  41 /* basilisk downlink ledger (traffic)    */
 #define BSK_LINK_SUN_ASPECT_INF_EID      33 /* basilisk sun aspect                  */
 
 #endif /* BSK_LINK_EVENTS_H */

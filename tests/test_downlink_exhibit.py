@@ -377,20 +377,22 @@ def test_the_contact_rf_tail_is_a_free_space_ratio_not_an_access_prediction(
     )
 
 
-def test_no_shipped_scenario_hands_the_gate_a_job() -> None:
-    """Every bench the yard flies scans with no event to check, so no digest moves.
+def test_only_the_probe_hands_the_gate_a_job() -> None:
+    """Every other bench scans with no event to check, so no shipped digest moves.
 
     The horizon gate is the only Basilisk event bskforge builds, and the plant now checks
     events on every scan. A scenario that declares no ``[[downlinks]]`` carries no event, so
     its scan is the arithmetic it always was — the committed trajectory digests stand.
+    ``downlink_probe.toml`` is the one bench that declares traffic, and it is new ground: no
+    digest was ever quoted from it.
     """
     declaring = [
         path.name
         for path in sorted(SCENARIO_DIR.glob("*.toml"))
         if "downlinks" in tomllib.loads(path.read_text(encoding="utf-8"))
     ]
-    assert declaring == [], (
-        "these benches declare finite traffic and so carry a gate: re-derive their "
+    assert declaring == ["downlink_probe.toml"], (
+        f"these benches declare finite traffic and so carry a gate: re-derive their "
         f"trajectory digests before quoting them again {declaring}"
     )
     context = fz.ScenarioRunner(load_scenario(fz.DEFAULT_SCENARIO)).build().context
@@ -398,4 +400,24 @@ def test_no_shipped_scenario_hands_the_gate_a_job() -> None:
     assert events == 0, (
         f"the default plant carries {events} events, so the scan's added pass is no longer "
         "empty and every digest quoted from this yard needs a re-flight"
+    )
+
+
+def test_a_vehicle_that_never_speaks_of_bits_ships_no_ledger() -> None:
+    """Absence, not zeros: no drain is built, so the registry feeds no ``DOWNLINKSTATE``.
+
+    The fleet flies exactly this case - no operational vehicle declares a queue - so the
+    wire it sends carries no ledger row and the digests quoted from those flights stand.
+    """
+    config = load_scenario(fz.DEFAULT_SCENARIO)
+    (sc_cfg, *_) = config.spacecraft
+    context = fz.ScenarioRunner(config).build().context
+    body = fz.ForgeBody(context, sc_cfg, control_period_s=float(config.simulation.dt.fsw))
+    assert not body.has_plant_downlink, (
+        f"{sc_cfg.name} reports a drain the default scenario never declared"
+    )
+    observers = fz.plant_observers(body, lambda: (0.0, 0))
+    assert "DOWNLINKSTATE" not in observers, (
+        f"{sc_cfg.name} streams a queue ledger with nothing queued: the frame would report "
+        "a book its vehicle does not keep"
     )

@@ -24,6 +24,7 @@ DB_NAME = "orrery"
 __all__ = [
     "BurnCommand",
     "ContactState",
+    "DownlinkState",
     "FitManifest",
     "HingeState",
     "NavState",
@@ -36,6 +37,7 @@ __all__ = [
     "available",
     "decode_burn_command",
     "decode_contact_state",
+    "decode_downlink_state",
     "decode_fit_manifest",
     "decode_hinge_state",
     "decode_nav_state",
@@ -450,6 +452,29 @@ class HingeState:
     angle_rate_dps: float
 
 
+@dataclass(frozen=True)
+class DownlinkState:
+    """A decoded ``BSK_LINK/DownlinkState`` frame (one tie's queue ledger).
+
+    Bytes and rate, no verdict: visibility is ``ContactState``'s, and the policy is
+    published precisely so the two cumulative counters can be read without the scenario.
+    Under ``REMOVAL_DELIVERED_ONLY`` (1) nothing leaves storage until it lands, so
+    ``removed`` equals ``delivered``; under ``REMOVAL_ATTEMPTED`` (0) a packet leaves as
+    soon as the radio spends a retry on it, so ``removed`` sits at or above ``delivered``.
+    """
+
+    sim_time_s: float
+    frame: int
+    downlink_id: int
+    link_active: int
+    removal_policy: int
+    bit_rate_request_bps: float
+    delivered_data_rate_bps: float
+    queued_bits: float
+    cumulative_delivered_bits: float
+    cumulative_removed_bits: float
+
+
 def decode_hinge_state(payload: bytes) -> HingeState:
     """Decode the body of a ``BSK_LINK/HingeState`` frame."""
     lib = _lib()
@@ -460,6 +485,24 @@ def decode_hinge_state(payload: bytes) -> HingeState:
         hinge_id=obj["HingeId"](),
         angle_deg=obj["Angle_deg"](),
         angle_rate_dps=obj["AngleRate_dps"](),
+    )
+
+
+def decode_downlink_state(payload: bytes) -> DownlinkState:
+    """Decode the body of a ``BSK_LINK/DownlinkState`` frame."""
+    lib = _lib()
+    obj = entry("BSK_LINK/DownlinkState")(lib.PackedObject(payload))
+    return DownlinkState(
+        sim_time_s=obj["SimTimeS"](),
+        frame=obj["Frame"](),
+        downlink_id=obj["DownlinkId"](),
+        link_active=obj["LinkActive"](),
+        removal_policy=obj["RemovalPolicy"](),
+        bit_rate_request_bps=obj["BitRateRequestBps"](),
+        delivered_data_rate_bps=obj["DeliveredDataRateBps"](),
+        queued_bits=obj["QueuedBits"](),
+        cumulative_delivered_bits=obj["CumulativeDeliveredBits"](),
+        cumulative_removed_bits=obj["CumulativeRemovedBits"](),
     )
 
 
