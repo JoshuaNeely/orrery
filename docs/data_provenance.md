@@ -310,11 +310,13 @@ the bench plant, seats in `tests/test_gyro_scale_exhibit.py`:
 The consequence is about bounds, not about the plant. Every error term the yard's
 twenty plants declare today is stationary — `coarseSunSensor.noise_sigma`,
 `imuSensor.gyro_bias` and `gyro_walk`, `magnetometer.noise_sigma`,
-`starTracker.white_noise` — and `attitude` names exactly one of them as a bound
-(`angle_sigma = white_noise`). A bound built from a stationary sigma is the same size
+`starTracker.white_noise` — a census `tests/test_error_model_census.py` pins, and
+which the registry bounds in exactly one case: `attitude` names
+`angle_sigma = white_noise`. A bound built from a stationary sigma is the same size
 whether the craft holds or slews, so it cannot be the bound for a term whose size is
 rate × time. Nothing refuses a scenario that declares a factor, and nothing currently
-grades one: no plant in the repository declares `gyro_scale` or `accel_scale`.
+grades one: no plant in the repository declares `gyro_scale` or `accel_scale`, and the
+same test refuses the day one does.
 
 So a factor is admitted by the schema and unaddressed here. If a plant comes to carry
 one, the bound has to be told three things the registry does not store — the declared
