@@ -292,6 +292,35 @@ Declaring degrees is not free of company: a `sensorThermal` subscribes to
 Nothing already in the plant is displaced, which is the half of the absence law a
 new subscriber can break.
 
+### A factor is not a sigma
+
+`imuSensor` accepts `gyro_scale`, a per-axis multiplier, and Basilisk applies it to
+whatever the instrument outputs: `report = scale ⊙ (rate + bias + walk)`. Measured on
+the bench plant, seats in `tests/test_gyro_scale_exhibit.py`:
+
+- A vehicle pointed at its reference and **not turning**, `gyro_scale =
+  [1.02, 1.02, 1.02]`, reads exactly 1.02 × its declared bias on every axis. A factor
+  never vanishes; a maneuver only makes it bigger.
+- The same declaration on a vehicle turning at 0.048 rad/s adds 9.6e-4 rad/s — about
+  2400 times what the same declaration adds at rest. One field, two magnitudes.
+- Integrating the instrument over the bench's 120 s, a factor of one part in a
+  thousand accumulates 5.7e-3 rad of attitude against the 5.2e-4 rad that
+  `3·sqrt(3) × white_noise` allows: eleven times the declared bound.
+
+The consequence is about bounds, not about the plant. Every error term the yard's
+twenty plants declare today is stationary — `coarseSunSensor.noise_sigma`,
+`imuSensor.gyro_bias` and `gyro_walk`, `magnetometer.noise_sigma`,
+`starTracker.white_noise` — and `attitude` names exactly one of them as a bound
+(`angle_sigma = white_noise`). A bound built from a stationary sigma is the same size
+whether the craft holds or slews, so it cannot be the bound for a term whose size is
+rate × time. Nothing refuses a scenario that declares a factor, and nothing currently
+grades one: no plant in the repository declares `gyro_scale` or `accel_scale`.
+
+So a factor is admitted by the schema and unaddressed here. If a plant comes to carry
+one, the bound has to be told three things the registry does not store — the declared
+factor, the rate it multiplies and the horizon it integrates over — or the row has to
+say, as `fuel` and `power` do, that it promises no verdict.
+
 ## What the boundary does not yet hold
 
 Three gaps are known and named rather than papered over:
