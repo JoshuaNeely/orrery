@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -200,3 +201,43 @@ def test_every_live_gate_names_the_driver_it_runs() -> None:
             assert check["cmd"].startswith("bash scripts/"), (
                 f"{check['name']}: live checks run a driver script, not an inline blob"
             )
+
+
+def test_a_second_ladder_is_refused_before_it_runs_anything() -> None:
+    """Two ladders tear down one fleet, so only one may hold the yard.
+
+    The collision is invisible in the report it produces: the second run's craft
+    dies when the first one's teardown-and-restore passes through it, and every
+    feature after the death fails as a connection error - a verdict that reads as
+    broken firmware rather than as two harnesses fighting.
+    """
+    lock = REPO / "state" / "verify.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    held = subprocess.Popen(
+        ["flock", "-x", str(lock), "-c", "sleep 60"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        # Wait for the holder, so this seat never runs a real gate by racing it.
+        for _ in range(200):
+            free = subprocess.run(
+                ["flock", "-n", str(lock), "-c", "true"], capture_output=True, timeout=10
+            )
+            if free.returncode != 0:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("flock never took the lock: the seat proves nothing")
+        done = subprocess.run(
+            ["bash", str(RUNNER), "--tier", "offline", "--only", "format"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert done.returncode == 2, f"a second ladder ran anyway: {done.stdout[:200]}"
+        assert "another ladder" in done.stderr, done.stderr[:200]
+        assert "=== orrery checks" not in done.stdout, "the refused ladder reached the plan"
+    finally:
+        held.terminate()
+        held.wait(timeout=10)

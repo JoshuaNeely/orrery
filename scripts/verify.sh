@@ -155,6 +155,26 @@ if [ "$LIST_ONLY" -eq 1 ]; then
 fi
 
 # --- preflight --------------------------------------------------------------
+# One ladder at a time. Two of them tear down and re-raise the SAME fleet, and
+# the loser's report is a verdict on nothing: its craft dies mid-run and every
+# feature after the death fails as a connection error, which reads like firmware
+# that does not work. The lock lives on this process's own file descriptor, so a
+# killed ladder cannot leave it stuck, and the refusal names the holder.
+LOCK="$STATE_DIR/verify.lock"
+if ! command -v flock >/dev/null 2>&1; then
+    echo "verify.sh: no flock(1) on this host, and an unenforced lock is not a lock." >&2
+    echo "          Install util-linux, or run one ladder by hand." >&2
+    exit 2
+fi
+mkdir -p "$STATE_DIR"
+exec 9>"$LOCK"
+if ! flock -n 9; then
+    echo "verify.sh: another ladder holds $LOCK (pid $(cat "$LOCK" 2>/dev/null || echo '?'))," >&2
+    echo "          and two ladders fight over one fleet: wait for that pid, or stop it." >&2
+    exit 2
+fi
+printf '%s\n' "$$" >&9
+
 mkdir -p "$LOG_DIR"
 RESULTS=()
 FAILURES=0
