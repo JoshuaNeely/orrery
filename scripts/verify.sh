@@ -160,7 +160,11 @@ fi
 # feature after the death fails as a connection error, which reads like firmware
 # that does not work. The lock lives on this process's own file descriptor, so a
 # killed ladder cannot leave it stuck, and the refusal names the holder.
-LOCK="$STATE_DIR/verify.lock"
+#
+# VERIFY_LOCK moves the lock to another file. The mirror test needs it: that seat
+# runs INSIDE this runner's own pytest gate, so a seat that reached for the
+# default path would queue behind the ladder that launched it - forever.
+LOCK="${VERIFY_LOCK:-$STATE_DIR/verify.lock}"
 if ! command -v flock >/dev/null 2>&1; then
     echo "verify.sh: no flock(1) on this host, and an unenforced lock is not a lock." >&2
     echo "          Install util-linux, or run one ladder by hand." >&2

@@ -27,6 +27,10 @@ TEXT = RUNNER.read_text(encoding="utf-8")
 # also the honest description of what a teardown needs installed.
 ALLOWED_ENTRY = re.compile(r'^\s*"(?P<entry>(?:offline|build|live|census)\|[^"]*)"\s*$')
 
+# How a test would spell the lock path the runner takes by default: the state
+# directory plus the lock's name, in either quoting style.
+DEFAULT_LOCK = re.compile(r"""state['"]?\s*/\s*['"]?verify[.]lock""")
+
 
 def gate_entries() -> list[dict[str, str]]:
     """The GATES table, parsed rather than trusted.
@@ -203,7 +207,9 @@ def test_every_live_gate_names_the_driver_it_runs() -> None:
             )
 
 
-def test_a_second_ladder_is_refused_before_it_runs_anything() -> None:
+def test_a_second_ladder_is_refused_before_it_runs_anything(
+    tmp_path: Path,
+) -> None:
     """Two ladders tear down one fleet, so only one may hold the yard.
 
     The collision is invisible in the report it produces: the second run's craft
@@ -211,25 +217,42 @@ def test_a_second_ladder_is_refused_before_it_runs_anything() -> None:
     feature after the death fails as a connection error - a verdict that reads as
     broken firmware rather than as two harnesses fighting.
 
-    The seat holds the lock on its OWN descriptor: a helper process that inherits
-    a locked descriptor outlives the helper, and a leaked holder locks the yard
-    for the whole lifetime of the thing that inherited it.
+    The seat grades that refusal on its own lock file (`VERIFY_LOCK`), and takes
+    it without blocking, because this test runs inside the ladder's own pytest
+    gate: reaching for the default path would queue behind the run that launched
+    it, and a blocked mirror is a hung build.
     """
-    lock_path = REPO / "state" / "verify.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR)
+    lock = tmp_path / "verify.lock"
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         done = subprocess.run(
             ["bash", str(RUNNER), "--tier", "offline", "--only", "format"],
             capture_output=True,
             text=True,
             timeout=120,
+            env={**os.environ, "VERIFY_LOCK": str(lock)},
         )
         assert done.returncode == 2, f"a second ladder ran anyway: {done.stdout[:200]}"
         assert "another ladder" in done.stderr, done.stderr[:200]
-        assert "(pid " in done.stderr, "the refusal does not name the holder"
+        assert str(lock) in done.stderr, "the refusal names a different lock than it holds"
         assert "=== orrery checks" not in done.stdout, "the refused ladder reached the plan"
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
+
+
+def test_no_mirror_reaches_for_the_running_ladders_lock() -> None:
+    """A test that takes the yard's real lock hangs the run that launched it.
+
+    `--tier live` holds that lock across every gate, and its first gate is the
+    suite, so a seat that reaches for the default path queues behind its own
+    parent forever. The refusal is graded on a file of the seat's own.
+    """
+    offenders = [
+        f"{path.name}:{number}"
+        for path in sorted((REPO / "tests").glob("test_*.py"))
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if DEFAULT_LOCK.search(line)
+    ]
+    assert not offenders, f"a mirror would queue behind the ladder running it: {offenders}"
