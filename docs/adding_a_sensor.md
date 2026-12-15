@@ -51,7 +51,7 @@ Two rules hold that table together, and a third governs how many:
   names, and rows naming one type must agree — the loader refuses the
   disagreement like a wrong topic.
 
-## Four rules you cannot work around
+## Five rules you cannot work around
 
 1. **The hardware has to be a named type in bskforge's schema.** A fleet file names
    hardware; it does not build it. Hardware that no schema type names is invisible
@@ -77,6 +77,12 @@ Two rules hold that table together, and a third governs how many:
    Change the sigma and the bound moves with it, and a fitted device with a
    missing or zero sigma stops the check by name — a bound of nothing grades a
    tautology.
+5. **A row is landed by a scenario, not by a registry edit.** Nothing else calls
+   the provider or raises the presence bit: a part no fleet file declares has never
+   had its bytes packed, its ingest path entered, or its byte read back as FITTED.
+   So a row lands with a flight that names the hardware — even a small one — and
+   the offline seats that prove absence prove it by building the *declared* world
+   next to the undeclared one.
 
 ## Before you write anything
 
@@ -132,15 +138,20 @@ subscribers = []                   # only if another app reads it: audited again
 [part.declared]
 range_sigma = "range_noise"        # a FIELD NAME in the vehicle's device block, not a number
 
-[part.check]
+[part.exhibit]
 kind = "truth_pair"
-compare = "scalar"                 # must be a comparison the acceptance check can execute
+compare = "vector3"                # the check executes vector3, rotation_mrp and los_angle
 flight_packet = "BSK_LINK_ALTITUDE_STATE_TLM"
 truth_packet = "TRUTH_STATE_TLM"
 floor = 0.5                        # under floor x sigma the wire is an oracle, not a sensor
 ceiling = "3sqrt3"                 # over it, two worlds share one bus
 epoch = "strict"
 ```
+
+A part whose reading is one number has no comparison the check executes, and a row
+may not promise a verdict it cannot deliver. Either the check grows first, or the
+pair is graded where both numbers already exist: the thermal gauge is graded in the
+plant, by `tests/test_thermal_exhibit.py`, because no truth packet carries degrees.
 
 `bskforge_type` (or `bskforge_types` for a bundle) answers one precise question:
 **would a vehicle carrying these devices stream this container?** List the
@@ -186,9 +197,12 @@ below) because the binary was built from a different catalog than the world runs
 ### 5. Make the world produce it
 
 `sim/forge_scenario.py`, in two places: a property that asks whether this plant
-carries the device, a provider that reads the *device's own* output message, and
-one `if` line in `plant_observers` that installs it only when the property is
-true.
+carries the device, and a provider that reads the *device's own* output message.
+`plant_observers` walks the registry — a row's `presence` names a fact in
+`STREAM_FACTS`, its `provider` names a method in `STREAM_PROVIDERS` — so landing a
+mechanical frame row costs those two entries and nothing else. The module refuses
+to import on a row that names a fact the rig does not know, which is what keeps the
+table from drifting behind `registry/parts.toml`.
 
 ```python
 @property
@@ -210,9 +224,20 @@ def altimeter_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
 ```
 
 ```python
-    if body.has_plant_altimeter:  # plant_observers(), in registry order
-        observers[PART_ROWS["altimeter"].zmq_topic] = lambda: body.altimeter_state_bytes(*clock())
+STREAM_FACTS = {..., "plant_altimeter": lambda b: b.has_plant_altimeter}
+STREAM_PROVIDERS = {..., "altimeter_state": "altimeter_state_bytes"}
 ```
+
+The subscriber is the callable: `self._altimeter_sub()` returns the last written
+payload, while `read()` belongs to the message and not to the subscriber. The first
+call is where a provider's wrong shape shows, which is rule five's whole point.
+
+Hardware declared as a craft-level section (`[spacecraft.power]`,
+`[spacecraft.thermal]`) has no `[[spacecraft.sensors]]` block, so nothing hands its
+`bskforge_type` to the presence mask: it joins `ForgeBody.fitted_types` where power
+joins it, or the operator's screen reads a part the craft carries as `UNFITTED`.
+The same shape is why such a type's `instances` cap has to be counted in the mount
+law walk by hand — the walk reads sensor and effector blocks.
 
 Two properties come with that shape. `encode_container` looks its container up in
 the *landed* rows and raises if the name is not there, so a provider cannot invent
@@ -309,7 +334,7 @@ the digest moving on purpose is the evidence that it closed.
 | `instances` | how many mounts of the type one vehicle may carry (single unless the row raises it, and only for hardware it names) | the loader (agreement) and the world-build door (count) |
 | `instance_field` | the container entry naming WHICH device a frame carries; the handshake counts ids so a verdict names the instance that stalled | the loader (landed frame rows, four slots) and the boot handshake (per-id masks) |
 | `[part.declared]` | field *names* whose values are the acceptance bounds | read out of the fleet file at run time |
-| `[part.check]` | the promise the part arrives with: what is compared, against what, within what | the acceptance check refuses what it cannot execute |
+| `[part.exhibit]` | the promise the part arrives with: what is compared, against what, within what | the acceptance check refuses what it cannot execute |
 
 ## What the part arrives with, for free
 

@@ -45,17 +45,31 @@ FLOOR = 0.2 * SIGMA_C
 NORMAL_B = [0.0, 0.0, 1.0]
 
 
-def _thermal_scenario(tmp_path: Path, *, sigma: float | None) -> Path:
-    """The bench plant with one panel and one thermometer bolted to it.
+def _gauge_name(index: int) -> str:
+    """The first gauge keeps the plain name the other seats read by tag."""
+    return "panel_gauge" if index == 1 else f"panel_gauge_{index}"
+
+
+def _thermal_scenario(tmp_path: Path, *, sigma: float | None, gauges: int = 1) -> Path:
+    """The bench plant with one panel and thermometers bolted to it.
 
     Args:
         tmp_path: Directory to write the variant scenario into.
         sigma: The gauge's noise, or ``None`` for a gauge with no error model.
+        gauges: How many thermometers to declare, all reading the same node.
 
     Returns:
         The variant scenario's path.
     """
     error = f"noise_sigma_C = {sigma}" if sigma is not None else "# no error model declared"
+    declared = "".join(
+        "[[spacecraft.thermal.gauges]]\n"
+        + f'name = "{_gauge_name(index)}"\n'
+        + 'reads = "panel"\n'
+        + f"{error}\n"
+        + f"rng_seed = {SEED}\n\n"
+        for index in range(1, gauges + 1)
+    )
     block = (
         "[spacecraft.thermal]\n\n"
         "[[spacecraft.thermal.sensors]]\n"
@@ -66,12 +80,7 @@ def _thermal_scenario(tmp_path: Path, *, sigma: float | None) -> Path:
         "area_m2 = 0.04\n"
         "emissivity = 0.90\n"
         "absorptivity = 0.40\n"
-        f"normal_B = {NORMAL_B}\n\n"
-        "[[spacecraft.thermal.gauges]]\n"
-        'name = "panel_gauge"\n'
-        'reads = "panel"\n'
-        f"{error}\n"
-        f"rng_seed = {SEED}\n\n"
+        f"normal_B = {NORMAL_B}\n\n" + declared
     )
     text = BURN_TOML.read_text()
     anchor = "[[spacecraft.effectors]]"
@@ -174,3 +183,23 @@ def test_a_craft_that_says_nothing_about_degrees_builds_no_thermal(tmp_path: Pat
         "eclipse",
     }, f"thermal joined the plant as {sorted(fitted - plain)}"
     assert not plain - fitted, "adding degrees must not displace a module that was there"
+
+
+def test_the_registry_cap_on_thermometers_is_the_one_that_refuses(
+    tmp_path: Path,
+) -> None:
+    """Four gauges fly, five do not: the law the registry states is the law built.
+
+    A cap that refused everything would pass a test that only counts the refusal,
+    so the allowed count is built here too.
+    """
+    for count, refuses in ((4, False), (5, True)):
+        config = load_scenario(_thermal_scenario(tmp_path, sigma=SIGMA_C, gauges=count))
+        (sc_cfg,) = config.spacecraft
+        built = fz.ScenarioRunner(config).build()
+        if refuses:
+            with pytest.raises(fz.ForgeError, match=f"{count} thermal mounts"):
+                fz.ForgeBody(built.context, sc_cfg, control_period_s=1.0)
+        else:
+            body = fz.ForgeBody(built.context, sc_cfg, control_period_s=1.0)
+            assert body.has_plant_thermal, "four gauges are hardware the bus must see"

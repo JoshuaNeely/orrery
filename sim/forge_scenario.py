@@ -385,6 +385,11 @@ class ForgeBody:
             | ({"camera"} if cams else frozenset())
             | ({"fuel_tank"} if tanks else frozenset())
             | ({"power"} if sc_cfg.power is not None else frozenset())
+            # Degrees ride the same rule as watts: the section is craft-level, so
+            # the thermometer list is the declaration. A vehicle whose panel has no
+            # gauge reports no hardware, because the frame it would fill is a
+            # gauge's report.
+            | ({"thermal"} if sc_cfg.thermal is not None and sc_cfg.thermal.gauges else frozenset())
             | ({"reactionWheels"} if sc_cfg.reaction_wheels() is not None else frozenset())
         )
         # Instances, kept as manifest data like the fit: WHICH ids of a
@@ -591,8 +596,14 @@ class ForgeBody:
         # past the rule now stops the world build, naming the part and the
         # count. Unlegislated types (the plant IMU, command-path effectors)
         # are physics the wire does not carry, and stay uncapped.
+        # Thermometers are not sensor blocks - the section is craft-level - so the
+        # cap on gauges is counted here or the row's law of four is a number
+        # nothing reads.
+        gauge_count = len(sc_cfg.thermal.gauges) if sc_cfg.thermal is not None else 0
         law = mount_law_violations(
-            [s.type for s in sc_cfg.sensors] + [e.type for e in sc_cfg.effectors]
+            [s.type for s in sc_cfg.sensors]
+            + [e.type for e in sc_cfg.effectors]
+            + ["thermal"] * gauge_count
         )
         if law:
             raise ForgeError(f"{self.name}: {law[0]}")
@@ -1414,7 +1425,7 @@ class ForgeBody:
                     "SimTimeS": float(sim_time_s),
                     "Frame": int(frame),
                     "GaugeId": index,
-                    "Temp_C": float(sub.read().temperature),
+                    "Temp_C": float(sub().temperature),
                 },
             )
             for index, sub in enumerate(self._thermal, start=1)

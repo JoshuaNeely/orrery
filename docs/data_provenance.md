@@ -267,6 +267,31 @@ bus that browns out change what the vehicle does. A gauge that lies changes only
 what the operator sees. The rows stay apart so the ladder can say which rung each
 is on, and a brownout exhibit never gets to borrow a sensor's error budget.
 
+### Degrees: the instrument, built
+
+`thermal` is option 2 taken. `sensorThermal` is the node whose temperature the
+simulation integrates — sunlight raises it, a shadow lets it fall — and
+`tempMeasurement` is the vehicle's opinion of it, seeded per gauge
+(`noise_sigma_C`, `rng_seed`). Only the opinion rides the bus: `ThermalState`
+(32 bytes — `SimTimeS`, `Frame`, `GaugeId`, `Temp_C`) from the gauge's
+`tempOutMsg`. The node's own number is the simulation's, so it belongs to the truth
+channel, and that channel carries no degrees today.
+
+That is also why the row promises no `truth_pair`. A bound between a measurement
+and the number it was made from, one packet apart, grades its own arithmetic. The
+pair is graded where both numbers exist — in-process, before any container fixes the
+shape of the claim. `tests/test_thermal_exhibit.py` seats that a gauge declaring
+1.5 °C errs at its own declared scale — measured 0.99 σ over the settled half — that
+a gauge declaring *nothing* equals its node on every sample (perfect agreement, zero
+evidence), and that the node moves at all. The
+scenario that flies it, `sim/scenarios/thermal_probe.toml`, runs its panel from
++20.5 °C to +15.7 °C by setting into a shadow the kernels cast.
+
+Declaring degrees is not free of company: a `sensorThermal` subscribes to
+`sunEclipseInMsg`, so a craft that gains a panel gains the world's shadow model.
+Nothing already in the plant is displaced, which is the half of the absence law a
+new subscriber can break.
+
 ## What the boundary does not yet hold
 
 Three gaps are known and named rather than papered over:

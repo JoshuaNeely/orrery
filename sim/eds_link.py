@@ -410,6 +410,28 @@ def decode_power_state(payload: bytes) -> PowerState:
 
 
 @dataclass(frozen=True)
+class ThermalState:
+    """A decoded ``BSK_LINK/ThermalState`` frame (one thermometer's own report)."""
+
+    sim_time_s: float
+    frame: int
+    gauge_id: int
+    temp_c: float
+
+
+def decode_thermal_state(payload: bytes) -> ThermalState:
+    """Decode the body of a ``BSK_LINK/ThermalState`` frame."""
+    lib = _lib()
+    obj = entry("BSK_LINK/ThermalState")(lib.PackedObject(payload))
+    return ThermalState(
+        sim_time_s=obj["SimTimeS"](),
+        frame=obj["Frame"](),
+        gauge_id=obj["GaugeId"](),
+        temp_c=obj["Temp_C"](),
+    )
+
+
+@dataclass(frozen=True)
 class OpNavState:
     """A decoded ``BSK_LINK/OpNavState`` frame (CAM: planet knowledge from pixels)."""
 
