@@ -132,6 +132,17 @@
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
+          <Entry name="FittedHinge" type="BASE_TYPES/uint8" shortDescription="hinged appendage presence">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="UNFITTED" value="0" />
+                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="UNKNOWN" value="255" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
           <Entry name="FittedMagnetometer" type="BASE_TYPES/uint8" shortDescription="magnetometer presence (the rung's exit instrument)" >
             <Constraints>
               <EnumeratedValueConstraint>

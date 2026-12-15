@@ -25,21 +25,25 @@ __all__ = [
     "BurnCommand",
     "ContactState",
     "FitManifest",
+    "HingeState",
     "NavState",
     "OnboardState",
     "OpNavState",
     "PowerState",
     "StepAck",
+    "ThermalState",
     "TorqueCommand",
     "available",
     "decode_burn_command",
     "decode_contact_state",
     "decode_fit_manifest",
+    "decode_hinge_state",
     "decode_nav_state",
     "decode_onboard_state",
     "decode_opnav_state",
     "decode_power_state",
     "decode_step_ack",
+    "decode_thermal_state",
     "decode_torque_command",
     "encode_burn_command",
     "encode_container",
@@ -428,6 +432,34 @@ def decode_thermal_state(payload: bytes) -> ThermalState:
         frame=obj["Frame"](),
         gauge_id=obj["GaugeId"](),
         temp_c=obj["Temp_C"](),
+    )
+
+
+@dataclass(frozen=True)
+class HingeState:
+    """A decoded ``BSK_LINK/HingeState`` frame (one joint's own state).
+
+    Angle and rate only. The joint is a simulation state, not an instrument's
+    opinion, so a frame of this family ships truth and carries no verdict.
+    """
+
+    sim_time_s: float
+    frame: int
+    hinge_id: int
+    angle_deg: float
+    angle_rate_dps: float
+
+
+def decode_hinge_state(payload: bytes) -> HingeState:
+    """Decode the body of a ``BSK_LINK/HingeState`` frame."""
+    lib = _lib()
+    obj = entry("BSK_LINK/HingeState")(lib.PackedObject(payload))
+    return HingeState(
+        sim_time_s=obj["SimTimeS"](),
+        frame=obj["Frame"](),
+        hinge_id=obj["HingeId"](),
+        angle_deg=obj["Angle_deg"](),
+        angle_rate_dps=obj["AngleRate_dps"](),
     )
 
 

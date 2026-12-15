@@ -21,21 +21,24 @@
 /* type: gpsReceiver */
 #define BSK_FIT_TYPE_GPS_RECEIVER 3
 
+/* type: hinge */
+#define BSK_FIT_TYPE_HINGE 4
+
 /* type: magnetometer */
-#define BSK_FIT_TYPE_MAGNETOMETER 4
+#define BSK_FIT_TYPE_MAGNETOMETER 5
 
 /* type: power */
-#define BSK_FIT_TYPE_POWER 5
+#define BSK_FIT_TYPE_POWER 6
 
 /* type: reactionWheels */
-#define BSK_FIT_TYPE_REACTION_WHEELS 6
+#define BSK_FIT_TYPE_REACTION_WHEELS 7
 
 /* type: starTracker */
-#define BSK_FIT_TYPE_STAR_TRACKER 7
+#define BSK_FIT_TYPE_STAR_TRACKER 8
 
 /* type: thermal */
-#define BSK_FIT_TYPE_THERMAL 8
+#define BSK_FIT_TYPE_THERMAL 9
 
-#define BSK_LINK_FIT_TYPE_COUNT 9
+#define BSK_LINK_FIT_TYPE_COUNT 10
 
 #endif /* ORRERY_FIT_TYPES_H */

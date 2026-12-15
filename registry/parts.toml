@@ -421,3 +421,44 @@ instances = { thermal = 4 }            # four thermometers per vehicle: the cap 
 # No [part.exhibit]: the gauge's truth is the node it reads, and no truth packet
 # carries degrees. tests/test_thermal_exhibit.py grades that pair where both
 # numbers exist - in the plant - rather than inventing a wire to compare on.
+
+[[part]]
+name = "hinge"
+display = "hinged appendage (one joint's angle and rate, in degrees)"
+landed = true                          # the circuit exists end to end
+bskforge_type = "hinge"                # the CRAFT-LEVEL list [[spacecraft.hinge]]: one entry
+#                                       per joint, so a vehicle claims this row exactly when a
+#                                       joint was built (absence, never zero-filled). Hinge
+#                                       entries carry no `type` field, so the list's presence
+#                                       is the whole declaration.
+plant_output = "hingedRigidBodyOutMsg" # the joint's own state message, one artifact
+zmq_topic = "HINGESTATE"
+stream_slot = 11                       # the stream's tail: new frames join last
+presence = "plant_hinge"
+provider = "hinge_state"
+eds_container = "BSK_LINK/HingeState"
+container_bytes = 40                   # SimTimeS + Frame + HingeId + Angle_deg + AngleRate_dps,
+#                                       every field an 8-byte scalar: sequential, no padding
+topic_offset = 223                     # 222 thermal: a retired id stays retired
+topic_name = "BSK_LINK_HINGE_STATE_TLM_TOPICID"
+mid_name = "BSK_LINK_HINGE_STATE_TLM"
+evs_info = "BSK_LINK_HINGE_STATE_INF_EID"
+evs_info_id = 40                       # 39 thermal
+evs_label = "hinge angle"
+consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
+subscribers = []                       # nothing aboard reads its own flex: a swinging array is
+#                                       a fact for the ground and for the bus's own rate, never
+#                                       a rudder - no anti-swing control exists to be fed
+#   HingeId names the joint inside the payload itself, 1-based over the declared joints, so the
+#   frame naming a swinging array is the frame from it. No instance_field: the declared-id
+#   region is for parts the ground aims knowledge AT, and a joint is read-only in both
+#   directions - no command in the yard drives a stage.
+instances = { hinge = 2 }              # two joints per vehicle: the pair of arrays the container,
+#                                       the screens and the forge's mount check all hold
+# No [part.declared]: a joint declares no error term. Its angle and rate are the simulation's
+# own states, so the frame is truth shipped, in the class of fuel and power - it promises no
+# verdict, and no bound is invented for a number that has no instrument to disagree with.
+# What the row does promise is physics, and tests/test_hinge_plant.py seats it: the beat is
+# 2*pi*sqrt(I/k), the damped envelope falls with time constant 2I/c, and the bus counter-rotates
+# by I_panel*thetaDot/I_hub. What the row must NEVER promise is a held reference: the schema's
+# angle_ref_deg moves nothing, because no motor stage is built - see the same test.

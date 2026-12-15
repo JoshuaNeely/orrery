@@ -164,6 +164,7 @@ static int32 OBC_HK_AppInit(void)
     OBC_HK_AppData.HkTlm.Payload.FittedCoarseSunSensor  = 255;
     OBC_HK_AppData.HkTlm.Payload.FittedFuelTank         = 255;
     OBC_HK_AppData.HkTlm.Payload.FittedGpsReceiver      = 255;
+    OBC_HK_AppData.HkTlm.Payload.FittedHinge            = 255;
     OBC_HK_AppData.HkTlm.Payload.FittedMagnetometer     = 255;
     OBC_HK_AppData.HkTlm.Payload.FittedPower            = 255;
     OBC_HK_AppData.HkTlm.Payload.FittedReactionWheels   = 255;
@@ -320,6 +321,8 @@ void OBC_HK_AppMain(void)
                                 (uint8)((Types >> BSK_FIT_TYPE_FUEL_TANK) & 1u);
                             OBC_HK_AppData.HkTlm.Payload.FittedGpsReceiver =
                                 (uint8)((Types >> BSK_FIT_TYPE_GPS_RECEIVER) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.FittedHinge =
+                                (uint8)((Types >> BSK_FIT_TYPE_HINGE) & 1u);
                             OBC_HK_AppData.HkTlm.Payload.FittedMagnetometer =
                                 (uint8)((Types >> BSK_FIT_TYPE_MAGNETOMETER) & 1u);
                             OBC_HK_AppData.HkTlm.Payload.FittedPower =

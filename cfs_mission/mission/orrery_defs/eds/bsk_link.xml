@@ -196,6 +196,23 @@
         </EntryList>
       </ContainerDataType>
 
+      <!-- Basilisk -> ground: one joint's state for one sim instant (structure rung). The
+           joint is the simulation's own state, not an instrument's opinion, so the frame
+           ships truth and promises no verdict - the class of fuel and power. Angle and rate
+           only: the schema's reference angle moves nothing (no motor stage is built), so a
+           frame claiming a held position would state a control law this plant does not have.
+           HingeId is the 1-based declaration index, so multi-joint vehicles ride the same
+           container append-only. -->
+      <ContainerDataType name="HingeState" shortDescription="One hinged appendage reporting its angle and rate for one sim instant">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
+          <Entry name="HingeId" type="uint64" shortDescription="1-based index of the joint within the vehicle's declared hinges" />
+          <Entry name="Angle_deg" type="float64" shortDescription="hinge angle about the hinge frame's s2 axis [deg]" />
+          <Entry name="AngleRate_dps" type="float64" shortDescription="hinge angle rate [deg/s]" />
+        </EntryList>
+      </ContainerDataType>
+
       <!-- Basilisk -> ground: the ACCESS VERDICT for one sim instant (contact
            rung). The world computes it at ground stations the vehicle never
            claims as hardware; the row is infrastructure, not a part: the craft
@@ -587,6 +604,12 @@
         </EntryList>
       </ContainerDataType>
 
+      <ContainerDataType name="HingeStateTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="HingeState" />
+        </EntryList>
+      </ContainerDataType>
+
       <ContainerDataType name="AttitudeStateTlm" baseType="CFE_HDR/TelemetryHeader">
         <EntryList>
           <Entry name="Payload" type="AttitudeState" />
@@ -760,6 +783,11 @@
               <GenericTypeMap name="TelemetryDataType" type="ThermalStateTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="HINGE_STATE_TLM" shortDescription="Software bus ingested hinged appendage state" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="HingeStateTlm" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="ATTITUDE_STATE_TLM" shortDescription="Software bus ingested star tracker attitude fix (opinion, never truth)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="AttitudeStateTlm" />
@@ -826,6 +854,7 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="ContactStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CONTACT_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="PowerStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_POWER_STATE_TLM_TOPICID}" />
           <Variable type="BASE_TYPES/uint16" readOnly="true" name="ThermalStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_THERMAL_STATE_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="HingeStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_HINGE_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="AttitudeStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_ATTITUDE_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="OpNavStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_OPNAV_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CamStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CAM_STATE_TLM_TOPICID}" />
@@ -847,6 +876,7 @@
             <ParameterMap interface="CONTACT_STATE_TLM" parameter="TopicId" variableRef="ContactStateTlmTopicId" />
             <ParameterMap interface="POWER_STATE_TLM" parameter="TopicId" variableRef="PowerStateTlmTopicId" />
           <ParameterMap interface="THERMAL_STATE_TLM" parameter="TopicId" variableRef="ThermalStateTlmTopicId" />
+            <ParameterMap interface="HINGE_STATE_TLM" parameter="TopicId" variableRef="HingeStateTlmTopicId" />
             <ParameterMap interface="ATTITUDE_STATE_TLM" parameter="TopicId" variableRef="AttitudeStateTlmTopicId" />
             <ParameterMap interface="OPNAV_STATE_TLM" parameter="TopicId" variableRef="OpNavStateTlmTopicId" />
             <ParameterMap interface="CAM_STATE_TLM" parameter="TopicId" variableRef="CamStateTlmTopicId" />

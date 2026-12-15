@@ -13,7 +13,7 @@
 
 #include "cfe.h"
 #include "orrery_msgids.h"
-#define BSK_LINK_FRAME_ROWS 10
+#define BSK_LINK_FRAME_ROWS 11
 #define BSK_LINK_FRAME_MAX_PAYLOAD 128
 #define BSK_LINK_FIT_ID_SLOTS 4
 
@@ -23,7 +23,7 @@
  * FitManifest; a mismatch means one side is stale, which no size check
  * can see (a stale binary is perfectly self-consistent). Rebuild:
  * uv run python -m codegen.emit_frames, then cfs_mission/build.sh. */
-#define BSK_LINK_FIT_REGISTRY_HASH 0x118d6110u
+#define BSK_LINK_FIT_REGISTRY_HASH 0x2b6cb939u
 
 typedef struct
 {
@@ -87,6 +87,11 @@ static const BskLink_WorldFrameDef_t BskLink_WorldFrames[BSK_LINK_FRAME_ROWS] = 
     { "THERMALSTATE", "BSK_LINK/ThermalState", BSK_LINK_THERMAL_STATE_TLM_MID,
       /* evs */ 32, 39 /* BSK_LINK_THERMAL_STATE_INF_EID */,
       "temperature gauge",
+      /* id */ NULL, -1 },
+    /* name: hinge - hinged appendage (one joint's angle and rate, in degrees) */
+    { "HINGESTATE", "BSK_LINK/HingeState", BSK_LINK_HINGE_STATE_TLM_MID,
+      /* evs */ 40, 40 /* BSK_LINK_HINGE_STATE_INF_EID */,
+      "hinge angle",
       /* id */ NULL, -1 },
 };
 

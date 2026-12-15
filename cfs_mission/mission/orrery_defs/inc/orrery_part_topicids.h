@@ -39,4 +39,7 @@
 /* part: thermal - temperature gauge (one thermometer's report of one node, in Celsius) */
 #define CFE_MISSION_BSK_LINK_THERMAL_STATE_TLM_TOPICID 222
 
+/* part: hinge - hinged appendage (one joint's angle and rate, in degrees) */
+#define CFE_MISSION_BSK_LINK_HINGE_STATE_TLM_TOPICID 223
+
 #endif /* ORRERY_PART_TOPICIDS_H */

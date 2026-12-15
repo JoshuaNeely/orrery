@@ -40,6 +40,7 @@ FLOWN_ORDER = [
     "sunaspect",
     "power",
     "thermal",
+    "hinge",
 ]
 
 

@@ -628,6 +628,7 @@ typedef struct
     uint8  FittedCoarseSunSensor;
     uint8  FittedFuelTank;
     uint8  FittedGpsReceiver;
+    uint8  FittedHinge;       /* hinged appendage presence                  */
     uint8  FittedMagnetometer;
     uint8  FittedPower;
     uint8  FittedReactionWheels;
@@ -720,7 +721,7 @@ _Static_assert(sizeof(FcsSetGain_Payload_t) == 32, "SetGain payload drift vs fcs
 _Static_assert(sizeof(FcsSetWheelLimit_Payload_t) == 8, "SetWheelLimit payload drift vs fcs.xml");
 _Static_assert(sizeof(FcsSetAuthority_Payload_t) == 16, "SetAuthority payload drift vs fcs.xml");
 _Static_assert(sizeof(FcsHkTlm_Payload_t) == 184, "FCS HK payload drift vs fcs.xml");
-_Static_assert(sizeof(ObcHk_Payload_t) == 142, "OBC HK payload drift vs obc.xml");
+_Static_assert(sizeof(ObcHk_Payload_t) == 143, "OBC HK payload drift vs obc.xml");
 _Static_assert(sizeof(CamSetConfig_Payload_t) == 16, "SetConfig payload drift vs cam.xml");
 _Static_assert(sizeof(CamHkTlm_Payload_t) == 48, "CAM HK payload drift vs cam.xml");
 _Static_assert(sizeof(BskCamConfig_Payload_t) == 48, "CamConfig payload drift vs bsk_link.xml");

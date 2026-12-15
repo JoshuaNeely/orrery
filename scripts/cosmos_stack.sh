@@ -56,7 +56,7 @@ run_cli setpassword >/dev/null 2>&1 || true
 # detected" and skips plugin.txt reprocessing, so a gem rebuilt at the same
 # version would never be re-extracted. GEM_VERSION names what is installed:
 # bump it whenever plugin.txt or the generated defs change.
-GEM_VERSION=0.1.39
+GEM_VERSION=0.1.40
 rm -f "$REPO/cosmos_plugin"/openc3-cosmos-orrery-*.gem \
       # a stale gem in here gets bundled as DATA and re-extracts as a nested plugin on load
 docker run --rm -v "$REPO/cosmos_plugin:/p" --user "$(id -u):$(id -g)" ruby:3.4-slim \

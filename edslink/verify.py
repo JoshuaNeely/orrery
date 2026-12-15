@@ -227,6 +227,18 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "Temp_C": 18.4,
         },
     ),
+    # The joint's own state: HingeId picks the joint, and the bus's counter-rate stays
+    # off this frame - it is the same physics on the truth channel.
+    "HingeState": (
+        "<dQQdd",
+        {
+            "SimTimeS": 61.75,
+            "Frame": 61,
+            "HingeId": 1,
+            "Angle_deg": 10.0,
+            "AngleRate_dps": -2.24,
+        },
+    ),
 }
 
 

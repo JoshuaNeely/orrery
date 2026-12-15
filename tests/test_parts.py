@@ -390,6 +390,7 @@ def test_presence_type_order_is_the_pinned_vocabulary() -> None:
         "coarseSunSensor",
         "fuel_tank",
         "gpsReceiver",
+        "hinge",
         "magnetometer",
         "power",
         "reactionWheels",
@@ -410,12 +411,13 @@ def test_generated_presence_header_spells_every_type() -> None:
         "BSK_FIT_TYPE_COARSE_SUN_SENSOR": 1,
         "BSK_FIT_TYPE_FUEL_TANK": 2,
         "BSK_FIT_TYPE_GPS_RECEIVER": 3,
-        "BSK_FIT_TYPE_MAGNETOMETER": 4,
-        "BSK_FIT_TYPE_POWER": 5,
-        "BSK_FIT_TYPE_REACTION_WHEELS": 6,
-        "BSK_FIT_TYPE_STAR_TRACKER": 7,
-        "BSK_FIT_TYPE_THERMAL": 8,
-        "BSK_LINK_FIT_TYPE_COUNT": 9,
+        "BSK_FIT_TYPE_HINGE": 4,
+        "BSK_FIT_TYPE_MAGNETOMETER": 5,
+        "BSK_FIT_TYPE_POWER": 6,
+        "BSK_FIT_TYPE_REACTION_WHEELS": 7,
+        "BSK_FIT_TYPE_STAR_TRACKER": 8,
+        "BSK_FIT_TYPE_THERMAL": 9,
+        "BSK_LINK_FIT_TYPE_COUNT": 10,
     }
     for macro, bit in expected.items():
         assert re.search(rf"#define {macro} {bit}\n", header), f"{macro} != {bit}"

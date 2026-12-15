@@ -41,4 +41,7 @@
 /** \brief temperature gauge (one thermometer's report of one node, in Celsius) (part "thermal") */
 #define BSK_LINK_THERMAL_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_THERMAL_STATE_TLM_TOPICID)
 
+/** \brief hinged appendage (one joint's angle and rate, in degrees) (part "hinge") */
+#define BSK_LINK_HINGE_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_HINGE_STATE_TLM_TOPICID)
+
 #endif /* ORRERY_PART_MSGIDS_H */

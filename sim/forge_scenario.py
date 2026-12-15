@@ -117,6 +117,7 @@ STREAM_FACTS: dict[str, Callable[[ForgeBody], bool]] = {
     "plant_css": lambda b: b.has_plant_css,
     "plant_power": lambda b: b.has_plant_power,
     "plant_thermal": lambda b: b.has_plant_thermal,
+    "plant_hinge": lambda b: b.has_plant_hinge,
 }
 STREAM_PROVIDERS: dict[str, str] = {
     "onboard_state": "onboard_state_bytes",
@@ -129,6 +130,7 @@ STREAM_PROVIDERS: dict[str, str] = {
     "css_state": "css_state_bytes",
     "power_state": "power_state_bytes",
     "thermal_state": "thermal_state_bytes",
+    "hinge_state": "hinge_state_bytes",
 }
 
 # The row names land BEFORE the loop trusts them: a registry row that
@@ -390,6 +392,9 @@ class ForgeBody:
             # gauge reports no hardware, because the frame it would fill is a
             # gauge's report.
             | ({"thermal"} if sc_cfg.thermal is not None and sc_cfg.thermal.gauges else frozenset())
+            # A joint is declared by its list entry, so an empty list claims no hardware and
+            # no presence byte: the frame it would fill is the joint's own state.
+            | ({"hinge"} if sc_cfg.hinge else frozenset())
             | ({"reactionWheels"} if sc_cfg.reaction_wheels() is not None else frozenset())
         )
         # Instances, kept as manifest data like the fit: WHICH ids of a
@@ -578,6 +583,16 @@ class ForgeBody:
             for gauge in (section.gauges if section is not None else [])
         ]
 
+        # STRUCTURE rung: the declared joints, in declaration order, by exact tag. A joint
+        # is built from [[spacecraft.hinge]], so a vehicle that never speaks of one builds
+        # no effector and ships no hinge frame. A declared joint with no module is a build
+        # bug, not an absence, so its tag is indexed. Only the joint is sampled: the bus's
+        # counter-rate is the same physics on the truth channel already.
+        self._hinge = [
+            ctx.modules_by_tag[f"{self.name}_{joint.name}"].hingedRigidBodyOutMsg.addSubscriber()
+            for joint in sc_cfg.hinge
+        ]
+
         # Knowledge: the TOML decides too. A fitted plant IMU becomes the
         # satellite's rate source - its bias and random walk belong to the
         # plant (deterministic per scenario, no Python RNG: the walk rides
@@ -604,6 +619,10 @@ class ForgeBody:
             [s.type for s in sc_cfg.sensors]
             + [e.type for e in sc_cfg.effectors]
             + ["thermal"] * gauge_count
+            # Joints are not sensor blocks either - the list is craft-level - so the cap on
+            # a vehicle's structure is counted here or the row's law of two is a number
+            # nothing reads.
+            + ["hinge"] * len(sc_cfg.hinge)
         )
         if law:
             raise ForgeError(f"{self.name}: {law[0]}")
@@ -869,6 +888,16 @@ class ForgeBody:
         declared. A scenario that never speaks of degrees ships no thermal frame.
         """
         return bool(self._thermal)
+
+    @property
+    def has_plant_hinge(self) -> bool:
+        """Whether the plant declared joints that feed HINGESTATE.
+
+        The tell is the wiring: ``_hinge`` is one entry per joint the bskforge
+        structure phase built, which is one per ``[[spacecraft.hinge]]`` entry. A rigid
+        vehicle ships no hinge frame.
+        """
+        return bool(self._hinge)
 
     @property
     def has_plant_fuel(self) -> bool:
@@ -1429,6 +1458,31 @@ class ForgeBody:
                 },
             )
             for index, sub in enumerate(self._thermal, start=1)
+        ]
+
+    def hinge_state_bytes(self, sim_time_s: float, frame: int) -> list[bytes]:
+        """Pack one ``HingeState`` per declared joint: the joint's state, nothing else.
+
+        Radians on the module, degrees on the wire: the container is written for the
+        operator, and a joint is specified in degrees. Only the joint is read - the
+        bus's counter-rate is the same physics on the truth channel, and restating it
+        here would dress one number up as a check on another. Multi-instance frames ride
+        their topic append-only; ``HingeId`` is the joint's 1-based declaration index, so
+        the frame naming a swinging array is the frame that came from it.
+        """
+        assert self._hinge, "hinge_state_bytes without a declared joint"
+        return [
+            encode_container(
+                "BSK_LINK/HingeState",
+                {
+                    "SimTimeS": float(sim_time_s),
+                    "Frame": int(frame),
+                    "HingeId": index,
+                    "Angle_deg": math.degrees(float(sub().theta)),
+                    "AngleRate_dps": math.degrees(float(sub().thetaDot)),
+                },
+            )
+            for index, sub in enumerate(self._hinge, start=1)
         ]
 
     def fuel_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
