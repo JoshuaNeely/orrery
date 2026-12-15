@@ -28,6 +28,7 @@ The harness hand-steps with ``bskforge.step_processes``. Basilisk checks events 
 from __future__ import annotations
 
 import math
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +42,7 @@ from sim import eds_link
 from sim import forge_scenario as fz
 
 DOOR_BENCH = fz.DEFAULT_SCENARIO.parent / "contact_door.toml"
+SCENARIO_DIR = fz.DEFAULT_SCENARIO.parent
 
 CRAFT = "chief"
 SITE = "bench_gate"
@@ -372,4 +374,28 @@ def test_the_contact_rf_tail_is_a_free_space_ratio_not_an_access_prediction(
     )
     assert budget.ModelTag == f"{CRAFT}_{SITE}_linkBudget", (
         "the frame's tail no longer comes from the tie's own budget, so read the meaning again"
+    )
+
+
+def test_no_shipped_scenario_hands_the_gate_a_job() -> None:
+    """Every bench the yard flies scans with no event to check, so no digest moves.
+
+    The horizon gate is the only Basilisk event bskforge builds, and the plant now checks
+    events on every scan. A scenario that declares no ``[[downlinks]]`` carries no event, so
+    its scan is the arithmetic it always was — the committed trajectory digests stand.
+    """
+    declaring = [
+        path.name
+        for path in sorted(SCENARIO_DIR.glob("*.toml"))
+        if "downlinks" in tomllib.loads(path.read_text(encoding="utf-8"))
+    ]
+    assert declaring == [], (
+        "these benches declare finite traffic and so carry a gate: re-derive their "
+        f"trajectory digests before quoting them again {declaring}"
+    )
+    context = fz.ScenarioRunner(load_scenario(fz.DEFAULT_SCENARIO)).build().context
+    events = len(context.sim.activeEvents())
+    assert events == 0, (
+        f"the default plant carries {events} events, so the scan's added pass is no longer "
+        "empty and every digest quoted from this yard needs a re-flight"
     )
