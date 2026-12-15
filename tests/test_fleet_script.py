@@ -8,6 +8,8 @@ grades the evidence; this file grades the sequence that lands it.
 
 from __future__ import annotations
 
+import re
+
 from sim.parts import REPO
 
 DOOR = REPO / "scripts" / "fleet.sh"
@@ -99,3 +101,20 @@ def test_the_stop_reaches_the_core_it_signals() -> None:
     assert started.endswith("exec ./core-cpu1"), started[-40:]
     generated = (REPO / "codegen" / "compose_fleet.py").read_text(encoding="utf-8")
     assert "&& exec ./container-start" in generated, "a generated bird must stop the same way"
+
+
+def test_an_echoed_command_is_never_a_backtick() -> None:
+    """An echoed backtick is a command substitution: the launcher RUNS the text.
+
+    Prose that names a command for an operator quotes it with ' or not at all.
+    A backtick pair inside a message runs with the launcher's own permissions,
+    and the parse that breaks it happens when the line is reached, not when the
+    file is read, so a syntax check on the file proves nothing about it.
+    """
+    offenders = [
+        f"{script.name}:{number}"
+        for script in sorted((REPO / "scripts").glob("*.sh"))
+        for number, line in enumerate(script.read_text(encoding="utf-8").splitlines(), 1)
+        if re.match(r"\s*(echo|printf)\b", line) and "`" in line
+    ]
+    assert not offenders, f"an echoed backtick is a command that runs: {offenders}"

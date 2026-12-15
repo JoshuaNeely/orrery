@@ -460,7 +460,7 @@ fleet_down() {
     done
     if [ -n "$_planes" ]; then
         echo "[down] planes on disk:${_planes} (${_mb} MB) - a stale one rebuilds at"
-        echo "         the next \`up\`; removing one is `rm -rf cfs_mission/mission/build-<vehicle>`"
+        echo "         the next up; 'rm -rf cfs_mission/mission/build-<vehicle>' removes one"
     fi
     # The per-vehicle wake lists tear down with them. container-start lands a
     # table over the shared cf/cfe_es_startup.scr at every boot whose

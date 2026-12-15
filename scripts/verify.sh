@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 # The acceptance ladder, in one command, in the only order that works.
 #
-#   scripts/verify.sh                      offline + build + the mission
+#   scripts/verify.sh                      offline + build + the live tier
 #   scripts/verify.sh --tier offline       the mirrors, ~10 s
-#   scripts/verify.sh --tier build         EDS database + mission image
-#   scripts/verify.sh --tier live          the mission (needs orrery)
+#   scripts/verify.sh --tier build         EDS database + every plane the live tier boots
+#   scripts/verify.sh --tier live          the mission and the planes (needs orrery)
 #   scripts/verify.sh --list               the plan and what each check proves
-#   scripts/verify.sh --only mission       the one live check, by name
+#   scripts/verify.sh --only mission       one check, by name
 #
-# One live check: scripts/mission.sh flies one satellite through the project's
-# capabilities in one timeline, and sim/mission.py grades it into one report
-# with one verdict and one wall time: 10 features, about 4.5 minutes.
+# Two live checks, two timelines: scripts/mission.sh flies ONE satellite through
+# the project's capabilities and sim/mission.py grades it into one report with
+# one verdict and one wall time (10 features, about 4.5 minutes), and
+# scripts/planes_proof.sh raises the twin and reads EACH container's own compile
+# list, stamp and wake table from inside that container.
 #
 # Tiers are cumulative: --tier live also runs offline and build, because
-# scripts/fleet.sh launches the ALREADY-BUILT cfs_mission/mission/build/
-# exe/cpu1/container-start, and a live check against a stale build directory
-# flies old firmware while the tree says otherwise.
+# scripts/fleet.sh launches the ALREADY-BUILT plane at
+# cfs_mission/mission/build-<vehicle>/exe/cpu1/container-start, and a live check
+# against a stale plane flies old firmware while the tree says otherwise.
 #
 # Structure, not memory:
 #   1. orrery comes down before any digest check: anchored checks refuse to
