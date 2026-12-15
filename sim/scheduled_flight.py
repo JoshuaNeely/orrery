@@ -157,11 +157,11 @@ class ScHk:
     def __init__(self, pkt: bytes, model: Packet) -> None:
         """Read the counters off one housekeeping packet.
 
-        CmdCtr/CmdErrCtr judge what the GROUND asked for; AtsCmdCtr/AtsCmdErrCtr judge what
-        the SEQUENCER put on the bus on its own (sc_cmds.c increments AtsCmdCtr on every
-        successful CFE_SB_TransmitMsg of a stored entry, and never on a skipped one). The
-        second pair is the only beacon-side record that the clock was actually strobing sc
-        - the link's own wake announcement fires once, before a ground client connects.
+        CmdCtr/CmdErrCtr judge what the GROUND asked for; AtsCmdCtr/AtsCmdErrCtr judge
+        what the SEQUENCER put on the bus on its own: sc_cmds.c increments AtsCmdCtr on
+        every successful CFE_SB_TransmitMsg of a stored entry, and never on a skipped
+        one. Only the change across a window says anything, and a row older than the
+        entry reads unchanged - the craft's narration is the primary record.
         """
         self.cmd = model.wire_get(pkt, ".CmdCtr")
         self.err = model.wire_get(pkt, ".CmdErrCtr")

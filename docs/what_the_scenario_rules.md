@@ -144,6 +144,41 @@ fragment back to the union. The cut shows in the world it builds: a cut
 world carries no `cam` object file while the beacon streams everything but the
 camera, a whole world answers CAM_HK, and the quiet fleet boots the union.
 
+## The three clocks a schedule rides
+
+A scheduled action names a time, and the yard holds three of them that do not
+agree. The **world's frame** counts its own ticks and runs unpaced: it reached
+frame 26,900 while the craft's MET read 18 s on one bench, and it covered 2,719
+frames in 230 s of wall — about 12× real time. The **craft's MET** is a wall
+clock that starts at its own boot. **Wall time** is what a ground wait counts.
+
+So no offset converts one clock into another. `Set MET`, printed by the craft as
+it sets its clock, is **not** a usable timebase: it stops being printed shortly
+after boot while the craft sails on — measured holding at 18 while the same
+craft reported `t=16,899`. Readings of it are a constant posing as a
+measurement, and a ladder scheduled from one fires or expires by luck, according
+to how far the world had travelled since boot.
+
+Schedule on the frame axis, which the ground and the entries share, and let the
+upload decide when an entry can run: stamp a few frames out, not a lead in
+seconds. An entry cannot be due before the image carrying it arrives, and one
+CFDP put plus table load, validate and activate moves the world about 170 frames
+on this bench — a property of the chain, not a delay anyone can declare. So fly
+the ladder twice: the first pass carries no entry worth firing, and its skip —
+`All ATS commands were skipped, ATS stopped` — is the measurement; the second
+pass is scheduled past it. When a stamp is already past on arrival, the
+FCS applies the rule anyway and says so (`gain applied on arrival`), so listen
+for both answers: a rung that waits only for success reports a late explanation
+as silence.
+
+A chapter's evidence has to survive the thing it tests. The attitude chapter
+graded a gain change as torque over rate, and a loop that has done its job
+drives the rate to zero — the measurable frames ran out just below the frame it
+was checking, so the chapter failed because the control law worked. The craft
+declares the gain it runs on `FCS_HK_TLM.Kp`, which needs no rate to read, and
+says the frame it took force: the ratio is reported when frames allow it and
+required never.
+
 ## The rule that keeps it honest
 
 Every step up spends a little of the same coin, so one rule pays it back:

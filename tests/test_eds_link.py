@@ -265,3 +265,36 @@ def test_built_database_encodes_frames_as_c_structs() -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "EDSLINK VERIFY OK" in result.stdout
+
+
+def test_housekeeping_float_vector_decodes_at_model_offsets() -> None:
+    """``FCS_HK_TLM.Kp`` is three little-endian float64 at the model's offsets.
+
+    ``Packet.wire_get`` decodes integers, so a gain read that way comes back as a
+    bit pattern (11.0 arrives as 4.6e18) rather than raising. The acceptance
+    chapters read the craft's declared gain as their only evidence of which rule a
+    damped loop obeys - torque over rate needs a rate, and a settled loop has none -
+    so the width, the wire order and the offset base are pinned here, not at a bench.
+    """
+    import struct
+
+    from codegen.eds2cosmos import build_eds
+    from codegen.eds_model import Leaf
+    from sim.fcs_probe import wire_float
+    from sim.ground_probe import CFS, MISSION_DEFS
+
+    pkts = {p.name: p for p in build_eds(CFS, MISSION_DEFS).packets()}
+    hk = pkts["FCS_HK_TLM"]
+    offsets = []
+    for i in range(3):
+        leaf = next(item for item in hk.items if item.name.endswith(f".Kp_{i}"))
+        # A pad entry carries no type, width or wire order to check.
+        assert isinstance(leaf, Leaf)
+        assert (leaf.cbase, leaf.bits, leaf.big_endian) == ("float", 64, False)
+        offsets.append(hk.byte_offset(f".Kp_{i}"))
+
+    payload = bytearray(max(offsets) + 8)
+    for off, value in zip(offsets, (11.0, 12.0, 13.0), strict=True):
+        struct.pack_into("<d", payload, off, value)
+    got = tuple(wire_float(bytes(payload), off) for off in offsets)
+    assert got == (11.0, 12.0, 13.0)
