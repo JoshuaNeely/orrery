@@ -13,10 +13,10 @@ cost minutes is a runner people bypass.
 
 from __future__ import annotations
 
+import fcntl
 import os
 import re
 import subprocess
-import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -210,25 +210,16 @@ def test_a_second_ladder_is_refused_before_it_runs_anything() -> None:
     dies when the first one's teardown-and-restore passes through it, and every
     feature after the death fails as a connection error - a verdict that reads as
     broken firmware rather than as two harnesses fighting.
+
+    The seat holds the lock on its OWN descriptor: a helper process that inherits
+    a locked descriptor outlives the helper, and a leaked holder locks the yard
+    for the whole lifetime of the thing that inherited it.
     """
-    lock = REPO / "state" / "verify.lock"
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    held = subprocess.Popen(
-        ["flock", "-x", str(lock), "-c", "sleep 60"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    lock_path = REPO / "state" / "verify.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR)
     try:
-        # Wait for the holder, so this seat never runs a real gate by racing it.
-        for _ in range(200):
-            free = subprocess.run(
-                ["flock", "-n", str(lock), "-c", "true"], capture_output=True, timeout=10
-            )
-            if free.returncode != 0:
-                break
-            time.sleep(0.05)
-        else:
-            raise AssertionError("flock never took the lock: the seat proves nothing")
+        fcntl.flock(fd, fcntl.LOCK_EX)
         done = subprocess.run(
             ["bash", str(RUNNER), "--tier", "offline", "--only", "format"],
             capture_output=True,
@@ -237,7 +228,8 @@ def test_a_second_ladder_is_refused_before_it_runs_anything() -> None:
         )
         assert done.returncode == 2, f"a second ladder ran anyway: {done.stdout[:200]}"
         assert "another ladder" in done.stderr, done.stderr[:200]
+        assert "(pid " in done.stderr, "the refusal does not name the holder"
         assert "=== orrery checks" not in done.stdout, "the refused ladder reached the plan"
     finally:
-        held.terminate()
-        held.wait(timeout=10)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)

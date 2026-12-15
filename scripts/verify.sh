@@ -169,7 +169,8 @@ fi
 mkdir -p "$STATE_DIR"
 exec 9>"$LOCK"
 if ! flock -n 9; then
-    echo "verify.sh: another ladder holds $LOCK (pid $(cat "$LOCK" 2>/dev/null || echo '?'))," >&2
+    holder="$(cat "$LOCK" 2>/dev/null || true)"
+    echo "verify.sh: another ladder holds $LOCK (pid ${holder:-unnamed})," >&2
     echo "          and two ladders fight over one fleet: wait for that pid, or stop it." >&2
     exit 2
 fi
