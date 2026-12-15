@@ -374,42 +374,51 @@ because the builder hands the value to Basilisk's effector, which never reads it
 motor stage is built. A hinge frame reports where a joint is, never where it is being held,
 and the seat that pins that is written to be deleted the day a motor lands.
 
-### A downlink delivers bytes its own horizon says cannot arrive
+### A downlink moves bytes only while its site can see the craft
 
 `[[downlinks]]` is finite traffic on a station tie: a queued volume, a requested rate, a
 packet size, a retry limit, and losses drawn from a declared seed. Its module reports per
 step the bit and packet error rates, the attempted / removed / delivered / dropped rates,
-and the bits still queued — a frame waiting to happen. The arithmetic is sound and
-`tests/test_downlink_exhibit.py` says so:
+and the bits still queued. The arithmetic is sound and `tests/test_downlink_exhibit.py`
+holds it:
 
-- The channel runs at the ask and nowhere near it: one active rate, exactly the declared
-  1e6 bit/s, and a queue is a bound — 2e6 bits land in 2 s and the drain then stops.
+- The channel runs at the ask and nowhere else: one active rate, exactly the declared
+  1e6 bit/s, and the queue is a bound — 2e6 bits land in 2 s and the drain then stops.
 - What leaves storage is what landed plus what was given up on, to the last bit.
-- With packet error rate 1 a clear-it-to-make-room radio gives up the whole queue — 2e7
-  bits attempted, 0 delivered.
+- With packet error rate 1 a clear-it-to-make-room radio gives its queue up — 2e6 bits
+  attempted, 0 delivered — and a queue larger than the pass keeps the difference aboard,
+  because the horizon bounds attempts as well as deliveries.
 
-The path, though, does not know the planet is there. The tie is a `LinkBudget` between two
-antennas with no occluder in it, and the site's `min_elevation` is applied only by the
-`GroundLocation` that produces the access verdict. Measured on a variant of the committed
-door bench with the site 172 deg of longitude away — best elevation **-3.20 deg**, access
-verdict false on all 1200 steps — the budget still reports **24.757 dB** of carrier, and a
-declared downlink delivers **2,000,000 of 2,000,000 bits** at exactly the requested rate.
-Distance is priced (51.4 dB overhead against 24.8 dB with the site behind the planet);
-occlusion is not.
+The horizon rules the traffic. `min_elevation` belongs to the site's `GroundLocation`, which
+produces the access verdict, and the plant holds the drain's `bitRateRequest` at zero while
+that verdict is false. Measured on the committed door bench: the site clears its 75 deg door
+at step 199, and no byte leaves before it. With the site parked 177.5 deg of longitude away
+— best elevation **-86.4 deg**, access verdict false on all 1200 steps — a tie is declared,
+the queue is full, and **nothing** is delivered.
 
-So `BSK_LINK/DownlinkState` is not adopted: it would report bytes delivered to a site that
-cannot hear the craft, one frame after `BSK_LINK/ContactState` said so. Two things are asked
-of the plant instead — gate the budget or the drain on the access message bskforge already
-builds for exactly this purpose, and say which unit `droppedDataRate` carries, because under
-`remove_on = "delivered"` it reports 2.9975e7 bits against a 2e7-bit queue that lost nothing:
-a field that means bytes under one declaration and attempts under another cannot be published.
+Two readings a consumer of these numbers needs:
 
-The blindness is not hypothetical, because the contact row samples this budget: a tie that
-radios a site the craft cannot see yields a frame reading `Visible=0`,
-`BestElevationDeg=-3.2`, `CnrDb=24.757`. Nothing in `sim/` patches that. The row samples the
-budget and never re-derives it, and an occluder invented in the yard would make the wire
-disagree with the plant in precisely the direction that hides the defect. The seat that pins
-the pair is written to be deleted the day the tie is gated.
+- **`CnrDb` is a free-space ratio, not an access prediction.** The contact row samples the
+  tie's `LinkBudget`, which prices slant range and knows no occluder: **51.40 dB** with the
+  craft overhead against **24.757 dB** with the site behind the planet, and that 26.6 dB is
+  free-space loss over a far longer chord. So one frame can read `Visible=0`,
+  `BestElevationDeg=-89.9` beside `CnrDb=24.74`. Access is `Visible` and `BestElevationDeg`;
+  the RF tail is what two antennas and the distance between them are worth. A seat pins the
+  pair so the meaning cannot drift into a link-quality claim.
+- **`droppedDataRate` changes unit with `remove_on`.** Under `"attempted"` it counts bytes
+  lost; under `"delivered"` it counts attempts spent — measured **1.18e7** "bits lost"
+  against a 2e6-bit queue that gave up nothing at all. No yard frame carries it; one that did
+  would have to carry the policy beside it.
+
+The gate is a Basilisk event, and Basilisk checks events only inside `ExecuteSimulation()`.
+The yard's plant scans with `bskforge.step_processes` (`sim/lockstep.py`), which is
+`TotalSim.SingleStepProcesses()` plus that check. A harness that steps the plant by hand and
+omits it watches a drain that never opens, which reads as a radio failure and is not one.
+
+Queue state could go on the wire with those meanings — `delivered` would be bytes received
+while the site was up — and no yard scenario declares a downlink, so no frame carries it.
+What the plant does with traffic is graded in the exhibit, which is also where a change
+upstream would be noticed.
 
 ## What the boundary does not yet hold
 

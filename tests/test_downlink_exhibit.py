@@ -1,32 +1,41 @@
-"""``[[downlinks]]`` delivers bytes the horizon says cannot arrive, so no frame ships them.
+"""``[[downlinks]]`` moves bytes only while the site can see the craft.
 
 A downlink is finite traffic on a station tie — queued volume, requested rate, packet size,
-retry limit, losses drawn from a seed — and ``downlinkHandling`` reports the packet error
-rate, the attempted / removed / delivered / dropped rates and the bits still queued on every
-step. The arithmetic is sound, and the seats below hold it. The path is not: the tie is a
-``LinkBudget`` between two antennas with no occluder in it, while the site's
-``min_elevation`` is applied only by the ``GroundLocation`` that makes the access verdict.
+retry limit, losses drawn from a seed — and ``downlinkHandling`` turns the tie's
+carrier-to-noise ratio into packet error rate and drains the queue at the rate the path
+supports. The seats below hold that arithmetic on the door bench: one active rate, exactly the
+one declared; a queue that is a bound in seconds; what leaves storage equal to what landed
+plus what was given up on.
 
-With the door bench's site moved 172 deg of longitude away — best elevation -3.20 deg,
-access false on all 1200 steps of the horizon — the budget still reports 24.757 dB of
-carrier, and a declared downlink delivers 2,000,000 of 2,000,000 bits at exactly the
-requested 1,000,000 bit/s. A ``BSK_LINK/DownlinkState`` row would tell an operator that a
-site received a queue it could never hear, one frame after ``BSK_LINK/ContactState`` said
-the site was below the horizon, so that frame is not landed. Two asks go upstream instead:
-gate the budget or the drain on the ``GroundLocation`` access bskforge already builds for
-exactly this purpose, and say which unit ``droppedDataRate`` carries. Neither is fixed in
-the yard's own wrapper, because an occluder invented in ``sim/`` would make the wire
-disagree with the plant in precisely the direction that hides the defect.
+The horizon rules the traffic. ``min_elevation`` belongs to the site's ``GroundLocation``,
+which produces the access verdict, and bskforge holds the drain's ``bitRateRequest`` at zero
+while that verdict is false: on this bench the first byte leaves at step 199, the step the
+site clears its 75 deg door, and a site parked 177 deg away receives nothing and keeps every
+bit it was given. The plant and ``BSK_LINK/ContactState`` tell one story.
+
+Two readings a wire consumer needs, both seated here. The contact frame's RF tail samples the
+``LinkBudget``, which prices slant range and no occluder — 51.40 dB overhead, 24.76 dB with
+the site behind the planet — so it is a modelled free-space ratio and not an access
+prediction, and one frame can read ``Visible=0`` beside 24.74 dB. And ``droppedDataRate``
+changes unit with ``remove_on``: bytes under ``"attempted"``, attempts under ``"delivered"``,
+where the module reports 1.18e7 bits lost while nothing leaves the vehicle at all.
+
+The harness hand-steps with ``bskforge.step_processes``. Basilisk checks events only inside
+``ExecuteSimulation()``, and the horizon gate is one, so a plant scanned with
+``TotalSim.SingleStepProcesses()`` never opens its drain.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
-from bskforge import load_scenario
+from bskforge import load_scenario, step_processes
+from bskforge.build.context import SimContext
 
 from sim import eds_link
 from sim import forge_scenario as fz
@@ -36,23 +45,25 @@ DOOR_BENCH = fz.DEFAULT_SCENARIO.parent / "contact_door.toml"
 CRAFT = "chief"
 SITE = "bench_gate"
 
-# The declared ask and the declared queue, and the horizon the bench already flies: 120 s
-# of world at dt 0.1. The queue is sized to empty well inside the horizon so a finite
-# volume is visible rather than implied.
+# The declared ask and the declared queue, on the 120 s of world the bench flies at dt 0.1.
+# The queue is sized to empty well inside the site's pass so a finite volume is visible
+# rather than implied.
 QUEUE_BITS = 2.0e6
 RATE_BPS = 1.0e6
 LARGER_QUEUE_BITS = 2.0e7
 DT = 0.1
 STEPS = 1200
 
-# Measured: the tie's carrier as the site recedes from overhead. The budget prices the
-# slant range (51.4 dB overhead, 24.76 dB with the site on the far side of the planet) and
-# nothing else, so the noise floor for a below-horizon link is 20 dB, not zero.
-CNR_OVERHEAD_DB = 51.4
+# The site's declared horizon, and what the tie's budget charges for distance: 51.40 dB with
+# the craft overhead, 24.76 dB with the site behind the planet. The budget has no occluder in
+# it, so the second number is what a path through 6371 km of rock is worth to the model.
+DOOR_ELEV_DEG = 75.0
+CNR_OVERHEAD_DB = 51.40
 CNR_ANTIPODAL_DB = 24.757
 
 # A transmitter at this power cannot close the link at all: packet error rate reaches 1,
-# nothing lands, and the retry limit decides what happens to the bytes.
+# nothing lands, and the retry limit decides what happens to the bytes. One at this power
+# still closes it, barely, and loses a handful of packets.
 HOPELESS_TX_W = 1.0e-5
 MILD_TX_W = 1.0e-3
 
@@ -69,6 +80,9 @@ class Ledger:
     cnr_max: float
     access_steps: int
     elevation_max_deg: float
+    first_access_step: int
+    first_rate_step: int
+    elevation_at_first_access: float
     active_rates: tuple[float, ...]
 
 
@@ -109,23 +123,34 @@ def _variant(
     return path
 
 
-def _fly(path: Path, steps: int = STEPS) -> Ledger:
-    """Fly a variant, keeping the drain's report, the queue, and the site's own verdict."""
-    config = load_scenario(path)
-    context = fz.ScenarioRunner(config).build().context
+def _context(
+    path: Path,
+) -> tuple[SimContext, Callable[[], Any], Callable[[], Any], Callable[[], Any]]:
+    """Build one variant and hand back its context plus the three views the seats read."""
+    context = fz.ScenarioRunner(load_scenario(path)).build().context
     drain = context.modules_by_tag[f"{CRAFT}_feed"]
     queue = context.modules_by_tag[f"{CRAFT}_feed_queue"]
-    report = drain.downlinkOutMsg.addSubscriber()
-    level = queue.storageUnitDataOutMsg.addSubscriber()
-    access = context.ground_access_msgs[(SITE, CRAFT)].addSubscriber()
+    return (
+        context,
+        drain.downlinkOutMsg.addSubscriber(),
+        queue.storageUnitDataOutMsg.addSubscriber(),
+        context.ground_access_msgs[(SITE, CRAFT)].addSubscriber(),
+    )
+
+
+def _fly(path: Path, steps: int = STEPS) -> Ledger:
+    """Fly a variant, keeping the drain's report, the queue, and the site's own verdict."""
+    context, report, level, access = _context(path)
     context.sim.InitializeSimulation()
     delivered = dropped = removed = 0.0
     per_max = cnr_max = 0.0
     access_steps = 0
     elevation_max_deg = -90.0
+    first_access_step = first_rate_step = -1
+    elevation_at_first_access = -90.0
     rates: set[float] = set()
-    for _ in range(steps):
-        context.sim.TotalSim.SingleStepProcesses()
+    for step in range(steps):
+        step_processes(context.sim)
         msg = report()
         site = access()
         delivered += msg.deliveredDataRate * DT
@@ -133,10 +158,16 @@ def _fly(path: Path, steps: int = STEPS) -> Ledger:
         removed += msg.storageRemovalRate * DT
         per_max = max(per_max, msg.per)
         cnr_max = max(cnr_max, msg.cnr_dB)
-        access_steps += 1 if site.hasAccess else 0
+        if site.hasAccess:
+            access_steps += 1
+            if first_access_step < 0:
+                first_access_step = step
+                elevation_at_first_access = math.degrees(float(site.elevation))
         elevation_max_deg = max(elevation_max_deg, math.degrees(float(site.elevation)))
         if msg.deliveredDataRate > 0.0:
             rates.add(round(msg.deliveredDataRate, 6))
+            if first_rate_step < 0:
+                first_rate_step = step
     return Ledger(
         delivered=delivered,
         dropped=dropped,
@@ -146,6 +177,9 @@ def _fly(path: Path, steps: int = STEPS) -> Ledger:
         cnr_max=cnr_max,
         access_steps=access_steps,
         elevation_max_deg=elevation_max_deg,
+        first_access_step=first_access_step,
+        first_rate_step=first_rate_step,
+        elevation_at_first_access=elevation_at_first_access,
         active_rates=tuple(sorted(rates)),
     )
 
@@ -180,7 +214,8 @@ def test_bytes_are_neither_made_nor_lost_between_queue_and_channel(tmp_path: Pat
     for label, tx_w in (("clean", None), ("mild", MILD_TX_W), ("hopeless", HOPELESS_TX_W)):
         ledger = _fly(_variant(tmp_path, f"books_{label}", bits=LARGER_QUEUE_BITS, tx_power_w=tx_w))
         assert ledger.removed == pytest.approx(
-            ledger.delivered + ledger.dropped, abs=1.0e-6 * LARGER_QUEUE_BITS
+            ledger.delivered + ledger.dropped,
+            abs=1.0e-6 * LARGER_QUEUE_BITS,
         ), (
             f"{label}: storage lost {ledger.removed:.6g} bits while the channel reports "
             f"{ledger.delivered:.6g} delivered plus {ledger.dropped:.6g} dropped"
@@ -190,8 +225,13 @@ def test_bytes_are_neither_made_nor_lost_between_queue_and_channel(tmp_path: Pat
 def test_a_path_that_cannot_carry_the_request_lands_nothing_and_gives_the_queue_up(
     tmp_path: Path,
 ) -> None:
-    """With packet error rate 1 and a clear-it-to-make-room policy, nothing arrives."""
-    ledger = _fly(_variant(tmp_path, "hopeless", bits=LARGER_QUEUE_BITS, tx_power_w=HOPELESS_TX_W))
+    """With packet error rate 1 and a clear-it-to-make-room policy, nothing arrives.
+
+    The queue is sized to the pass on purpose: at the declared rate the site's 47 s of
+    visibility chews through about 1.18e7 bits, so a bigger queue would be bounded by the
+    horizon rather than by the retry limit. That bound is the block at the end of this seat.
+    """
+    ledger = _fly(_variant(tmp_path, "hopeless", tx_power_w=HOPELESS_TX_W))
     assert ledger.per_max >= 0.999, (
         f"the weakest declared transmitter still reports a packet error rate of only "
         f"{ledger.per_max:.4g}, so this seat no longer prices a hopeless path"
@@ -199,10 +239,24 @@ def test_a_path_that_cannot_carry_the_request_lands_nothing_and_gives_the_queue_
     assert ledger.delivered == 0.0, (
         f"a path with packet error rate {ledger.per_max:.4g} delivered {ledger.delivered:.6g} bits"
     )
-    assert ledger.dropped == pytest.approx(LARGER_QUEUE_BITS, rel=1.0e-9), (
+    assert ledger.dropped == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
         f"the whole queue should have been attempted and given up on, not {ledger.dropped:.6g}"
     )
     assert ledger.queue_left == 0.0, "the queue kept bytes the radio already stopped trying to send"
+
+    # The horizon bounds attempts as well as deliveries: a queue the pass cannot chew
+    # through is still aboard when the site sets, radio intact and bytes unspent.
+    longer = _fly(
+        _variant(tmp_path, "hopeless_long", bits=LARGER_QUEUE_BITS, tx_power_w=HOPELESS_TX_W)
+    )
+    assert longer.delivered == 0.0
+    assert longer.dropped < LARGER_QUEUE_BITS, (
+        f"the site spent {longer.dropped:.6g} bits of a {LARGER_QUEUE_BITS:.6g}-bit queue: "
+        "the pass no longer bounds the attempts, so read the seat above"
+    )
+    assert longer.queue_left == pytest.approx(
+        LARGER_QUEUE_BITS - longer.dropped, abs=1.0e-6 * LARGER_QUEUE_BITS
+    ), "storage lost bytes the ledger did not account for while the site was up"
 
 
 def test_the_dropped_field_counts_attempts_when_the_radio_keeps_failed_packets(
@@ -210,92 +264,112 @@ def test_the_dropped_field_counts_attempts_when_the_radio_keeps_failed_packets(
 ) -> None:
     """The same field changes unit with ``remove_on``: bytes lost, or attempts spent.
 
-    Under ``remove_on = "delivered"`` nothing leaves the vehicle and the queue is whole at
-    the end, while the module reports MORE dropped bits than the queue ever held - it is
-    counting attempts at the retry limit. A frame field that means bytes under one
-    declaration and attempts under another cannot be published, because an operator has no
-    way to know which one they are reading.
+    Under ``remove_on = "delivered"`` nothing leaves the vehicle and the queue is whole at the
+    end, while the module reports MORE dropped bits than the queue ever held — it is counting
+    attempts at the retry limit. A frame field that means bytes under one declaration and
+    attempts under another cannot be published, because an operator has no way to know which
+    one they are reading.
     """
     holds = _fly(
         _variant(
             tmp_path,
             "keeps",
-            bits=LARGER_QUEUE_BITS,
+            bits=QUEUE_BITS,
             tx_power_w=HOPELESS_TX_W,
             remove_on="delivered",
         )
     )
-    assert holds.delivered == 0.0 and holds.queue_left == pytest.approx(
-        LARGER_QUEUE_BITS, rel=1.0e-9
-    ), "nothing landed, so the declared policy must leave the queue intact"
-    assert holds.dropped > LARGER_QUEUE_BITS, (
+    assert holds.delivered == 0.0 and holds.queue_left == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
+        "nothing landed, so the declared policy must leave the queue intact"
+    )
+    assert holds.removed == 0.0, (
+        f"the policy keeps failed packets, yet storage reports {holds.removed:.6g} bits gone"
+    )
+    assert holds.dropped > QUEUE_BITS, (
         f"the field reported {holds.dropped:.6g} dropped bits against a "
-        f"{LARGER_QUEUE_BITS:.6g}-bit queue that lost nothing: it has stopped meaning bytes"
+        f"{QUEUE_BITS:.6g}-bit queue nothing left: it has stopped meaning bytes"
     )
 
 
-@pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
-def test_nothing_in_the_budget_knows_the_planet_is_in_the_way(tmp_path: Path) -> None:
-    """A site that never rises still receives the whole queue, at full rate, loudly.
+def test_no_byte_leaves_before_the_site_clears_its_door(tmp_path: Path) -> None:
+    """The plant's traffic waits for the same horizon ``BSK_LINK/ContactState`` reports."""
+    ledger = _fly(_variant(tmp_path, "door"))
+    assert ledger.first_access_step > 0, (
+        f"the site was in view from step {ledger.first_access_step}: the bench no longer "
+        "opens its door mid-run, so this seat proves nothing"
+    )
+    assert ledger.elevation_at_first_access >= DOOR_ELEV_DEG, (
+        f"access was granted at {ledger.elevation_at_first_access:+.2f} deg, under the "
+        f"declared {DOOR_ELEV_DEG} deg door"
+    )
+    assert ledger.first_rate_step >= ledger.first_access_step, (
+        f"the drain delivered from step {ledger.first_rate_step}, before the site cleared "
+        f"its door at step {ledger.first_access_step}"
+    )
+    assert ledger.delivered == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
+        f"the site was up for {ledger.access_steps} steps and the channel landed only "
+        f"{ledger.delivered:.6g} of {QUEUE_BITS:.6g} bits"
+    )
 
-    This is the seat that keeps the row un-adopted and the reason it is written to be
-    deleted the day the tie is gated on the access message bskforge already builds: it pins
-    a contradiction rather than a behaviour, and a fix upstream should break it loudly.
-    """
-    far = _variant(tmp_path, "occulted", station_long=180.0)
-    ledger = _fly(far)
+
+def test_a_site_that_never_rises_receives_nothing_and_keeps_every_bit(tmp_path: Path) -> None:
+    """The tie is still there and the queue is full: what is missing is the horizon."""
+    ledger = _fly(_variant(tmp_path, "occulted", station_long=180.0))
     assert ledger.access_steps == 0, (
         f"the site was in view for {ledger.access_steps} steps: the variant no longer "
         "declares a station the craft cannot see"
     )
     assert ledger.elevation_max_deg < 0.0, (
         f"the best elevation all horizon was {ledger.elevation_max_deg:+.3f} deg: the site "
-        "is above the horizon, so a strong carrier would be honest"
+        "is above the horizon, so a delivery would not be the defect this seat excludes"
     )
-    assert ledger.cnr_max > 20.0, (
-        f"the budget reports only {ledger.cnr_max:.3f} dB for a site at "
-        f"{ledger.elevation_max_deg:+.3f} deg: has something started to occlude it?"
+    assert ledger.delivered == 0.0 and ledger.removed == 0.0, (
+        f"the channel moved {ledger.removed:.6g} bits out of storage for a site whose "
+        "access verdict was false on every step"
     )
-    assert ledger.delivered == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
-        f"the channel delivered {ledger.delivered:.6g} bits to a site whose access verdict "
-        "was false on every step"
+    assert ledger.queue_left == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
+        "a site that never saw the craft left the vehicle lighter by "
+        f"{QUEUE_BITS - ledger.queue_left:.6g} bits"
     )
 
-    # The same blindness is already on the operator's face: the contact row samples this
-    # budget, so its frame pairs the dark verdict with the carrier it just measured.
+
+@pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
+def test_the_contact_rf_tail_is_a_free_space_ratio_not_an_access_prediction(
+    tmp_path: Path,
+) -> None:
+    """What the frame's ``CnrDb`` means, pinned so no consumer reads it as an access verdict.
+
+    The tie's ``LinkBudget`` prices the slant range between two antennas and no occluder, and
+    the contact row samples it: 51.40 dB with the craft overhead against 24.76 dB with the
+    site behind the planet, which is the 26 dB difference in path length and nothing else.
+    So one 80-byte frame can say a site is below its horizon and carry carrier for it, and
+    the ICD has to say so out loud.
+    """
+    far = _variant(tmp_path, "tail", station_long=180.0)
     config = load_scenario(far)
     sc_cfg = next(sc for sc in config.spacecraft if sc.name == CRAFT)
-    context = fz.ScenarioRunner(config).build().context
+    context, _report, _level, _access = _context(far)
     body = fz.ForgeBody(context, sc_cfg, control_period_s=float(config.simulation.dt.fsw))
+    budget = context.link_budgets[(SITE, CRAFT)]
     context.sim.InitializeSimulation()
     ticks = 20
+    overhead = _fly(_variant(tmp_path, "tail_overhead"))
     for _ in range(ticks):
-        context.sim.TotalSim.SingleStepProcesses()
+        step_processes(context.sim)
     shipped = eds_link.decode_contact_state(body.contact_state_bytes(float(ticks), ticks))
-    assert not shipped.visible, "the frame's own verdict says the site is visible: no contradiction"
+    assert not shipped.visible, "the frame says the site is visible: nothing to pin here"
     assert shipped.best_elevation_deg < 0.0, "the frame reports a site above the horizon"
     assert shipped.cnr_db > 20.0, (
-        f"the frame carries {shipped.cnr_db:.3f} dB of carrier with "
-        f"{shipped.best_elevation_deg:+.3f} deg of elevation: read the seat above"
+        f"the frame carries only {shipped.cnr_db:.3f} dB with "
+        f"{shipped.best_elevation_deg:+.3f} deg of elevation: did the budget learn to occlude?"
     )
-
-
-def test_the_budget_does_respond_to_distance_so_the_blindness_is_specific(tmp_path: Path) -> None:
-    """Overhead 51.4 dB, antipodal 24.8 dB: the model is not dead, it is horizon-blind.
-
-    Without this seat the finding above could be read as "the budget returns a constant",
-    which would be a different defect with a different cure.
-    """
-    overhead = _fly(_variant(tmp_path, "overhead", station_long=2.5))
-    antipodal = _fly(_variant(tmp_path, "antipodal", station_long=180.0))
-    assert overhead.cnr_max == pytest.approx(CNR_OVERHEAD_DB, abs=0.1), (
-        f"the site overhead reports {overhead.cnr_max:.3f} dB, not the {CNR_OVERHEAD_DB} dB "
-        "these seats quote"
+    assert shipped.cnr_db == pytest.approx(CNR_ANTIPODAL_DB, abs=0.1), (
+        f"the behind-the-planet tie reports {shipped.cnr_db:.3f} dB, not the "
+        f"{CNR_ANTIPODAL_DB} dB the ICD quotes"
     )
-    assert antipodal.cnr_max == pytest.approx(CNR_ANTIPODAL_DB, abs=0.1), (
-        f"the same tie with the site behind the planet reports {antipodal.cnr_max:.3f} dB, "
-        f"not the {CNR_ANTIPODAL_DB} dB these seats quote"
+    assert overhead.cnr_max - shipped.cnr_db > 25.0, (
+        "distance no longer costs the link anything: this tail is not a free-space ratio"
     )
-    assert overhead.cnr_max - antipodal.cnr_max > 25.0, (
-        "distance no longer costs the link anything: this is not horizon blindness now"
+    assert budget.ModelTag == f"{CRAFT}_{SITE}_linkBudget", (
+        "the frame's tail no longer comes from the tie's own budget, so read the meaning again"
     )
