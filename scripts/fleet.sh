@@ -346,6 +346,9 @@ scenario_up() {
         bash scripts/store_stage.sh sweep --who "fleet.sh up ${STEM}" \
             --scenario "$SCENARIO" --stage "$CF_STAGE" || return 1
     fi
+    # Host temp stores from earlier runs - any host-side scenario, not just this
+    # fleet - are swept on the way up too, keeping only what a live world can own.
+    bash scripts/store_stage.sh cam-temp sweep --who "fleet.sh up ${STEM}" || true
 
     # a cold machine builds both images and the mission inside `up` (the
     # compose init services; the mission install rewrites the image's own
@@ -464,6 +467,10 @@ fleet_down() {
         "$RUNTIME" rm -f "$name" >/dev/null 2>&1 || true
     done < <("$RUNTIME" ps -a --filter "name=orrery-" --format '{{.Names}}' 2>/dev/null || true)
     rm -f "$STATE_DIR"/fleet_*.compose.json 2>/dev/null || true
+    # Nothing writes a camera store once every world is gone: the outlets are host temp
+    # dirs whose only pointer is the receipt, so a run that died mid-flight leaks one
+    # that no other door knows the path to.
+    bash scripts/store_stage.sh cam-temp sweep --who "fleet.sh down ${STEM}" --grace 0 || true
     # The quiet fleet means the union: sweep the scenario's fragments, land a
     # header with no recorder claimed, and reinstall the plane that face builds.
     # All three: the stamp gate counts the applist fragment as an input

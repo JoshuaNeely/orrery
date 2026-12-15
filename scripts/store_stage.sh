@@ -134,15 +134,77 @@ status() {
         "$([ -e "$stage/$MARKER" ] && head -n1 "$stage/$MARKER" | tr -d '[:space:]' || echo none)"
 }
 
+#: Camera store outlets write a host temp dir per recording camera
+#: (sim/forge_scenario.py: `tempfile.mkdtemp(prefix="cam_store_<id>_")`). The receipt is
+#: the only pointer to it, so a world that dies without one leaks the directory for good.
+CAM_TEMP_GLOB="cam_store_*"
+CAM_TEMP_GRACE_S=120
+
+cam_temp_sweep() {
+    local who="store_stage" grace="$CAM_TEMP_GRACE_S" root="${TMPDIR:-/tmp}"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --who) who="$2"; shift 2 ;;
+            --grace) grace="$2"; shift 2 ;;
+            --root) root="$2"; shift 2 ;;
+            *) die "unknown argument for 'cam-temp sweep': $1" ;;
+        esac
+    done
+    # The grace window is what makes this safe beside a live plant: a directory a
+    # world is still writing is refreshed by every PNG, so it is never the oldest.
+    # `--grace 0` is for a plant that is down, where nothing can be writing.
+    local found=0 bytes=0 dir
+    while IFS= read -r dir; do
+        [ -n "$dir" ] || continue
+        found=$((found + 1))
+        rm -rf "$dir"
+    done < <(
+        if [ "$grace" -gt 0 ]; then
+            find "$root" -maxdepth 1 -type d -name "$CAM_TEMP_GLOB" \
+                "-mmin" "+$(((grace + 59) / 60))" 2>/dev/null
+        else
+            find "$root" -maxdepth 1 -type d -name "$CAM_TEMP_GLOB" 2>/dev/null
+        fi
+    )
+    if [ "$found" -gt 0 ]; then
+        bytes="$(du -sh "$root" 2>/dev/null | cut -f1)"
+        echo "[$who] camera store temp swept: $found dir(s) older than ${grace}s, $root now $bytes"
+    fi
+}
+
+cam_temp_status() {
+    local root="${TMPDIR:-/tmp}"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --root) root="$2"; shift 2 ;;
+            *) die "unknown argument for 'cam-temp status': $1" ;;
+        esac
+    done
+    local dirs=0 files=0
+    dirs="$(find "$root" -maxdepth 1 -type d -name "$CAM_TEMP_GLOB" 2>/dev/null | wc -l | tr -d ' ')"
+    files="$(find "$root" -maxdepth 2 -path "$root/$CAM_TEMP_GLOB/*" -type f 2>/dev/null | wc -l | tr -d ' ')"
+    printf 'cam_temp root=%s dirs=%s files~%s\n' "$root" "$dirs" "$files"
+}
+
 case "${1:-}" in
     sweep) shift; sweep "$@" ;;
+    cam-temp)
+        shift
+        case "${1:-status}" in
+            sweep) shift; cam_temp_sweep "$@" ;;
+            status) shift; cam_temp_status "$@" ;;
+            *) die "cam-temp wants 'sweep' or 'status'" ;;
+        esac
+        ;;
     status)
         shift
         status "$@"
         ;;
     *)
         echo "usage: store_stage.sh sweep [--who NAME] [--scenario <path|stem>] [--stage <dir>]" >&2
+        echo "       store_stage.sh cam-temp sweep [--who NAME] [--grace SECONDS] [--root DIR]" >&2
         echo "       store_stage.sh status [--stage <dir>]" >&2
+        echo "       store_stage.sh cam-temp status [--root DIR]" >&2
         exit 2
         ;;
 esac
