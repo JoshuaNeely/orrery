@@ -404,7 +404,9 @@ Two readings a consumer of these numbers needs:
   free-space loss over a far longer chord. So one frame can read `Visible=0`,
   `BestElevationDeg=-89.9` beside `CnrDb=24.74`. Access is `Visible` and `BestElevationDeg`;
   the RF tail is what two antennas and the distance between them are worth. A seat pins the
-  pair so the meaning cannot drift into a link-quality claim.
+  pair so the meaning cannot drift into a link-quality claim, and the dictionary says it
+  beside the field: `CnrDb`'s EDS description reads "no occluder priced, so a strong value
+  is not a claim of visibility (see DarkCode)".
 - **`droppedDataRate` changes unit with `remove_on`.** Under `"attempted"` it counts bytes
   lost; under `"delivered"` it counts attempts spent — measured **1.18e7** "bits lost"
   against a 2e6-bit queue that gave up nothing at all. No yard frame carries it; one that did
