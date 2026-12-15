@@ -374,6 +374,43 @@ because the builder hands the value to Basilisk's effector, which never reads it
 motor stage is built. A hinge frame reports where a joint is, never where it is being held,
 and the seat that pins that is written to be deleted the day a motor lands.
 
+### A downlink delivers bytes its own horizon says cannot arrive
+
+`[[downlinks]]` is finite traffic on a station tie: a queued volume, a requested rate, a
+packet size, a retry limit, and losses drawn from a declared seed. Its module reports per
+step the bit and packet error rates, the attempted / removed / delivered / dropped rates,
+and the bits still queued — a frame waiting to happen. The arithmetic is sound and
+`tests/test_downlink_exhibit.py` says so:
+
+- The channel runs at the ask and nowhere near it: one active rate, exactly the declared
+  1e6 bit/s, and a queue is a bound — 2e6 bits land in 2 s and the drain then stops.
+- What leaves storage is what landed plus what was given up on, to the last bit.
+- With packet error rate 1 a clear-it-to-make-room radio gives up the whole queue — 2e7
+  bits attempted, 0 delivered.
+
+The path, though, does not know the planet is there. The tie is a `LinkBudget` between two
+antennas with no occluder in it, and the site's `min_elevation` is applied only by the
+`GroundLocation` that produces the access verdict. Measured on a variant of the committed
+door bench with the site 172 deg of longitude away — best elevation **-3.20 deg**, access
+verdict false on all 1200 steps — the budget still reports **24.757 dB** of carrier, and a
+declared downlink delivers **2,000,000 of 2,000,000 bits** at exactly the requested rate.
+Distance is priced (51.4 dB overhead against 24.8 dB with the site behind the planet);
+occlusion is not.
+
+So `BSK_LINK/DownlinkState` is not adopted: it would report bytes delivered to a site that
+cannot hear the craft, one frame after `BSK_LINK/ContactState` said so. Two things are asked
+of the plant instead — gate the budget or the drain on the access message bskforge already
+builds for exactly this purpose, and say which unit `droppedDataRate` carries, because under
+`remove_on = "delivered"` it reports 2.9975e7 bits against a 2e7-bit queue that lost nothing:
+a field that means bytes under one declaration and attempts under another cannot be published.
+
+The blindness is not hypothetical, because the contact row samples this budget: a tie that
+radios a site the craft cannot see yields a frame reading `Visible=0`,
+`BestElevationDeg=-3.2`, `CnrDb=24.757`. Nothing in `sim/` patches that. The row samples the
+budget and never re-derives it, and an occluder invented in the yard would make the wire
+disagree with the plant in precisely the direction that hides the defect. The seat that pins
+the pair is written to be deleted the day the tie is gated.
+
 ## What the boundary does not yet hold
 
 Three gaps are known and named rather than papered over:
