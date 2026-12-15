@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 import zmq
 from Basilisk.utilities import macros
+from bskforge import step_processes
 
 from sim.eds_link import (
     BurnCommand,
@@ -804,10 +805,12 @@ class LockstepRig:
     def run_to(self, sim_time_s: float) -> None:
         """Advance the dynamics to ``sim_time_s``, one control tick per period.
 
-        ``TotalSim.SingleStepProcesses()`` is Basilisk's single-scan primitive:
-        every model due at the current sim instant fires exactly once - the
-        dynamics integrating up to that boundary and writing state there - and
-        the clock advances. Fire-then-command is the order that reads true: the
+        ``bskforge.step_processes`` is ``TotalSim.SingleStepProcesses()`` plus
+        the event pass Basilisk otherwise runs only in ``ExecuteSimulation()``:
+        a bskforge gate is a plant law, so it rides this scan. Every model due
+        at the current sim instant fires exactly once - the dynamics integrating
+        up to that boundary and writing state there - and the clock advances.
+        Fire-then-command is the order that reads true: the
         sensor at boundary k sees the state the scan at k just produced, and
         torque commanded at tick k is consumed by the scan at k+1, applied over
         ``[k, k+1)`` - the clean one-sample hold. A plant scanned FASTER than
@@ -837,7 +840,7 @@ class LockstepRig:
         wall_start = self._awake_now()
         prev_boundary_index = -1
         while horizon is None or self.sim.TotalSim.NextTaskTime <= horizon:
-            self.sim.TotalSim.SingleStepProcesses()
+            step_processes(self.sim)
             current_ns = self.sim.TotalSim.CurrentNanos
             if horizon is not None and current_ns >= horizon:
                 break  # final integration done; no tick beyond the horizon

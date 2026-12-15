@@ -71,6 +71,10 @@ class _FakeSim:
     def __init__(self) -> None:
         self.TotalSim = _FakeTotalSim()
 
+    def activeEvents(self) -> tuple[()]:
+        """The rig checks events on every scan; this world declares none."""
+        return ()
+
 
 def _sensor_frame_parts(payload: bytes) -> int:
     """The Frame number inside a packed BSK_LINK/SensorFrame."""
