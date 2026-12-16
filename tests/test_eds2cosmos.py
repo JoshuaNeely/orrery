@@ -533,9 +533,10 @@ def test_the_wake_is_scs_own_message_not_the_frame() -> None:
     )
 
     # bsk_link sends the wakeup.
-    link = (REPO / "cfs_mission/mission/apps/bsk_link/fsw/src/bsk_link.c").read_text()
+    src = REPO / "cfs_mission/mission/apps/bsk_link/fsw/src"
+    link = "".join(path.read_text() for path in sorted(src.glob("*.c")))
     assert "BSK_Link_WakeSequencer();" in link
-    assert "CFE_SB_ValueToMsgId(ORRERY_SC_WAKEUP_MID)" in link
+    assert "BSK_Link_InitCommand(&Wake, sizeof(Wake), ORRERY_SC_WAKEUP_MID)" in link
 
 
 def test_downlink_table_streams_the_control_loop(packets: list[Packet]) -> None:

@@ -13,7 +13,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 APP_H = REPO / "cfs_mission" / "mission" / "apps" / "bsk_link" / "fsw" / "src" / "bsk_link_app.h"
-LINK_C = REPO / "cfs_mission" / "mission" / "apps" / "bsk_link" / "fsw" / "src" / "bsk_link.c"
+LINK_C = REPO / "cfs_mission" / "mission" / "apps" / "bsk_link" / "fsw" / "src" / "bsk_link_store.c"
 CAM_C = REPO / "cfs_mission" / "mission" / "apps" / "cam" / "fsw" / "src" / "cam_app.c"
 
 
@@ -42,8 +42,8 @@ def test_both_walks_skip_store_internals() -> None:
 def test_the_report_is_written_before_the_delete() -> None:
     """The EOT handler writes the catalog before evicting a file."""
     text = LINK_C.read_text()
-    start = text.index("static void BSK_Link_RecordEot")
-    body = text[start : text.index("\nstatic ", start + 10)]
+    start = text.index("void BSK_Link_RecordEot(")
+    body = text[start : text.index("\n}\n", start)]
     wrote = body.find("BSK_Link_CatalogWrite()")
     evicted = body.find("BSK_Link_StoreEvictOne()")
     assert wrote != -1 and evicted != -1, "the EOT monitor no longer persists or spends reports"

@@ -254,7 +254,8 @@ def test_the_equipment_report_crosses_only_on_change() -> None:
 
     A periodic publish can land inside the physics tick and change trajectory digests.
     """
-    bsk = (REPO / "cfs_mission/mission/apps/bsk_link/fsw/src/bsk_link.c").read_text()
+    src = REPO / "cfs_mission/mission/apps/bsk_link/fsw/src"
+    bsk = "".join(path.read_text() for path in sorted(src.glob("*.c")))
     assert "BSK_Link_AnnounceEquipmentState();" in bsk
     assert "REANNOUNCE" not in bsk, "a cadence returned: cadence is collision"
     frame_wake = bsk.split("BSK_Link_PublishSensorFrame();")[1].split("}")[0]

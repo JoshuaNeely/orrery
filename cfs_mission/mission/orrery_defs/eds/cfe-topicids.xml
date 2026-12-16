@@ -207,7 +207,7 @@
     <!-- Control mode handover, sent on the frame it takes effect. -->
     <Define name="BSK_LINK_CONTROL_MODE_COMMAND_TLM_TOPICID"   value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 225" />
 
-    <!-- Time sync: TIME SET moves MET only in FREEZE, forward only (see bsk_link.c). -->
+    <!-- Time sync: TIME SET moves MET only in FREEZE, forward only (see bsk_link_time.c). -->
     <Define name="BSK_LINK_TIME_SET_TOPICID"          value="${CFE_MISSION/TELECOMMAND_BASE_TOPICID} + 217" />
     <Define name="BSK_LINK_TIME_SYNC_TOPICID"         value="${CFE_MISSION/TELECOMMAND_BASE_TOPICID} + 218" />
 

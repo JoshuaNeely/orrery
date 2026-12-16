@@ -46,6 +46,8 @@ PROVENANCE_INPUTS = (
     "cfs_mission/mission/orrery_defs/inc/orrery_part_topicids.h",
     "cfs_mission/mission/orrery_defs/targets.cmake",  # which apps are compiled in
     "cfs_mission/mission/apps/bsk_link/fsw/src/bsk_link.c",
+    "cfs_mission/mission/apps/bsk_link/fsw/src/bsk_link_store.c",
+    "cfs_mission/mission/apps/bsk_link/fsw/src/bsk_link_internal.h",
 )
 
 

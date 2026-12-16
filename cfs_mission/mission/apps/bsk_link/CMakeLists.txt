@@ -34,6 +34,12 @@ endif()
 # libzmq comes from the build image (native PSP only); EdsLib links statically.
 add_cfe_app(bsk_link
     fsw/src/bsk_link.c
+    fsw/src/bsk_link_equipment.c
+    fsw/src/bsk_link_forward.c
+    fsw/src/bsk_link_frames.c
+    fsw/src/bsk_link_reader.c
+    fsw/src/bsk_link_store.c
+    fsw/src/bsk_link_time.c
 )
 
 target_include_directories(bsk_link PRIVATE

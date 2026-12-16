@@ -10,7 +10,7 @@ Every implemented row whose consumer is ``bsk_link`` is rendered into:
     markers (EdsLib + ground defs read this file)
 
 Adding a part needs only its registry row and a rerun. App topics (fcs, obc_hk,
-link control frames) stay hand-written. bsk_link.c refuses at startup a row whose
+link control frames) stay hand-written. bsk_link_frames.c refuses at startup a row whose
 EDS size differs from the registry's.
 
     uv run python -m codegen.emit_frames
