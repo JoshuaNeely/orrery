@@ -3,7 +3,7 @@ import { ArrowLeft, CircleAlert, FileCode2, FolderOpen, LoaderCircle, Orbit, Squ
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { api } from '@/api/client'
-import type { Frame, LogLine, RunRecord } from '@/api/types'
+import type { FirmwarePlan, Frame, LogLine, RunRecord } from '@/api/types'
 import FirmwarePanel from '@/components/editor/FirmwarePanel.vue'
 import CameraGrid, { type CameraTile } from '@/components/run/CameraGrid.vue'
 import FrameViewer from '@/components/run/FrameViewer.vue'
@@ -101,6 +101,31 @@ watch(
 )
 
 const active = computed(() => (run.value ? isActive(run.value.status) : false))
+
+/** The launch-time firmware plan, or one built from live build states for runs started without one. */
+const firmware = computed<FirmwarePlan | null>(() => {
+  const r = run.value
+  if (!r) return null
+  if (r.firmware) return r.firmware
+  const builds = Object.keys(r.builds ?? {})
+  if (!builds.length) return null
+  return {
+    vehicles: builds.map((vehicle) => ({
+      vehicle,
+      status: 'current',
+      apps: [],
+      predicted: null,
+      stamped: null,
+      reasons: [],
+      apps_added: [],
+      apps_removed: [],
+    })),
+    cfs_pin: null,
+    core_fetched: true,
+    needs_build: false,
+    notes: [],
+  }
+})
 const elapsed = computed(() => {
   void now.value
   return run.value ? secondsBetween(run.value.created, run.value.finished) : null
@@ -260,11 +285,11 @@ async function showSnapshot(): Promise<void> {
             @open="openCamera"
           />
           <p v-else class="faint">This scenario has no <code>[[camera]]</code>, so scryer is not started.</p>
-          <div v-if="run.firmware" class="fw">
-            <FirmwarePanel :plan="run.firmware" compact launched />
+          <div v-if="firmware" class="fw">
+            <FirmwarePanel :plan="firmware" :builds="run.builds" compact launched />
           </div>
         </section>
-        <LogView :lines="lines" class="logs" />
+        <LogView :lines="lines" :vehicles="run.vehicles" class="logs" />
       </div>
 
       <FrameViewer

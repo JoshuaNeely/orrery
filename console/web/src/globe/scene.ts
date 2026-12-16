@@ -80,6 +80,8 @@ export class GlobeScene {
   private selected: number | null = null
   private tracking: number | null = null
   private reference = 0
+  /** Spacecraft left out of the RIC frame; the reference is always drawn. */
+  private ricHidden = new Set<number>()
   private cameraFrame: string | null = null
   /** Set by a new track: the next update puts the camera above the reference spacecraft. */
   private home = false
@@ -269,6 +271,11 @@ export class GlobeScene {
     this.cameraFrame = null
   }
 
+  /** Leave spacecraft `indices` out of the RIC frame. */
+  setRicHidden(indices: Iterable<number>): void {
+    this.ricHidden = new Set(indices)
+  }
+
   /** Stop following and put the camera back over the whole Earth. */
   showEarth(): void {
     this.tracking = null
@@ -299,16 +306,18 @@ export class GlobeScene {
     states.forEach((_, k) => {
       const position = asCartesian(fixed[k])
       const point = this.craft[k]
+      const shown = o.frame !== 'ric' || k === ref || !this.ricHidden.has(k)
+      point.show = shown
       point.position = position
       const chosen = k === this.selected
       point.pixelSize = chosen ? 13 : 9
       point.outlineColor = chosen ? Cesium.Color.WHITE : Cesium.Color.BLACK
       const label = this.craftLabels[k]
       label.position = position
-      label.show = o.labels
-      this.trails[k].show = o.trails
+      label.show = o.labels && shown
+      this.trails[k].show = o.trails && shown
       this.leads[k].show = false
-      if (o.trails) this.drawTrail(k, t, pfix, refBasis, states[ref].r)
+      if (o.trails && shown) this.drawTrail(k, t, pfix, refBasis, states[ref].r)
     })
 
     this.drawStations(t, fixed)
@@ -432,7 +441,7 @@ export class GlobeScene {
     if (frame === 'ric') {
       // Local x in-track, y cross-track, z radial, so "up" on screen is away from Earth.
       transform = frameMatrix(apply(pfix, basis.i), apply(pfix, basis.c), apply(pfix, basis.r), fixed[ref])
-      range = formationRange(states, ref)
+      range = formationRange(states, ref, (k) => !this.ricHidden.has(k))
       if (fresh) camera.lookAtTransform(transform, new Cesium.Cartesian3(-range * 0.9, range * 0.55, range * 0.45))
       else carry(camera, transform)
       return
@@ -558,9 +567,9 @@ const HOME_DISTANCE_M = 2.6e7
 /** A 1° chord sags 0.25 km below the ellipsoid; lines sit above that. */
 const LINE_HEIGHT_M = 1000
 
-/** A camera distance that frames every spacecraft around the RIC reference. */
-function formationRange(states: ReturnType<Track['state']>[], ref: number): number {
-  const spread = Math.max(0, ...states.map((s) => norm(sub(s.r, states[ref].r))))
+/** A camera distance that frames the shown spacecraft around the RIC reference. */
+function formationRange(states: ReturnType<Track['state']>[], ref: number, shown: (k: number) => boolean): number {
+  const spread = Math.max(0, ...states.filter((_, k) => shown(k)).map((s) => norm(sub(s.r, states[ref].r))))
   return Math.min(Math.max(spread * 3, 60), 4e6)
 }
 

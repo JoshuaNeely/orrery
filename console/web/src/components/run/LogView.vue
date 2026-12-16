@@ -1,29 +1,82 @@
 <script setup lang="ts">
-import { ArrowDownToLine, Search } from 'lucide-vue-next'
-import { computed, nextTick, ref, watch } from 'vue'
+import { ArrowDownToLine, ChevronDown, Search } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { LogLine } from '@/api/types'
+import PickList from '@/components/ui/PickList.vue'
+import type { PickItem } from '@/components/ui/pick'
 
-const props = withDefaults(defineProps<{ lines: LogLine[]; max?: number }>(), { max: 3000 })
+const props = withDefaults(defineProps<{ lines: LogLine[]; vehicles?: string[]; max?: number }>(), {
+  vehicles: () => [],
+  max: 3000,
+})
 
-const source = ref('all')
+/** Services that log during a run, listed before they have said anything. */
+const SERVICES = ['control', 'build', 'world', 'render']
+
+/** Checked sources; null shows every source, including ones that have not logged yet. */
+const shown = ref<string[] | null>(null)
 const query = ref('')
 const follow = ref(true)
 const box = ref<HTMLElement | null>(null)
+const picker = ref<HTMLElement | null>(null)
+const open = ref(false)
+
+const vehicleSet = computed(() => new Set(props.vehicles))
+
+/** The spacecraft a line is about: its own output, or a build line it prefixes. */
+function subject(l: LogLine): string | null {
+  if (vehicleSet.value.has(l.source)) return l.source
+  if (l.source !== 'build') return null
+  const name = l.line.slice(0, l.line.indexOf(': '))
+  return vehicleSet.value.has(name) ? name : null
+}
 
 const counts = computed(() => {
   const c: Record<string, number> = {}
-  for (const l of props.lines) c[l.source] = (c[l.source] ?? 0) + 1
+  for (const l of props.lines) {
+    c[l.source] = (c[l.source] ?? 0) + 1
+    const who = l.source === 'build' ? subject(l) : null
+    if (who) c[who] = (c[who] ?? 0) + 1
+  }
   return c
 })
 
-/** 'all', then each source in the order it first logged: services and every spacecraft. */
-const sources = computed(() => ['all', ...Object.keys(counts.value)])
+const items = computed<PickItem[]>(() => {
+  const services = [...SERVICES, ...Object.keys(counts.value)].filter(
+    (s, i, all) => !vehicleSet.value.has(s) && all.indexOf(s) === i,
+  )
+  const hint = (k: string) => (counts.value[k] ? String(counts.value[k]) : '')
+  return [
+    ...services.map((k) => ({ key: k, label: k, hint: hint(k), group: props.vehicles.length ? 'Services' : undefined })),
+    ...props.vehicles.map((k) => ({ key: k, label: k, hint: hint(k), group: 'Spacecraft' })),
+  ]
+})
+
+const checked = computed({
+  get: () => shown.value ?? items.value.map((i) => i.key),
+  set: (keys: string[]) => {
+    shown.value = keys.length === items.value.length ? null : keys
+  },
+})
+
+const summary = computed(() => {
+  const keys = shown.value
+  if (keys === null) return 'All sources'
+  if (keys.length === 0) return 'No sources'
+  if (keys.length <= 2) return keys.join(', ')
+  return `${keys.length} of ${items.value.length} sources`
+})
 
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase()
-  const filtered = props.lines.filter(
-    (l) => (source.value === 'all' || l.source === source.value) && (!q || l.line.toLowerCase().includes(q)),
-  )
+  const want = shown.value === null ? null : new Set(shown.value)
+  const filtered = props.lines.filter((l) => {
+    if (want && !want.has(l.source)) {
+      const who = subject(l)
+      if (!who || !want.has(who)) return false
+    }
+    return !q || l.line.toLowerCase().includes(q)
+  })
   return filtered.slice(-props.max)
 })
 
@@ -34,12 +87,18 @@ function tone(line: string): string {
   return ''
 }
 
+function toBottom(): void {
+  const el = box.value
+  if (el) el.scrollTop = el.scrollHeight
+}
+
+// The newest line, not the count: the count stops changing once it reaches `max`.
 watch(
-  () => visible.value.length,
+  () => [visible.value[visible.value.length - 1]?.seq, visible.value.length],
   async () => {
     if (!follow.value) return
     await nextTick()
-    box.value?.scrollTo({ top: box.value.scrollHeight })
+    toBottom()
   },
 )
 
@@ -51,24 +110,36 @@ function onScroll(): void {
 
 function jump(): void {
   follow.value = true
-  box.value?.scrollTo({ top: box.value.scrollHeight, behavior: 'smooth' })
+  toBottom()
 }
+
+function onOutside(event: MouseEvent): void {
+  if (picker.value && !picker.value.contains(event.target as Node)) open.value = false
+}
+watch(open, (isOpen) => {
+  if (isOpen) document.addEventListener('mousedown', onOutside)
+  else document.removeEventListener('mousedown', onOutside)
+})
+onBeforeUnmount(() => document.removeEventListener('mousedown', onOutside))
 </script>
 
 <template>
   <section class="log card">
     <header>
-      <div class="tabs" role="tablist" aria-label="Log source">
+      <div ref="picker" class="picker">
         <button
-          v-for="s in sources"
-          :key="s"
-          role="tab"
-          :aria-selected="source === s"
-          :class="{ on: source === s }"
-          @click="source = s"
+          class="btn btn-sm sources"
+          :class="{ filtered: shown !== null }"
+          aria-haspopup="listbox"
+          :aria-expanded="open"
+          @click="open = !open"
         >
-          {{ s }}<span v-if="s !== 'all' && counts[s]" class="n">{{ counts[s] }}</span>
+          {{ summary }}<ChevronDown />
         </button>
+        <div v-if="open" class="popover card" @keydown.esc="open = false">
+          <PickList v-model="checked" :items="items" placeholder="Find a source" max-height="320px" />
+          <p class="tip faint">A spacecraft shows its own output and its firmware build.</p>
+        </div>
       </div>
       <label class="search">
         <Search />
@@ -76,9 +147,11 @@ function jump(): void {
       </label>
     </header>
     <div ref="box" class="lines" @scroll="onScroll">
-      <div v-if="visible.length === 0" class="faint none">No output yet.</div>
+      <div v-if="visible.length === 0" class="faint none">
+        {{ lines.length ? 'No lines match these filters.' : 'No output yet.' }}
+      </div>
       <div v-for="l in visible" :key="l.seq" class="line" :class="tone(l.line)">
-        <span class="src" :class="l.source">{{ l.source }}</span>
+        <span class="src" :class="l.source" :title="l.source">{{ l.source }}</span>
         <span class="txt">{{ l.line }}</span>
       </div>
     </div>
@@ -101,31 +174,33 @@ header {
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--border);
 }
-.tabs {
-  display: flex;
-  gap: 2px;
+.picker {
+  position: relative;
 }
-.tabs button {
-  display: inline-flex;
-  align-items: center;
+.sources {
   gap: 6px;
-  height: 26px;
-  padding: 0 var(--space-3);
-  border: none;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 12.5px;
-  cursor: pointer;
+  max-width: 260px;
 }
-.tabs button.on {
-  background: var(--surface-2);
-  color: var(--text);
+.sources svg {
+  width: 14px;
+  height: 14px;
 }
-.n {
-  font-size: 11px;
-  color: var(--text-faint);
+.sources.filtered {
+  border-color: var(--accent);
+  color: var(--accent-strong, var(--accent));
+}
+.popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 280px;
+  padding: var(--space-3);
+  box-shadow: var(--shadow);
+}
+.tip {
+  margin: var(--space-2) 0 0;
+  font-size: 11.5px;
 }
 .search {
   position: relative;
@@ -170,7 +245,10 @@ header {
 }
 .src {
   flex: none;
-  width: 52px;
+  width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-faint);
   text-align: right;
 }

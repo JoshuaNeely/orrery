@@ -39,6 +39,9 @@ Status = Literal[
     "stopped",
     "interrupted",
 ]
+#: One spacecraft's firmware during a run: ``waiting`` until control asks for it, ``queued``
+#: behind other builds, ``building``, then ``built``, ``stored`` (no build needed) or ``failed``.
+BuildState = Literal["waiting", "queued", "building", "built", "stored", "failed"]
 TERMINAL: frozenset[str] = frozenset({"succeeded", "failed", "stopped", "interrupted"})
 ACTIVE_ORDER = ("preparing", "building", "booting", "flying", "collecting", "finishing")
 _RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
@@ -102,6 +105,7 @@ class RunRecord:
     vehicles: list[str]
     cameras: list[dict[str, Any]]
     firmware: dict[str, Any] | None = None
+    builds: dict[str, BuildState] = field(default_factory=dict)
     phases: dict[str, str] = field(default_factory=dict)
     finished: str | None = None
     exit_code: int | None = None
@@ -152,6 +156,7 @@ class RunContext:
         settings: Settings,
         emit: Callable[[str, str], None],
         set_status: Callable[[Status], None],
+        changed: Callable[[], None] = lambda: None,
     ) -> None:
         """Bind a run's record, directory and callbacks."""
         self.record = record
@@ -161,6 +166,7 @@ class RunContext:
         self.frame_counts: dict[str, int] = {}
         self._emit = emit
         self._set_status = set_status
+        self._changed = changed
 
     @property
     def scenario_path(self) -> Path:
@@ -175,6 +181,12 @@ class RunContext:
     def log(self, source: str, line: str) -> None:
         """Record one line of output from ``source``."""
         self._emit(source, strip_ansi(line.rstrip("\r\n")))
+
+    def build_state(self, vehicle: str, state: BuildState) -> None:
+        """Record where one spacecraft's firmware build stands."""
+        if self.record.builds.get(vehicle) != state:
+            self.record.builds[vehicle] = state
+            self._changed()
 
     def phase(self, status: Status) -> None:
         """Advance the run to ``status`` unless it is already past it."""
@@ -343,6 +355,7 @@ class RunManager:
                 vehicles=list(summary.get("spacecraft", [])),
                 cameras=list(summary.get("cameras", [])),
                 firmware=firmware,
+                builds=dict.fromkeys(summary.get("spacecraft", []), "waiting"),
                 phases={"preparing": now_iso()},
             )
             self._records[run_id] = record
@@ -355,6 +368,7 @@ class RunManager:
                 self.settings,
                 emit=lambda source, line: self._log(record, channel, source, line),
                 set_status=lambda status: self._status(record, channel, status),
+                changed=lambda: self._publish(record, channel),
             )
             self._contexts[run_id] = ctx
             channel.publish("status", record.to_json())
@@ -414,6 +428,9 @@ class RunManager:
     def _status(self, record: RunRecord, channel: Channel, status: Status) -> None:
         record.status = status
         record.phases.setdefault(status, now_iso())
+        self._publish(record, channel)
+
+    def _publish(self, record: RunRecord, channel: Channel) -> None:
         self._save(record)
         channel.publish("status", record.to_json())
         self.updates.publish("run", record.to_json())

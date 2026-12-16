@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import PickList from '@/components/ui/PickList.vue'
+import type { PickItem } from '@/components/ui/pick'
 import { dot, norm, ricBasis, sub, toRic, type Vec3 } from '@/globe/math'
 import type { Track } from '@/globe/track'
 
-/** The formation in the reference spacecraft's RIC frame: two planes and a readout. */
+/** The formation in the reference spacecraft's RIC frame: two planes and a pickable readout. */
 const props = defineProps<{
   track: Track
   t: number
@@ -13,52 +15,85 @@ const props = defineProps<{
   history: number
   /** Changes when samples arrive, so history redraws. */
   revision: number
+  /** Spacecraft left out of the plot. */
+  hidden: number[]
 }>()
+const emit = defineEmits<{ 'update:hidden': [indices: number[]] }>()
 
 const SIZE = 168
 const PAD = 22
 const HISTORY_POINTS = 400
 
-interface Series {
+interface Row extends PickItem {
   index: number
-  name: string
-  color: string
-  points: Vec3[]
   now: Vec3
   range: number
   rate: number
 }
 
-const series = computed<Series[]>(() => {
+/** Every other spacecraft's current position and range rate relative to the reference. */
+const rows = computed<Row[]>(() => {
   void props.revision
   const track = props.track
-  const ref = props.reference
-  const relative = (k: number, at: number | null, i: number | null): Vec3 => {
-    const a = i === null ? track.state(ref, at!) : track.stateAt(ref, i)
-    const b = i === null ? track.state(k, at!) : track.stateAt(k, i)
-    return toRic(ricBasis(a.r, a.v), sub(b.r, a.r))
-  }
-  const [first, last] = track.between(props.t - props.history, props.t)
-  const step = Math.max(1, Math.ceil((last - first) / HISTORY_POINTS))
+  const a = track.state(props.reference, props.t)
+  const basis = ricBasis(a.r, a.v)
   return track.header.spacecraft.flatMap((name, k) => {
-    if (k === ref) return []
-    const points: Vec3[] = []
-    for (let i = first; i < last; i += step) points.push(relative(k, null, i))
-    const now = relative(k, props.t, null)
-    points.push(now)
-    const a = track.state(ref, props.t)
+    if (k === props.reference) return []
     const b = track.state(k, props.t)
     const rho = sub(b.r, a.r)
     const range = norm(rho)
-    const rate = range > 0 ? dot(rho, sub(b.v, a.v)) / range : 0
-    return [{ index: k, name, color: props.colors[k % props.colors.length], points, now, range, rate }]
+    return [
+      {
+        key: String(k),
+        label: name,
+        color: props.colors[k % props.colors.length],
+        index: k,
+        now: toRic(basis, rho),
+        range,
+        rate: range > 0 ? dot(rho, sub(b.v, a.v)) / range : 0,
+      },
+    ]
+  })
+})
+
+const hiddenSet = computed(() => new Set(props.hidden))
+const shownRows = computed(() => rows.value.filter((r) => !hiddenSet.value.has(r.index)))
+
+const checked = computed({
+  get: () => shownRows.value.map((r) => r.key),
+  set: (keys: string[]) => {
+    const on = new Set(keys)
+    emit(
+      'update:hidden',
+      props.track.header.spacecraft.map((_, k) => k).filter((k) => k !== props.reference && !on.has(String(k))),
+    )
+  },
+})
+
+/** Relative history of each shown spacecraft over the trail window, ending at the current point. */
+const paths = computed(() => {
+  void props.revision
+  const track = props.track
+  const ref = props.reference
+  const [first, last] = track.between(props.t - props.history, props.t)
+  const step = Math.max(1, Math.ceil((last - first) / HISTORY_POINTS))
+  return shownRows.value.map((row) => {
+    const points: Vec3[] = []
+    for (let i = first; i < last; i += step) {
+      const a = track.stateAt(ref, i)
+      const b = track.stateAt(row.index, i)
+      points.push(toRic(ricBasis(a.r, a.v), sub(b.r, a.r)))
+    }
+    points.push(row.now)
+    return { row, points }
   })
 })
 
 /** A symmetric axis limit with a round number, and the unit it reads best in. */
 const scale = computed(() => {
   let extent = 1
-  for (const s of series.value) for (const p of s.points) extent = Math.max(extent, Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2]))
+  for (const p of paths.value)
+    for (const v of p.points) extent = Math.max(extent, Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2]))
   const raw = extent * 1.15
   const magnitude = 10 ** Math.floor(Math.log10(raw))
   const limit = [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((v) => v >= raw) ?? raw
@@ -67,8 +102,7 @@ const scale = computed(() => {
 })
 
 function plot(points: Vec3[], x: number, y: number): string {
-  const half = (SIZE - 2 * PAD) / 2
-  const k = half / scale.value.limit
+  const k = (SIZE - 2 * PAD) / 2 / scale.value.limit
   return points.map((p) => `${(SIZE / 2 + p[x] * k).toFixed(1)},${(SIZE / 2 - p[y] * k).toFixed(1)}`).join(' ')
 }
 
@@ -101,7 +135,7 @@ const tick = computed(() => {
       <span class="title">RIC · relative to <strong>{{ track.header.spacecraft[reference] }}</strong></span>
       <span class="faint mono">{{ tick }}</span>
     </header>
-    <p v-if="!series.length" class="faint empty-note">One spacecraft: nothing flies relative to it.</p>
+    <p v-if="!rows.length" class="faint empty-note">One spacecraft: nothing flies relative to it.</p>
     <template v-else>
       <div class="planes">
         <figure v-for="p in planes" :key="p.key">
@@ -112,44 +146,45 @@ const tick = computed(() => {
             <text :x="SIZE - PAD + 4" :y="SIZE / 2 + 4" class="axis-label">{{ p.xLabel }}</text>
             <text :x="SIZE / 2 - 4" :y="PAD - 6" class="axis-label">{{ p.yLabel }}</text>
             <circle :cx="SIZE / 2" :cy="SIZE / 2" r="3.5" class="origin" />
-            <g v-for="s in series" :key="s.index">
-              <polyline :points="plot(s.points, p.x, p.y)" :stroke="s.color" class="path" />
-              <circle v-bind="at(s.now, p.x, p.y)" r="4" :fill="s.color" class="now" />
+            <g v-for="s in paths" :key="s.row.index">
+              <polyline :points="plot(s.points, p.x, p.y)" :stroke="s.row.color" class="path" />
+              <circle v-bind="at(s.row.now, p.x, p.y)" r="4" :fill="s.row.color" class="now" />
             </g>
           </svg>
           <figcaption class="faint">{{ p.title }}</figcaption>
         </figure>
       </div>
-      <table class="readout">
-        <thead>
-          <tr>
-            <th />
-            <th>Range</th>
-            <th>Rate</th>
-            <th>R</th>
-            <th>I</th>
-            <th>C</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="s in series" :key="s.index">
-            <td>
-              <span class="swatch" :style="{ background: s.color }" />{{ s.name }}
-            </td>
-            <td class="mono">{{ distance(s.range) }}</td>
-            <td class="mono">{{ s.rate.toFixed(3) }} m/s</td>
-            <td class="mono">{{ distance(s.now[0]) }}</td>
-            <td class="mono">{{ distance(s.now[1]) }}</td>
-            <td class="mono">{{ distance(s.now[2]) }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <PickList v-model="checked" :items="rows" placeholder="Find a spacecraft" max-height="180px">
+        <template #header>
+          <div class="cols head" aria-hidden="true">
+            <span class="who">{{ shownRows.length }} of {{ rows.length }} shown</span>
+            <span>Range</span>
+            <span>Rate</span>
+            <span>R</span>
+            <span>I</span>
+            <span>C</span>
+          </div>
+        </template>
+        <template #row="{ item }">
+          <span class="cols">
+            <span class="who"><span class="swatch" :style="{ background: item.color }" />{{ item.label }}</span>
+            <span class="mono">{{ distance(item.range) }}</span>
+            <span class="mono">{{ item.rate.toFixed(3) }}</span>
+            <span class="mono">{{ distance(item.now[0]) }}</span>
+            <span class="mono">{{ distance(item.now[1]) }}</span>
+            <span class="mono">{{ distance(item.now[2]) }}</span>
+          </span>
+        </template>
+      </PickList>
     </template>
   </section>
 </template>
 
 <style scoped>
 .ric {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
   padding: var(--space-3);
   background: rgba(10, 12, 18, 0.82);
   backdrop-filter: blur(10px);
@@ -161,7 +196,6 @@ header {
   justify-content: space-between;
   align-items: baseline;
   gap: var(--space-3);
-  margin-bottom: var(--space-2);
   font-size: 12.5px;
 }
 .title strong {
@@ -209,33 +243,38 @@ figcaption {
   stroke: #000;
   stroke-width: 1.5;
 }
-.readout {
-  width: 100%;
-  margin-top: var(--space-2);
-  border-collapse: collapse;
+.cols {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(64px, 1fr) 62px 48px 58px 58px 58px;
+  align-items: center;
+  gap: 4px;
   font-size: 11.5px;
 }
-.readout th {
+.cols > span:not(.who) {
   text-align: right;
-  font-weight: 500;
-  color: #9aa3b8;
-  padding: 2px 4px;
-}
-.readout td {
-  text-align: right;
-  padding: 2px 4px;
   white-space: nowrap;
 }
-.readout td:first-child,
-.readout th:first-child {
-  text-align: left;
+.head {
+  padding: 0 36px 0 30px;
+  color: #9aa3b8;
+  font-size: 11px;
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .swatch {
-  display: inline-block;
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  margin-right: 6px;
 }
 .empty-note {
   margin: 0;

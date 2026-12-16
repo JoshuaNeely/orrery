@@ -112,6 +112,9 @@ export interface FlightSummary {
   [key: string]: unknown
 }
 
+/** One spacecraft's firmware during a run, as control reports it. */
+export type BuildState = 'waiting' | 'queued' | 'building' | 'built' | 'stored' | 'failed'
+
 export interface RunRecord {
   id: string
   scenario_id: string
@@ -123,6 +126,7 @@ export interface RunRecord {
   vehicles: string[]
   cameras: CameraRef[]
   firmware: FirmwarePlan | null
+  builds?: Record<string, BuildState>
   phases: Partial<Record<RunStatus, string>>
   finished: string | null
   exit_code: number | null

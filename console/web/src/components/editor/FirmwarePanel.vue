@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { CircleCheck, Cpu, Hammer, LoaderCircle, OctagonX, RefreshCw } from 'lucide-vue-next'
+import { CircleCheck, Clock, Cpu, Hammer, LoaderCircle, OctagonX, RefreshCw } from 'lucide-vue-next'
 import { computed } from 'vue'
-import type { FirmwarePlan, VehiclePlan } from '@/api/types'
+import type { BuildState, FirmwarePlan, VehiclePlan } from '@/api/types'
 
 const props = defineProps<{
   plan: FirmwarePlan | null
@@ -10,6 +10,8 @@ const props = defineProps<{
   compact?: boolean
   launched?: boolean
   stale?: boolean
+  /** A launched run's build state per spacecraft, while and after it builds. */
+  builds?: Record<string, BuildState> | null
 }>()
 const emit = defineEmits<{ refresh: [] }>()
 
@@ -30,7 +32,34 @@ const done: Meta = {
   blocked: { label: 'blocked', tone: 'danger', icon: OctagonX },
 }
 
+const live: Record<BuildState, { label: string; tone: string; icon: unknown; spin?: boolean }> = {
+  waiting: { label: 'waiting', tone: 'muted', icon: Clock },
+  queued: { label: 'queued', tone: 'muted', icon: Clock },
+  building: { label: 'building', tone: 'warning', icon: LoaderCircle, spin: true },
+  built: { label: 'built', tone: 'success', icon: Hammer },
+  stored: { label: 'already built', tone: 'success', icon: CircleCheck },
+  failed: { label: 'failed', tone: 'danger', icon: OctagonX },
+}
+
 const meta = computed(() => (props.launched ? done : ahead))
+const tracked = computed(() => props.launched && !!props.builds && Object.keys(props.builds).length > 0)
+
+/** The badge for one spacecraft: its live build state when the run reports one. */
+function badge(v: VehiclePlan): { label: string; tone: string; icon: unknown; spin?: boolean } {
+  const state = tracked.value ? props.builds?.[v.vehicle] : undefined
+  return state ? live[state] : meta.value[v.status]
+}
+
+const tally = computed(() => {
+  const c: Record<BuildState, number> = { waiting: 0, queued: 0, building: 0, built: 0, stored: 0, failed: 0 }
+  for (const state of Object.values(props.builds ?? {})) c[state] += 1
+  return c
+})
+const nowBuilding = computed(() =>
+  Object.entries(props.builds ?? {})
+    .filter(([, s]) => s === 'building')
+    .map(([v]) => v),
+)
 
 const building = computed(
   () => props.plan?.vehicles.filter((v) => v.status === 'build' || v.status === 'rebuild').length ?? 0,
@@ -60,7 +89,19 @@ function short(hash: string | null): string {
     <p v-else-if="!plan" class="faint">{{ loading ? 'Checking builds…' : 'Shown once the scenario is valid.' }}</p>
     <template v-else>
       <p v-if="stale" class="stale faint">Out of date: rechecked when the scenario is valid.</p>
-      <p class="lead" :class="plan.needs_build ? 'warn' : 'ok'">
+      <p v-if="tracked" class="lead" :class="tally.failed ? 'bad' : tally.built + tally.stored === plan.vehicles.length ? 'ok' : 'warn'">
+        <template v-if="tally.failed">{{ tally.failed }} of {{ plan.vehicles.length }} builds failed.</template>
+        <template v-else-if="tally.built + tally.stored === plan.vehicles.length">
+          All {{ plan.vehicles.length }} builds ready: {{ tally.built }} built for this run, {{ tally.stored }} already
+          in the store.
+        </template>
+        <template v-else>
+          <template v-if="nowBuilding.length">Building {{ nowBuilding.join(', ') }}. </template>
+          {{ tally.built + tally.stored }} of {{ plan.vehicles.length }} ready<template v-if="tally.queued">,
+            {{ tally.queued }} queued</template><template v-if="tally.waiting">, {{ tally.waiting }} waiting</template>.
+        </template>
+      </p>
+      <p v-else class="lead" :class="plan.needs_build ? 'warn' : 'ok'">
         <template v-if="plan.needs_build && launched">
           The firmware service compiled {{ building }} of {{ plan.vehicles.length }} builds before boot.
         </template>
@@ -71,12 +112,12 @@ function short(hash: string | null): string {
           Every spacecraft {{ launched ? 'booted' : 'boots' }} a build the firmware service already holds.
         </template>
       </p>
-      <ul :class="{ dim: stale }">
+      <ul :class="{ dim: stale, scroll: compact }">
         <li v-for="v in plan.vehicles" :key="v.vehicle" class="vehicle">
           <div class="row">
-            <component :is="meta[v.status].icon" class="icon" :class="meta[v.status].tone" />
+            <component :is="badge(v).icon" class="icon" :class="[badge(v).tone, { spin: badge(v).spin }]" />
             <span class="mono name">{{ v.vehicle }}</span>
-            <span class="badge" :class="`badge-${meta[v.status].tone}`">{{ meta[v.status].label }}</span>
+            <span class="badge" :class="badge(v).tone === 'muted' ? '' : `badge-${badge(v).tone}`">{{ badge(v).label }}</span>
           </div>
           <p v-for="r in v.reasons" :key="r" class="reason">{{ r }}</p>
           <div v-if="!compact" class="apps">
@@ -155,6 +196,18 @@ ul {
 }
 .icon.danger {
   color: var(--danger);
+}
+.icon.muted {
+  color: var(--text-faint);
+}
+.lead.bad {
+  color: var(--danger);
+}
+ul.scroll {
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
 }
 .reason {
   margin: 4px 0 0;

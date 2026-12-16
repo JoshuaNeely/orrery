@@ -58,6 +58,8 @@ const options = reactive<SceneOptions>({
   trailSeconds: saved.trailSeconds ?? 5400,
 })
 const showRic = ref(saved.ric ?? true)
+/** Spacecraft left out of the RIC panel and the RIC frame. */
+const ricHidden = ref<number[]>([])
 watch([options, showRic], () => localStorage.setItem(STORAGE, JSON.stringify({ ...options, ric: showRic.value })), {
   deep: true,
 })
@@ -192,7 +194,15 @@ function adoptTrack(): void {
 }
 
 watch(track, (tr, old) => {
-  if (tr && tr !== old) adoptTrack()
+  if (tr && tr !== old) {
+    ricHidden.value = []
+    adoptTrack()
+  }
+})
+
+watch(ricHidden, (hidden) => {
+  scene.value?.setRicHidden(hidden)
+  dirty = true
 })
 
 watch(revision, () => {
@@ -502,6 +512,7 @@ const fmt = (n: number, digits = 1) => n.toFixed(digits)
       :t="slowT"
       :reference="reference"
       :colors="SPACECRAFT_COLORS"
+      v-model:hidden="ricHidden"
       :history="options.trailSeconds"
       :revision="revision"
     />
@@ -797,7 +808,9 @@ h1 {
   z-index: 2;
   left: var(--space-3);
   bottom: 76px;
-  width: min(420px, calc(100% - 2 * var(--space-3)));
+  width: min(470px, calc(100% - 2 * var(--space-3)));
+  max-height: calc(100% - 152px);
+  overflow-y: auto;
 }
 .timeline {
   left: var(--space-3);

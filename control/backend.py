@@ -26,7 +26,7 @@ import httpx
 from control.agents import AgentError, Firmware, Fleet, FlightComputer, Render, World, follow_lines
 from control.config import Settings
 from control.plan import PlanError, RunPlan, VehiclePlan, plan_scenario
-from control.runs import Outcome, RunBusy, RunContext, RunError, SlotMissing
+from control.runs import BuildState, Outcome, RunBusy, RunContext, RunError, SlotMissing
 from control.track import TRACK_FILE
 from sim.flight_report import build_report, parse_closing, write_report
 
@@ -242,15 +242,21 @@ class ServicesBackend:
 
     async def _build_all(self, ctx: RunContext, plan: RunPlan, flight: _Flight) -> None:
         flight.stamps.update(
-            await self.build(plan, lambda line: ctx.log("build", line), ctx.stopping)
+            await self.build(
+                plan, lambda line: ctx.log("build", line), ctx.stopping, ctx.build_state
+            )
         )
 
     async def build(
-        self, plan: RunPlan, log: Callable[[str], None], stopping: asyncio.Event | None = None
+        self,
+        plan: RunPlan,
+        log: Callable[[str], None],
+        stopping: asyncio.Event | None = None,
+        progress: Callable[[str, BuildState], None] = lambda vehicle, state: None,
     ) -> dict[str, str]:
         """Have the firmware service build every spacecraft's firmware; return the stamps."""
         results = await asyncio.gather(
-            *(self._build(log, v, plan.store_header, stopping) for v in plan.vehicles),
+            *(self._build(log, v, plan.store_header, stopping, progress) for v in plan.vehicles),
             return_exceptions=True,
         )
         stamps: dict[str, str] = {}
@@ -266,13 +272,21 @@ class ServicesBackend:
         v: VehiclePlan,
         store_header: str,
         stopping: asyncio.Event | None,
+        progress: Callable[[str, BuildState], None],
     ) -> str:
-        job = await self.firmware.build(v.name, v.applist, store_header)
+        try:
+            job = await self.firmware.build(v.name, v.applist, store_header)
+        except Exception:
+            progress(v.name, "failed")
+            raise
         stamp = str(job["stamp"])
         if job["state"] == "ready":
+            progress(v.name, "stored")
             log(f"{v.name}: firmware {stamp[:12]} is in the store")
             return stamp
-        log(f"{v.name}: building firmware {stamp[:12]}")
+        state: BuildState = "building" if job["state"] == "building" else "queued"
+        progress(v.name, state)
+        log(f"{v.name}: {state} firmware {stamp[:12]}")
         follower = asyncio.create_task(
             follow_lines(
                 self.client, self.firmware.log_url(job["id"]), lambda line: log(f"{v.name}: {line}")
@@ -284,10 +298,14 @@ class ServicesBackend:
                     raise _Stopped
                 await asyncio.sleep(1)
                 job = await self.firmware.job(job["id"])
+                if job["state"] == "building":
+                    progress(v.name, "building")
         finally:
             follower.cancel()
         if job["state"] != "ready":
+            progress(v.name, "failed")
             raise Failed(f"{v.name}: firmware build failed: {job.get('error')}")
+        progress(v.name, "built")
         log(f"{v.name}: firmware {stamp[:12]} built")
         return stamp
 
