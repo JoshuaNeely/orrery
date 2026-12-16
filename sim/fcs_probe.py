@@ -1,6 +1,6 @@
-"""Control acceptance: the control loop lives in flight software, and it works.
+"""Closed-loop control acceptance: FCS in flight software damps the simulated body rate.
 
-Full-loop, mission-in-the-loop, LOCKSTEP: requires the running mission
+Runs in lockstep and requires the running mission
 (gs_tcp :5050/:5051) and a ``detumble_scenario --zmq --pace``.
 """
 
@@ -39,7 +39,7 @@ ECHO_ENDPOINT = "tcp://127.0.0.1:5591"
 
 @dataclass
 class HkSnapshot:
-    """Decoded fields of the most recent FCS_HK_TLM on the beacon."""
+    """Decoded fields of the most recent FCS_HK_TLM."""
 
     mode: int
     sensor_frames: int
@@ -48,21 +48,18 @@ class HkSnapshot:
 
 
 def wire_float(pkt: bytes, offset: int) -> float:
-    """Payload float64 at a model offset: payload bytes are target-native LE."""
+    """Read a little-endian float64 at a payload offset."""
     return float(struct.unpack_from("<d", pkt, offset)[0])
 
 
 class EchoWatcher:
-    """Watch the Basilisk command-echo PUB: what the effector actually felt.
+    """Subscriber to the Basilisk command-echo PUB: the torque applied each tick.
 
-    In lockstep the sim writes an effector command on EVERY tick (zero when
-    the loop is disabled), so the echo stream is one frame per sensor frame -
-    the frame-exact record the barrier guarantees, and the ground-side proof
-    that bus torque bytes == bytes the dynamics integrated.
+    In lockstep the simulation writes one command per tick, zero while the loop is disabled.
     """
 
     def __init__(self, echo_endpoint: str = ECHO_ENDPOINT) -> None:
-        """Subscribe to the sim echo channel (this instance's echo port), topic CMD."""
+        """Subscribe to the simulation echo channel, topic CMD."""
         self.context = zmq.Context.instance()
         self.sock = self.context.socket(zmq.SUB)
         self.sock.connect(echo_endpoint)
@@ -91,10 +88,10 @@ class EchoWatcher:
 
 
 class FrameLog:
-    """Captured beacon packets, decoded through the EDS model."""
+    """Captured telemetry packets, decoded through the EDS model."""
 
     def __init__(self, pkts: dict) -> None:
-        """Cache model offsets once; packets fly at 1 Hz and decoding is cheap."""
+        """Cache the EDS packet models and event field offsets."""
         self.sensor = pkts["BSK_LINK_SENSOR_FRAME_TLM"]
         self.torque = pkts["BSK_LINK_TORQUE_COMMAND_TLM"]
         self.hk = pkts["FCS_HK_TLM"]
@@ -104,25 +101,22 @@ class FrameLog:
         self.evs_msg_off = self.evs.byte_offset(".Message")
         self.sensor_omega: dict[int, tuple[float, float, float]] = {}
         self.sensor_count = 0
-        self.max_frame = 0  # newest sim frame seen on the beacon
+        self.max_frame = 0  # newest simulation frame seen in telemetry
         self.torque_by_frame: dict[int, tuple[float, float, float]] = {}
-        # Arrival count per frame id. torque_by_frame COLLAPSES a duplicate by
-        # overwriting, and "a row was published under the wrong frame id" is one
-        # of the two explanations for an unanswered frame - so the count is kept
-        # beside the value rather than reconstructed after the fact.
+        # Arrival count per frame id; torque_by_frame overwrites duplicates.
         self.torque_seen: dict[int, int] = {}
         self.last_hk: HkSnapshot | None = None
         self.evs_events: list[tuple[str, int, str]] = []
 
     def omega(self, pkt: bytes) -> tuple[float, float, float]:
-        """Body rate from a sensor frame, straight off the wire layout."""
+        """Decode the body rate from a sensor frame."""
         wx = wire_float(pkt, self.sensor.byte_offset(".OmegaBnB_0"))
         wy = wire_float(pkt, self.sensor.byte_offset(".OmegaBnB_1"))
         wz = wire_float(pkt, self.sensor.byte_offset(".OmegaBnB_2"))
         return (wx, wy, wz)
 
     def feed(self, msgid: int, pkt: bytes) -> None:
-        """Decode one beacon packet into the log."""
+        """Decode one telemetry packet into the log."""
         if msgid == self.sensor.msgid:
             frame = int(struct.unpack_from("<Q", pkt, self.sensor.byte_offset(".Frame"))[0])
             self.sensor_omega[frame] = self.omega(pkt)
@@ -157,20 +151,10 @@ class FrameLog:
 
 
 def applied_event_later(client: GroundClient, log: FrameLog, window_s: float = 3.0) -> str:
-    """Say what the missing applied event did, AFTER the verdict is already red.
+    """Diagnose a missing authority-applied event after the run has already failed.
 
-    This never forgives anything: the caller has decided the flight failed. It
-    only separates the two readings of "loop went live without the applied
-    event", because they are different bugs in different processes:
-
-      * LATE - the craft stamped its authority and the row simply reached the
-        ground behind the first torque row: an ordering rule that is too tight;
-      * LOST - the row never arrives at all, which is what a CFE_SB pipe
-        overflow does to GS_TCP.TlmPipe, and which reads exactly like a control
-        loop that entered authority by some clock other than the stamp.
-
-    A message that does not distinguish them sends the next reader hunting for a
-    control-rule defect in a craft whose own console proves it sent the row.
+    Returns a message suffix saying whether the event arrived late or was lost
+    (for example to a CFE_SB pipe overflow on GS_TCP.TlmPipe).
     """
     before = len(log.evs_events)
     fcs_ids = [eid for app, eid, _ in log.evs_events if app == FCS_APP]
@@ -196,7 +180,7 @@ def applied_event_later(client: GroundClient, log: FrameLog, window_s: float = 3
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the closed-loop acceptance; returns process exit code."""
+    """Run the closed-loop acceptance and return the process exit code."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--instance", type=int, default=0, help="fleet port block to address")
     ap.add_argument(
@@ -258,10 +242,7 @@ def main(argv: list[str] | None = None) -> int:
             hk = log.last_hk
 
             if stage == "sense":
-                # (1)+(2) sensing flows. Any bus torque before ENABLE means
-                # the mode leaked; the positive inertness proof is the echo
-                # channel: the sim writes the effector every tick, and every
-                # write so far must be bit-exact zero.
+                # Before ENABLE, no bus torque may be nonzero and every echoed torque must be zero.
                 nonzero = [f for f, t in log.torque_by_frame.items() if any(t)]
                 if nonzero:
                     raise AssertionError(
@@ -287,8 +268,7 @@ def main(argv: list[str] | None = None) -> int:
                         raise AssertionError("disabled FCS issued torque")
                     stage = "enable"
                     if args.start_frame:
-                        # The drift guard keeps its old meaning: sending this
-                        # late still names a client that joined too late.
+                        # More than two frames past the anchor means the client joined too late.
                         drift = log.max_frame - (args.start_frame - 1)
                         if drift > 2:
                             raise AssertionError(
@@ -310,10 +290,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             if stage == "enable":
-                # A late or refused stamped entry is a failed flight, not a
-                # placement: the whole point of the stamp is that the frame
-                # arrives armed, and a staged ENABLE that its own frame
-                # refuses means the ground scheduled past an actuator.
+                # A frame-stamped ENABLE that arrives late or is refused fails the run.
                 for app, eid, _text in log.evs_events:
                     if app != FCS_APP:
                         continue
@@ -342,11 +319,7 @@ def main(argv: list[str] | None = None) -> int:
                             "authority entered by some clock other than the stamp"
                             + applied_event_later(client, log)
                         )
-                    # the beacon's first nonzero torque IS the loop going
-                    # live; waiting for an FCS_HK sample to learn it would
-                    # put the 7.8 s poll phase back on the critical path.
-                    # (The DISABLED/ENABLED mode checks still run whenever a
-                    # sample arrives - the sense stage proved inertness.)
+                    # The first nonzero torque marks the loop live without waiting for FCS HK.
                     stage = "verify"
                     print(
                         f"loop live from frame {min(live_now)}: "
@@ -360,9 +333,7 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 default_kp_axes = (60.0, 50.0, 45.0)  # fcs_app.c FCS_DEFAULT_KP
                 first_live = min(live)
-                # Lockstep answer contract, both directions: frames before the
-                # enable are answered zero, frames from it on are answered with
-                # the rule, and NO frame in between is unanswered.
+                # Frames before the enable carry no torque; frames from it on carry -Kp*omega.
                 for frame, torque in log.torque_by_frame.items():
                     if frame < first_live and any(torque):
                         raise AssertionError(f"frame {frame}: torque before the enable boundary")
@@ -381,25 +352,14 @@ def main(argv: list[str] | None = None) -> int:
                             raise AssertionError(
                                 f"frame {frame} axis {axis}: torque is not damping"
                             )
-                # The barrier promises one answer per frame, and from the
-                # enable boundary on that answer rides the bus: any observed
-                # sensor frame (bar the newest, still in flight) has a torque.
-                # BEFORE the boundary the bus is legitimately silent - fcs
-                # acks disabled frames without commanding; inertness there is
-                # proven by the echo stream (bitwise-zero applied torques).
+                # After the enable, every sensor frame except the newest must have a torque.
                 unanswered = [
                     f
                     for f in log.sensor_omega
                     if first_live < f < max(log.sensor_omega) - 2 and f not in log.torque_by_frame
                 ]
                 if unanswered:
-                    # Two explanations wear this one face, and the fix differs, so
-                    # say which the ledger rules out: (a) the flight rule never
-                    # published for that frame, (b) the row was published and the
-                    # downlink or the reader lost it. The craft's own HK counters
-                    # settle it - SensorFramesReceived and TorqueCommandsIssued
-                    # are the onboard books, independent of what arrived here -
-                    # and a duplicated frame id names the mis-stamp directly.
+                    # Onboard HK counters distinguish a skipped frame from downlink loss.
                     sensor_ids = sorted(log.sensor_omega)
                     torque_ids = sorted(log.torque_by_frame)
                     dupes = {f: n for f, n in log.torque_seen.items() if n > 1}
@@ -419,23 +379,15 @@ def main(argv: list[str] | None = None) -> int:
                         "(compare: onboard books complete => downlink/reader loss; "
                         "onboard books short => the law skipped a frame)"
                     )
-                # Echo == bus, exactly: the bytes fcs published are the bytes
-                # the dynamics integrated, frame for frame.
+                # The echoed torque must equal the bus torque for every frame.
                 for frame, torque in log.torque_by_frame.items():
                     applied = echo.applied_by_frame.get(frame)
                     if applied is not None and applied != torque:
                         raise AssertionError(
                             f"frame {frame}: echo {applied} != bus torque {torque}"
                         )
-                # ADVANCE TO RETUNE when SET_GAIN can be anchored. Anchored:
-                # send on exactly this beacon frame, loud failure if the window
-                # was missed.
+                # With --gain-frame, SET_GAIN goes one frame early and applies on the stamped frame.
                 anchored = bool(args.gain_frame)
-                # The stamp does the anchoring now: the client sends EARLY (one
-                # frame before the rule's frame) and fcs enters the gain on the
-                # wake that processes the stamped frame. The drift guard keeps
-                # its old meaning: sending this late still names a client that
-                # joined too late.
                 anchor_ready = anchored and log.max_frame >= args.gain_frame - 1
                 if anchor_ready:
                     drift = log.max_frame - (args.gain_frame - 1)
@@ -464,20 +416,14 @@ def main(argv: list[str] | None = None) -> int:
                             f"applies from frame {args.gain_frame}"
                         )
                     else:
-                        payload = struct.pack("<3d", *NEW_KP)  # legacy form: applies on arrival
+                        payload = struct.pack("<3d", *NEW_KP)  # unstamped form: applies on arrival
                     client.send_packet(build_cmd(fcs_gain.msgid, 0, payload))
                     sent_gain_at = time.monotonic()
                     print(f"uplinked FCS SET_GAIN Kp={NEW_KP}")
                 continue
 
             if stage == "retune":
-                # The stamp's bookkeeping is graded here, not just the gain.
-                # LATE (EID 25) means the client's frame of lead evaporated -
-                # the flight would fly the legacy physics again, so it fails
-                # loudly. APPLIED (EID 24) is the positive proof the staged
-                # rule entered the loop ON its frame, which is the whole point
-                # of stamping; anchored runs must see it before the decay
-                # stage starts grading frames against the new gain.
+                # A stamped SET_GAIN must report APPLIED (EID 24); LATE (EID 25) fails the run.
                 for app, eid, _text in log.evs_events:
                     if app == FCS_APP and eid == EVS_FCS_SET_GAIN_LATE_EID:
                         raise AssertionError(
@@ -493,12 +439,7 @@ def main(argv: list[str] | None = None) -> int:
                 if gain_seen and len(log.torque_by_frame) >= 12:
                     gain_ack_frame = max(log.torque_by_frame)
                     if args.gain_frame:
-                        # The stamp IS where the physics changed: every frame
-                        # at or past it carries the new gain exactly, even
-                        # frames the staged/applied events have already slid
-                        # under. No conservative skipping - that skipping
-                        # existed for arrival uncertainty, and arrival is no
-                        # longer part of the rule.
+                        # Every frame from the stamped frame on must carry the new gain.
                         gain_ack_frame = args.gain_frame - 1
                     stage = "decay"
                 continue
@@ -530,7 +471,6 @@ def main(argv: list[str] | None = None) -> int:
                     ok = True
                     reason = "closed loop proven"
                     break
-                # keep sampling; the decay must beat the noise floor visibly
                 continue
     finally:
         client.close()

@@ -1,20 +1,8 @@
-"""The craft's timer ticks only for organs every vehicle grew.
+"""The SCH_LAB schedule table only targets the core and baseline apps every vehicle runs.
 
-The schedule table (orrery_defs/tables/sch_lab_table.c) is compiled into
-every image and fires on its own, onboard - so it can only ever speak to
-apps the scenario cannot refuse: the core and the baseline organs. A
-payload app's housekeeping (the camera's CAM_HK) is therefore ground-polled
-through the scoped dictionary (codegen/eds2cosmos --scope-scenario),
-never timer-driven. This is the rule that lets a per-scenario flight
-image leave a declared app out without stranding a timer that talks to
-it (docs/what_the_scenario_rules.md).
-
-Two halves. The ledger: every message the committed table schedules, with
-the app it belongs to, each app checked against the inventory - an edit
-that schedules a declared app's message refuses offline. The wire truth
-(where the mission build exists): every scheduled MsgId in the built
-.tbl resolves through the EDS to an owner, and the owners match the
-ledger exactly - the ledger cannot rot into a polite fiction.
+Optional app housekeeping such as CAM_HK is polled from the ground through the scoped dictionary,
+so a scenario can omit an app without a timer commanding it. `LEDGER` lists the scheduled
+messages; when a mission build exists, the built .tbl's MsgIds resolve to the same owners.
 """
 
 from __future__ import annotations
@@ -37,9 +25,7 @@ MISSION_DEFS = REPO / "cfs_mission" / "mission" / "orrery_defs" / "eds"
 
 CORE = "core"
 
-# The committed schedule, stem by stem: the topicid name (the macro minus _MID)
-# and the app whose organ it pokes. The camera is absent on purpose: its
-# housekeeping answers the ground, not a timer.
+# Scheduled topicid stems (macro name minus _MID) and the app each belongs to.
 LEDGER = {
     "CFE_ES_SEND_HK": CORE,
     "CFE_EVS_SEND_HK": CORE,
@@ -58,12 +44,9 @@ GUARD = re.compile(r"#ifdef\s+(\w+)")
 
 
 def scheduled_stems() -> set[str]:
-    """Every scheduled topicid stem in the table source, guards respected.
+    """Return every scheduled topicid stem in the table source.
 
-    Entries inside a #ifdef are disabled in this mission, and this table carries
-    NO guards at all: the last guarded rows left with the retired apps. A new
-    guard is therefore a new decision - refused here rather than parsed into
-    silence.
+    The table has no #ifdef guards; any new guard fails the test rather than being parsed.
     """
     stems: set[str] = set()
     guards: set[str] = set()
@@ -82,12 +65,10 @@ def scheduled_stems() -> set[str]:
 
 @functools.lru_cache(maxsize=1)
 def scheduled_msgids() -> list[int]:
-    """The nonzero MsgIds of the built image, in slot order.
+    """Return the nonzero MsgIds of the built table, in slot order.
 
-    The .tbl layout, measured against the core's own loader: big-endian
-    cFE header (64 B) then big-endian table header (12 B + 40 B name),
-    data from byte 116 in NATIVE order: TickRate u32 + 32 entries of
-    stride 76 (MsgId u32 first). No CRC exists in the file.
+    Layout: big-endian cFE header (64 B), big-endian table header (12 B + 40 B name), then data from
+    byte 116 in native order: TickRate u32 and 32 entries of stride 76 with MsgId u32 first. No CRC.
     """
     raw = TABLE_BIN.read_bytes()
     assert struct.unpack_from(">I", raw, 0)[0] == 0x63464531  # 'cFE1'
@@ -98,7 +79,7 @@ def scheduled_msgids() -> list[int]:
 
 @functools.lru_cache(maxsize=1)
 def owners_on_wire() -> Counter[str]:
-    """Each scheduled MsgId's owning app, resolved through the EDS."""
+    """Return the owning app of each scheduled MsgId, resolved through the EDS."""
     byid = {p.msgid: p for p in mission_packets(build_eds(CFS, MISSION_DEFS).packets())}
     owner = {pkg: row.name for row in load_apps() for pkg in row.eds_packages}
     seen: Counter[str] = Counter()
@@ -108,12 +89,11 @@ def owners_on_wire() -> Counter[str]:
     return seen
 
 
-# --- the offline door: the committed table, ledger by ledger
-# --------------------
+# --- committed table source ------------------------------------------------------
 
 
 def test_the_committed_schedule_is_exactly_the_ledger() -> None:
-    """Any timer the table gains or loses must be re-declared here first."""
+    """The table source schedules exactly the messages in `LEDGER`."""
     stems, ledger = scheduled_stems(), set(LEDGER)
     assert stems == ledger, (
         f"schedule moved: gained {sorted(stems - ledger)}, lost {sorted(ledger - stems)}"
@@ -121,13 +101,7 @@ def test_the_committed_schedule_is_exactly_the_ledger() -> None:
 
 
 def test_every_timer_target_is_an_organ_every_vehicle_grows() -> None:
-    """The rule in one assertion: scheduled means baseline (or the core).
-
-    The day someone schedules a declared app's message - the camera included
-    - this refuses, because a vehicle whose scenario never mounted that
-    organ would still hear a timer for it every tick, and a per-scenario
-    image without the app would schedule a command to nothing.
-    """
+    """Every scheduled app is core or a baseline app in the inventory."""
     rows = {row.name: row for row in load_apps()}
     for stem, app in LEDGER.items():
         if app == CORE:
@@ -137,27 +111,20 @@ def test_every_timer_target_is_an_organ_every_vehicle_grows() -> None:
 
 
 def test_the_eye_never_ticks_from_the_timer() -> None:
-    """Named consequence: CAM_HK answers the station - or stays silent.
-
-    The startup table lets cam wake, the scoped dictionary lets the
-    station ask, and silence undeclared stays silence: no onboard path
-    fires the camera's housekeeping without the ground asking for it.
-    """
+    """No CAM message is scheduled; camera housekeeping is ground-polled."""
     assert "cam" not in LEDGER.values()
     assert not [stem for stem in scheduled_stems() if stem.startswith("CAM_")]
 
 
-# --- the wire truth: the built image, where one exists
-# --------------------------
+# --- built table, when a mission build exists -------------------------------------
 
 
 @pytest.mark.skipif(not TABLE_BIN.exists(), reason="no mission build on this machine")
 def test_the_built_table_schedules_exactly_the_ledger() -> None:
-    """The binary obeys the ledger: same count, same owners, slot for slot.
+    """The built table has the same count and owners as `LEDGER`.
 
-    MsgIds (not stems) resolve here - the macro names are topicid symbols,
-    not packet names (OBC_HK_SEND_HK_MID schedules OBC_SEND_HK) - so the
-    ledger's honesty is checked where the names do agree: on ownership.
+    Owners are compared because topicid macro names differ from packet names
+    (OBC_HK_SEND_HK_MID schedules OBC_SEND_HK).
     """
     assert len(scheduled_msgids()) == len(LEDGER)
     assert owners_on_wire() == Counter(a for a in LEDGER.values() if a != CORE) + Counter(

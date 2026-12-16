@@ -1,47 +1,26 @@
-"""ONE MISSION, ONE REPORT.
+"""End-to-end mission test: one spacecraft, every feature, one PASS/FAIL report.
 
-One satellite on one plant (``sim/scenarios/camera_downlink.toml``, the
-widest plane: imaging, storage, and a store the ground may request files
-from), flown through the project's capabilities in one timeline, graded into
-one report that says which of them worked.
+Flies ``sim/scenarios/camera_downlink.toml``. Features run in order of how much
+they disturb the spacecraft: read-only first, the reboot last.
 
-One timeline still isolates, because the claims are ordered by how much they
-damage: read-only first, commands that must be refused early (a refusal
-hurts nothing), the productive work in the middle, the fault in the tail,
-and the reboot last because a reboot ends everything by construction.
+    boot identity        FSW boots, the simulation publishes, housekeeping answers
+    attitude control     torque appears only after the controller is enabled, with
+                         the expected gain
+    command door         a numbered command is accepted; unnumbered, replayed and
+                         skipped numbers are rejected
+    commanded imaging    a snapshot command is counted and a frame is recorded
+    store inventory      the store manifest agrees with the frame counters
+    file downlink        a requested file arrives byte-identical
+    scheduled actions    a stored ATS command executes on schedule
+    comms recovery       the ground link is cut and restored without a restart
+    scope                exactly one vehicle is on the wire
+    reboot recovery      the spacecraft reboots and accepts commands again
 
-The features, and what each one is really asking:
-
-    boot identity        the craft comes up, the world is publishing, and the
-                         instrument housekeeping answers when asked
-    attitude control     the closed loop from truth telemetry: a pointing
-                         command is met with torque only while the
-                         controller holds authority
-    command door         the vehicle obeys a numbered command, and refuses a
-                         bare one, a replay, and a gap - the ground's count
-                         is rule
-    commanded imaging    a shutter pulse is obeyed and the recorder counts it
-    store inventory      the store's published manifest agrees with the frame
-                         counters, so "we saved it" is a fact and not a hope
-    file downlink        the ground names a file, it arrives intact, and the
-                         craft's own end-of-transfer verdict says clean
-    scheduled actions    a command stored aboard fires on the world's frame -
-                         the craft carries its own future and executes it
-    comms recovery       the ground link is cut and restored; the next
-                         request lands with no restart anywhere on the craft
-    scope                one vehicle was woken, so exactly one vehicle is on
-                         the wire - the plant is not leaking a second one
-    reboot recovery      the craft is rebooted and comes back able to obey
-                         again
-
-Each feature records its evidence into a bundle (JSON, written even when a
-feature fails or the run dies), so the report can be re-read without flying:
+Evidence is written to a JSON bundle even when a feature fails; re-print it with:
 
     uv run python -m sim.mission --grade-only
 
-A feature with no evidence is a FAIL, never a skip: a check that reported
-success because it saw nothing is the failure mode this bench exists to
-avoid.
+A feature with no evidence is a FAIL, not a skip.
 """
 
 from __future__ import annotations
@@ -71,32 +50,30 @@ from sim.fcs_probe import FrameLog, wire_float  # noqa: E402
 from sim.ground_probe import CFS, MISSION_DEFS, GroundClient, build_cmd  # noqa: E402
 from sim.scheduled_flight import ScHk  # noqa: E402
 
-SEND_VCC_FC = 1  # gs_tcp.xml: FC 1 asks the craft for one fresh count row now
-CAM_SEND_HK_FC = 0  # cam_app.xml: FC 0 answers with instrument housekeeping
-#: The entity the ground CFDP engine receives as: it drops a PDU addressed to any other
-#: number, and says so only in its own log, so a wrong address is a silent no-file.
+SEND_VCC_FC = 1  # gs_tcp.xml: request a command-counter telemetry row
+CAM_SEND_HK_FC = 0  # cam_app.xml: request camera housekeeping
+#: The ground CFDP engine's entity id; PDUs addressed elsewhere are dropped silently.
 GROUND_ENTITY = int(os.environ.get("ORRERY_CFDP_GROUND_ENTITY", "23"))
-#: CF's own class numbering, 0 = class 1, 1 = class 2. A class-1 file of more than 64
-#: segments (64 x 480 B) reaches the station's engine whole in byte count and never
-#: closes there, so the yard asks acknowledged.
+#: CF class numbering, 0 = class 1, 1 = class 2. Class 2 (acknowledged) is the default
+#: because the ground engine never closes a class-1 file over 64 segments.
 DOWNLINK_CLASS = int(os.environ.get("ORRERY_CFDP_CLASS", "1"))
 BUCKET = "cosmos-openc3-buckets-1"
 BUCKET_DIR = "/data/config/DEFAULT/targets_modified/CFDP/tmp"
-CF_ROOT = "/work/cfs_mission/mission/build/exe/cpu1/cf"  # the craft container's real /cf
-EOT_WAIT_S = 45  # CF notices a dead peer when its channel timer expires: 30 s + margin
+CF_ROOT = "/work/cfs_mission/mission/build/exe/cpu1/cf"  # /cf inside the FSW container
+EOT_WAIT_S = 45  # CF channel timer (30 s) plus margin
 BOOT_TIMEOUT_S = 150
 
 
 def sh(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run one host command, capturing everything, never raising on rc!=0."""
+    """Run one host command, capturing output, without raising on a nonzero exit."""
     return subprocess.run(args, capture_output=True, text=True, check=False)
 
 
 class Mission:
-    """The flight, the evidence, and the verdicts, in one object."""
+    """Ground session, collected telemetry and results for one mission run."""
 
     def __init__(self, container: str, out: Path, runtime: str = "docker") -> None:
-        """Bind to one craft container, its EDS model, and where evidence goes."""
+        """Bind to one FSW container, its EDS model, and the evidence directory."""
         self.container = container
         self.runtime = runtime
         self.out = out
@@ -106,9 +83,7 @@ class Mission:
         self.client: GroundClient | None = None
         self.results: list[dict[str, object]] = []
         self.prefix = f"mission_{int(time.time())}_"
-        # the newest row of each packet a feature grades against, and the
-        # camera rows seen, so "exactly one vehicle" is measured rather than
-        # assumed
+        # Newest packet of each type a feature checks, plus every camera HK packet seen.
         self._vcc_pkt: bytes | None = None
         self._cam_pkt: bytes | None = None
         self._fcs_pkt: bytes | None = None
@@ -117,16 +92,10 @@ class Mission:
         self._manifest_rows: list[str] = []
         self.started = time.monotonic()
 
-    # --- the ground: sessions, telemetry, the craft's own console
+    # --- ground session, telemetry, FSW console
     # ----------------
     def session(self) -> GroundClient:
-        """Open a counted ground session, announcing it so the door doesn't refuse us.
-
-        A new session restarts the count at 1 while the vehicle remembers the last
-        number it heard, so every session here RESYNCS on connect. The alternative
-        is a bench that refuses to speak the vehicle's own rule and then reports the
-        vehicle as broken.
-        """
+        """Open a new ground session; it resyncs the command counter on connect."""
         if self.client is not None:
             self.client.close()
         self.client = GroundClient(
@@ -136,18 +105,13 @@ class Mission:
 
     @property
     def ground(self) -> GroundClient:
-        """The live session, unwrapped once.
-
-        A feature that ran without one is a bug in the run order, and it says so rather
-        than unwrapping an Optional at every call site (which is how a `None` check gets
-        forgotten on the tenth one).
-        """
+        """The open ground session; raises if none is open."""
         if self.client is None:
             raise AssertionError("no ground session open: main() opens it before any feature")
         return self.client
 
     def send(self, packet: bytes) -> None:
-        """Send one command on the counted session."""
+        """Send one command on the ground session."""
         self.ground.send_packet(packet)
 
     def drain(self, seconds: float, want: int = 0) -> int:
@@ -165,32 +129,28 @@ class Mission:
         return got
 
     def console(self) -> str:
-        """The craft's own console: its words are evidence, rc alone is not."""
+        """Return the FSW container's recent log output."""
         return sh(self.runtime, "logs", "--tail", "4000", self.container).stdout
 
     def started_at(self) -> str:
-        """When this container last booted: the one clock that cannot lie about a restart.
+        """Return the container's last start time.
 
-        `docker logs` survives a restart, so any "wait for the boot line" test passes
-        against the PREVIOUS boot - the reboot feature reported "back in 0s" until
-        this stamp existed.
+        `docker logs` spans restarts, so this is how a restart is detected.
         """
         return sh(
             self.runtime, "inspect", "-f", "{{.State.StartedAt}}", self.container
         ).stdout.strip()
 
     def console_since(self, stamp: str) -> str:
-        """The craft's console from a boot stamp onward - that boot, and only that boot."""
+        """Return the FSW console output since ``stamp``."""
         return sh(self.runtime, "logs", "--since", stamp, "--tail", "2000", self.container).stdout
 
     def wait_console_after(
         self, stamp: str, patterns: list[str], timeout: float
     ) -> tuple[bool, float]:
-        """Wait for each pattern to appear in the console of the boot that started at `stamp`.
+        """Wait for every pattern to appear in the console since `stamp`; return (found, seconds).
 
-        Counting occurrences is not enough either - one boot prints some markers more
-        than once - and the PREVIOUS boot's start stamp admits that whole boot, so the
-        window is taken at the moment of the restart.
+        Take `stamp` just before the restart, not from the previous boot.
         """
         began = time.monotonic()
         while time.monotonic() - began < timeout:
@@ -201,28 +161,19 @@ class Mission:
         return False, time.monotonic() - began
 
     def boot_stamp_now(self) -> str:
-        """UTC now, in the form `docker logs --since` reads: the restart window's floor."""
+        """Return UTC now in the format `docker logs --since` accepts."""
         return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
     def craft_path(self, cf_path: str) -> str:
-        """Translate a CF virtual path into the file the craft's filesystem opens.
-
-        The manifest publishes `/cf/img/frame_1_2.png`; inside the container that
-        file lives under the repo mount at the build's cf dir. Asking the craft to
-        hash the virtual name fails, and a failed source hash is how a healthy
-        transfer once read as "sha DIFFERENT".
-        """
+        """Translate a CF virtual path (``/cf/...``) into the path inside the FSW container."""
         if cf_path.startswith("/cf/"):
             return CF_ROOT + cf_path[len("/cf") :]
         return cf_path
 
     def hash_in_craft(self, path: str) -> str:
-        """Hash a file at the SOURCE end, inside the craft.
+        """Return the sha256 of a file inside the FSW container, or "" if unreadable.
 
-        The store is a capacity-limited ring: the oldest image had already left disk
-        when this bench hashed it after the transfer, and a healthy downlink read as
-        a corrupt one. The source is hashed while the file is still young, and the
-        file is chosen the same way.
+        Hash before requesting the file: the store is a ring and evicts old images.
         """
         out = sh(
             self.runtime, "exec", self.container, "sha256sum", self.craft_path(path)
@@ -232,14 +183,14 @@ class Mission:
     def ask_hk(self) -> None:
         """Ask for fresh instrument and flight-software housekeeping."""
         self.send(build_cmd(self.pkts["CAM_SEND_HK"].msgid, CAM_SEND_HK_FC))
-        self.send(build_cmd(self.pkts["FCS_CMD"].msgid, 0))  # FCS NOOP also refreshes its row
+        self.send(build_cmd(self.pkts["FCS_CMD"].msgid, 0))  # FCS NOOP also sends its HK
 
     def ask_vcc(self) -> None:
-        """Ask the command door for a fresh row of its ledger."""
+        """Request a command-counter telemetry row from gs_tcp."""
         self.send(build_cmd(self.pkts["GS_TCP_CMD"].msgid, SEND_VCC_FC))
 
     def vcc_row(self) -> dict[str, int]:
-        """The door's own ledger, read back from the vehicle."""
+        """The latest gs_tcp command counters, or {} if none was received."""
         m = self.pkts["GS_TCP_VCC_TLM"]
         if self._vcc_pkt is None:
             return {}
@@ -250,7 +201,7 @@ class Mission:
         }
 
     def cam_hk(self) -> dict[str, int]:
-        """Instrument housekeeping: what the camera has recorded and kept."""
+        """The latest camera housekeeping counters, or {} if none was received."""
         m = self.pkts["CAM_HK_TLM"]
         if self._cam_pkt is None:
             return {}
@@ -261,29 +212,22 @@ class Mission:
         }
 
     def fcs_count(self) -> int | None:
-        """How many commands the flight software has taken."""
+        """The fcs command counter from the latest HK packet."""
         if self._fcs_pkt is None:
             return None
         return FcsCounters(self._fcs_pkt, self.pkts["FCS_HK_TLM"]).command
 
     def ats_count(self) -> int | None:
-        """The sequencer's own ledger: entries it put on the bus itself.
+        """The SC ``AtsCmdCtr`` from the latest HK packet (counts executed ATS commands).
 
-        `AtsCmdCtr` moves on every stored entry that runs and never on a skipped
-        one. The value is a housekeeping snapshot, so a delta of 0 does not refute
-        an entry the craft narrated: the newest row can predate the entry.
+        The HK packet may predate the latest command, so a delta of 0 is not conclusive.
         """
         if self._sc_pkt is None:
             return None
         return ScHk(self._sc_pkt, self.pkts["SC_HK_TLM"]).ats
 
     def fcs_kp(self) -> tuple[float, float, float] | None:
-        """The gain the craft declares it is running, off its own housekeeping.
-
-        The inferred gain (torque / rate) is the stronger claim while there is rate
-        to divide by; a damped closed loop leaves none, and this field is what
-        remains to say which rule the loop obeys.
-        """
+        """The gain fcs reports in its HK; usable after the rate has damped out."""
         if self._fcs_pkt is None:
             return None
         hk = self.pkts["FCS_HK_TLM"]
@@ -291,7 +235,7 @@ class Mission:
         return kx, ky, kz
 
     def watch_telemetry(self, seconds: float) -> int:
-        """Collect, and remember the newest row of each packet we grade against."""
+        """Collect telemetry for a while, keeping the newest packet of each checked type."""
         want = {
             self.pkts["GS_TCP_VCC_TLM"].msgid: "_vcc_pkt",
             self.pkts["CAM_HK_TLM"].msgid: "_cam_pkt",
@@ -315,12 +259,7 @@ class Mission:
         return seen
 
     def wait_event(self, seconds: float, needle: str) -> tuple[bool, float]:
-        """Collect telemetry until the craft's own event stream carries `needle`.
-
-        The wire is the record here, not `docker logs`: the events arrive in order
-        with the frames, so a needle found after a command was sent cannot belong to
-        an earlier boot or an earlier rung.
-        """
+        """Collect telemetry until an event message after this call contains `needle`."""
         mark = len(self.log.evs_events)
         began = time.monotonic()
         deadline = began + seconds
@@ -333,23 +272,20 @@ class Mission:
                 return True, time.monotonic() - began
         return False, time.monotonic() - began
 
-    # --- the ground station's landing folder
+    # --- ground station file storage
     # ------------------------------------
     def bucket(self, *args: str) -> str:
-        """Run something in the ground station's landing folder."""
+        """Run a command in the ground station's file storage container."""
         return sh(self.runtime, "exec", BUCKET, *args).stdout
 
     def request(self, src: str, dst: str) -> dict[str, object]:
-        """Ask the craft to send us a file, then ask the ground what it made of it.
+        """Request a file downlink; return the FSW end-of-transfer status and the ground's.
 
-        The craft's end-of-transfer verdict means "the bytes left". A class-1 file whose
-        close never reaches the engine, and a file addressed to an entity the engine is
-        not, both carry a status of no error and leave nothing on ground disk, so the
-        engine's own row rides beside the craft's.
+        The FSW status only means the bytes were sent, so the ground engine's status is
+        included.
         """
-        # FcsCfdpDown_Payload_t, packed: the entity, the class, three filler bytes, then
-        # the two paths. The function code and checksum are build_cmd's, not this body's,
-        # and the handler ignores a command whose length is not exactly this struct's.
+        # FcsCfdpDown_Payload_t: entity, class, 3 pad bytes, two 64-byte paths. The FSW
+        # ignores a command of any other length.
         payload = (
             struct.pack("<IB3x", GROUND_ENTITY, DOWNLINK_CLASS)
             + src.encode().ljust(64, b"\0")
@@ -375,11 +311,10 @@ class Mission:
         return {"error": "no end-of-transfer verdict", **self.ground_verdict(dst)}
 
     def ground_verdict(self, dst: str, tries: int = 5, wait_s: float = 1.5) -> dict[str, object]:
-        """The station's engine row for one landing name, or why it cannot be had.
+        """Return the ground CFDP engine's status for one destination file.
 
-        FINISHED means the file was written; ACTIVE means every byte arrived and no close
-        came; no row means the engine refused it, for want of an entity it owns or an id
-        it still remembers from a craft that has since restarted its sequence.
+        FINISHED: written. ACTIVE: all bytes arrived but no close. No row: refused (wrong
+        entity, or a transaction id reused after an FSW restart).
         """
         try:
             from sim.cf_put import _cfdp_get
@@ -408,8 +343,7 @@ class Mission:
         if found is None:
             return {"ground": f"the engine has no row for {dst}"}
         state, code = found.get("state"), found.get("condition_code")
-        # The engine's byte count is only news when the engine did not finish the file:
-        # "every byte arrived and nothing closed" is the failure this row exists to catch.
+        # Byte count only when the transfer did not finish cleanly.
         detail = "" if (state, code) == ("FINISHED", "NO_ERROR") else f" {found.get('progress')} B"
         return {
             "ground": f"engine {found.get('id')} {state}{detail} {code}",
@@ -417,7 +351,7 @@ class Mission:
         }
 
     def ensure_link(self) -> None:
-        """Make sure the station's transfer interface is dialled, and say what we found."""
+        """Connect the ground CFDP interface if needed and print its state."""
         try:
             from sim.cosmos_api import login, rpc
         except ImportError as exc:
@@ -434,7 +368,7 @@ class Mission:
     # --- reporting
     # ---------------------------------------------------------------
     def record(self, feature: str, ok: bool, evidence: str, why: str = "") -> None:
-        """Log one verdict with the evidence that earned it, and print it now."""
+        """Record and print one feature result with its evidence."""
         self.results.append(
             {
                 "feature": feature,
@@ -446,7 +380,7 @@ class Mission:
         print(f"  {'PASS' if ok else 'FAIL'}  {feature:<20} {evidence[:96]}", flush=True)
 
     def report(self) -> int:
-        """Print the mission report, write the bundle, return the exit code."""
+        """Print the report, write the evidence bundle and history, return the exit code."""
         failed = [r for r in self.results if r["verdict"] == "FAIL"]
         wall = time.monotonic() - self.started
         print("\n" + "=" * 78)
@@ -466,8 +400,7 @@ class Mission:
             json.dumps({"wall_s": round(wall, 1), "results": self.results}, indent=2),
             encoding="utf-8",
         )
-        # A run's verdict must outlive bundle.json, which holds only the latest run:
-        # one appended line per run answers "was this ever green?" from the record.
+        # bundle.json holds only the latest run; history.jsonl keeps one line per run.
         history = self.out / "history.jsonl"
         summary = {
             "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -483,10 +416,10 @@ class Mission:
         return 1 if failed else 0
 
 
-# --- the features, in flight order
+# --- features, in run order
 # --------------------------------------------
 def f_boot_identity(m: Mission) -> None:
-    """The craft came up, the world is publishing, and housekeeping answers."""
+    """Check that FSW booted, the simulation publishes, and housekeeping answers."""
     markers = [
         r"gs_tcp downlink :5050 uplink :5051",
         r"FCS App Initialized",
@@ -510,7 +443,7 @@ def f_boot_identity(m: Mission) -> None:
 
 
 def f_command_door(m: Mission) -> None:
-    """The count is rule: obey the next number, refuse a bare one, a replay, a gap."""
+    """Check the next command number is accepted; unnumbered, replayed, skipped ones are refused."""
     m.session()
     m.ask_vcc()
     m.watch_telemetry(4)
@@ -523,14 +456,14 @@ def f_command_door(m: Mission) -> None:
             "without a baseline row nothing here can be graded",
         )
         return
-    # a command the vehicle must obey, so the later refusals mean something
+    # One accepted command, so the rejections below are not a blanket refusal.
     m.send(build_cmd(m.pkts["FCS_CMD"].msgid, FCS_ENABLE_FC))
     m.watch_telemetry(4)
     m.ask_vcc()
     m.watch_telemetry(4)
     enabled = m.vcc_row()
 
-    # the three ways a frame is refused: no number, an old number, a skipped one
+    # Rejections: no number, a replayed number, a skipped number.
     m.ground.send_unstamped(build_cmd(m.pkts["FCS_CMD"].msgid, FCS_NOOP_FC))
     m.watch_telemetry(4)
     m.ask_vcc()
@@ -541,13 +474,13 @@ def f_command_door(m: Mission) -> None:
     stamped_at = m.ground.gcc
     m.ground.send_packet(frame)
     m.watch_telemetry(3)
-    m.ground.send_replay(frame, stamped_at)  # the SAME bytes under the SAME count
+    m.ground.send_replay(frame, stamped_at)  # same bytes, same number
     m.watch_telemetry(4)
     m.ask_vcc()
     m.watch_telemetry(4)
     after_replay = m.vcc_row()
 
-    gap_target = m.ground.gcc + 2  # one number skipped on purpose
+    gap_target = m.ground.gcc + 2  # skip one number
     m.ground.cmd.sendall(gcc_link.stamp(gap_target) + frame)
     m.ground.gcc = gap_target
     m.watch_telemetry(4)
@@ -567,8 +500,7 @@ def f_command_door(m: Mission) -> None:
     replay_ok = after_replay["RejectedTagged"] >= after_bare["RejectedTagged"] + 1
     resync_ok = after_resync["Resyncs"] >= base["Resyncs"] + 1
     ok = bare_ok and replay_ok and tag_ok and resync_ok and obeyed
-    # an obeyed command is what makes the refusals mean something: a door that
-    # refuses absolutely everything would score well on the runs above
+    # A gate that rejected everything would otherwise pass.
     ok = ok and enabled["Accepted"] > base["Accepted"]
     m.record(
         "command door",
@@ -582,14 +514,12 @@ def f_command_door(m: Mission) -> None:
 
 
 def f_commanded_imaging(m: Mission) -> None:
-    """A shutter pulse is obeyed, and the recorder counts what it bought."""
+    """Check that snapshot commands are counted and frames are recorded."""
     m.ask_hk()
     m.watch_telemetry(5)
     before = m.cam_hk()
-    # shutter is a switch (0|1) and the rate must be positive: the craft refuses either
-    # mistake, and a refused config makes every later pulse come back as "no camera
-    # commanded yet" - a bench bug dressed up as a flight bug.
-    # ... rate=0"), so the mission commands a real render cadence and says so.
+    # Configure the camera first (shutter 0|1, positive rate): FSW refuses snapshots
+    # until a valid config has been accepted.
     m.send(cam_set_config(m.pkts["CAM_SET_CONFIG"], seq=1, shutter=1, camera_id=1, rate_s=2.0))
     m.watch_telemetry(3)
     for i in (2, 3):
@@ -611,7 +541,7 @@ def f_commanded_imaging(m: Mission) -> None:
 
 
 def f_store_inventory(m: Mission) -> None:
-    """The store's manifest agrees with its counters: 'we saved it' is checkable."""
+    """Check that the store manifest's file count lies within the FramesStored counters."""
     m.ask_hk()
     m.watch_telemetry(4)
     low = m.cam_hk().get("FramesStored", 0)
@@ -639,21 +569,16 @@ def f_store_inventory(m: Mission) -> None:
 
 
 def f_file_downlink(m: Mission) -> None:
-    """The ground names a file; it arrives, byte-identical, with the craft's word on it."""
+    """Check that a requested file arrives byte-identical and the FSW reports success."""
     rows = m._manifest_rows
     if not rows:
-        # Rows come from the inventory feature, so empty here can mean it did not run at
-        # all: --only a subset is not the same claim as that feature having failed.
+        # Rows come from f_store_inventory, which may not have run under --only.
         m.record(
             "file downlink", False, "no manifest rows to pick from", "store inventory fills them"
         )
         return
-    # The NEWEST row, not the first: the store is a capacity ring, so the oldest
-    # image can leave disk between the manifest read and the request.
+    # Newest file: the store is a ring and may evict the oldest before the request.
     src = rows[-1].split(",")[0].strip()
-    # hashed at the source end, INSIDE the craft, before the request names it: a hash
-    # taken on the host after the transfer can only prove the bench's own race, which
-    # is what once read as "sha DIFFERENT" on a transfer that was healthy
     source_hash = m.hash_in_craft(src)
     dst = f"{m.prefix}{Path(src).name}"
     eot = m.request(src, dst)
@@ -676,10 +601,10 @@ def f_file_downlink(m: Mission) -> None:
 
 
 def f_comms_recovery(m: Mission) -> None:
-    """Cut the ground link, restore it, and ask for a file with no restart anywhere."""
+    """Disconnect and reconnect the ground CFDP link, then check a file request succeeds."""
     try:
         from sim.cosmos_api import login, rpc
-    except ImportError as exc:  # pragma: no cover - the station is not optional
+    except ImportError as exc:  # pragma: no cover
         m.record("comms recovery", False, f"cannot reach the station api: {exc}", "")
         return
     tok = login()
@@ -710,13 +635,12 @@ def f_comms_recovery(m: Mission) -> None:
 
 
 def f_scope(m: Mission) -> None:
-    """One vehicle was woken, so exactly one vehicle is on the wire."""
+    """Check that exactly one vehicle is declared and named in the FSW console."""
     declared = re.findall(
         r'name\s*=\s*"(chief|deputy)"',
         (REPO / "sim/scenarios/camera_downlink.toml").read_text(encoding="utf-8"),
     )
-    # CameraId 0 is the unconfigured boot default ("camera unconfigured (CameraId
-    # 0)"), not a second camera: only a numbered camera is evidence of a vehicle.
+    # CameraId 0 is the unconfigured default, not a camera.
     cams = {
         n for n in (int(m.pkts["CAM_HK_TLM"].wire_get(p, ".CameraId")) for p in m._cam_seen) if n
     }
@@ -735,7 +659,7 @@ def f_scope(m: Mission) -> None:
 
 
 def f_reboot_recovery(m: Mission) -> None:
-    """Reboot the craft: it must come back able to obey, and the door re-armed."""
+    """Restart the FSW container and check it accepts commands again."""
     boot = m.started_at()
     floor = m.boot_stamp_now()
     sh(m.runtime, "restart", m.container)
@@ -743,7 +667,7 @@ def f_reboot_recovery(m: Mission) -> None:
         floor, [r"gs_tcp downlink", r"CAM App Initialized"], BOOT_TIMEOUT_S
     )
     if up and m.started_at() == boot:
-        up = False  # the container never restarted, so there was nothing to recover
+        up = False  # the container did not actually restart
     if not up:
         m.record("reboot recovery", False, f"craft never came back within {BOOT_TIMEOUT_S}s", "")
         return
@@ -768,8 +692,7 @@ def f_reboot_recovery(m: Mission) -> None:
 
 FEATURES = [
     ("boot identity", f_boot_identity),
-    # BEFORE the door on purpose: the door hands the controller authority, and the
-    # attitude chapter's first claim is that nothing is commanding torque until then.
+    # Before "command door", which enables the controller: this check expects no torque yet.
     ("attitude control", mission_chapters.f_attitude),
     ("command door", f_command_door),
     ("commanded imaging", f_commanded_imaging),
@@ -783,7 +706,7 @@ FEATURES = [
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Fly the mission, or re-read the last one's evidence."""
+    """Run the mission, or re-print the last run's report."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument(
         "--container", default="", help="the craft container to fly and to read logs from"
@@ -816,8 +739,6 @@ def main(argv: list[str] | None = None) -> int:
     wanted = [f.strip() for f in args.only.split(",") if f.strip()]
     unmet = [w for w in wanted if not any(w in name for name, _fn in FEATURES)]
     if unmet:
-        # A fragment matching nothing silently flies the rest and grades a subset as
-        # if it were the whole ladder, so the request is refused, not ignored.
         print(
             f"sim.mission: --only names nothing to run: {', '.join(unmet)}\n"
             f"  features: {', '.join(name for name, _fn in FEATURES)}"
@@ -838,7 +759,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\n--- {name}")
         try:
             fn(m)
-        except Exception as exc:  # a broken feature must not lose the rest of the run
+        except Exception as exc:  # record the crash and keep running other features
             m.record(
                 name,
                 False,

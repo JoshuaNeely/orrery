@@ -1,16 +1,11 @@
 #!/usr/bin/env bash
-# Build the EdsLib runtime database + CPython binding for this mission's EDS tree.
-#
-# The result is what lets the Basilisk side speak the mission's own schema instead
-# of a second hand-written one:
+# Build the EdsLib runtime database and CPython binding for the mission EDS.
 #
 #   dist/orrery_eds_db.so   EDS compiled to a runtime database (EDSLIB_ORRERY_*)
-#   dist/EdsLib.so             CPython binding: import EdsLib; EdsLib.Database("...")
+#   dist/EdsLib.so          CPython binding: import EdsLib; EdsLib.Database("...")
 #
-# The database must match the interpreter that imports it, so the Python headers are
-# taken from the project venv (override with EDSLINK_PYTHON=/path/to/python).
-# The database is dlopen()ed by name, so callers need this directory on the module
-# path and as the working directory or in LD_LIBRARY_PATH (see README.md).
+# Python headers come from the project venv (EDSLINK_PYTHON overrides). The
+# database is dlopen()ed by name; see README.md for the load path.
 #
 # usage: build.sh [check|prep|build|install|all]
 set -euo pipefail
@@ -21,8 +16,7 @@ BUILD_DIR="${EDSLINK_BUILD_DIR:-$HERE/build}"
 DIST="${EDSLINK_DIST:-$HERE/dist}"
 PY="${EDSLINK_PYTHON:-$REPO/.venv/bin/python}"
 JOBS="${JOBS:-$(nproc)}"
-# Set EDSLINK_NO_PYTHON=1 for a flight-build-only run (the EdsLib runtime archive +
-# the compiled database); it skips everything that needs a CPython to build against.
+# EDSLINK_NO_PYTHON=1 builds only the flight archives, skipping the Python binding.
 NO_PYTHON="${EDSLINK_NO_PYTHON:-0}"
 
 check() {
@@ -30,13 +24,7 @@ check() {
     for tool in cmake make cc pkg-config; do
         command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; missing=1; }
     done
-    # A CMake cache belongs to the directory it was configured in, and this one
-    # has TWO customers: the host (this script, with the venv's Python) and the
-    # container's mission build via cfs_mission/build.sh, whose tree lives at
-    # /work. When the container had to configure this directory itself, the host
-    # build later died on cmake's own verdict - "The current CMakeCache.txt
-    # directory ... is different than ..." - which names the symptom and hides
-    # the one-command fix. Refuse earlier and say it plainly.
+    # Refuse a cache configured at another path (host vs container /work), with the fix.
     if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
         local home
         home=$(sed -n 's/^# For build in directory: //p' "$BUILD_DIR/CMakeCache.txt")
@@ -76,8 +64,7 @@ prep() {
 }
 
 build() {
-    # The database archive + runtime archive are what the flight software links; the
-    # python module is what the simulator imports. Both come from one EDS tree.
+    # Flight software links the archives; the simulator imports the Python module.
     cmake --build "$BUILD_DIR" --target edstool-execute-orrery -j "$JOBS" \
         && cmake --build "$BUILD_DIR" --target edslib_runtime_static -j "$JOBS" \
         && { [[ "$NO_PYTHON" == "1" ]] \
@@ -94,10 +81,7 @@ install() {
     mkdir -p "$DIST"
     cp "$BUILD_DIR/obj/orrery_eds_db.so" "$DIST/"
     cp "$BUILD_DIR/eds/edslib/python/EdsLib.so" "$DIST/"
-    # verify the artifacts THIS run produced, at the path THIS run was told
-    # to write: with EDSLINK_DIST pointing elsewhere (a container building its
-    # own binding), the bare default would import the tree's host-CPython .so
-    # and report a symbol error about binaries nobody just built
+    # verify the artifacts in $DIST, which may differ from the default
     "$PY" "$HERE/verify.py" "$DIST"
     echo "dist: $DIST"
 }

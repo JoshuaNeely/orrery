@@ -1,27 +1,10 @@
-"""The shutter pulse: a snapshot is the frame AFTER the ask, or nothing.
+"""Camera snapshot trigger (CAM_CMD FC 2): a snapshot is the first capture after the request.
 
-CAM_CMD FC 2 says "look now". The rules that make those two words honest,
-pinned without a flight because they are rules of text, order, and arithmetic
-that a bench can only sample once:
-
-* the edge is single: the FSW forwards Pulse=1 on exactly one call site
-  (the SNAP handler); SET_CONFIG - and any re-sent config - carries 0,
-  so no duplicate frame can buy a second snapshot;
-* the pulse pays with the NEXT capture: an ask is satisfied only by a
-  capture whose ordinal is strictly past the baseline recorded at the ask,
-  so a snapshot can never be an old file handed over early;
-* patience, not lies: a file not on disk yet leaves the ask pending
-  (shutter held open for it); a deadline passes and drops the ask
-  UNCOUNTED - CamState.Snapshots below CAM_HK.SnapshotCmds is then the
-  true story on the wire, not a swallowed pulse;
-* the shutter is borrowed, not re-decided: while an ask is open the pulse
-  owns it, and the moment the queue drains the ground's last steady
-  command comes back.
-
-The schema half rides the generated defs (test_parts pins the registry's
-container_bytes against them); here the containers are pinned to speak the
-pulse at all: CamConfig carries Pulse, CamState answers with Snapshots,
-CAM_HK counts the asks.
+* Only the SNAP handler forwards Pulse=1; SET_CONFIG and re-sent configs carry 0.
+* A request is satisfied only by a capture whose ordinal is past the baseline taken at request time.
+* A capture not yet on disk keeps the request pending with the shutter open; a missed deadline
+  drops it uncounted, so CamState.Snapshots below CAM_HK.SnapshotCmds shows the shortfall.
+* The trigger holds the shutter while requests are open, then restores the last ground command.
 """
 
 from __future__ import annotations
@@ -41,14 +24,14 @@ CAM_C = REPO / "cfs_mission" / "mission" / "apps" / "cam" / "fsw" / "src" / "cam
 
 
 def _container_entries(xml: str, name: str) -> list[str]:
-    """Entry names of one ContainerDataType, in declaration order."""
+    """Return the entry names of one ContainerDataType in declaration order."""
     block = re.search(rf'<ContainerDataType name="{name}".*?</ContainerDataType>', xml, re.DOTALL)
     assert block, f"{name} is no longer in the EDS tree"
     return re.findall(r'<Entry name="([^"]+)"', block.group(0))
 
 
 def test_the_wire_speaks_the_pulse_on_both_sides() -> None:
-    """Pulse goes down, Snapshots comes back up - last fields, both twins."""
+    """CamConfig ends with Pulse, CamState ends with Snapshots and CAM_HK counts SnapshotCmds."""
     bxml = BXML.read_text()
     assert _container_entries(bxml, "CamConfig")[-1] == "Pulse", (
         "the ask edge must ride the config frame"
@@ -61,13 +44,10 @@ def test_the_wire_speaks_the_pulse_on_both_sides() -> None:
 
 
 def test_the_pulse_is_an_edge_with_exactly_one_source() -> None:
-    """cam_app forwards Pulse=1 from ONE call site and Pulse=0 from the other.
+    """cam_app forwards Pulse=1 from one call site and Pulse=0 from the other.
 
-    The pending-flag trap: a steady config re-forwarded for any reason must
-    not carry a stale pulse, so the edge is a parameter, not state - the
-    call-site census is the proof. FC 2 is header-only (the same CAM_CMD
-    contract as NOOP and MANIFEST), and SNAP before the first SET_CONFIG is
-    refused: pulsing camera 0 would be the app guessing at TOML it never read.
+    The pulse is a parameter, not state, so a re-forwarded config cannot carry a stale pulse.
+    FC 2 is header-only, and SNAP before the first SET_CONFIG is rejected.
     """
     c = CAM_C.read_text()
     calls = re.findall(r"CAM_ForwardConfig\((\w+)\)", c)
@@ -85,18 +65,15 @@ def test_the_pulse_is_an_edge_with_exactly_one_source() -> None:
     assert snap and 'entry="Sec.FunctionCode" value="2"' in snap.group(0)
 
 
-# -- the sim door, unit-tested without a world
-# ---------------------------------
+# -- simulation side, without a Basilisk simulation ------------------------------
 
 
 def _body(tmp: Path, rate: int = 100, mode: str = "cadence") -> Any:  # noqa: ANN401 - a bundle of test doubles
-    """A ForgeBody skeleton wired only to a store outlet, plus its captures.
+    """Return a `ForgeBody` skeleton wired only to a store outlet, plus its captures.
 
-    Returns (body, store, emitted, camera, captures). Captures 1..4 exist on
-    disk (t = 1.0 .. 4.0 s); the cadence door is pinned shut (rate=100) so
-    anything sent in these tests is a pulse's doing, and nothing else can
-    move the counters. ``mode`` sets the outlet door: "snap" closes the
-    cadence door by declaration instead of by distance.
+    Returns (body, store, emitted, camera, captures). Captures 1..4 exist on disk
+    (t = 1.0 .. 4.0 s). rate=100 keeps cadence recording from sending anything, so every
+    send comes from a trigger. ``mode="snap"`` disables cadence recording entirely.
     """
     from sim import forge_scenario as fz
 
@@ -124,16 +101,12 @@ def _body(tmp: Path, rate: int = 100, mode: str = "cadence") -> Any:  # noqa: AN
 
 
 def _sent_ordinals(emitted: list[bytes]) -> list[int]:
-    """Which captures left the outlet, read from the IMG chunk headers."""
+    """Return the capture ordinals sent, read from the IMG chunk headers."""
     return [struct.unpack_from("<QQII", payload)[1] for payload in emitted]
 
 
 def test_a_pulse_pays_with_the_next_capture_then_restores(tmp_path: Path) -> None:
-    """The whole rule in one tick.
-
-    Ask at baseline 2 -> capture 3 leaves, the tally moves, the queue drains,
-    and the closed shutter closes again.
-    """
+    """A request at baseline 2 sends capture 3, counts it and closes the shutter again."""
     body, store, emitted, eye, captures = _body(tmp_path)
     store["snap"].append({"baseline": 2, "deadline_s": 999.0})
     assert body._pump_snap(eye, captures, sim_time_s=10.0) == 1
@@ -143,10 +116,7 @@ def test_a_pulse_pays_with_the_next_capture_then_restores(tmp_path: Path) -> Non
 
 
 def test_a_pulse_waits_patiently_and_holds_the_shutter(tmp_path: Path) -> None:
-    """The next file is not on disk yet: no send, no count, ask kept.
-
-    The shutter stays open too, because the pulse still owns its promise.
-    """
+    """A request whose capture is not on disk stays pending with the shutter open."""
     body, store, emitted, eye, captures = _body(tmp_path)
     (tmp_path / "3.000000.png").unlink()
     store["steady_shutter"] = 0
@@ -156,16 +126,16 @@ def test_a_pulse_waits_patiently_and_holds_the_shutter(tmp_path: Path) -> None:
     assert emitted == [] and store["snaps"] == 0
     assert len(store["snap"]) == 1, "the ask gave up before its deadline"
     assert eye[1].cameraIsOn == 1, "the pulse closed the shutter before its frame could render"
-    # the file appears: the ask cashes it on the next tick, no new ask needed
+    # When the file appears, the pending request sends it on the next step.
     (tmp_path / "3.000000.png").write_bytes(b"late")
     assert body._pump_snap(eye, captures, sim_time_s=11.0) == 1
     assert _sent_ordinals(emitted) == [3] and eye[1].cameraIsOn == 0
 
 
 def test_an_ask_never_buys_two_frames(tmp_path: Path) -> None:
-    """A standing send satisfies the ask without a second frame leaving."""
+    """A capture already sent satisfies the request without sending it again."""
     body, store, emitted, eye, captures = _body(tmp_path)
-    store["sent"].add("3.000000.png")  # already out the door
+    store["sent"].add("3.000000.png")
     store["snap"].append({"baseline": 2, "deadline_s": 999.0})
     assert body._pump_snap(eye, captures, sim_time_s=10.0) == 1
     assert emitted == [], "a standing send was re-sent for the same ask"
@@ -173,10 +143,7 @@ def test_an_ask_never_buys_two_frames(tmp_path: Path) -> None:
 
 
 def test_a_missed_deadline_drops_the_ask_uncounted(tmp_path: Path) -> None:
-    """A pulse the world never answered is dropped with a line, not a lie.
-
-    No count, no frame, and the shutter is given back to the ground's word.
-    """
+    """A request past its deadline is dropped uncounted and the shutter is restored."""
     body, store, emitted, eye, captures = _body(tmp_path)
     (tmp_path / "3.000000.png").unlink()
     store["steady_shutter"] = 0
@@ -188,7 +155,7 @@ def test_a_missed_deadline_drops_the_ask_uncounted(tmp_path: Path) -> None:
 
 
 def test_the_config_frame_round_trips_with_its_edge() -> None:
-    """Pulse survives the schema both ways, and steady frames default to 0."""
+    """CamConfig round-trips Pulse, and steady frames default to 0."""
     from sim.eds_link import decode_cam_config, encode_cam_config
 
     steady = bytes(encode_cam_config(3.5, 42, 1, 0, 4.25))
@@ -203,13 +170,9 @@ def test_the_config_frame_round_trips_with_its_edge() -> None:
 
 
 def test_snap_mode_closes_the_cadence_door_by_declaration(tmp_path: Path) -> None:
-    """Snap mode is the door DECLARED, not a cadence faked by distance.
+    """In snap mode cadence recording sends nothing and each request sends one capture.
 
-    The old bench got this from record_rate 1000 - arithmetic pretending to
-    be a rule. Here the cadence door does not exist: pumping a streaming
-    camera's captures ships nothing, rate 0 never reaches the modulo (the
-    rung-4 divide-by-zero landmine), and one ask ships exactly one capture.
-    A delivered pulse IS a recorded frame: the outlet owns the tally.
+    rate 0 never reaches the modulo, and a delivered snapshot counts as recorded.
     """
     body, store, emitted, eye, captures = _body(tmp_path, rate=0, mode="snap")
     assert body._pump_store(eye, captures) == 0, "snap mode shipped a steady capture"
@@ -222,12 +185,7 @@ def test_snap_mode_closes_the_cadence_door_by_declaration(tmp_path: Path) -> Non
 
 
 def test_the_snap_scenario_declares_its_own_door() -> None:
-    """camera_snap.toml: the record bird with the declaration, no arithmetic.
-
-    The schema refuses record_rate beside record_mode upstream; this pins
-    orrery's own scenario to keep the cadence door out of the file
-    entirely and the recorder sized for the bytes pulses will write.
-    """
+    """camera_snap.toml declares snap mode without record_rate and has a sized store."""
     import tomllib
 
     facts = tomllib.loads((REPO / "sim" / "scenarios" / "camera_snap.toml").read_text())

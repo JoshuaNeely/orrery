@@ -1,20 +1,8 @@
-"""A hinged appendage: what the declared numbers do, and the one that does nothing.
+"""Basilisk hinged-appendage dynamics match the arithmetic of the declared numbers.
 
-``[[spacecraft.hinge]]`` gives the dynamics two states the hub does not own - angle and
-rate about the hinge frame's ``s2`` axis - and the joint exchanges angular momentum with
-the bus it is bolted to. Every seat below compares the plant against the arithmetic the
-declaration itself contains, on the bench held pointed at its reference with no rate, so
-the swing is the only thing moving anything.
-
-``theta`` and ``thetaDot`` on ``hingedRigidBodyOutMsg`` are the whole interface: the
-appendage's state is truth, not a measurement, so there is no flight-versus-truth gap to
-grade here. The row it feeds is therefore a shipper of truth with no verdict, in the
-class of ``fuel`` and ``power`` - which is the thing these seats exist to establish
-before the wire is cut.
-
-The bench's hub inertia is diag(750, 620, 540) kg*m^2. A hinge declared with default
-``sigma_HB`` swings about the body's y axis, so the bus's counter-rate is the panel's
-momentum over ``iyy``.
+``[[spacecraft.hinge]]`` adds angle and rate about the hinge frame's ``s2`` axis and exchanges
+momentum with the bus. Runs use the bench held at its reference with no rate. Hub inertia is
+diag(750, 620, 540) kg*m^2; with default ``sigma_HB`` the hinge axis is body y.
 """
 
 from __future__ import annotations
@@ -31,7 +19,7 @@ BURN_TOML = fz.DEFAULT_SCENARIO.parent / "burn.toml"
 DT = 0.1
 STEPS = 3000
 
-# The joint every seat below declares, and the two numbers its motion is made of.
+# The joint every test declares.
 MASS_KG = 2.0
 INERTIA = [1.0, 1.0, 1.0]
 STIFFNESS = 0.05
@@ -46,7 +34,7 @@ PROMISED_TAU_S = 2.0 * INERTIA[1] / DAMPING
 
 
 def _hinge_block(**fields: object) -> str:
-    """TOML for one declared hinge, at rest or given an initial condition."""
+    """Return TOML for one hinge with the given fields."""
     lines = ["", "[[spacecraft.hinge]]", 'name = "array"']
     lines += [f"{key} = {value}" for key, value in fields.items()]
     return "\n".join(lines) + "\n"
@@ -55,12 +43,12 @@ def _hinge_block(**fields: object) -> str:
 def _fly_held(
     tmp_path: Path, label: str, block: str, steps: int = STEPS
 ) -> tuple[list[float], list[float], list[list[float]]]:
-    """Fly the bench, held, with the declared hinge.
+    """Run the held bench with the declared hinge.
 
     Args:
         tmp_path: Directory to write the variant scenario into.
         label: Name for the variant file.
-        block: TOML declaring the hinge; empty for a vehicle with no structure.
+        block: TOML declaring the hinge; empty for a vehicle with no hinge.
         steps: Number of integration steps.
 
     Returns:
@@ -97,12 +85,12 @@ def _fly_held(
 
 
 def _crossings(series: list[float]) -> list[float]:
-    """Times of upward zero crossings [s]: the swing's beats."""
+    """Return the times of upward zero crossings [s]."""
     return [i * DT for i in range(1, len(series)) if series[i - 1] < 0.0 <= series[i]]
 
 
 def _envelope(series: list[float], floor_deg: float = 0.05) -> list[tuple[float, float]]:
-    """Local maxima of |angle| above a floor, as ``(time, magnitude)`` pairs."""
+    """Return local maxima of |angle| above a floor as ``(time, magnitude)`` pairs."""
     return [
         (i * DT, abs(series[i]))
         for i in range(1, len(series) - 1)
@@ -113,12 +101,7 @@ def _envelope(series: list[float], floor_deg: float = 0.05) -> list[tuple[float,
 
 
 def test_a_declared_hinge_adds_exactly_one_module(tmp_path: Path) -> None:
-    """One row, one module, no company: the absence law in the plant.
-
-    The hinge is a state effector, so unlike a thermal panel it asks nothing of the
-    world - no eclipse message, no gravity body - and the module set is the only thing
-    it touches.
-    """
+    """A declared hinge adds exactly one module to the simulation."""
     plain = fz.ScenarioRunner(load_scenario(BURN_TOML)).build().context.modules_by_tag
     path = tmp_path / "burn_hinge_one.toml"
     path.write_text(BURN_TOML.read_text() + _hinge_block(mass_kg=MASS_KG, angle_init_deg=10.0))
@@ -128,13 +111,7 @@ def test_a_declared_hinge_adds_exactly_one_module(tmp_path: Path) -> None:
 
 
 def test_a_joint_with_no_stiffness_keeps_the_rate_it_was_given(tmp_path: Path) -> None:
-    """``stiffness_Nm_per_rad = 0`` is the schema's word for free: nothing slows it down.
-
-    Given 1 deg/s and no restoring term, the appendage has turned through the whole
-    horizon's worth of angle at the end of it. A yard scenario that declares a free
-    joint is declaring an appendage that keeps rotating, which no pointing budget
-    survives: the stiffness is the thing that makes a hinge a structure.
-    """
+    """A joint with zero stiffness keeps its initial rate."""
     block = _hinge_block(
         mass_kg=MASS_KG, inertia_kg_m2=INERTIA, angle_rate_init_dps=1.0, stiffness_Nm_per_rad=0.0
     )
@@ -150,11 +127,7 @@ def test_a_joint_with_no_stiffness_keeps_the_rate_it_was_given(tmp_path: Path) -
 
 
 def test_a_stiff_joint_swings_at_the_period_its_numbers_promise(tmp_path: Path) -> None:
-    """2*pi*sqrt(I/k) over the measured beat, and the amplitude is good to 5 %.
-
-    At the default ``com_distance_m`` of zero: with an offset mass the joint carries a
-    second term, seated below.
-    """
+    """A stiff undamped joint swings at 2*pi*sqrt(I/k) without losing amplitude."""
     block = _hinge_block(
         mass_kg=MASS_KG,
         inertia_kg_m2=INERTIA,
@@ -178,7 +151,7 @@ def test_a_stiff_joint_swings_at_the_period_its_numbers_promise(tmp_path: Path) 
 def test_declared_damping_decays_the_swing_at_the_promised_time_constant(
     tmp_path: Path,
 ) -> None:
-    """``2I/c`` is the envelope's e-folding time, and the plant agrees to 5 %."""
+    """Damping decays the swing envelope with time constant 2I/c."""
     block = _hinge_block(
         mass_kg=MASS_KG,
         inertia_kg_m2=INERTIA,
@@ -203,15 +176,7 @@ def test_declared_damping_decays_the_swing_at_the_promised_time_constant(
 def test_the_bus_shows_the_swing_at_the_size_the_inertia_ratio_promises(
     tmp_path: Path,
 ) -> None:
-    """The appendage's momentum has to go somewhere: the bus shows 6e-5 rad/s of it.
-
-    Peak counter-rate against ``I_panel * thetaDot / I_yy``, and the sign is opposite
-    the panel's own rate: this is the reason a declared hinge is not only a number on a
-    stream. The yard already ships the bus's attitude truth, so an appendage is
-    inferable from data the ground has, at a magnitude the declaration sets - and a
-    hinge row that ships the angle and rate lets the ground check the two against each
-    other.
-    """
+    """The bus counter-rotates at ``I_panel * thetaDot / I_yy`` about the hinge axis only."""
     block = _hinge_block(
         mass_kg=MASS_KG,
         inertia_kg_m2=INERTIA,
@@ -240,14 +205,9 @@ def test_the_bus_shows_the_swing_at_the_size_the_inertia_ratio_promises(
 
 
 def test_the_offset_mass_adds_its_parallel_axis_term_to_the_beat(tmp_path: Path) -> None:
-    """The beat is ``2*pi*sqrt((I + m*d^2)/k)``: the declared inertia is about the panel itself.
+    """An offset mass lengthens the period to ``2*pi*sqrt((I + m*d^2)/k)``.
 
-    ``inertia_kg_m2`` names the array's own inertia and the mass standing ``d`` metres
-    out from the root adds ``m*d^2`` to what the spring has to turn. Measured at
-    ``com_distance_m`` of 0 and 1.0 with the same spring and the same array, the period
-    ratio is sqrt(3) to within three percent. A reader who takes the field as inertia
-    about the hinge designs a joint twice as stiff as intended, so this is seated and not
-    footnoted.
+    ``inertia_kg_m2`` is the panel's own inertia, not inertia about the hinge.
     """
 
     def block(distance: float) -> str:
@@ -274,14 +234,7 @@ def test_the_offset_mass_adds_its_parallel_axis_term_to_the_beat(tmp_path: Path)
 
 
 def test_the_declared_reference_angle_moves_nothing(tmp_path: Path) -> None:
-    """``angle_ref_deg`` is inert here, and the row must not promise a holding stage.
-
-    Two flights that differ only in the declared reference are identical: the builder
-    hands the value to Basilisk's effector, whose own dynamics never read it, and no
-    ``hingedRigidBodyMotor`` is built - the module that pulls a stage toward the
-    reference. Until one is, a scenario that declares a reference angle has written a
-    number the plant ignores, and no hinge verdict may cite it.
-    """
+    """``angle_ref_deg`` has no effect because no ``hingedRigidBodyMotor`` is built."""
     quiet = _hinge_block(mass_kg=MASS_KG, angle_init_deg=10.0, angle_ref_deg=0.0)
     far = _hinge_block(mass_kg=MASS_KG, angle_init_deg=10.0, angle_ref_deg=45.0)
     held, _held_rate, _held_hub = _fly_held(tmp_path, "ref_held", quiet)

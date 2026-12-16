@@ -1,17 +1,9 @@
 /*
- * obc_hk: orrery OBC health and status.
+ * obc_hk: OBC health and status, built only from traffic on the software bus.
+ * It never reads truth or another app's memory: a silent producer shows up as
+ * frozen fields and climbing ages.
  *
- * The satellite's report on ITSELF, built entirely from what passes its
- * pipe: link frames it watched on the bus, actuator feedback it decoded
- * off the onboard-state stream, the mode its controller last published.
- * No other app's memory, no request/response dependencies - a silent fcs
- * shows up as a frozen mirror, which is a symptom, not a second bug.
- * Navigator truth lives on other ports and never enters this app: the
- * boundary is physical - hk_app could not read truth if it wanted to.
- *
- * Commands (uplink :5051):
- *   OBC_HK_CMD     FC 0 NOOP
- *   OBC_HK_SEND_HK housekeeping on the scheduler tick (1 Hz)
+ * Commands: OBC_HK_CMD (FC 0 NOOP), OBC_HK_SEND_HK (1 Hz scheduler tick).
  */
 
 #ifndef OBC_HK_APP_H
@@ -19,7 +11,7 @@
 
 #include "cfe.h"
 #include "orrery_bus_msg.h"
-#include "orrery_fit_types.h" /* presence bit numbers for the fit report (generated) */
+#include "orrery_fit_types.h" /* installed-equipment bit numbers (generated) */
 #include "orrery_msgids.h"
 
 /** Subscription pipe depth (1 Hz frames on several MsgIds + commands). */
@@ -35,9 +27,7 @@ typedef struct
     uint8 CommandCounter;
     uint8 CommandErrorCounter;
 
-    /* Bus-observed counts: what THIS app saw, independent of the apps that
-     * produced the traffic. Divergence between these and the producers' own
-     * counters is a routing/size defect, which is worth counting. */
+    /* Counts of packets this app saw on the bus. */
     uint32 SensorFramesSeen;
     uint32 OnboardFramesSeen;
     uint32 TorquePacketsSeen;
@@ -52,11 +42,7 @@ typedef struct
     uint8  FcsMode;
     uint32 FcsTorquesIssued;
 
-    /* Frame watermarks per knowledge source: the ages the HK
-     * publishes are (newest watermark - this source's watermark), computed
-     * on the HK's own 1 Hz heartbeat, which is the one clock a silent feed
-     * cannot silence. 0 = never seen; the age is then the sentinel, because
-     * "no data yet" and "stale data" are different facts. */
+    /* Latest frame per source; HK ages are (newest - this source), 0 = never seen. */
     uint64 LastFrameSensor;
     uint64 LastFrameOnboard;
     uint64 LastFrameFit;

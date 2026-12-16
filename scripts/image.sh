@@ -1,25 +1,13 @@
 #!/usr/bin/env bash
-# The images this repository builds and runs on — built here, not hunted for.
+# Build the local images orrery runs on; none are published to a registry.
 #
 #   scripts/image.sh cfs             build orrery-cfs:dev if it is not there
 #   scripts/image.sh basilisk        build orrery-bsk:dev (the Basilisk engine)
-#   scripts/image.sh render          build orrery-render:dev (the scene generator)
+#   scripts/image.sh render          build orrery-render:dev (scryer)
 #   scripts/image.sh cfs --rebuild   build it again from the current Dockerfile
-#   scripts/image.sh --list          what the repository expects, and what is here
+#   scripts/image.sh --list          show expected images and which are present
 #
-# WHY. `scripts/mission_build.sh` and every launcher name `orrery-cfs:dev`, and
-# on a machine that has never built it the first thing a newcomer meets is
-# `Unable to find image ... locally` followed by a pull failure against Docker
-# Hub — because that image exists only as a file in this repository. One command
-# that makes it, called automatically by the build, turns "find the wiki page
-# that tells you how to build the build image" into `git clone` plus one script.
-#
-# The image is intentionally not published either: it is a dozen apt packages and
-# a working directory, so a rebuild from source is the same thing as a pull
-# without anyone having to keep a registry current.
-#
-# Environment: CFS_IMAGE (the tag, same name the launchers use),
-# RUNTIME (docker|podman), NO_CACHE=1.
+# Environment: CFS_IMAGE, BSK_IMAGE, RENDER_IMAGE, RUNTIME (docker|podman), NO_CACHE=1.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,9 +17,7 @@ BSK_IMAGE="${BSK_IMAGE:-orrery-bsk:dev}"
 RENDER_IMAGE="${RENDER_IMAGE:-orrery-render:dev}"
 DOCKERFILE_DIR="$REPO/docker"
 
-# The generator's version comes from scryer.lock, never from a tag line in a
-# Dockerfile: one file holds the fact, and a rebuild of an unchanged lock
-# produces the same generator.
+# Read a quoted key from scryer.lock, the only source of the scryer version.
 scryer_pin() {
     local key=$1 lock="$REPO/scryer.lock"
     awk -F'"' -v key="$key" '$1 ~ "^"key"[[:space:]]*=" { print $2; exit }' "$lock"
@@ -50,15 +36,11 @@ describe() {
     local tag=$1 size created
     size=$("$RUNTIME" image inspect --format '{{.Size}}' "$tag" 2>/dev/null || echo "")
     created=$("$RUNTIME" image inspect --format '{{.Created}}' "$tag" 2>/dev/null || echo "")
-    # awk, not bc: this reports on a machine where nothing is installed yet
     printf '%s  %s MB  built %s' "$tag" \
         "$(awk -v s="${size:-0}" 'BEGIN { printf "%.0f", s / 1048576 }')" "${created:0:19}"
 }
 
-# The build context is docker/, not the repository: the Dockerfile COPYs nothing
-# (the tree is mounted at run time), and pointing docker at the repo root would
-# package a working tree that includes a fetched cFS core — hundreds of
-# megabytes sent for no reason, every build.
+# The build context is docker/, not the repo root, which would send the cFS checkout.
 build() {
     local tag=$1 dockerfile=$2 label=$3 started=$SECONDS
     echo "building $label ($tag) from ${dockerfile#"$REPO"/}"
@@ -120,9 +102,6 @@ case "$TARGET" in
     basilisk) image=$BSK_IMAGE; dockerfile=basilisk.Dockerfile; label="basilisk engine" ;;
     render)
         image=$RENDER_IMAGE; dockerfile=render.Dockerfile; label="scene generator"
-        # The lock file is the version: pass it in rather than trusting the
-        # Dockerfile's default, so an edited pin cannot be ignored by a build
-        # that happened to reuse a cached ARG line.
         scryer_rev="$(scryer_pin commit)"
         scryer_url="$(scryer_pin repository)"
         [ -n "$scryer_rev" ] || die "scryer.lock names no commit: the generator has no version to build"

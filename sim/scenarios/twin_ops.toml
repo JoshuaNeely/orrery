@@ -1,44 +1,15 @@
-# orrery twin fleet plant: ONE world, TWO vehicles - this
-# file IS the fleet. One Basilisk process, one clock, one sun, one dipole;
-# each [[spacecraft]] block is one independently-flown vehicle with its own
-# cFS container, its own lockstep gate and its own port block.
+# Two-spacecraft GEO formation in one world: the default fleet scenario.
+# Each [[spacecraft]] runs its own cFS container. Block index sets the port slot
+# (sim/fleet.py) and block name the COSMOS targets (SAT_<NAME>, TRUTH_<NAME>).
 #
-# Nothing here declares ports or ground identities (that is what killed the
-# manifest layer): the block INDEX is the port slot (sim/fleet.py:ports())
-# and the block NAME is the COSMOS target (SAT_<NAME>, TRUTH_<NAME>).
-# Launch:  scripts/fleet.sh up
+#   scripts/fleet.sh up sim/scenarios/twin_ops.toml
 #
-# GEO formation plant: both birds ride one geostationary circle, the deputy born
-# 110 m along-track and buying its way back to 100 m with its own nozzles, each
-# bird staring at the other through a pointing law; orrery site below holds the link.
-# Changing the geometry re-anchors the digests in the same commit, because the
-# digests describe THIS plant and nothing else.
-#
-#   * Why GEO: a geostationary pair over an equatorial site is in continuous
-#     view, so the ground-link door arms and stays open, and the geometry is
-#     stable - the sister rides the crosshair instead of streaking. Separation
-#     on the same circle is a constant of the motion (phase offset only), not a
-#     race against drift.
-#   * Legibility is a computed quantity, not a wish: a 2 m body reads about 40
-#     px at 100 m through 0.2 rad and goes sub-pixel by 5 km. These optics
-#     (0.05 rad, 512 px) put the sister at ~205 px at 100 m. Judge image content
-#     against the sky floor (0), never an absolute brightness: the sister can
-#     fly the night side, where she is a uniform plateau near 72/255, and a
-#     brightness threshold of 100 calls her absent while she is plainly there.
-#   * Gaze is attitude, not declaration: the renderer knows no targets, so the
-#     pointing must be flown. The view rule is empirical - the renderer centres
-#     the frame near [BN] * z_hat, body -Z, not +Z - confirmed by a
-#     nadir-pointing attitude painting the Earth (whose centre is [BN] * z).
-#     Boresights stay tangential, so the 0.30 rad Earth disc is outside the
-#     frame and the background behind the sister is black sky. Zero initial
-#     rate; the closed gaze then turns each bird about 1.2e-4 rad/s by the
-#     horizon, which is the sightline keeping up with the orbit.
-#   * Dayside +X start keeps css1 sun-full, so the SUNASPECT rows read a stable
-#     pattern instead of a tumbler's teardown.
-# Both IMUs inherit Basilisk's constant default sensor seed (RNGSeed is fixed
-# at 464374481 by this Basilisk), so the two vehicles' gyro noise is correlated.
-# It is visible only if the rate residuals are differenced, and harmless while
-# each vehicle flies its own rule.
+# Both spacecraft share one geostationary orbit above ground station hq, so
+# contact is continuous. deputy starts 110 m along-track and station-keeps at
+# 100 m with its thrusters. Each points its camera at the other (body -Z, the
+# camera axis). Optics (0.05 rad, 512 px) show the other vehicle at ~205 px at
+# 100 m against black sky. Changing the geometry changes the digests.
+# Both IMUs use Basilisk's default RNG seed, so their gyro noise is correlated.
 
 [simulation]
 name = "orrery twin fleet (GEO formation: mutual gaze, one fleet link)"
@@ -46,27 +17,21 @@ duration = 240.0
 
 [simulation.dt]
 dynamics = 0.1
-# The fleet's world tick (see chief.toml for the fine print): one number
-# for the whole world, every vehicle's frames and acks ride it.
+# FSW tick for the whole world; every vehicle's frames and acks use it.
 fsw = 1.0
 
 [world]
 central_body = "earth"
-# The kernels place the Sun and the Moon and the Earth's own spin; the scenario
-# asks rather than invents. The date is a POWER decision, in lunar_pair's words:
-# 2026-03-20 12:00 TDB puts the ephemeris sun 0.478 deg off inertial +X, so the
-# dayside +X body axis below is sun-full and the array earns, and it puts hq at
-# local noon under both birds, so GEO stays out of the penumbra. Move the date
-# and those two sentences stop being true: at the September equinox the same
-# axes face away from the sun and both arrays read 0 W.
+# The kernels place the Sun, Moon and Earth's rotation. At this epoch the Sun is
+# 0.478 deg off inertial +X, so the +X solar array is sunlit and GEO over hq at
+# local noon stays out of eclipse; another date breaks both.
 epoch = "2026-03-20 12:00:00.0 TDB"
 
 [world.spice]
 enabled = true
 
 [world.sun]
-# The kernels' own answer at the declared epoch, spelled so that dropping the
-# Sun from [[world.gravities]] would change this world's pull and not its light.
+# The kernels' Sun position at the epoch.
 position = [1.489772e11, -1.139155e9, -4.944177e8]
 
 [[world.gravities]]
@@ -84,21 +49,10 @@ name = "sun"
 [environment.magnetic_field]
 type = "centered_dipole"
 
-# --- orrery's own site (places on the planet, not parts) ---
-# One station, held continuously by construction: the birds are placed AT the
-# site's inertial direction for the declared epoch (derived above), and a
-# circular orbit of the geostationary radius along it co-rotates exactly, so
-# "in view" never flips for 24 hours. The budget is honest X-band (contact_door's
-# site hardware), and the FIRST
-# FLIGHT corrected the paper: measured CNR 16.2 dB at el 90.00 deg
-# (orrery directly under the birds, phase convention confirmed), not the
-# ~36 dB my slant-range arithmetic guessed - I subtracted a radius from a
-# radius and missed that LEO's overhead slant is ~700 km, not 7000. The
-# module measured, the door OBEYED THE MEASUREMENT (BELOW MARGIN, cut,
-# honest), and the closed-loop run proved the cut is real by being
-# refused. The floors therefore sit at 12.0 dB: ~4 dB of lit margin
-# under the instrument's word, re-verified every tick. The paper does not
-# legislate the sky - the sky grades the paper.
+# --- ground station -----------------------------------------------------------
+# The spacecraft sit along hq's inertial direction at the epoch on a GEO orbit,
+# so hq stays in view for the whole run. X-band link; the measured CNR is about
+# 16 dB, and the 12 dB floor leaves ~4 dB of margin.
 [[ground_station]]
 name = "hq"
 lat = 0.0
@@ -111,16 +65,14 @@ frequency = 8.4e9             # X-band
 directivity_db = 40.0
 tx_power = 20.0
 
-# --- vehicle 0: chief (block 0 = the legacy port block) ------------------
+# --- vehicle 0: chief (port block 0) ------------------------------------
 
 [[spacecraft]]
 name = "chief"
-ground_stations = ["hq"]    # the verdict rides this bus (infrastructure,
-#                              not hardware: no fit TYPE bit, subscribers [])
+ground_stations = ["hq"]    # link budget and contact state for this vehicle
 
 [spacecraft.viz]
-model_key = "chief"         # draws docker/render-assets/chief.obj: 2.0 m across,
-#                              painted by the material that file names
+model_key = "chief"         # docker/render-assets/chief.obj, 2.0 m across
 
 [spacecraft.hub]
 mass = 300.0
@@ -134,59 +86,34 @@ izz = 540.0
 type = "rv"
 
 [spacecraft.orbit.rv]
-# GEO over hq, DERIVED at the declared epoch, not typed: the site's inertial
-# direction is Earth's own orientation at the epoch (the planet-fixed radius
-# vector rotated by the transpose of the kernels' J2000-to-fixed DCM), and the
-# state is a circular orbit of radius 42 164 169.6 m along it, velocity
-# sqrt(mu/r) along the spin axis crossed into it. Two facts the ephemeris forces:
-#   * the site is not on inertial +X. It stands 2.6760 deg off it at this epoch,
-#     and that angle is Earth's own rotation, not a phase choice;
-#   * the true-of-date equator is tilted 0.1460 deg off the J2000 plane (the
-#     equatorial wedge: precession plus nutation). An orbit held in the J2000
-#     plane walks the pair 107 km off the site's latitude inside the hour; held
-#     in the date's equator, as these numbers are, the pair stays overhead.
-# The state is circular to the last digit printed: |v| = 3074.6601 m/s and
-# r . v = -5e-19.
+# GEO over hq, derived from the epoch: radius 42 164 169.6 m along the site's
+# inertial direction (2.676 deg off +X from Earth's rotation), in the true-of-date
+# equator (0.146 deg off J2000; using J2000 drifts 107 km off the site within an
+# hour). |v| = 3074.6601 m/s, circular.
 position = [42118052.7290, -1968580.2074, -107351.4724]
 velocity = [143.550742, 3071.307181, -0.342880]
 
 [spacecraft.attitude.initial]
-# Gaze held from tick zero: body -Z_B along the sightline to the deputy,
-# tangential, Earth out of frame (the view rule: the frame centre is
-# [BN] * z_hat, body -Z). Derived, and derived twice over - the sightline is
-# the actual chief-to-deputy offset at the epoch rather than inertial +Y, and
-# the roll about it is set so body +X_B faces the ephemeris sun, which is what
-# makes css1 sun-full and the array an earner instead of a guess. It lands
-# within 2.5% of the old hand-set -tan(22.5 deg) about X, which is the wedge
-# and the 2.6760 deg site angle and nothing else. Zero rate: nothing to
-# detumble, everything to hold. Verify by rendering, not by reasoning: the DCM
-# and the picture disagree more often than the picture does.
+# Pointing from t = 0: body -Z along the line of sight to deputy, rolled so
+# body +X faces the Sun (keeps css1 and the solar array lit). Zero initial rate.
 sigma_BN = [-0.41413710, 0.00898556, 0.01036028]
 omega_BN_B = [0.0, 0.0, 0.0]
 
-# ELECTRICAL BUDGET (power rung): a 300 kg bus carries a real budget, and
-# the gaze geometry makes it readable: the roll about the boresight is chosen so
-# body +X_B faces the ephemeris sun, which at this epoch stands 0.478 deg off
-# inertial +X - so the array is an always-earner and the battery a slow climber.
-# The date is what buys that: pick the September equinox and the same axes face
-# away from the sun. Eclipse drama lives in the bskforge offline tests (analytic
-# shadow, craft behind the planet), not here - hq is at local noon under a
-# sunward GEO pair. READ-ONLY RULE: these modules watch the flight - the
-# anchored twin digests must print unchanged with the section on or off.
-# That is the rule.
+# Power model. The +X array faces the Sun for the whole run. Read-only: the
+# trajectory digests must be the same with or without this section.
 [spacecraft.power]
 [spacecraft.power.battery]
-capacity_ws = 1800000.0                 # 500 W-h of books (joules; the W-h
-initial_fraction = 0.6                  # math is the author's, in the open)
+capacity_ws = 1800000.0                 # J (500 W-h)
+initial_fraction = 0.6
 
 [spacecraft.power.array]
-nHat_B = [1.0, 0.0, 0.0]                # dead-on the fixed sun, as above
+nHat_B = [1.0, 0.0, 0.0]                # sunward, as above
 area_m2 = 2.0
 efficiency = 0.28
 
 [spacecraft.power.loads]
-housekeeping_w = 60.0                   # computers, heaters, radios' standby
-wheels = true                           # each of the three wheels spends too
+housekeeping_w = 60.0                   # avionics, heaters, radio standby
+wheels = true                           # include reaction wheel power
 
 [[spacecraft.effectors]]
 type = "reactionWheels"
@@ -255,17 +182,13 @@ type = "magnetometer"
 name = "mag"
 noise_sigma = 1.0e-8
 
-# The vehicle's own GNSS opinion - the manifest picks the part,
-# the plant builds a SimpleNav receiver from it. Delete this block and the
-# NavState stream (0x08CF) goes silent: absence declared, not zero-filled.
+# GNSS receiver (SimpleNav). Without it the NavState stream is absent.
 [[spacecraft.sensors]]
 type = "gpsReceiver"
 name = "gnss"
 
-# The downlink TIE: the craft's antenna at orrery
-# site, with the floor the craft declares and the world measures. The
-# threshold never rides the wire - the door reads the world's verdict, and
-# the row carries only measurements and the why-dark word.
+# Downlink from the spacecraft antenna to hq. The world computes link margin and
+# contact state; the threshold is not sent to the spacecraft.
 [[spacecraft.link]]
 station = "hq"
 min_cnr_db = 12.0
@@ -278,20 +201,16 @@ directivity_db = 30.0
 [spacecraft.logging.state]
 sample_time = 1.0
 
-# Flight software on the plant's own authority. Naming these sections is what
-# hands the wheels to the law rather than to the bus (sim/forge_scenario.py: one
-# authority per effector); the bus torque still answers every barrier tick and is
-# counted as refused, so the gate and the gaze are never mistaken for each other.
+# Onboard attitude control: these sections give the wheels to the pointing
+# controller (one controller per effector, sim/forge_scenario.py).
 [spacecraft.fsw.estimator]
 type = "simpleNav"
 
 [spacecraft.fsw.guidance]
-# The stare is closed loop, not a pose: the pointing module reads both birds'
-# navigation states every tick, so the sightline stays on -Z_B as the orbit turns
-# it instead of holding the direction it happened to start in.
+# Closed-loop pointing: reads both vehicles' navigation every tick.
 type = "vehiclePoint"
 target = "deputy"
-point_axis_B = [0.0, 0.0, -1.0]    # the camera's own axis: frame centre is [BN] * z_hat
+point_axis_B = [0.0, 0.0, -1.0]    # camera axis: the frame centre is [BN] * z_hat
 scan_axis_B = [0.0, 1.0, 0.0]
 
 [spacecraft.fsw.control]
@@ -302,19 +221,16 @@ p = 30.0
 [spacecraft.fsw.allocation]
 type = "rwMotorTorque"
 
-# --- vehicle 1: deputy (block 1 = beacon 5052/5053, link 5600/5601, truth 5152) -
-# same blueprint, own world-body: born 110 m AHEAD on the same circle and holding
-# 100 m, gazing back. The separation is a phase offset, not a different orbit:
-# same r, same speed rotated by delta = d/r. Kepler holds the distance; the hold
-# law holds the point.
+# --- vehicle 1: deputy (port block 1: telemetry 5052/5053, link 5600/5601, truth 5152) -
+# Same design as chief, 110 m ahead on the same orbit, station-keeping at 100 m
+# and pointing back at chief.
 
 [[spacecraft]]
 name = "deputy"
 ground_stations = ["hq"]
 
 [spacecraft.viz]
-model_key = "deputy"        # draws docker/render-assets/deputy.obj, so the two
-#                              bodies are told apart by paint, not by position
+model_key = "deputy"        # docker/render-assets/deputy.obj
 
 [spacecraft.hub]
 mass = 300.0
@@ -328,30 +244,18 @@ izz = 540.0
 type = "rv"
 
 [spacecraft.orbit.rv]
-# The chief's derived state rotated about the date's spin axis by
-# delta = 110 / 42164169.6 rad: a pure along-track offset, computed from the
-# epoch state rather than typed, so the separation is a rotation of a state the
-# ephemeris vouched for. It measures 109.999911 m and the two birds share the
-# same |r|, which is what keeps the distance a constant of the motion instead
-# of a race against drift. The hold law's point is 100 m ([spacecraft.fsw.
-# translation] below), so the bird starts 10 m past where it means to fly and
-# buys its way back with its own propellant: a plant parked on its hold point
-# would show the law firing and prove nothing.
+# chief's state rotated about the spin axis by 110 / 42164169.6 rad: a pure
+# along-track offset at the same |r|. The station-keeping point is 100 m, so
+# deputy starts 10 m out and must thrust back.
 position = [42118057.8646, -1968470.3274, -107351.4836]
 velocity = [143.542730, 3071.307555, -0.342861]
 
 [spacecraft.attitude.initial]
-# The mirror gaze: body -Z_B along the sightline back at the chief, with the
-# same sun-facing roll rule as the chief, so both birds earn sun the whole
-# pass. (Same empirical rule as chief: the view centre is [BN] * z_hat; the
-# mirror of the chief's gaze is the opposite sightline, and the PICTURE, not
-# the prose, decides.)
+# Pointing: body -Z along the line of sight back to chief, same Sun-facing roll.
 sigma_BN = [0.41415704, -0.01036042, 0.00898568]
 omega_BN_B = [0.0, 0.0, 0.0]
 
-# The mirror plant: same budget, and the same sun-facing roll rule about the
-# mirrored boresight leaves body +X_B at the sun as well - both birds earn
-# sun the whole pass.
+# Same power model as chief; the roll keeps body +X sunward here too.
 [spacecraft.power]
 [spacecraft.power.battery]
 capacity_ws = 1800000.0
@@ -433,9 +337,7 @@ type = "magnetometer"
 name = "mag"
 noise_sigma = 1.0e-8
 
-# The vehicle's own GNSS opinion - the manifest picks the part,
-# the plant builds a SimpleNav receiver from it. Delete this block and the
-# NavState stream (0x08CF) goes silent: absence declared, not zero-filled.
+# GNSS receiver (SimpleNav). Without it the NavState stream is absent.
 [[spacecraft.sensors]]
 type = "gpsReceiver"
 name = "gnss"
@@ -452,14 +354,13 @@ directivity_db = 30.0
 [spacecraft.logging.state]
 sample_time = 1.0
 
-# Station-keeping, and the hardware that pays for it. The bird holds a declared
-# point in the chief's Hill frame and the force leaves the nozzles as pulses, so
-# every newton-second is metered against the tank and lands in the fuel row.
+# Station-keeping: hold a point in chief's Hill frame using thruster pulses
+# metered against the fuel tank.
 [spacecraft.fsw.estimator]
 type = "simpleNav"
 
 [spacecraft.fsw.guidance]
-# The mirror stare, closed loop for the same reason as the chief's.
+# Closed-loop pointing back at chief.
 type = "vehiclePoint"
 target = "chief"
 point_axis_B = [0.0, 0.0, -1.0]
@@ -474,17 +375,12 @@ p = 30.0
 type = "rwMotorTorque"
 
 [spacecraft.fsw.translation]
-# 100 m along-track in the chief's Hill frame against the declared state's 110 m.
-# authority = "pulses" is the hard road: the demanded force is allocated across
-# the nozzles as non-negative firings, so a hold the hardware cannot command
-# shows up as a gap between demanded and delivered, not as a free lunch.
+# Hold 100 m along-track in chief's Hill frame. authority = "pulses" allocates
+# force as non-negative thruster firings, so an infeasible demand appears as a
+# gap between demanded and delivered force.
 #
-# The gains are sized to the horizon, not to the textbook: sqrt(k) is the loop's
-# own rate, and k = 1.0e-4 gives a 628 s period - on these nozzles the bird is
-# still +3.019 m out when the flight ends. k = 9.0e-4 closes it inside 240 s -
-# measured +7.208 m at 60 s, +2.282 at 120, +0.604 at 180 and -0.027 m at 240, on
-# 0.064 kg of propellant. p = 6.0e-2 is the damping that lands it: at 9.0e-2 the
-# bird is still +0.952 m out at 240 s, outside the inner band, having spent less.
+# Gains are sized to the 240 s run: k = 9.0e-4 (sqrt(k) is the loop rate)
+# converges within the run on ~0.064 kg of propellant; p = 6.0e-2 damps it.
 type = "hillFrameRelative"
 target = "chief"
 hold_H = [0.0, 100.0, 0.0]
@@ -502,10 +398,8 @@ type = "thrusters"
 fuel_mass = 2.0
 radius_m = 0.2
 
-# Three axes, both signs: the hold law demands force in whatever direction the
-# offset points, and a bird that can only push one way cannot hold a point. 0.5 N
-# on a 300 kg bus is the canonical hold's cluster; at 0.1 N the same law only
-# reaches +1.288 m at 240 s, so the horizon is what sets the nozzle size here.
+# Thrusters on all three axes in both directions, 0.5 N each; smaller thrusters
+# cannot close the offset within the 240 s run.
 [[spacecraft.effectors.thrusters]]
 model = "Blank_Thruster"
 max_thrust = 0.5
@@ -548,18 +442,16 @@ min_on_time = 0.02
 direction_B = [0.0, 0.0, -1.0]
 position_B = [0.0, 0.0, 0.0]
 
-# --- the rendered cameras (the plant's whole reason to be pointed) -----------
-# The rendered camera needs the interface; cameras render through it.
+# --- rendered cameras -----------------------------------------------------------
+# Required for rendered cameras.
 [visualization]
 enabled = true
 live_stream = false
 broadcast_stream = false
 no_display = true
 
-# Both birds get a camera: chief films the deputy, deputy films the chief -
-# two records, not one record and a promise. Optics per the measured
-# legibility rule (0.05 rad, 512 px: ~205 px at 100 m against black sky,
-# night-side dim - plateau near 72/255, graded against the sky floor).
+# Each spacecraft films the other (0.05 rad, 512 px). Check frame content against
+# the black-sky floor, not brightness: on the night side the target is ~72/255.
 [[camera]]
 parent = "chief"
 camera_id = 1
@@ -567,30 +459,18 @@ render_rate = 2.0
 resolution = [512, 512]
 field_of_view = 0.05
 sky_box = "black"
-record_mode = "snap"           # commanded shutter only: the camera renders for
-#                                the estimator, the store hears NOTHING until
-#                                CAM_CMD SnapCmd pays by the next capture
-#                                (camera_snap's door; schema refuses a
-#                                record_rate beside it - one outlet, one door)
+record_mode = "snap"           # record only on CAM_CMD SnapCmd; excludes record_rate
 
 [[camera]]
 parent = "deputy"
-camera_id = 2                      # ids are unique across the WORLD (the id
-#                                    rides CAMSTATE frames and the handshake
-#                                    counts instances by it - the schema says so)
+camera_id = 2                      # unique across the world
 render_rate = 2.0
 resolution = [512, 512]
 field_of_view = 0.05
 sky_box = "black"
-record_mode = "snap"           # the same commanded door as chief's camera:
-#                                every file this recorder holds is a frame
-#                                the ground asked for
+record_mode = "snap"
 
-# The recorder each camera writes into, sized before flight (formation_eye's
-# rule: a store with no declared capacity cannot say when it is full). The
-# cloth here is dark sky and one 205 px sister: night-side frames run
-# 50-180 KB each, a few MB for the whole 240 s, against a declared 32 MiB
-# - the full moment stays a fact the craft can prove, not a hypothetical.
+# Onboard store per camera. Night-side frames are 50-180 KB, a few MB per run.
 [[store]]
 parent = "chief"
 payload = "cam"
@@ -603,9 +483,8 @@ payload = "cam"
 capacity_bytes = 33554432
 capacity_files = 256
 
-# The row the hold law and the ground both read: the deputy's state relative to
-# the chief, in the chief's Hill frame. Without it the offset is two truth
-# channels that nothing puts together, and the law has no frame to hold a point in.
+# deputy's state relative to chief in chief's Hill frame, used by station-keeping
+# and the ground.
 [[formations]]
 name = "stare"
 members = ["chief", "deputy"]

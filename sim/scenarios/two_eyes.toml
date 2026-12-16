@@ -1,21 +1,10 @@
-# The two-eyed camera plant: ONE bird, TWO rendered cameras.
+# One spacecraft with two rendered cameras: camera_record.toml plus a second
+# [[camera]] block. Both stream CAMSTATE (ids 1 and 2) and record to their own
+# store outlet; SET_CONFIG addresses one camera at a time. OPNAV carries the
+# first camera's estimate only. The trajectory digest must equal
+# camera_record.toml's: cameras do not affect the dynamics.
 #
-# This file is camera_record.toml plus one [[camera]] block - which IS the
-# acceptance argument: a second camera is a second instance of the same part,
-# not a new world. Both cameras stream CAMSTATE (ids 1 and 2), both hold their
-# own store outlet, and one SET_CONFIG still commands exactly one named camera
-# at a time. The knowledge frame (OPNAV) keeps its v1 scope - the first
-# camera's opinion - until its own channel goes plural; that scope is the
-# check's own assertion, not a silent gap.
-#
-#   scripts/fleet.sh up sim/scenarios/two_eyes.toml     (profile camera)
-#
-# Physics rule inherited from camera_record.toml, unchanged and re-proven
-# here: pixels never touch torque. The trajectory digest of this flight must
-# equal the one-eyed record run's byte for byte - a second camera that moved
-# the bird is a second camera wired into the control law, and the digest says
-# so. Both cameras ride the same nadir-pointed bus at 25 000 km (the disc fits
-# the frame there; see camera_record.toml's header for the full trap tour).
+#   scripts/fleet.sh up sim/scenarios/two_eyes.toml
 
 [simulation]
 name = "chief with two cameras (multi-instance camera plant)"
@@ -23,9 +12,7 @@ duration = 120.0
 
 [simulation.dt]
 dynamics = 0.1
-# fsw is the FSW tick: the world check, sensor frames, beacon and every
-# anchored digest ride this rate. It must stay an integer multiple of
-# dynamics, and retuning it re-anchors every baseline - full ceremony.
+# FSW tick; must be an integer multiple of dynamics. Changing it changes digests.
 fsw = 1.0
 
 [world]
@@ -40,7 +27,7 @@ position = [1.496e11, 0.0, 0.0]
 type = "centered_dipole"
 
 [[spacecraft]]
-name = "chief"  # operational identity: the COSMOS target derives from it (SAT_CHIEF)
+name = "chief"  # COSMOS target SAT_CHIEF
 
 [spacecraft.hub]
 mass = 300.0
@@ -55,15 +42,12 @@ type = "rv"
 
 [spacecraft.orbit.rv]
 position = [2.5e7, 0.0, 0.0]
-# SI - metres per second. The altitude is the camera's, not the rule's:
-# the limb must fit the frame (see the header). The velocity-unit trap
-# that free-fell the fleet once lives in chief.toml's comment.
+# SI units. Altitude chosen so Earth's limb fits the camera frame.
 velocity = [0.0, 3993.0, 0.0]   # circular at r = 25 000 km: sqrt(mu/r)
 
 [spacecraft.attitude.initial]
-# nadir-pointed camera: Earth sits on body +Z (the camera axis) at this
-# instant; sigma = -y * tan(90/4) is a -90-degree pitch (MRP is tan(theta/4)
-# - get the scale wrong and every rendered frame is black, 90 degrees away).
+# Nadir pointing: Earth on body +Z (the camera axis). sigma = -y * tan(90/4)
+# is a -90 deg pitch; MRPs scale as tan(theta/4).
 sigma_BN = [0.0, -0.41421356, 0.0]
 omega_BN_B = [0.0, 0.0, 0.0]
 
@@ -91,7 +75,7 @@ max_speed = 628.0
 max_torque = 2.0
 jitter_model = "none"
 
-# --- sensing: the suite the FSW gets to know the universe through -----------
+# --- sensing ----------------------------------------------------------------
 
 [[spacecraft.sensors]]
 type = "imuSensor"
@@ -138,9 +122,7 @@ type = "magnetometer"
 name = "mag"
 noise_sigma = 1.0e-8
 
-# The vehicle's own GNSS opinion - the manifest picks the part,
-# the plant builds a SimpleNav receiver from it. Delete this block and the
-# NavState stream (0x08CF) goes silent: absence declared, not zero-filled.
+# GNSS receiver (SimpleNav). Without it the NavState stream is absent.
 [[spacecraft.sensors]]
 type = "gpsReceiver"
 name = "gnss"
@@ -148,42 +130,35 @@ name = "gnss"
 [spacecraft.logging.state]
 sample_time = 1.0
 
-# --- the rendered cameras (CAM x2) ------------------------------------------------
-# Camera 1 is camera_record.toml's camera down to the byte: same render cadence,
-# same outlet. Camera 2 differs only in what any second instrument may decide
-# on its own - id, cadence, and a coarser picture - so a per-instance stream
-# that reports (id, rate, captures) can be told apart on the wire by camera.
+# --- rendered cameras -------------------------------------------------------------
+# Camera 1 matches camera_record.toml; camera 2 differs in id, cadence and resolution.
 
 [visualization]
 enabled = true
-no_display = true          # headless: the renderer connects in, nobody watches a window
+no_display = true          # headless
 
 [[camera]]
 parent = "chief"
 camera_id = 1
-render_rate = 2.0          # s between frames; each render tick costs one renderer latency
+render_rate = 2.0          # s between frames
 resolution = [512, 512]
 field_of_view = 0.8726646  # 50 deg: the Earth disc spans ~29 deg at 25 000 km
 sky_box = "black"
-record_rate = 2              # store outlet: every 2nd capture crosses the airgap
+record_rate = 2              # record every 2nd capture to the store
 
 [[camera]]
 parent = "chief"
 camera_id = 2
-render_rate = 3.0          # the second camera blinks at its own rhythm
+render_rate = 3.0
 resolution = [256, 256]
 field_of_view = 0.8726646
 sky_box = "black"
-record_rate = 3              # its own outlet: every 3rd capture, its own files
+record_rate = 3              # record every 3rd capture
 
-# The recorder the store outlet writes into, sized before flight. A store
-# with no declared capacity cannot say when it is full, and "full" is the
-# moment the craft needs a rule instead of an improvisation. Both bounds are
-# declared because one is not enough: bytes bound the volume, files bound the
-# catalog's reach, and frame size follows the scene - 1.6 KB of empty sky,
-# 230 KB with a sister vehicle on the disc.
+# Onboard store capacity. Frame size depends on the scene: ~1.6 KB of empty sky,
+# ~230 KB with another vehicle in view.
 [[store]]
 parent = "chief"
 payload = "cam"
-capacity_bytes = 67108864    # 64 MiB: a few hundred frames of a bright target
-capacity_files = 512         # the most files the manifest can list honestly today
+capacity_bytes = 67108864    # 64 MiB
+capacity_files = 512         # manifest listing limit

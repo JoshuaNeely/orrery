@@ -1,8 +1,4 @@
-"""Generation is a function of its inputs: regeneration changes nothing.
-
-Generated headers carry a digest of the content they describe, so a schema drift
-shows as a diff and a diff means the wire moved.
-"""
+"""Committed generated files match what the generators emit, byte for byte."""
 
 from __future__ import annotations
 
@@ -35,8 +31,7 @@ INC = REPO / "cfs_mission/mission/orrery_defs/inc"
 FLIGHT_TARGETS = ("SAT_CHIEF", "SAT_DEPUTY")
 TRUTH_TARGETS = ("TRUTH_CHIEF", "TRUTH_DEPUTY")
 
-# A generated file must not record when it was made: one timestamp makes
-# every later diff suspect.
+# Generated files must not contain timestamps.
 CLOCK = re.compile(r"\b20\d{2}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 
 
@@ -50,7 +45,7 @@ def eds() -> Eds:
 
 @pytest.fixture(scope="module")
 def packets(eds: Eds) -> list[Packet]:
-    """The packets the ground defines, filtered to registry and beacon traffic."""
+    """Mission packets: registry and downlink traffic."""
     return mission_packets(eds.packets())
 
 
@@ -59,11 +54,7 @@ def _defs(target: str) -> list[Path]:
 
 
 def test_flight_defs_are_their_own_golden(eds: Eds, packets: list[Packet]) -> None:
-    """Each committed def file equals what the generator emits now, byte for byte.
-
-    The file is the golden: a hand-edited or stale definition fails here rather than
-    decoding silently wrong in COSMOS.
-    """
+    """Each committed COSMOS flight def file equals the generator's output."""
     for target in FLIGHT_TARGETS:
         cmd_text, tlm_text = emit_cosmos(packets, target=target)
         on_disk = {path.name: path.read_text(encoding="utf-8") for path in _defs(target)}
@@ -76,11 +67,7 @@ def test_flight_defs_are_their_own_golden(eds: Eds, packets: list[Packet]) -> No
 
 
 def test_truth_defs_are_their_own_golden(eds: Eds) -> None:
-    """The truth target's defs follow the same rule and stay exactly one file.
-
-    The truth side has no actuators, so the absence of a cmd def is part of the
-    assertion; two packets ride the one file: state and contact verdict.
-    """
+    """Each truth target has exactly one tlm def file, equal to the generator's output."""
     for target in TRUTH_TARGETS:
         text = emit_cosmos_truth(
             eds.leaf(TRUTH_CONTAINER, TRUTH_PKG),
@@ -94,11 +81,7 @@ def test_truth_defs_are_their_own_golden(eds: Eds) -> None:
 
 
 def test_the_c_tables_are_theirs_too(eds: Eds) -> None:
-    """The beacon table is flight software under the same rule.
-
-    A stale table hides a packet from the ground, which is costly to discover any
-    other way.
-    """
+    """The committed gs_tcp downlink table equals the generator's output."""
     emitted = mission_packets(eds.packets())
     sha = _cfs_sha(CFS)
     assert C_TABLE.read_text(encoding="utf-8") == emit_c_table(emitted, sha)
@@ -111,12 +94,7 @@ def test_emitting_twice_gives_the_same_bytes(packets: list[Packet]) -> None:
 
 
 def test_no_generated_artifact_records_a_clock() -> None:
-    """Every generated surface is scanned for a timestamp pattern.
-
-    A file that changes when nothing changed invalidates diffs and would make the
-    "C tables changed - rebuild the mission" warning in scripts/regen_defs.sh a
-    coin flip.
-    """
+    """No generated file contains a timestamp."""
     generated = [path for target in (*FLIGHT_TARGETS, *TRUTH_TARGETS) for path in _defs(target)]
     generated += [C_TABLE, *sorted(INC.glob("*.h"))]
     stamped = [

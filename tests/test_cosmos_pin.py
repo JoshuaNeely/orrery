@@ -1,26 +1,7 @@
-"""The ground station's pin: cosmos.lock is a fact, and this module is the enforcement.
+"""cosmos.lock pins both the COSMOS checkout commit and its image tag, via scripts/get_cosmos.sh.
 
-Why a pin for COSMOS when cFS has one: the CE stack deploys from a CHECKOUT -
-`openc3.sh` sources that checkout's `.env` and starts the images it names - so
-two version facts must agree. `OPENC3_TAG=latest`, the upstream default, lets
-them drift apart silently; the deployment this pin was written for ran a
-v6.4-era checkout against 7.5-era images because the checkout was cloned in May
-and the images were pulled in October. A check that "verifies COSMOS answers"
-cannot see that: v6.4 compose against 7.5 images answers just fine, until the
-day it answers differently.
-
-So the rules tested here, through `scripts/get_cosmos.sh` itself rather than
-through a reimplementation:
-
-* the lock parses, names a peeled commit, and `--print` agrees with it;
-* a wrong checkout reports EVERY disagreement at once (commit AND image tag) -
-  the exact hybrid state, reproduced on a scratch repo;
-* `--force` refuses anything that is not this pin's checkout, and refuses local
-  edits beyond `.env` - the one tracked file the pin is allowed to write
-  (upstream's deployment knob);
-* the full round trip (clone from a file:// remote, tag `.env`, verify, drift,
-  repair) works and is idempotent, including the move-back path where HEAD
-  itself is off the pin.
+The checkout and the images in its `.env` (`OPENC3_TAG`) must match, so `--verify` reports
+every mismatch at once and `--force` only repairs a checkout of the pinned repository.
 """
 
 from __future__ import annotations
@@ -78,7 +59,7 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _make_release(dir_: Path, message: str) -> str:
-    """A tiny COSMOS-shaped tree (the layout v7.5.1 verified against) as a commit."""
+    """Commit a minimal COSMOS-shaped tree and return its sha."""
     (dir_ / "openc3").mkdir(parents=True, exist_ok=True)
     (dir_ / "openc3.sh").write_text("#!/bin/sh\n", encoding="utf-8")
     (dir_ / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
@@ -91,7 +72,7 @@ def _make_release(dir_: Path, message: str) -> str:
 
 @pytest.fixture()
 def scratch_cosmos(tmp_path: Path) -> tuple[Path, Path]:
-    """A fabricated (remote, lock) pair: the pin machinery, no GitHub involved."""
+    """A local COSMOS-shaped remote and a cosmos.lock pinning it."""
     remote = tmp_path / "remote"
     remote.mkdir()
     _git(remote, "init", "-q", "-b", "main")
@@ -125,7 +106,7 @@ def scratch_cosmos(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def test_the_lock_names_a_peeled_commit_and_agrees_with_its_tag() -> None:
-    """An annotated tag pins a tag *object*; a checkout lands on the commit."""
+    """cosmos.lock pins a full peeled commit sha, and image_tag matches the tag."""
     values = {field: _lock_field(field) for field in FIELDS}
     assert re.fullmatch(r"[0-9a-f]{40}", values["commit"]), "a short pin is a moving pin"
     assert values["tag"].startswith("v") and values["image_tag"] == values["tag"].lstrip("v")
@@ -135,41 +116,35 @@ def test_the_lock_names_a_peeled_commit_and_agrees_with_its_tag() -> None:
 
 
 def test_print_agrees_with_the_lock() -> None:
-    """Two readers of the lock (tests, the script) must not drift apart."""
+    """`--print` reports the same values as cosmos.lock."""
     result = _get_cosmos("--print")
     assert result.returncode == 0, result.stderr
     for field in FIELDS:
         value = _lock_field(field)
         if field == "checkout":
-            # the lock stores a portable "~" default; --print shows where the
-            # script will ACTUALLY look, which is the same path resolved
+            # --print expands the lock's "~".
             value = value.replace("~", str(Path.home()), 1)
         assert f"{field:<10} = {value}" in result.stdout, f"--print contradicts the lock on {field}"
 
 
-# --- the failures the pin exists to catch ------------------------------------
+# --- mismatches ----------------------------------------------------------------
 
 
 def test_an_absent_checkout_names_the_command_that_fixes_it(tmp_path: Path) -> None:
-    """Absence is a common case, not an error: a fresh machine has no COSMOS."""
+    """A missing checkout reports the command that fetches it."""
     result = _get_cosmos("--verify", home=tmp_path / "nowhere")
     assert result.returncode != 0
     assert "scripts/get_cosmos.sh" in result.stderr
 
 
 def test_the_hybrid_stack_is_reported_as_one_full_diagnosis(tmp_path: Path) -> None:
-    """Wrong commit AND 'latest' images, listed together, because they co-occur.
-
-    This is the real deployment bug: a checkout old enough to describe different
-    containers than the ones .env launches. A verifier that reports the commit
-    and stops sends the operator back twice for one incident.
-    """
+    """A wrong commit and `OPENC3_TAG=latest` are reported together."""
     home = tmp_path / "hybrid"
     home.mkdir()
     _git(home, "init", "-q", "-b", "main")
     _git(home, "config", "user.email", "t@t")
     _git(home, "config", "user.name", "t")
-    _make_release(home, "v6.4-era checkout")  # .env still says OPENC3_TAG=latest
+    _make_release(home, "v6.4-era checkout")  # .env has OPENC3_TAG=latest
 
     result = _get_cosmos("--verify", home=home)
     assert result.returncode != 0
@@ -178,7 +153,7 @@ def test_the_hybrid_stack_is_reported_as_one_full_diagnosis(tmp_path: Path) -> N
 
 
 def test_force_refuses_a_foreign_checkout_even_when_it_is_clean(tmp_path: Path) -> None:
-    """Right filenames, wrong repository: a deployment is more than its layout."""
+    """`--force` refuses a clean checkout of a different repository."""
     home = tmp_path / "someone-elses"
     home.mkdir()
     _git(home, "init", "-q", "-b", "main")
@@ -191,13 +166,13 @@ def test_force_refuses_a_foreign_checkout_even_when_it_is_clean(tmp_path: Path) 
     assert "not this pin's checkout" in result.stderr
 
 
-# --- the paths that must work --------------------------------------------------
+# --- fetch and repair ----------------------------------------------------------
 
 
 def test_fetch_clones_tags_the_env_and_verifies_idempotently(
     scratch_cosmos: tuple[Path, Path], tmp_path: Path
 ) -> None:
-    """The whole newcomer path: clone, own the image tag, verify twice the same."""
+    """Fetch clones the pinned commit, sets the image tag, and then verifies."""
     _remote, lock = scratch_cosmos
     home = tmp_path / "clone"
 
@@ -215,7 +190,7 @@ def test_fetch_clones_tags_the_env_and_verifies_idempotently(
 def test_drift_of_the_image_tag_is_refused_and_force_repairs_only_that(
     scratch_cosmos: tuple[Path, Path], tmp_path: Path
 ) -> None:
-    """A drift back to OPENC3_TAG=latest is the regression this pin exists for."""
+    """`--verify` refuses `OPENC3_TAG=latest` and `--force` repairs it."""
     _remote, lock = scratch_cosmos
     home = tmp_path / "clone"
     assert _get_cosmos("fetch", home=home, lock=lock).returncode == 0
@@ -232,12 +207,12 @@ def test_drift_of_the_image_tag_is_refused_and_force_repairs_only_that(
 def test_force_moves_a_right_origin_with_a_wrong_head(
     scratch_cosmos: tuple[Path, Path], tmp_path: Path
 ) -> None:
-    """The move-back path: our checkout, drifted off the pin by someone's `git pull`."""
+    """`--force` moves a pinned-repository checkout whose HEAD is off the pin back to it."""
     remote, lock = scratch_cosmos
     home = tmp_path / "clone"
     assert _get_cosmos("fetch", home=home, lock=lock).returncode == 0
 
-    # the pinned commit stays behind; the checkout runs ahead
+    # Move HEAD ahead of the pin.
     _git(home, "config", "user.email", "t@t")
     _git(home, "config", "user.name", "t")
     (home / "openc3.sh").write_text("#!/bin/sh\necho newer\n", encoding="utf-8")
@@ -248,19 +223,19 @@ def test_force_moves_a_right_origin_with_a_wrong_head(
     moved = _get_cosmos("--force", home=home, lock=lock)
     assert moved.returncode == 0, moved.stderr
     assert _git(home, "rev-parse", "HEAD") == _lock_field_lock(lock, "commit")
-    # and the remote itself was never the place to fix: its tag still names the pin
+    # The remote is unchanged.
     assert _git(remote, "rev-parse", "v9.9.9") == _lock_field_lock(lock, "commit")
 
 
 def test_force_accepts_a_recorded_rename_of_the_repository(
     scratch_cosmos: tuple[Path, Path], tmp_path: Path
 ) -> None:
-    """An old clone of the RIGHT project predates its newest name: lineage, not foreign."""
+    """`--force` accepts an origin listed in `renames_from`."""
     remote, lock = scratch_cosmos
     home = tmp_path / "old-name-clone"
     assert _get_cosmos("fetch", home=home, lock=lock).returncode == 0
 
-    # cloned when the project answered to the old name, and drifted since
+    # Origin uses a former repository name, and HEAD is off the pin.
     _git(home, "remote", "set-url", "origin", "file:///old-name-of-this-project")
     _git(home, "config", "user.email", "t@t")
     _git(home, "config", "user.name", "t")
@@ -277,7 +252,7 @@ def test_force_accepts_a_recorded_rename_of_the_repository(
 def test_force_still_refuses_an_origin_the_lock_has_never_seen(
     scratch_cosmos: tuple[Path, Path], tmp_path: Path
 ) -> None:
-    """Accepting a lineage is not accepting anything: an unknown name stays a refusal."""
+    """`--force` refuses an origin not listed in the lock."""
     _remote, lock = scratch_cosmos
     home = tmp_path / "who-are-you"
     assert _get_cosmos("fetch", home=home, lock=lock).returncode == 0

@@ -1,17 +1,8 @@
-"""A skipped ATS row must have a voice, and the voice must name what it skipped.
+"""SC reports skipped ATS commands with SC_ATS_SKIPPED_ROWS_INF_EID at INFORMATION level.
 
-Stock SC counts overtaken rows at DEBUG ("ATS started, skipped %d commands") -
-a level a console may not show, with a count and no names. To an operator that
-made three situations identical: the plan ran, the plan was partly overtaken by
-the clock, the plan never ran at all. The ORRERY graft answers a skipped row
-with SC_ATS_SKIPPED_ROWS_INF_EID at INFORMATION, naming the ATS, the count and
-the first and last tags lost (cfs_mission/.../sc/fsw/inc/sc_events.h).
-
-These offline pins hold the shape of that promise - the id agrees across header,
-client and probe; both skip paths speak; the text names tags through orrery's
-own tag rule, not a private re-derivation of it. That the event actually arrives
-is flown live by the scheduled-ladder chapter of the mission, whose past-tagged
-NOOP is the deliberate skipped row the voice is graded against.
+Stock SC logs only a count at DEBUG. The orrery patch names the ATS, the count and the first and
+last skipped tags (cfs_mission/.../sc/fsw/inc/sc_events.h). These checks are offline; the
+scheduled-sequence stage of the mission run verifies the event live.
 """
 
 from __future__ import annotations
@@ -32,14 +23,14 @@ def _header_eid(name: str) -> int:
 
 
 def test_the_skip_voice_id_agrees_across_header_and_bench() -> None:
-    """The bench grades EID 140; a silent renumber must not split them apart."""
+    """The event id in sc_events.h matches `EID_SC_ATS_SKIPPED` in the client."""
     from sim.scheduled_flight import EID_SC_ATS_SKIPPED
 
     assert _header_eid("SC_ATS_SKIPPED_ROWS_INF_EID") == EID_SC_ATS_SKIPPED
 
 
 def test_the_skip_voice_id_is_unique() -> None:
-    """Two events sharing a number make every console grep ambiguous."""
+    """No two SC event ids share a number."""
     ids = re.findall(r"#define (SC_\w+_EID) (\d+)", EVENTS_H.read_text(encoding="utf-8"))
     seen: dict[int, list[str]] = {}
     for name, value in ids:
@@ -49,7 +40,7 @@ def test_the_skip_voice_id_is_unique() -> None:
 
 
 def test_both_skip_paths_speak_at_a_delivered_level() -> None:
-    """ATS-start and JUMPCMD both pass rows by; neither may stay silent."""
+    """Both the ATS-start and JUMPCMD skip paths send the event at INFORMATION."""
     src = ATSRQ_C.read_text(encoding="utf-8")
     sites = re.findall(r"CFE_EVS_SendEvent\(\s*SC_ATS_SKIPPED_ROWS_INF_EID,\s*(CFE_EVS_\w+)", src)
     assert len(sites) == 2, (
@@ -62,12 +53,7 @@ def test_both_skip_paths_speak_at_a_delivered_level() -> None:
 
 
 def test_the_voice_names_tags_through_the_yards_own_tag_law() -> None:
-    """The tag decode goes through SC_UnpackAbsTime, the rule's single source.
-
-    sc_utils.c owns what a tag MEANS (secs u16, frac u16 @ 1/65536 s). A voice
-    that hand-rolls its own shifts is a second rule that can drift from the first
-    - the boot line would say one rule and the skip text another.
-    """
+    """The skip event decodes tags with SC_UnpackAbsTime and reports the last skipped tag."""
     src = ATSRQ_C.read_text(encoding="utf-8")
     voice_spans = re.findall(
         r"CFE_EVS_SendEvent\(\s*SC_ATS_SKIPPED_ROWS_INF_EID.*?\);", src, re.DOTALL
@@ -76,16 +62,13 @@ def test_the_voice_names_tags_through_the_yards_own_tag_law() -> None:
     for span in voice_spans:
         assert "SC_UnpackAbsTime" in span, f"skip voice re-derives the tag law by hand: {span[:80]}"
         assert ".Seconds" in span and ".Subseconds" in span
-        # the range's tail is the last row ACTUALLY passed by. ListCmdTime is the
-        # loop's exit tag - the first SURVIVOR - and fly_scheduled proved the
-        # difference live: "tags 1.000 through 60.000 SKIPPED" accused the ENABLE
-        # row that fired on time. A voice must never accuse a row the craft honored.
+        # ListCmdTime is the first command that was not skipped, so it cannot end the range.
         assert "LastSkippedTag" in span, "the skip voice has no honest tail for its range"
         assert "ListCmdTime" not in span, f"skip voice names a survivor as skipped: {span[:60]}"
 
 
 def test_the_live_bench_grades_the_voice_against_the_ledger() -> None:
-    """fly_scheduled's past NOOP must produce exactly one voice per START."""
+    """scheduled_flight checks the skip event against its own expected count."""
     src = CLIENT.read_text(encoding="utf-8")
     assert "EID_SC_ATS_SKIPPED" in src and "log.evs_events" in src, (
         "scheduled_flight must cross-check the skip voice against its own ledger: "

@@ -1,16 +1,8 @@
-"""Derived screens: catalog from rows, widgets only from defs.
+"""`codegen/emit_screens.py` writes each vehicle's `carries.txt` equipment screen.
 
-`codegen/emit_screens.py` writes each vehicle's `carries.txt` from the
-scenario's mounts, the registry rows, and - as the rule of what a widget
-may reference - the target's GENERATED defs. Three families of proof:
-
-* the pair catalogs its own mounts (heterogeneity readable on the face),
-* every widget references an item that EXISTS in the defs (the screen
-  cannot advertise a widget that would error on open - the
-  execute-or-refuse doctrine at the operator layer),
-* a synthetic reel/recording world with nothing named "camera" flights the
-  whole generator (the amnesia proof), and a mounted row
-  whose frame is absent REFUSES rather than draws a quiet hole.
+Widgets reference only items in the generated defs. Checks: each pair vehicle lists its own
+mounts, every widget item exists, a synthetic non-camera part generates correctly, and a
+mounted row with no packet is rejected.
 """
 
 from __future__ import annotations
@@ -27,7 +19,7 @@ from sim.parts import REPO, Part, StoreCapability
 SCENARIOS = REPO / "sim" / "scenarios"
 
 
-def _part(**over: Any) -> Part:  # noqa: ANN401 - the field zoo is the point
+def _part(**over: Any) -> Part:  # noqa: ANN401 - arbitrary Part field overrides
     base: dict[str, Any] = dict(
         name="reel",
         display="Synthetic tape drive (this test's world only)",
@@ -68,7 +60,7 @@ def _scratch_world(tmp_path: Path, scenario_text: str) -> tuple[Path, Path]:
 
 
 def test_read_tlm_parses_the_real_defs() -> None:
-    """The def-reader speaks the shipped files: known packets, real items."""
+    """`read_tlm_packets` parses the shipped telemetry definitions."""
     pkts = read_tlm_packets(PLUGIN / "targets" / "SAT_CHIEF" / "cmd_tlm")
     assert "BSK_LINK_ATTITUDE_STATE_TLM" in pkts
     items = pkts["BSK_LINK_ATTITUDE_STATE_TLM"].items
@@ -76,7 +68,7 @@ def test_read_tlm_parses_the_real_defs() -> None:
 
 
 def test_padding_never_shows(tmp_path: Path) -> None:
-    """Wire layout keeps its padding; the operator's catalog does not."""
+    """Padding items are dropped from parsed packets."""
     defs = tmp_path / "cmd_tlm"
     defs.mkdir()
     (defs / "x_tlm_def.txt").write_text(REEL_DEFS, encoding="utf-8")
@@ -86,12 +78,7 @@ def test_padding_never_shows(tmp_path: Path) -> None:
 
 
 def test_a_reel_world_forgets_the_camera(tmp_path: Path) -> None:
-    """The amnesia proof: unknown row, unknown type, unknown packet - lands.
-
-    Nothing in this world is a camera; the recorder line proves the
-    store-capability path is part-agnostic too (the same rule, spoken at
-    the operator layer).
-    """
+    """A synthetic tape-drive part and store generate a stable screen without camera code."""
     scen, plugin = _scratch_world(
         tmp_path,
         """
@@ -117,13 +104,13 @@ capacity_files = 9
     assert "SAT_PROBE BSK_LINK_REEL_STATE_TLM TAPE_WRITES" in text
     assert "[reel]" in text
     assert "recorder outlet: tape payload, 4096 bytes / 9 files" in text
-    # bytes-stable: the second call lands the same words
+    # A second run writes identical bytes.
     again = write_screens(scen, parts=parts, plugin=plugin)
     assert again[0].read_text(encoding="utf-8") == text
 
 
 def test_a_mounted_row_without_a_frame_refuses(tmp_path: Path) -> None:
-    """Execute-or-refuse: absence of the FRAME under a mount is a sentence."""
+    """A mounted part with no packet in the defs, or not implemented, raises `ScreenDoorError`."""
     scen, plugin = _scratch_world(
         tmp_path,
         """
@@ -149,7 +136,7 @@ name = "g1"
 
 
 def test_missing_defs_refuse(tmp_path: Path) -> None:
-    """No defs = no item rule = no screen; the cure names regen_defs.sh."""
+    """Missing defs raise `ScreenDoorError` pointing at regen_defs.sh."""
     scen = tmp_path / "world.toml"
     scen.write_text('[[spacecraft]]\nname = "probe"\n', encoding="utf-8")
     with pytest.raises(ScreenDoorError, match=r"regen_defs\.sh"):
@@ -157,7 +144,7 @@ def test_missing_defs_refuse(tmp_path: Path) -> None:
 
 
 def _ship_scratch(tmp_path: Path, *targets: str) -> Path:
-    """A scratch plugin dir carrying only the tlm defs the generator reads."""
+    """Copy only the given targets' telemetry defs into a scratch plugin directory."""
     plugin = tmp_path / "plugin"
     for target in targets:
         src = PLUGIN / "targets" / target / "cmd_tlm"
@@ -169,19 +156,12 @@ def _ship_scratch(tmp_path: Path, *targets: str) -> Path:
 
 
 def test_twin_pair_and_the_eye_catalog_their_own_mounts(tmp_path: Path) -> None:
-    """Heterogeneity readable on the face.
-
-    The camera rows appear where a camera is mounted, and the recorder
-    line only beside a sized store.
-    """
+    """Each vehicle's screen lists its own camera rows and store sizing."""
     plugin = _ship_scratch(tmp_path, "SAT_CHIEF", "SAT_DEPUTY")
-    write_screens(SCENARIOS / "twin_ops.toml", plugin=plugin)  # the real registry
+    write_screens(SCENARIOS / "twin_ops.toml", plugin=plugin)
     chief = (plugin / "targets" / "SAT_CHIEF" / "screens" / "carries.txt").read_text()
     deputy = (plugin / "targets" / "SAT_DEPUTY" / "screens" / "carries.txt").read_text()
-    # TWIN-MISSION: both GEO birds carry a camera AND a sized store, so the
-    # camera rows and the recorder line must appear on BOTH - and the sun
-    # box reads on both too: every widget below is one row's
-    # fact about a mount, never a hand-told story.
+    # Both GEO vehicles carry a camera, sun sensors and a sized store.
     assert "[attitude]" in chief
     for name, text in (("chief", chief), ("deputy", deputy)):
         assert "[opnav]" in text and "[camstate]" in text, f"{name} mounted an eye unseen"
@@ -197,12 +177,7 @@ def test_twin_pair_and_the_eye_catalog_their_own_mounts(tmp_path: Path) -> None:
 
 
 def test_every_widget_references_a_real_item(tmp_path: Path) -> None:
-    """THE anti-lie rule: each LABELVALUE's packet+item exists in the defs.
-
-    The screen is generated from those files, so a failure here means the
-    generator invented a widget - which is precisely the class of operator
-    lie (a button that errors, a row that lies) the doctrine swore to end.
-    """
+    """Every LABELVALUE widget references a packet and item that exist in the defs."""
     plugin = _ship_scratch(tmp_path, "SAT_CHIEF", "SAT_DEPUTY")
     for scen in (SCENARIOS / "twin_ops.toml", SCENARIOS / "camera_record.toml"):
         write_screens(scen, plugin=plugin)
@@ -222,7 +197,7 @@ def test_every_widget_references_a_real_item(tmp_path: Path) -> None:
 
 
 def test_the_store_line_follows_the_scenario(tmp_path: Path) -> None:
-    """The recorder line is the SCENARIO's sizing, not a registry constant."""
+    """The recorder line shows the scenario's store sizing."""
     plugin = _ship_scratch(tmp_path, "SAT_CHIEF")
     text = (SCENARIOS / "camera_record.toml").read_text(encoding="utf-8")
     text = text.replace("capacity_bytes = 67108864", "capacity_bytes = 4096")

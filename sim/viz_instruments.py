@@ -1,38 +1,12 @@
-"""VIZ INSTRUMENTS: teach the recorder what the craft actually carries.
+"""Register thruster plumes with vizInterface so recordings show nozzle firing.
 
-bskforge's visualization phase hands the scene generator the vehicles, the wheels and
-nothing else: every other instrument must be registered by whoever owns it,
-and the camera phase is the precedent. This module is that same move for
-the nozzles.
+``ThrusterDynamicEffector`` does not write its per-nozzle ``thrusterOutMsgs`` on
+the on-time command path, so orrery owns one ``THROutputMsg`` per nozzle and
+writes the achieved force from ``apply_burn``'s allocation.
 
-The gap was indicted by the recording: across all recorded frames of a burn
-window, no plume value moved. Subscribing the effector's own
-``thrusterOutMsgs`` was tried first and proved insufficient by the same
-method - ``ThrusterDynamicEffector`` never writes those per-nozzle messages
-on this on-time-commanded path, and a module reading an unwritten message
-writes nothing. The cure is therefore not a subscription but a LEDGER: the
-orrery owns per-nozzle ``THROutputMsg``s and writes the force it actually
-achieved, one write per tick, from ``apply_burn``'s own allocation - the
-same "achieved, not asked" rule the fuel and impulse ledgers keep.
-
-The TICK RULE is dictated by the reader (measured against the vizInterface
-C++ and two instrumented recordings):
-
-* the reader thread SKIPS any message whose ``timeWritten`` equals the
-  stamp it already consumed - one tick, ONE write, ONE fresh stamp, or the
-  recording freezes at its first value;
-* the reader consumes on a WALL-CLOCK round (~10 Hz), not on sim steps, so
-  a value living between two beats may never be seen. The ledger therefore
-  writes once per control tick, at the measure beat, the value the PREVIOUS
-  tick's gate ordered - the identical one-tick hold the torque path runs
-  (``run_to``, sim/lockstep.py). What the player sees is exactly the tick
-  that was flown, one frame late.
-
-What the generator plots: ``currentThrust`` is the payload's ``thrustForce`` in
-newtons, so plume brightness scales force over maxThrust - honest hardware
-units end to end. Whether FILE PLAYBACK paints plumes is the player's
-question; bench bytes and a human camera are the court of record, not
-documentation.
+vizInterface skips a message whose ``timeWritten`` it has already read and polls
+on wall time, so each message is written exactly once per control tick with a
+fresh stamp, carrying the previous tick's force (the same one-tick hold as torque).
 """
 
 from __future__ import annotations
@@ -46,21 +20,17 @@ if TYPE_CHECKING:
 
 
 class PlumeEffector(Protocol):
-    """The slice of ``ThrusterDynamicEffector`` registration touches."""
+    """The part of ``ThrusterDynamicEffector`` that registration uses."""
 
     ModelTag: str
-    r_PcP_P: Any  # cluster offset, carried to the player for placement
+    r_PcP_P: Any  # cluster offset, used for plume placement
 
 
 class PlumeLedger:
-    """Per-nozzle plume states on the viz stream: ONE write per tick.
+    """Per-nozzle plume messages for the viz stream, written once per tick.
 
-    ``order`` records what a burn frame just bought (forces in N, not a
-    stamp); ``pump`` - run on every measure beat, the tick's single
-    write - puts the pending force (or honest zero) on the wire under a
-    FRESH tick stamp. Pending is consumed by the pump, so a burn that
-    stops being commanded stops being drawn one tick later, the same
-    apply-once life-support the effector and the torque hold obey.
+    ``order`` stores the pending force; ``pump`` writes it (or zero) and clears it,
+    so a burn stops being drawn one tick after it stops being commanded.
     """
 
     def __init__(
@@ -69,7 +39,7 @@ class PlumeLedger:
         umax_n: Sequence[float],
         dirs_B: Sequence[Sequence[float]],
     ) -> None:
-        """Own the per-nozzle messages; umax/dirs describe the hardware."""
+        """Create the per-nozzle messages; umax/dirs describe the thrusters."""
         from Basilisk.architecture import messaging
         from Basilisk.utilities import macros
 
@@ -97,29 +67,24 @@ class PlumeLedger:
             msg.write(p, self._macros.sec2nano(t_s))
 
     def order(self, on_times_s: Sequence[float], dt_s: float) -> None:
-        """A burn frame bought this tick: hold its duty until the pump.
-
-        Duty achieved = each nozzle's on-time over the tick, priced in
-        newtons; nothing reaches the wire here - a tick carries exactly
-        one write, and the measure beat owns its stamp.
-        """
+        """Store each nozzle's force (on-time / tick * max thrust) until the next pump."""
         self._pending = [
             float(np.clip(float(on) / dt_s if dt_s > 0 else 0.0, 0.0, 1.0)) * u
             for on, u in zip(on_times_s, self._umax, strict=True)
         ]
 
     def pump(self, t_s: float) -> None:
-        """The tick's single write: pending force, or honest silence."""
+        """Write the pending force, or zero, for this tick."""
         forces = self._pending if self._pending is not None else [0.0] * len(self._msgs)
         self._pending = None
         self._write(t_s, forces)
 
     def read_factors(self) -> list[float]:
-        """Record access: each nozzle's latest written duty (0..1)."""
+        """Return each nozzle's last written duty (0..1)."""
         return [float(msg.read().thrustFactor) for msg in self._msgs]
 
     def read_forces(self) -> list[float]:
-        """Record access: each nozzle's latest written force [N]."""
+        """Return each nozzle's last written force [N]."""
         return [float(msg.read().thrustForce) for msg in self._msgs]
 
 
@@ -130,19 +95,10 @@ def register_plumes(
     dirs_B: Sequence[Sequence[float]],
     umax_n: Sequence[float],
 ) -> PlumeLedger | None:
-    """Give this craft's nozzles a voice on the recorder's stream.
+    """Register this spacecraft's thruster plumes with vizInterface.
 
-    A ledger when the world can record and the vehicle has nozzles; the
-    honest ``None`` of two lawful absences otherwise - a world with no
-    visualization at all (nothing to register with), or a vehicle with
-    no thrusters (the station deputy: no tank, no nozzle, no plume).
-
-    The subscriber list points at orrery's OWN message objects, not
-    the effector's unwritten ones; the ledger that writes them is the
-    only honest source of "this nozzle was open this tick". Runs after
-    the bskforge builder and before sim init: ``scData`` is plain data
-    until ``InitializeSimulation`` reads it, which is the whole reason
-    this is registration and not a patch.
+    Returns None when visualization is off or the vehicle has no thrusters.
+    Must run after the bskforge builder and before ``InitializeSimulation``.
     """
     from Basilisk.architecture import messaging
     from Basilisk.simulation import vizInterface

@@ -1,16 +1,7 @@
-"""``[[spacecraft.hinge]]`` on the wire: one frame per joint, in degrees, or no frame at all.
+"""``[[spacecraft.hinge]]`` telemetry: one HINGESTATE frame per joint in degrees, or none.
 
-The row's pair is thinner than the thermal one: a joint has no instrument, so the frame
-carries a simulation state rather than a measurement, and what acceptance can hold it to is
-that the state arrived intact and belongs to the craft that declared it. That is still
-everything a frame can get wrong on the way - units, instance ids, presence, the cap the
-registry legislates - and one seat here is not plumbing at all: the bus's rate rides the
-truth channel and a declared joint moves it by ``I_panel * thetaDot / I_yy``, so the
-frame's rate and the bus's wobble are two readings of one momentum and must close.
-
-The bench is held pointed at its reference with no rate, and the joint is stiff
-(k = 0.05 N*m/rad, I = 1 kg*m^2): released at 10 deg it beats every 28.1 s and reaches
-2.236 deg/s a quarter period later, which is 70 of the bench's 0.1 s steps.
+The bench is held at its reference with no rate; the joint (k = 0.05 N*m/rad, I = 1 kg*m^2)
+released at 10 deg has a 28.1 s period and peaks at 2.236 deg/s after 70 steps of 0.1 s.
 """
 
 from __future__ import annotations
@@ -38,7 +29,7 @@ PEAK_RATE_DPS = ANGLE_DEG * math.sqrt(STIFFNESS / 1.0)
 
 
 def _joint_block(name: str, angle_deg: float) -> str:
-    """TOML for one declared joint at a given start angle."""
+    """Return TOML for one joint at a given start angle."""
     return (
         "\n[[spacecraft.hinge]]\n"
         f'name = "{name}"\n'
@@ -50,7 +41,7 @@ def _joint_block(name: str, angle_deg: float) -> str:
 
 
 def _held(tmp_path: Path, label: str, blocks: str) -> Path:
-    """The bench, pointed at its reference and not turning, with the joints appended."""
+    """Write the bench scenario held at its reference with the joints appended."""
     text = BURN_TOML.read_text()
     for declared, still in (
         ("sigma_BN = [0.05, -0.08, 0.11]", "sigma_BN = [0.0, 0.0, 0.0]"),
@@ -64,7 +55,7 @@ def _held(tmp_path: Path, label: str, blocks: str) -> Path:
 
 
 class _Rig:
-    """A held bench with a joint, its bus rate, and its hinge provider."""
+    """A held bench with joints, its bus rate and its HINGESTATE provider."""
 
     def __init__(self, tmp_path: Path, label: str, blocks: str) -> None:
         config = load_scenario(_held(tmp_path, label, blocks))
@@ -80,23 +71,23 @@ class _Rig:
         )
 
     def step(self) -> None:
-        """One world step."""
+        """Advance the simulation one step."""
         self.context.sim.TotalSim.SingleStepProcesses()
 
     def hinge_frames(self) -> list[bytes]:
-        """This tick's HINGESTATE frames."""
+        """Return this step's HINGESTATE frames."""
         packed = self.frames["HINGESTATE"]()
         assert isinstance(packed, list), "a joint row packs a list of frames, one per joint"
         return packed
 
     def bus_wobble(self) -> float:
-        """The bus's body-frame rate about the hinge axis [rad/s]."""
+        """Return the bus body-frame rate about the hinge axis [rad/s]."""
         return float(self._state().omega_BN_B[1])
 
 
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
 def test_a_joint_is_reported_in_degrees_and_not_in_radians(tmp_path: Path) -> None:
-    """The module keeps radians; the wire is what an operator reads."""
+    """HINGESTATE reports the joint angle and rate in degrees."""
     rig = _Rig(tmp_path, "units", _joint_block("array", ANGLE_DEG))
     assert "HINGESTATE" in rig.frames, "a declared joint ships no frame"
     frames = rig.hinge_frames()
@@ -114,7 +105,7 @@ def test_a_joint_is_reported_in_degrees_and_not_in_radians(tmp_path: Path) -> No
 
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
 def test_the_frames_rate_reaches_the_swing_its_numbers_promise(tmp_path: Path) -> None:
-    """A quarter period in: the rate is the peak the stiffness and inertia set."""
+    """A quarter period after release the reported rate is the expected peak."""
     rig = _Rig(tmp_path, "peak", _joint_block("array", ANGLE_DEG))
     for _ in range(QUARTER_PERIOD_STEPS):
         rig.step()
@@ -128,12 +119,7 @@ def test_the_frames_rate_reaches_the_swing_its_numbers_promise(tmp_path: Path) -
 
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
 def test_the_declared_joint_claims_its_presence_bit(tmp_path: Path) -> None:
-    """The world says it has a joint, in the same mask the firmware reads.
-
-    The frame and the presence byte are two halves of one claim: a joint that streams
-    without the bit is the alarm the fit verdict names (streamed and denied), and a bit
-    with no frame is the absence the yard refuses to zero-fill.
-    """
+    """A declared joint sets the hinge equipment bit and streams a frame."""
     rig = _Rig(tmp_path, "claim", _joint_block("array", ANGLE_DEG))
     assert rig.body.declared_fit() & fit_bit("hinge"), "a declared joint is not in the mask"
     assert "hinge" in rig.body.fitted_types, "a declared joint is not declared hardware"
@@ -142,7 +128,7 @@ def test_the_declared_joint_claims_its_presence_bit(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
 def test_two_joints_stream_two_frames_that_know_which_is_which(tmp_path: Path) -> None:
-    """``HingeId`` is the declaration index, so a pair is not two copies of one joint."""
+    """Two joints stream two frames with hinge ids 1 and 2."""
     rig = _Rig(tmp_path, "pair", _joint_block("port", 10.0) + _joint_block("starboard", -4.0))
     frames = rig.hinge_frames()
     assert len(frames) == 2, "two declared joints packed the wrong number of frames"
@@ -154,7 +140,7 @@ def test_two_joints_stream_two_frames_that_know_which_is_which(tmp_path: Path) -
 
 
 def test_a_third_joint_is_refused_by_the_rows_own_law(tmp_path: Path) -> None:
-    """The cap is enforced at world build, so no plant reports more joints than the wire holds."""
+    """Building a vehicle with more joints than the wire holds raises `ForgeError`."""
     blocks = (
         _joint_block("port", 6.0) + _joint_block("starboard", -6.0) + _joint_block("nadir", 3.0)
     )
@@ -166,7 +152,7 @@ def test_a_third_joint_is_refused_by_the_rows_own_law(tmp_path: Path) -> None:
 
 
 def test_a_rigid_vehicle_ships_no_hinge_frame_and_claims_no_bit(tmp_path: Path) -> None:
-    """No ``[[spacecraft.hinge]]``, no joint: absence declared, never a frame of zeros."""
+    """A vehicle without a hinge streams no HINGESTATE and clears the hinge bit."""
     rig = _Rig(tmp_path, "rigid", "")
     assert "HINGESTATE" not in rig.frames, "a rigid vehicle packed a hinge frame"
     assert not rig.body.declared_fit() & fit_bit("hinge"), "a rigid vehicle claimed a joint"
@@ -175,13 +161,9 @@ def test_a_rigid_vehicle_ships_no_hinge_frame_and_claims_no_bit(tmp_path: Path) 
 
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
 def test_the_frames_rate_and_the_bus_wobble_are_one_joint(tmp_path: Path) -> None:
-    """Momentum closes between the two channels: the frame is the joint that shook the bus.
+    """The joint rate and the bus counter-rate conserve momentum within 2%.
 
-    The bus's counter-rate is shipped as truth and the joint's rate as HINGESTATE. They
-    are sampled on the same step here and never compared on the wire, and this is the
-    seat that says neither is a stray copy: ``I_yy * omega_y`` tracks
-    ``I_panel * thetaDot`` to within two percent, with the opposite sign, all the way
-    through the swing.
+    ``I_yy * omega_y`` equals ``-I_panel * thetaDot`` throughout the swing.
     """
     rig = _Rig(tmp_path, "tie", _joint_block("array", ANGLE_DEG))
     samples: list[tuple[float, float]] = []

@@ -1,21 +1,8 @@
-"""Hohmann rung, world side: fuel budgets a transfer and the orbit keeps score.
+"""Hohmann transfer in the simulation only: fuel pays for two burns and the orbit shows the result.
 
-The plant question these tests ride (no flight software, no containers - the
-world and its tank, flying orrery's own burn door): a first run buys a
-measured apoapsis raise, coast delivers the spacecraft there, a second run
-at the DETECTED apoapsis collapses the eccentricity - and the fuel books
-close on the printed numbers. Then the rung's other half: thin the tank and
-the second run is bought only PARTLY. The transfer strands mid-mission:
-the orbit itself (not a counter) says the spacecraft never circularized,
-while orrery gate's starved ticks count the refusal. Fuel earns its keep
-HERE; on every earlier flight it was an accountant.
-
-Numbers are MEASURED, not predicted (the same measurement flight that sized
-the bench): burn 1 = 50 N x 36 s = 1800 N s -> apoapsis 7,042,659 m (a finite
-burn arc, not the impulsive textbook value); burn 2 = 50 N x 34 s at the flip
--> e 3.0e-3 to 1.4e-4; prices ride the linear steadyIsp rule, so fuel rows
-are EXACT here (impulse/(Isp g0) to the printed digit) while the ORBIT
-verdicts keep bands - J2 and burn shape live inside them.
+Burn 1 is 50 N x 36 s (apoapsis 7,042,659 m); burn 2 is 50 N x 34 s at apoapsis
+(e 3.0e-3 to 1.4e-4). Fuel uses the linear steadyIsp rule so fuel values are exact; orbit
+checks use bands that cover J2 and the finite burn. A short tank leaves the transfer unfinished.
 """
 
 from __future__ import annotations
@@ -43,11 +30,11 @@ HOHMANN_TOML = fz.DEFAULT_SCENARIO.parent / "hohmann.toml"
 MU = 398600.4415e9
 G0 = 9.80665
 ISPS = 100.0
-APOAPSIS_M = 7_042_659.0  # measured; band below covers detection +/- 1 tick
+APOAPSIS_M = 7_042_659.0  # the 1% band covers detection +/- 1 tick
 
 
 def _plant(tmp_path: Path, fuel_kg: float | None) -> Path:
-    """The hohmann plant, optionally stripped of its tank (fuel_kg None)."""
+    """Write the hohmann scenario with the given fuel mass, or with no tank when None."""
     text = HOHMANN_TOML.read_text()
     if fuel_kg is not None:
         text = text.replace("fuel_mass = 5.5", f"fuel_mass = {fuel_kg}")
@@ -106,7 +93,7 @@ def _coast_to_apoapsis(
     sim: Any,  # noqa: ANN401 - Basilisk SimBaseClass
     from_s: float,
 ) -> tuple[float, float]:
-    """Step until r-dot flips sign; return (apoapsis time, |r|max seen)."""
+    """Step until r-dot changes sign; return (apoapsis time, max |r| seen)."""
     prev: float | None = None
     r_max = 0.0
     t = from_s
@@ -124,13 +111,7 @@ def _coast_to_apoapsis(
 
 
 def test_two_legs_bought_with_fuel_land_a_circular_orbit(tmp_path: Path) -> None:
-    """The rung's full success story, on orrery's own door and tank.
-
-    Run 1 full authority (pair devices, no clip); MEASURED apoapsis within
-    1% of the measurement flight; burn 2 at the flip collapses e; the books
-    close EXACT (price == impulse/(Isp g0) is the gate's own arithmetic)
-    with nothing throttled or starved - a transfer fuel can afford lands.
-    """
+    """Two fully fuelled burns circularize the orbit with exact fuel accounting."""
     body, sim = _fly(_plant(tmp_path, 5.5))
     _advance_to(sim, 10.0)
     born = body.truth()
@@ -157,8 +138,7 @@ def test_two_legs_bought_with_fuel_land_a_circular_orbit(tmp_path: Path) -> None
     assert after2.fuel_remaining_kg == pytest.approx(5.5 - 3500.0 / (ISPS * G0), abs=1e-9)
     assert after2.fuel_ticks_starved == 0.0 and after2.fuel_ticks_throttled == 0.0
 
-    # 240 s of confirmation coast: a circle holds its radius (an ellipse at
-    # this e wanders kilometres over the same arc - see the stranded test).
+    # A circular orbit holds its radius over a 240 s coast.
     dr = 0.0
     r_ref = math.sqrt(sum(x * x for x in r2))
     for k in range(1, 241):
@@ -169,15 +149,9 @@ def test_two_legs_bought_with_fuel_land_a_circular_orbit(tmp_path: Path) -> None
 
 
 def test_a_thin_tank_strands_the_transfer_and_the_orbit_says_so(tmp_path: Path) -> None:
-    """Fuel is the budget: afford one run and the mission visibly completes half.
+    """A 2.5 kg tank completes burn 1 and only part of burn 2, leaving the orbit elliptical.
 
-    A 2.5 kg tank buys burn 1 whole (1.836 kg) and burn 2 only partly: the
-    survivors price ~13 of its 34 ticks. The gate throttles the tick that
-    splits the difference, then starves the rest - and the ORBIT keeps the
-    receipt: the eccentricity drops but nowhere near circular. A claim-side
-    reader would see "burn 2 complete"; the world sees an ellipse. This is
-    the stranded transfer the two-ledger rule promises when fuel runs short
-    mid-mission, visible in r/v without reading a single counter.
+    One tick is throttled and the rest starved; the eccentricity shows the shortfall.
     """
     body, sim = _fly(_plant(tmp_path, 2.5))
     _advance_to(sim, 10.0)
@@ -201,13 +175,7 @@ def test_a_thin_tank_strands_the_transfer_and_the_orbit_says_so(tmp_path: Path) 
 
 
 def test_a_hohmann_plant_without_a_tank_still_flys_the_transfer(tmp_path: Path) -> None:
-    """Physics first, accountants second: the tankless transfer completes.
-
-    Rung-1 authority survives the fuel era: with no tank declared the world
-    buys every ask (no door, no price), the two runs land the circle anyway,
-    and the fuel rows speak absence (NaN) while the event rows stay true
-    zeros. The tank is opt-in; the orbit is for everyone.
-    """
+    """Without a tank every burn is applied, fuel values are NaN and the orbit circularizes."""
     body, sim = _fly(_plant(tmp_path, None))
     _advance_to(sim, 10.0)
     fresh = body.truth()
@@ -224,13 +192,7 @@ def test_a_hohmann_plant_without_a_tank_still_flys_the_transfer(tmp_path: Path) 
 
 
 def test_hohmann_legs_reach_the_wire_in_order() -> None:
-    """The rows the hohmann probe reads by NAME are the rows the world writes.
-
-    A positional walk of the 22-row frame against one packed Truth, pinned
-    for the orbit quartet (r, v) and the fuel quartet - the probe subscribes
-    through the same EDS entries these indices stand for, so this is the pin
-    that protects the live bench from a silent reorder.
-    """
+    """The TruthState orbit and fuel fields decode at the EDS names the probe reads."""
     from sim.lockstep import Truth, truth_bytes
 
     truth = Truth(

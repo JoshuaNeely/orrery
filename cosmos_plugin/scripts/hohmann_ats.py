@@ -1,32 +1,17 @@
-"""hohmann_ats.py — the stored-transfer acceptance, flown from inside COSMOS.
+"""hohmann_ats.py — stored Hohmann transfer acceptance, run from COSMOS Script Runner.
 
-The same mission as sim/hohmann_ats.py (orrery bench), spoken entirely in
-the ground system's own voice: the plan is computed here, the ATS image is
-composed here, it crosses the airgap by CFDP, the table ladder and the one
-START_ATS leave on the mission's own interface (GS_TCP_INT), and every
-verdict arrives on telemetry (TRUTH_CHIEF + SAT_CHIEF). After START_ATS the
-ground commands NOTHING: three tags, three fires, and the orbit is the judge.
+Same mission as sim/hohmann_ats.py, driven entirely through COSMOS: the plan and
+ATS image are computed here, uploaded by CFDP, loaded and started over GS_TCP_INT,
+and checked from telemetry (TRUTH_CHIEF + SAT_CHIEF). After START_ATS no further
+commands are sent.
 
-Preconditions: the hohmann world up and unpaced (scripts/fleet.sh up
-sim/scenarios/hohmann.toml), COSMOS stack up with GS_TCP_INT and CFDP_INT
-connected. Run with a generous timeout: the mission is ~3,320 sim seconds
-and finishes in ~30 wall minutes at the measured 2x.
+Preconditions: the hohmann scenario running unpaced (scripts/fleet.sh up
+sim/scenarios/hohmann.toml) and COSMOS with GS_TCP_INT and CFDP_INT connected.
+The mission is ~3,320 sim seconds, about 30 wall minutes.
 
-Verdict source is a switch, not a fork: HOHMANN_VERDICTS=truth (default)
-judges from the ground stream, exactly as the bench always did;
-HOHMANN_VERDICTS=bus judges from OPERATOR-VISIBLE PACKETS ALONE - the quiet
-GNSS opinion for the orbit, BSK_LINK_FUEL_STATE_TLM for the tank, FCS HK for
-the craft's claims. The two ledgers' agreement is published
-as the two-sided check; the applied-impulse ledger has no bus row by design,
-so on the bus path it is QUOTED from the bench, never proven - which is
-exactly the operator's honest position. The mode arrives as a run-time
-environment variable; no canonical byte changes between the two flights.
-
-The rules it inherits from the bench: the plant header (+Y-body near t=0 is
-inertial prograde, hence T1=60); the cFE fold (an entry that does not fold
-to 0 never leaves the ground); the file-name rule (<= 19 chars); and MEASURED
-not predicted - the apoapsis must agree within 1% with BOTH the era's
-measurement and this script's own ground prediction.
+HOHMANN_VERDICTS=truth (default) checks against the truth stream; =bus checks
+against spacecraft telemetry only (GNSS for orbit, BSK_LINK_FUEL_STATE_TLM, FCS
+HK). Applied impulse has no telemetry point, so in bus mode it is only reported.
 """
 
 import math
@@ -35,56 +20,49 @@ import struct
 import time
 
 from openc3.api import cmd, connect_interface, get_tlm_values, tlm
-from openc3.script import wait  # the SR-aware wait (a user's Go shortens it)
+from openc3.script import wait  # Script Runner wait (Go skips it)
 from openc3.utilities.bucket import Bucket
 
-try:  # the CFDP plugin's own client, on the script PYTHONPATH when installed
+try:  # the CFDP plugin client, available when the plugin is installed
     from cfdp import cfdp_put
 except ImportError:
-    cfdp_put = None  # the script refuses to upload without it; see step 1
+    cfdp_put = None  # checked before upload in step 1
 
 # ---------------------------------------------------------------- plan ----
-MU = 398600.4415e9  # m^3/s^2 - the same constant Basilisk's Earth carries
+MU = 398600.4415e9  # m^3/s^2, Basilisk's Earth value
 G0 = 9.80665
-ISP_S = 100.0  # s - the factory Isp the burn era measured the tank against
+ISP_S = 100.0  # s, thruster Isp in the hohmann scenario
 BUS_KG = 150.0  # kg - sim/scenarios/hohmann.toml [spacecraft.hub]
 TANK_KG = 5.5
-R_PARK = 7.0e6  # m - born at [7.0e6, 0, 0]
-V1 = 7546.1  # m/s - born at [0, V1, 0]: circular to 0.05 m/s
+R_PARK = 7.0e6  # m, initial position [7.0e6, 0, 0]
+V1 = 7546.1  # m/s, initial velocity [0, V1, 0], circular to 0.05 m/s
 V_CIRC = math.sqrt(MU / R_PARK)
-APOAPSIS_EXPECT_M = 7042659.0  # the closed-loop era's MEASUREMENT, kept as a cross-check
+APOAPSIS_EXPECT_M = 7042659.0  # reference apoapsis from the closed-loop run
 BURN1_N, BURN1_S = 50.0, 36.0  # prograde at T1: raises apoapsis ~42.7 km
 BURN2_N, BURN2_S = 50.0, 34.0  # at apoapsis: circularizes (-Y is prograde there)
-BURN3_N, BURN3_S = 50.0, 240.0  # the dry door: priced ~12.2 kg against ~1.9 kg left
-T1 = 240  # the header rule: body +Y is near-prograde through the first orbit
-# (0.0615 deg/s drift).
-COAST_TO_ASK_S = 280  # T2 -> T3: circularize, CONFIRM, then ask for more than the tank
+BURN3_N, BURN3_S = 50.0, 240.0  # needs ~12.2 kg with ~1.9 kg left: runs the tank dry
+T1 = 240  # body +Y stays near prograde through the first orbit (0.0615 deg/s drift)
+COAST_TO_ASK_S = 280  # T2 -> T3: confirm the circular orbit before burn 3
 FLIP_TOLERANCE_S = 60.0
-FALL_FRAMES, FALL_DROP_M = 15, 10.0  # the measured apoapsis rule: stopped AND keeps stopped
-APO_TOL = 0.01  # 1% against both the era and the plan
+FALL_FRAMES, FALL_DROP_M = 15, 10.0  # apoapsis confirmed after radius stays 10 m below max
+APO_TOL = 0.01  # 1% against both the reference and the plan
 PROGRADE = (0.0, 1.0, 0.0)
 APOAPSIS_AXIS = (0.0, -1.0, 0.0)
 
-# The union payloads of the ceremony commands (a filename, a table name) ride
-# on dictionary packets the codegen promotes: CFE_TBL_LOAD, CFE_TBL_VALIDATE,
-# CFE_TBL_ACTIVATE, SC_START_ATS.
-ATS_FILE = "sc_ats_hohmann.tbl"  # 18 chars; the craft keeps 19 (name rule)
+# Table commands use the per-FC packets codegen generates: CFE_TBL_LOAD,
+# CFE_TBL_VALIDATE, CFE_TBL_ACTIVATE, SC_START_ATS.
+ATS_FILE = "sc_ats_hohmann.tbl"  # 18 chars; the onboard limit is 19
 ATS_NAME = "SC.ATS_TBL1"
-CF_ENTITY = 25  # the chief's CF entity id
+CF_ENTITY = 25  # chief's CF entity id
 
 
 def say(msg: str) -> None:
-    """Print one line for the Script Runner log, flushed so a record reads live."""
+    """Print one flushed line to the Script Runner log."""
     print(msg, flush=True)
 
 
 def cfs_checksum(packet_without_byte_7: bytes) -> int:
-    """The cFE command checksum rule (cfe_msg_sechdr_checksum.c).
-
-    0xFF XOR-folded over the packet; the byte that makes the whole-image fold
-    land on 0. Not the classic longitudinal sum - the first ATS flights
-    measured that difference.
-    """
+    """Return the cFE command checksum: 0xFF XOR every byte (cfe_msg_sechdr_checksum.c)."""
     fold = 0xFF
     for b in packet_without_byte_7:
         fold ^= b
@@ -92,7 +70,7 @@ def cfs_checksum(packet_without_byte_7: bytes) -> int:
 
 
 def build_raw(msgid: int, fc: int, payload: bytes = b"", seq: int = 0) -> bytes:
-    """One raw cFS command image: header, function code, payload, checksum fold."""
+    """Build one cFS command image: header, function code, checksum, payload."""
     body = bytearray([fc, 0]) + payload
     head = (
         msgid.to_bytes(2, "big")
@@ -105,7 +83,7 @@ def build_raw(msgid: int, fc: int, payload: bytes = b"", seq: int = 0) -> bytes:
 
 
 def cfs_folds_to_zero(image: bytes) -> bool:
-    """True when the whole-image 0xFF XOR-fold lands on 0 - the cFE entry rule."""
+    """True when the image's 0xFF XOR checksum folds to 0."""
     f = 0xFF
     for b in image:
         f ^= b
@@ -115,12 +93,7 @@ def cfs_folds_to_zero(image: bytes) -> bool:
 def burn_wire(
     force_n: float, duration_s: float, axis: tuple[float, float, float], msgid: int
 ) -> bytes:
-    """One FCS_BURN image (bench wire rule: header, FC, payload, checksum fold).
-
-    These bytes are never SENT - they are the entries the craft will fire from
-    inside the ATS table - so they are composed from the dictionary's MsgId,
-    not through the command path (cmd sends; a table entry is not a send).
-    """
+    """Build one FCS_BURN command image for an ATS entry (not sent directly)."""
     return build_raw(msgid, 0, struct.pack("<5d", force_n, duration_s, *axis))
 
 
@@ -128,31 +101,30 @@ def compose_ats(
     entries: list[tuple[int, bytes]],
     description: str = "orrery stored Hohmann, flown by Script Runner",
 ) -> bytes:
-    """CFE table image, byte-identical to sim/ats_compose.py's output."""
+    """Build the CFE table image, byte-identical to sim/ats_compose.py's output."""
     body = bytearray()
     for num, (time_s, packet) in enumerate(entries, start=1):
         assert len(packet) >= 8 and len(packet) % 4 == 0, f"entry {num}: not a word-aligned image"
         assert cfs_folds_to_zero(packet), f"entry {num} fails the cFE fold; nothing ships"
         body += struct.pack("<4H", 0, num, time_s >> 16, time_s & 0xFFFF)
         body += packet + b"\x00" * (-len(packet) % 4)
-    buff = 8000 * 2  # SC_ATS_BUFF_SIZE counts uint16s: 16,000 B of body, 16,116 total
+    buff = 8000 * 2  # SC_ATS_BUFF_SIZE in uint16s: 16,000 B body, 16,116 B total
     assert len(body) <= buff - 8, "sequence leaves no room for the terminating entry"
     body += b"\x00" * (buff - len(body))
     head = struct.pack(">8I", 0x63464531, 8, 64, 66, 1, 0, 0, 0)  # cFE1, TBL, hdr, SCID 'B'
     head += description.encode()[:32].ljust(32, b"\x00")
     assert len(head) == 64
     tbl = struct.pack(">3I", 0, 0, buff) + ATS_NAME.encode().ljust(40, b"\x00")
-    # Unable to read std header", 0xc8000005).
     return head + tbl + body
 
 
 def plan() -> dict[str, float]:
-    """Ground-compute the transfer: dv1 from the tank bill, the ellipse from vis-viva."""
+    """Compute the transfer: dv1 from the burn and fuel, the ellipse from vis-viva."""
     m0 = BUS_KG + TANK_KG
     dv1 = ISP_S * G0 * math.log(m0 / (m0 - BURN1_N * BURN1_S / (ISP_S * G0)))
     v_p = V_CIRC + dv1
     a_t = 1.0 / (2.0 / R_PARK - v_p * v_p / MU)  # vis-viva for the transfer ellipse
-    e_t = 1.0 - R_PARK / a_t  # the burn point is the new periapsis
+    e_t = 1.0 - R_PARK / a_t  # the burn point is periapsis
     t_coast = math.pi * math.sqrt(a_t**3 / MU)  # periapsis to apoapsis
     return {"dv1": dv1, "r_a": a_t * (1.0 + e_t), "t2": round(T1 + t_coast)}
 
@@ -175,23 +147,15 @@ TRUTH_FIELDS = (
 
 
 def tv() -> dict[str, float]:
-    """Whole truth frame in ONE batched get_tlm_values call.
-
-    One API hop, one coherent snapshot (13 separate tlm() calls could straddle
-    13 stream frames). Returns {field: value} keyed by TRUTH_FIELDS.
-    """
+    """Return one consistent truth snapshot {field: value} from a single get_tlm_values call."""
     rows = get_tlm_values([f"TRUTH_CHIEF__TRUTH_STATE_TLM__{f}__CONVERTED" for f in TRUTH_FIELDS])
     return {f: value for f, (value, _t) in zip(TRUTH_FIELDS, rows, strict=True)}
 
 
-# ----------------------------------------------------------------- verdict source ----
-# The two-wire rule for this acceptance: TRUTH_FIELDS key -> (SAT packet, item).
-# The fuel rows ride the bus as sampled - the same books, not a second
-# opinion; r/v ride the GNSS opinion (15 m / 0.01 m/s), which is exactly what
-# an operator holds; BURN_ID becomes the craft's OWN claim row, LAST_BURN_ID -
-# a different provenance with the same verdict, and the wording says so.
-# BURN_IMPULSE_APPLIED_NS has no bus row by design: the
-# bus path fills it with NaN and the check refuses to grade it.
+# ----------------------------------------------------------------- check source ----
+# Bus mode: TRUTH_FIELDS key -> (SAT packet, item). r/v come from GNSS (15 m /
+# 0.01 m/s), BURN_ID from FCS LAST_BURN_ID. BURN_IMPULSE_APPLIED_NS has no
+# telemetry point and is NaN in bus mode.
 VERDICTS = os.environ.get("HOHMANN_VERDICTS", "truth").strip().lower()
 
 BUS_FIELDS: tuple[tuple[str, str, str], ...] = (
@@ -211,37 +175,31 @@ BUS_FIELDS: tuple[tuple[str, str, str], ...] = (
 
 
 def bf() -> dict[str, float]:
-    """Whole bus frame in ONE batched call: operator-visible bytes only."""
+    """Return one telemetry snapshot keyed like the truth frame, from a single call."""
     rows = get_tlm_values([f"SAT_CHIEF__{pkt}__{item}__CONVERTED" for _k, pkt, item in BUS_FIELDS])
     out = {k: value for (k, _p, _i), (value, _t) in zip(BUS_FIELDS, rows, strict=True)}
     missing = [k for k, value in out.items() if value is None]
     if missing:
         raise RuntimeError(f"bus verdicts demand every row (none streamed for {missing})")
-    out["BURN_IMPULSE_APPLIED_NS"] = float("nan")  # bench-only ledger: see the check
+    out["BURN_IMPULSE_APPLIED_NS"] = float("nan")  # truth only
     return out
 
 
 def frame() -> dict[str, float]:
-    """One coherent snapshot from the selected wire; same keys either way."""
+    """Return one snapshot from the selected source; keys are the same either way."""
     return bf() if VERDICTS == "bus" else tv()
 
 
 def hk(packet: str, field: str) -> float:
-    """One SAT_CHIEF housekeeping item, named the way the dictionary names it."""
+    """Return one SAT_CHIEF housekeeping item."""
     return tlm(f"SAT_CHIEF {packet} {field}")
 
 
 def tbl_hk() -> dict[str, float | str]:
-    """CFE_TBL housekeeping in ONE batched get_tlm_values call.
+    """Return CFE_TBL housekeeping from a single get_tlm_values call.
 
-    The validation verdict is READ, not overheard: LAST_VAL_TABLE_NAME/
-    LAST_VAL_STATUS and the VALIDATION/SUCCESS/FAILED counters are persistent
-    housekeeping - the rule measured on the run-44 craft (three successful
-    validations sat in HK with VALIDATION_COUNTER=3,
-    LAST_VAL_TABLE_NAME='SC.ATS_TBL1', status=0, FAILED_VAL_COUNTER=0) while
-    every EVS-text watcher went blind in the ~8/s Set-MET flood
-    (LONG_EVENT_MSG frames bury each other in ~0.125 s; runs 36/44 proved no
-    last-value poll can catch a one-shot there).
+    Validation results are read from persistent HK fields, not EVS messages,
+    which are too frequent to sample reliably.
     """
     fields = (
         "VALIDATION_COUNTER",
@@ -256,18 +214,14 @@ def tbl_hk() -> dict[str, float | str]:
 
 
 # ------------------------------------------------------------------ fly ----
-# The verdict source is declared OUT LOUD before anything moves: a run must
-# never have to guess which wire judged it. An unparseable choice REFUSES -
-# a typo may not silently downgrade to the easy wire.
+# Report the check source first; an invalid value fails rather than defaulting.
 assert VERDICTS in ("truth", "bus"), f"HOHMANN_VERDICTS must be 'truth' or 'bus', not {VERDICTS!r}"
 say(
     f"verdict source: {VERDICTS} "
     + ("(OPERATOR VISIBLE BYTES ONLY)" if VERDICTS == "bus" else "(ground stream)")
 )
 
-# Safety rule first: the plan assumes the hohmann plant (born at r=7.0e6,
-# circular, young). A script run against any other world must refuse BEFORE
-# it uploads or arms anything - the ops fleet's tank is not the test's.
+# Refuse to run unless this is the hohmann scenario near its initial state.
 guard = frame()
 r_now = math.sqrt(sum(guard[k] ** 2 for k in ("R_BN_N_0", "R_BN_N_1", "R_BN_N_2")))
 v_now = math.sqrt(sum(guard[k] ** 2 for k in ("V_BN_N_0", "V_BN_N_1", "V_BN_N_2")))
@@ -282,16 +236,15 @@ assert abs(V1 - V_CIRC) <= 0.1, "the plan's coast arithmetic assumes an impulse 
 assert cfdp_put is not None, "the CFDP plugin is not installed: no upload, no mission"
 
 pl = plan()
-T2 = int(pl["t2"])  # round() made it an int; the dict type just cannot say so
+T2 = int(pl["t2"])  # already an int; cast for the type checker
 T3 = T2 + COAST_TO_ASK_S
 say(
     f"ground plan: dv1 {pl['dv1']:.3f} m/s buys apoapsis {pl['r_a']:.0f} m "
     f"(era measured {APOAPSIS_EXPECT_M:.0f}); tags T1={T1} T2={T2} T3={T3} (absolute sim seconds)"
 )
 
-# 1. compose, stage where the CFDP engine reads (bucket key IS the source),
-#    then PUT across the airgap.
-msgid_burn = 6359  # FCS_BURN's PKTID (= MsgId 0x18D7), the value the generated defs pin
+# 1. Compose the ATS image, stage it in the bucket, and upload it by CFDP.
+msgid_burn = 6359  # FCS_BURN PKTID (MsgId 0x18D7), as in the generated defs
 image = compose_ats(
     [
         (T1, burn_wire(BURN1_N, BURN1_S, PROGRADE, msgid_burn)),
@@ -301,17 +254,14 @@ image = compose_ats(
 )
 assert len(image) == 16116, f"image is {len(image)} B, the ATS contract says 16116"
 
-# The CFDP plugin reads a PUT source from its staging root: the config bucket's
-# DEFAULT/targets_modified/CFDP/tmp (plugin.txt root_path default) - and that
-# is exactly the prefix the Script Runner's own bucket identity may write. No
-# privileged doors.
+# The CFDP plugin reads PUT sources from DEFAULT/targets_modified/CFDP/tmp in the
+# config bucket (plugin.txt root_path), which Script Runner may write.
 Bucket.get_client().put_object("config", f"DEFAULT/targets_modified/CFDP/tmp/{ATS_FILE}", image)
 say(f"staged config:DEFAULT/targets_modified/CFDP/tmp/{ATS_FILE} ({len(image)} B)")
-connect_interface("CFDP_INT")  # idempotent; orrery leaves it connected, a cold stack may not
+connect_interface("CFDP_INT")  # idempotent
 txn, indication = cfdp_put(
     destination_entity_id=CF_ENTITY,
-    # BARE name (bench rule 5): the engine resolves it against its staging
-    # root; a prefixed source crossed the air empty, measured.
+    # Bare file name: resolved against the staging root; a path uploads an empty file.
     source_file_name=ATS_FILE,
     destination_file_name=f"/cf/{ATS_FILE}",
     transmission_mode="ACKNOWLEDGED",
@@ -322,18 +272,15 @@ flat = {k: v for k, v in (fin.get("indication") or fin).items()} if isinstance(f
 say(f"cfdp: txn {txn}; file_status={flat.get('file_status')} delivery={flat.get('delivery_code')}")
 assert flat.get("file_status") in ("FILESTORE_SUCCESS", None), f"the craft refused the file: {flat}"
 
-# 2. the ceremony:
-# generated defs carry the union payloads the codegen now promotes.
-connect_interface("GS_TCP_INT")  # idempotent; the command path for the ceremony
+# 2. Load, validate and activate the ATS table.
+connect_interface("GS_TCP_INT")  # idempotent
 tbl0 = tbl_hk()
 for attempt in range(3):
     base_v = float(tbl0["VALIDATION_COUNTER"])
     r = cmd("SAT_CHIEF", "CFE_TBL_LOAD", {"LOAD_FILENAME": f"/cf/{ATS_FILE}"})
     wait(3)
     cmd("SAT_CHIEF", "CFE_TBL_VALIDATE", {"ACTIVE_TABLE_FLAG": 0, "TABLE_NAME": ATS_NAME})
-    # The verdict is READ, not overheard: VALIDATION_COUNTER moves, and the HK
-    # names the table and its status (run-44 craft: 3/3 validated with
-    # LAST_VAL_TABLE_NAME='SC.ATS_TBL1' LAST_VAL_STATUS=0 FAILED_VAL_COUNTER=0).
+    # Read the result from CFE_TBL HK: VALIDATION_COUNTER, LAST_VAL_TABLE_NAME, LAST_VAL_STATUS.
     due, verdict = time.monotonic() + 30, None
     while time.monotonic() < due:
         tbl0 = tbl_hk()
@@ -350,10 +297,7 @@ for attempt in range(3):
         f"validate refused (attempt {attempt + 1}, {verdict or 'timeout'}, load rc={r}): "
         "aborting the refused buffer, reloading"
     )
-    # Measured rule (the bench's first ATS flight): a validation the craft
-    # refused leaves the table waiting on that buffer and the next LOAD answers
-    # "load in progress" - the recovery is to abort the refused load, then load
-    # again.
+    # A refused validation leaves the load pending; abort it before reloading.
     cmd("SAT_CHIEF", "CFE_TBL_ABORT_LOAD", {"TABLE_NAME": ATS_NAME})
 else:
     raise RuntimeError(f"SC never validated the ATS image (tbl hk={tbl0})")
@@ -363,7 +307,7 @@ if tbl_hk()["COMMAND_ERROR_COUNTER"] != tbl0["COMMAND_ERROR_COUNTER"]:
     raise RuntimeError("CFE_TBL error counter moved during the ceremony")
 say(f"ceremony: loaded, validated ({ATS_NAME} status=0), activated")
 
-# 3. THE ONE COMMAND. Armed once, then silence: the table flies the mission.
+# 3. Start the ATS; no further commands are sent.
 cmd("SAT_CHIEF", "SC_START_ATS", {"ATS_NUM": 1})
 started = time.monotonic()
 while time.monotonic() - started < 90:
@@ -374,19 +318,19 @@ else:
     raise RuntimeError("SC never took the ATS")
 say(f"START_ATS away at sim t~{frame()['SIM_TIME_S']:.0f}; the ground is now a witness")
 
-# 4. record loop: sample the truth target until the mission is over.
+# 4. Sample telemetry until the mission ends.
 fails: list[str] = []
 
 
 def require(cond: bool, verdict: str) -> None:
-    """Record a verdict: printed plain when it holds, FAIL-prefixed and kept when not."""
+    """Print a check result; record it as a failure when false."""
     say(verdict if cond else f"FAIL: {verdict}")
     if not cond:
         fails.append(verdict)
 
 
 def orbit(r: list[float], v: list[float]) -> tuple[float, float]:
-    """(radius, eccentricity) of this truth sample - classical elements, no propagator."""
+    """Return (radius, eccentricity) of a state vector."""
     rm = math.sqrt(sum(x * x for x in r))
     vm = math.sqrt(sum(x * x for x in v))
     h = [r[1] * v[2] - r[2] * v[1], r[2] * v[0] - r[0] * v[2], r[0] * v[1] - r[1] * v[0]]
@@ -419,7 +363,7 @@ while True:
     v = [vals["V_BN_N_0"], vals["V_BN_N_1"], vals["V_BN_N_2"]]
     rm, ecc = orbit(r, v)
     if T1 + 10 <= t <= T1 + 150:
-        e_after = max(e_after, ecc)  # the burn-1 ellipse, measured AFTER its tag
+        e_after = max(e_after, ecc)  # transfer ellipse after burn 1
     if T2 + 40 <= t <= T3 - 40:
         coast_rs.append(rm)
         coast_es.append(ecc)
@@ -440,15 +384,12 @@ while True:
             below = 0
     if samples % 300 == 0:
         say(f"  witness: sim t={t:.0f} r={rm:.0f} e={ecc:.2e} fuel={vals['FUEL_REMAINING_KG']:.3f}")
-    if t >= T3 + 300 or time.monotonic() > due_wall:  # burn 3 is the 240 s over-ask:
-        # the door closes on its own clock when the tank starves (~t+110), so the
-        # record must outlast it or the end-state verdicts grade a burning craft
-        # (run 45: burn_state=1 and claimed=13000 mid-burn were honest readings of
-        # a window that ended too early).
+    if t >= T3 + 300 or time.monotonic() > due_wall:
+        # Outlast burn 3 (240 s commanded) so the end-state checks see it finished.
         break
     wait(0.2)
 
-# 5. verdicts - the ledger from telemetry, the orbit from physics
+# 5. Checks: burns and fuel from telemetry, apoapsis from the orbit.
 say(f"measured apoapsis {r_max:.0f} m | plan {pl['r_a']:.0f} | era {APOAPSIS_EXPECT_M:.0f}")
 off_plan = abs(r_max - pl["r_a"])
 off_era = abs(r_max - APOAPSIS_EXPECT_M)
@@ -464,7 +405,7 @@ require(
     t_flip is not None and abs(t_flip - T2) <= FLIP_TOLERANCE_S,
     f"fall confirmed near the tag: t={t_flip} vs T2={T2}",
 )
-# Burn 2 (mid-coast, warm pipeline) held the strict 5.
+# Burn 1 allows 10 s of latency; burn 2 allows 5 s.
 require(
     fuel_t1 is not None and abs(fuel_t1 - T1) <= 10,
     f"burn 1 fired on its tag: fuel moved at t={fuel_t1} (T1={T1})",
@@ -473,9 +414,7 @@ require(
     fuel_t2 is not None and abs(fuel_t2 - T2) <= 5,
     f"burn 2 fired on its tag: fuel moved at t={fuel_t2} (T2={T2})",
 )
-# Sample floor 25 (was 50) rebased on run-45 density: the 200 s window yielded 34
-# samples at this plant's pacing, and r held to 53 m - the RULE is the < 200 m
-# hold; the count only has to prove we were actually looking.
+# The check is the < 200 m hold; the 25-sample floor only ensures enough coverage.
 hold = max(coast_rs) - min(coast_rs) if coast_rs else float("inf")
 require(
     len(coast_rs) > 25 and hold < 200,
@@ -498,12 +437,8 @@ require(
     f"the tank gave everything: {end['FUEL_REMAINING_KG']:.3f} kg left",
 )
 if VERDICTS == "bus":
-    # The bus proves what was CLAIMED, what the tank became, and how the
-    # world answered - starved/throttled are world-side counts riding the
-    # frame. Applied impulse has no bus row by design: on this
-    # path it is QUOTED from the bench ledger, never graded. A bus run that
-    # graded it would be grading a number the operator cannot see.
-    quote = tv()  # the bench's camera: quoting is legal, grading on it is not
+    # Bus mode checks claimed impulse and fuel; applied impulse is reported from truth, not checked.
+    quote = tv()
     require(
         fcs["BURN_IMPULSE_CLAIMED"] >= 15000
         and end["FUEL_TICKS_STARVED"] > 150
@@ -513,9 +448,7 @@ if VERDICTS == "bus":
         f"(applied {quote['BURN_IMPULSE_APPLIED_NS']:.0f} N s QUOTED from the bench, "
         f"not provable from the bus)",
     )
-    # The two-sided check, published BY the bus flight: the same books on
-    # both wires to the last bit. A nonzero delta here is a sampling bug,
-    # never a story about the tank - that is what "sampled, not derived" buys.
+    # Fuel in telemetry must equal truth exactly; any difference is a sampling bug.
     d_spent = abs(quote["FUEL_SPENT_KG"] - end["FUEL_SPENT_KG"])
     require(
         d_spent == 0.0 and quote["FUEL_REMAINING_KG"] == end["FUEL_REMAINING_KG"],

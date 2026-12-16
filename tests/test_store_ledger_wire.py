@@ -1,13 +1,7 @@
-"""The store ledger is one wire with four owners: pin them to each other.
+"""``CamStorage`` layout agrees across the C struct, bsk_link.xml and edslink/verify.py.
 
-bsk_link writes ``CamStorage`` from a C struct (``orrery_bus_msg.h``), the
-EDS computes the container from ``bsk_link.xml``, ``edslink/verify.py``
-asserts ``struct.pack`` describes the same bytes, and COSMOS decodes with
-defs generated from the database. The C assert fires at compile time and
-the verify case at build time - both only when someone builds. This test is
-the check that runs on a bare checkout: it fails when fewer than all four
-moved together, which is exactly the drift that ships a telemetry packet
-the ground decodes as noise.
+The C static assert and verify.py only run during a build; this test catches drift on a bare
+checkout. COSMOS defs are generated from the XML.
 """
 
 from __future__ import annotations
@@ -28,7 +22,7 @@ def _verify_case() -> tuple[str, list[str]]:
     spec = importlib.util.spec_from_file_location("orrery_eds_verify", VERIFY)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)  # module level is data; EdsLib loads only in main()
+    spec.loader.exec_module(module)  # EdsLib loads only in main()
     fmt, values = module.CASES["CamStorage"]
     return fmt, list(values)
 
@@ -45,7 +39,7 @@ def _xml_entries() -> list[str]:
 
 
 def test_the_c_twin_is_sized_like_the_packed_wire() -> None:
-    """The compile-time assert and struct.pack agree without compiling."""
+    """The C size assert matches `struct.calcsize` of verify.py's format."""
     fmt, _ = _verify_case()
     pinned = re.search(r"sizeof\(BskCamStorage_Payload_t\) == (\d+)", HEADER.read_text())
     assert pinned is not None, "the CamStorage size pin vanished from the mirror header"
@@ -56,7 +50,7 @@ def test_the_c_twin_is_sized_like_the_packed_wire() -> None:
 
 
 def test_the_eds_lists_what_the_ground_packs() -> None:
-    """Same fields, same order, in the XML and in the byte-level case."""
+    """bsk_link.xml and verify.py list the same fields in the same order."""
     _, fields = _verify_case()
     assert _xml_entries() == fields, (
         "bsk_link.xml and verify.py describe different field lists; the defs "

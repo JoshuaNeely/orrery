@@ -1,23 +1,7 @@
-"""The ground command count's byte rule, pinned on both sides of the airgap.
+"""Ground command count prefix: the ground encoder and the C reader in gs_tcp agree.
 
-The ground command count puts four bytes ahead of every uplink frame. Two independent writers
-produce them - orrery's probes through `sim/gcc_link.py`, and the station through a
-protocol inside the COSMOS plugin - and one reader, `gs_tcp.c` in flight software.
-Three implementations of one wire is the classic way to lose a flight to endianness,
-and there is no Ruby on this host to execute the station's half, so what this file can
-do is pin the rule completely on the ground side, pin it *literally* against the C
-that reads it, and leave the station's half a target it must be measured against
-when that half ships.
-
-What is proved here, rather than asserted:
-
-  * the golden vectors, both directions;
-  * that a real command frame cannot wear the tag - not "has not in practice", but by
-    the 14-bit message-id bound, exercised through the frame builder orrery actually
-    uses, across the whole message-id range and sequence range;
-  * that the counter wraps by rule and does not overflow;
-  * that the C's constants and the C's byte order agree with this module's, read out of
-    the source that builds the firmware.
+Pins the golden vectors, the wrap rule, that no command frame can carry the tag,
+and that the C constants and byte order match `sim/gcc_link.py`.
 """
 
 from __future__ import annotations
@@ -34,14 +18,14 @@ GATE_C = REPO / "cfs_mission/mission/apps/gs_tcp/fsw/src/gs_tcp.c"
 
 
 def _define(header: str, name: str) -> int:
-    """One `#define NAME 0xNN[u]` from the craft header, as a number."""
+    """Parse one `#define NAME 0xNN[u]` from a header as an int."""
     found = re.search(rf"^#define\s+{name}\s+(0x[0-9A-Fa-f]+|\d+)u?", header, re.MULTILINE)
     assert found, f"{name} is not defined in gs_tcp_app.h: did the prefix law move?"
     return int(found.group(1), 0)
 
 
 def test_the_golden_vectors_hold_both_ways() -> None:
-    """The vectors are rule, and they are the same rule read and written."""
+    """Golden vectors encode and decode in both directions."""
     for counter, wire in gcc_link.GOLDEN:
         assert gcc_link.stamp(counter) == wire, f"{counter} stamps wrong"
         assert gcc_link.read(wire) == counter, f"{wire!r} reads back wrong"
@@ -49,13 +33,9 @@ def test_the_golden_vectors_hold_both_ways() -> None:
 
 
 def test_a_command_frame_can_never_wear_the_tag() -> None:
-    """The presence test cannot produce a false positive, by construction.
+    """No command frame from `build_cmd` starts with the tag nibble.
 
-    A command frame's first byte is the high 8 bits of a 14-bit message id, so it
-    never exceeds 0x3F and the tag nibble 0xA is unreachable. The bound is argued in
-    `gcc_link`'s docstring; here it is exercised through `build_cmd`, the frame
-    builder every bench uses, over the whole id range and across the sequence range
-    that would matter if the tag sat anywhere else in the header.
+    A 14-bit message id caps the first byte at 0x3F, so the 0xA tag is unreachable.
     """
     assert 0xA0 > 0x3F, "the tag byte must be unreachable for a 14-bit message id"
     for msgid in (0x0000, 0x0001, 0x08AA, 0x18AA, 0x19AA, 0x2AA0, 0x3FFE, 0x3FFF):
@@ -68,7 +48,7 @@ def test_a_command_frame_can_never_wear_the_tag() -> None:
 
 
 def test_the_counter_wraps_by_law_and_never_silently_aliases() -> None:
-    """Wrap is defined behaviour: the count returns to zero and says so downstream."""
+    """The counter wraps to zero past the 28-bit maximum."""
     assert gcc_link.MAX_COUNTER == (1 << 28) - 1
     assert gcc_link.stamp(gcc_link.MAX_COUNTER + 1) == gcc_link.stamp(0)
     assert gcc_link.stamp(gcc_link.MAX_COUNTER)[-1] == 0xFF
@@ -76,12 +56,7 @@ def test_the_counter_wraps_by_law_and_never_silently_aliases() -> None:
 
 
 def test_the_craft_reads_the_same_wire_the_ground_writes() -> None:
-    """The C's constants and byte order are the ground's, or the build is a lie.
-
-    Endianness is the failure this pin exists for: if someone flips the ground to
-    little-endian, or reorders the C's shifts, every count the vehicle quotes is
-    garbage and nothing on the bench says so until a gap is refused at 4 a.m.
-    """
+    """gs_tcp's constants and big-endian byte order match the ground encoder."""
     header = APP_H.read_text(encoding="utf-8")
     assert _define(header, "GS_TCP_GCC_PREFIX_BYTES") == gcc_link.PREFIX_BYTES
     assert _define(header, "GS_TCP_GCC_TAG_MASK") == 0xF0
@@ -102,16 +77,9 @@ def test_the_craft_reads_the_same_wire_the_ground_writes() -> None:
 
 
 def test_the_cost_model_is_the_same_law_in_both_languages() -> None:
-    """The shadow of the station is one recurrence, in C and in python.
+    """The station count model in gs_tcp.c matches `gcc_link.station_model`.
 
-    Enforcement makes refusals routine, and the row answers the operator's real
-    question about a refusal - was it refused for WANT of a number (a sender
-    that does not stamp) or OUT OF WINDOW (a fault no stamper saves)? The
-    vehicle keeps the station's modelled count at one recurrence: the number
-    ANNOUNCED at the last resync, plus one per frame the door reads. The orrery
-    mirrors it, and the pin keeps the mirror from aging out: the gate grades
-    the row against this function, so a drifted mirror means the gate grades a
-    fiction.
+    The model is the count announced at the last resync plus one per frame read.
     """
     assert gcc_link.station_model(0, 0) == 1, "the boot anchor: the station's first frame is 1"
     assert gcc_link.station_model(6, 0) == 7, (
@@ -144,14 +112,7 @@ def test_the_cost_model_is_the_same_law_in_both_languages() -> None:
 
 
 def test_the_bench_grades_events_the_craft_owns() -> None:
-    """17 and 18 exist, in this header, spoken by this C, in the words the bench listens for.
-
-    The append rung learned this the expensive way: a bench graded EID 82, a number no
-    one in the craft owns, and passed twice before the console was read. The same rule
-    applies to a brand-new event, so the ids are resolved through the header that
-    builds AND the ``CFE_EVS_SendEvent`` call that carries them, and the phrases the
-    bench searches for are checked against the format string the craft prints.
-    """
+    """The GCC event ids and texts the probes expect are defined and sent by gs_tcp.c."""
     header = (REPO / "cfs_mission/mission/apps/gs_tcp/fsw/src/gs_tcp_events.h").read_text(
         encoding="utf-8"
     )
@@ -177,12 +138,7 @@ def test_the_bench_grades_events_the_craft_owns() -> None:
 
 
 def test_the_law_is_a_leaf() -> None:
-    """`gcc_link` imports nothing but struct, so any ground can carry it.
-
-    The plugin's protocol and every bench derive from this one module. If it ever
-    grows a dependency on the EDS or the fleet, the station's half can no longer be
-    checked against it without building half orrery.
-    """
+    """`gcc_link` imports only `struct`, so the station plugin can share it."""
     text = (REPO / "sim/gcc_link.py").read_text(encoding="utf-8")
     imports = re.findall(r"^(?:import|from)\s+([\w.]+)", text, re.MULTILINE)
     assert imports == ["__future__", "struct"], (

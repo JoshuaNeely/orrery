@@ -1,10 +1,7 @@
-"""icd_excel: the human-facing Interface Control Document, generated.
+"""icd_excel: generate the Interface Control Document workbook from the EDS model.
 
-The same EDS database that generates the COSMOS defs and the gs_tcp routing
-table generates this workbook - so the document cannot drift from the wire,
-because it reads the identical resolved model. Bit positions are the model's
-cumulative bit walk, never a hand-counted table; descriptions are the EDS
-`shortDescription` prose the schema already carries.
+Uses the same resolved model as the COSMOS defs and gs_tcp table. Bit positions
+come from the model's field order; descriptions are the EDS `shortDescription`.
 
 Sheets:
     Read Me        provenance, regeneration command, schema digest, the
@@ -34,7 +31,7 @@ from pathlib import Path
 from codegen.eds2cosmos import (
     BEACON_EXCLUSIONS,
     MODEL_DRIFT_EXCLUSIONS,
-    _def_digest_view,  # the defs' own view: one schema, one fingerprint
+    _def_digest_view,  # same digest as the COSMOS defs
     _fc_packet_name,
     build_eds,
     content_digest,
@@ -50,7 +47,7 @@ REGEN = (
 
 @dataclass
 class ParamRow:
-    """One field of one packet, positioned the way the wire positions it."""
+    """One field of one packet with its wire position."""
 
     name: str
     dtype: str
@@ -69,15 +66,13 @@ class ParamRow:
 class PacketBlock:
     """A command or telemetry packet as the COSMOS defs present it.
 
-    A base packet plus one block per dispatched function code that carries a
-    payload - the same decomposition the defs emit as separate packets, so a
-    reader holding a def and a row of this workbook see one truth.
+    A base packet plus one block per dispatched function code with a payload, as in the defs.
     """
 
     command: str
     subsystem: str
     msgid: int
-    fcn: str  # "" (telemetry / base), pinned code text for dispatched blocks
+    fcn: str  # "" for telemetry or base, function code for dispatched blocks
     description: str
     rows: list[ParamRow]
 
@@ -99,14 +94,13 @@ def _dtype(item: Item) -> str:
         item.cbase
     ]
     if item.bits % 8 == 0:
-        # width rides the name when whole bytes (uint32, float64): the column
-        # reads like the C twin it mirrors
+        # whole-byte numeric widths are appended (uint32, float64), as in C
         return base + str(item.bits) if item.cbase in ("uint", "int", "float") else base
     return f"{base}[{item.bits}b]"
 
 
 def _limits(item: Item) -> tuple[str, str]:
-    """The numeric bounds the defs derive from width - shown, not invented."""
+    """Return the numeric bounds the defs derive from the field width."""
     if isinstance(item, Padding) or item.bits == 0:
         return "", ""
     if item.cbase == "uint":
@@ -130,7 +124,7 @@ def _layer(item_bits_start: int, direction: str) -> str:
 
 
 def _rows(items: list[Item], direction: str) -> list[ParamRow]:
-    """The cumulative bit walk: position IS the model's ordering."""
+    """Return the fields with cumulative bit positions in model order."""
     rows: list[ParamRow] = []
     bits = 0
     for item in items:
@@ -145,7 +139,7 @@ def _rows(items: list[Item], direction: str) -> list[ParamRow]:
                 byte_offset=str(bits // 8) if sub == 0 else f"{bits // 8} ({sub}..)",
                 lo=_limits(item)[0],
                 hi=_limits(item)[1],
-                enum="",  # family names arrive with the block context, below
+                enum="",  # filled in below once the block name is known
                 layer=_layer(bits, direction),
                 description=(
                     item.description or humanize_field(item.name)
@@ -161,7 +155,7 @@ def _rows(items: list[Item], direction: str) -> list[ParamRow]:
 def build_icd_data(
     packets: list[Packet],
 ) -> tuple[list[PacketBlock], list[PacketBlock], list[EnumRow]]:
-    """Pure data view of the workbook - what the tests grade, write-only below."""
+    """Build the workbook's data view, without rendering."""
     commands: list[PacketBlock] = []
     telemetry: list[PacketBlock] = []
     enums: dict[tuple[str, int], tuple[str, set[str]]] = {}  # (family, v) -> label, users
@@ -205,7 +199,7 @@ def build_icd_data(
         for fc_name in sorted(pkt.subtype_payloads):
             payload = pkt.subtype_payloads[fc_name]
             if not payload:
-                continue  # the defs emit a packet only where there is a payload
+                continue  # the defs emit a packet only for subtypes with a payload
             sub_items = [*pkt.items, *payload]
             sub_rows = _rows(sub_items, "cmd")
             name = _fc_packet_name(pkt.name, fc_name)
@@ -259,7 +253,7 @@ WIDTHS = [26, 9, 11, 9, 22, 10, 10, 9, 9, 12, 12, 12, 30, 62]  # one per HEAD_CO
 def _readme_lines(
     commands: list[PacketBlock], telemetry: list[PacketBlock], enums: list[EnumRow], digest: str
 ) -> list[tuple[bool, str]]:
-    """The front page: provenance, counts, and the reading rules (flag=True bold)."""
+    """Return the Read Me rows: provenance, counts and reading rules (flag=True is bold)."""
     dispatched = sum(1 for b in commands if b.fcn != "")
     lines = [
         (True, "Interface Control Document - orrery fleet (GENERATED: do not edit)"),
@@ -410,7 +404,7 @@ def write_xlsx(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Render the workbook straight from the resolved schema - no hand numbers."""
+    """Build and write the workbook from the resolved EDS model."""
     ap = argparse.ArgumentParser(description="generate the human-facing ICD workbook")
     ap.add_argument("--cfs", type=Path, required=True, help="cFS checkout root")
     ap.add_argument("--mission-defs", type=Path, required=True, help="mission EDS define dir")

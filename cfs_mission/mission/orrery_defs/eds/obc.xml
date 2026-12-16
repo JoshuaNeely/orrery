@@ -1,18 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-    orrery OBC health & status (hk_app) - hand-authored on the fcs.xml idiom.
+    orrery OBC housekeeping (obc_hk app).
 
-    The spacecraft's own housekeeping: what the OBC can see on its own bus,
-    sampled by the OBC, stamped with mission time. Everything here is
-    knowledge the satellite has of ITSELF - link frame counts it ingested,
-    actuator feedback it decoded, the mode its controller last reported on
-    the bus - never navigator truth (that lives on its own stream).
-
-    Design rule: hk_app touches no other app's memory and sends no requests.
-    It counts what passes its pipe and mirrors the freshest bus reports, so
-    its liveness never depends on cooperation from the apps it watches -
-    a crashed fcs silences FCS_HK_TLM, and "FcsTorquesIssued stops growing"
-    becomes the symptom ground reads, not a second bug to debug.
+    Counts and latest values obc_hk sees on the Software Bus, stamped with mission time; never
+    simulation truth. obc_hk only subscribes and never queries other apps, so a stalled app shows
+    as a counter that stops growing.
 -->
 <PackageFile xmlns="http://www.ccsds.org/schema/sois/seds">
   <Package name="OBC" shortDescription="Orrery OBC health and status">
@@ -57,13 +49,8 @@
           <Entry name="SunCosine" type="BSK_LINK/float64" shortDescription="largest CSS cosine seen (0 = no sun in any eye)" />
           <Entry name="MagFieldNormT" type="BSK_LINK/float64" shortDescription="|B| from the magnetometer [T]" />
           <Entry name="MissionClockS" type="BSK_LINK/float64" shortDescription="mission clock as CFE_TIME reads it, taken in a sensor frame's wake [s]" />
-          <!-- Fit report, mirrored from BSK_LINK/FitState: the
-               craft's own view of what it is flying. Masks are frame rows;
-               the Fitted bytes are HARDWARE, at the granularity the TOML
-               and the operator speak - the bundle row claims one frame for
-               four instruments, so only these bytes can say that one
-               magnetometer is gone. UNKNOWN = no fit report heard yet:
-               absence declared, never guessed. -->
+          <!-- Installed-equipment report, mirrored from BSK_LINK/FitState. Masks are frame rows; the
+               Fitted bytes are per hardware type. UNKNOWN means no report yet. -->
           <Entry name="FitVerdict" type="BASE_TYPES/uint8" shortDescription="last fit verdict from bsk_link">
             <Constraints>
               <EnumeratedValueConstraint>
@@ -86,8 +73,7 @@
           <Entry name="FitDeniedBits" type="BASE_TYPES/uint32" shortDescription="streamed and denied (alarm)" />
           <Entry name="FitBuiltHash" type="BASE_TYPES/uint32" shortDescription="registry digest the firmware was built with" />
           <Entry name="FitWorldHash" type="BASE_TYPES/uint32" shortDescription="registry digest the world runs" />
-          <!-- Presence bytes, in sim/parts.py fit_type_list order (sorted);
-               the test gate pins this entry list against that order. -->
+          <!-- Presence bytes in sim/parts.py fit_type_list order; a test checks this list against it. -->
           <Entry name="FittedCamera" type="BASE_TYPES/uint8" shortDescription="camera hardware presence">
             <Constraints>
               <EnumeratedValueConstraint>
@@ -199,11 +185,8 @@
             </Constraints>
           </Entry>
           <Entry name="FittedPad" type="BASE_TYPES/uint8" shortDescription="EDS pad before the ages" />
-          <!-- Staleness ages in whole world frames, measured on the 1 Hz HK
-               wake against the newest frame known (AgeMaxFrame): sources
-               age, HK keeps its own heartbeat, so silence has a shape -
-               one age climbing is an instrument, all ages frozen while HK
-               streams is the world. Never-seen sources age at the sentinel. -->
+          <!-- Ages in frames against AgeMaxFrame, computed on the 1 Hz HK wakeup. One age rising means one
+               source stopped; all ages frozen while HK flows means the simulation stopped. Never seen = sentinel. -->
           <Entry name="AgeSensorTicks" type="BASE_TYPES/uint32" shortDescription="rate frames: ticks since last sensor frame [world frames]" />
           <Entry name="AgeOnboardTicks" type="BASE_TYPES/uint32" shortDescription="onboard bundle: ticks since last frame [world frames]" />
           <Entry name="AgeFitTicks" type="BASE_TYPES/uint32" shortDescription="fit report: ticks since last re-announcement [world frames]" />

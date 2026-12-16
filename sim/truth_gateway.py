@@ -1,8 +1,8 @@
-"""Truth relay: one per vehicle, the ground-side door for Basilisk truth.
+"""Truth relay: forwards one vehicle's Basilisk truth to ground clients.
 
-Subscribes the sim's ZMQ TRUTH channel (``:5590+20N``, instance-aware) and
-serves a length-framed TCP stream on the vehicle's truth port (``5150+2N``).
-Telemetry-only; out of contact nothing is forwarded, and the relay never acks.
+Subscribes to the simulation's ZMQ truth channel (``:5590+20N``) and serves a
+length-framed TCP stream on the vehicle's truth port (``5150+2N``). Telemetry
+only: nothing is forwarded out of contact, and inbound bytes are ignored.
 """
 
 from __future__ import annotations
@@ -27,49 +27,32 @@ from codegen.eds2cosmos import (
 from sim.fleet import ports
 from sim.lockstep import TOPIC_TRUTH, TOPIC_TRUTH_CONTACT
 
-assert TRUTH_HEADER_BYTES == 4  # frame contract below; defs say "field + 4"
+assert TRUTH_HEADER_BYTES == 4  # length field counts octets after the 4-byte header
 
 HEARTBEAT_S = 30.0
-CONTACT_FMT = "<dQQdd" + "ddddQ"  # verdict five + RF tail, 80 B
+CONTACT_FMT = "<dQQdd" + "ddddQ"  # contact state + RF link budget, 80 B
 CONTACT_BYTES = struct.calcsize(CONTACT_FMT)
 GATE_FMT = "<QQQdQQ"  # BSK_LINK/GateState, field order of the EDS container
 
-# The truth socket carries bare containers under distinct topics; the only
-# thing the gateway may read off a frame is WHICH topic delivered it. A topic
-# that is not on this map is unknown: dropped loudly, never stamped.
+# Packet id per ZMQ topic; frames on any other topic are dropped and logged.
 PACKET_IDS = {TOPIC_TRUTH: TRUTH_PACKET_ID, TOPIC_TRUTH_CONTACT: TRUTH_CONTACT_PACKET_ID}
 
-# The why-dark dictionary, same codes the defs' <States> name; a row beyond
-# it obeys as dark and speaks as itself - the gateway must not launder an
-# unknown code into yesterday's taxonomy.
+# Out-of-contact reason codes, matching the EDS <States>; unknown codes count as no contact.
 DARK_WORDS = {0: "LINK", 1: "BELOW HORIZON", 2: "BELOW MARGIN"}
 
 
 def gate_open(contact_seen: bool, dark_code: int, bypass: bool) -> bool:
-    """The door rule: unarmed (no station referenced) or LINK or bypassed.
+    """Return True when frames may pass: no contact row yet, code 0 (LINK), or bypassed.
 
-    The verdict the door obeys is the world's why-dark:
-    both darknesses shut, LINK opens, and only LINK opens - an unknown
-    code obeys as dark, because the defs' dictionary is the contract and
-    a code beyond it is a drift the door must not launder into "open".
-    A tie-less reference keeps the tail's zero sentinel (dark 0 while
-    visible), so this is EXACTLY the horizon-only rule for every station-less-
-    by-configuration flight. Fail-open before the first row is the
-    ABSENCE rule kept deliberately - see the C door's rule comment; the
-    two sentences are one rule in two languages.
-
-    Kept free of sockets and self so the same rule the beacon gate runs in
-    C is unit-testable here; the two must not drift.
+    Mirrors the gs_tcp contact rule in C; the two must stay identical.
     """
     return (not contact_seen) or dark_code == 0 or bypass
 
 
 def read_gate_flag(path: str) -> tuple[bool, bool]:
-    """Read the bypass flag: (force, present).
+    """Read the bypass flag file and return (force, present).
 
-    A missing path or a missing file is ABSENCE - the boot env keeps its
-    standing. A present-but-unparsable file is not absence: it speaks, and
-    what it says is enforce. Forgetting can only make the bench more honest.
+    A missing file leaves the environment setting in force; an unparsable file means enforce.
     """
     if not path:
         return False, False
@@ -88,12 +71,7 @@ def pack_gate_state(
     rows_seen: int,
     frames_dropped: int,
 ) -> bytes:
-    """Encode GATE_STATE_TLM's payload per the EDS container - pinned by test.
-
-    Field order and types mirror ``BSK_LINK/GateState`` exactly; the golden
-    test decodes this through the generated def's byte offsets, so the two
-    cannot drift apart silently.
-    """
+    """Encode the GATE_STATE_TLM payload in ``BSK_LINK/GateState`` field order."""
     return struct.pack(
         GATE_FMT,
         1 if force_linked else 0,
@@ -106,11 +84,9 @@ def pack_gate_state(
 
 
 def build_frame(payload: bytes, packet_id: int = TRUTH_PACKET_ID) -> bytes:
-    """Ground header + opaque payload: [id][reserved][u16 BE length][payload].
+    """Frame a payload as [id][reserved][u16 BE length][payload].
 
-    Length convention mirrors the flight beacon's CCSDS field semantics for
-    COSMOS's length protocol: the field counts the octets AFTER the header,
-    total = field + 4 (constant_field_length).
+    The length counts octets after the 4-byte header, as COSMOS's length protocol expects.
     """
     return struct.pack(">BBH", packet_id, 0, len(payload)) + payload
 
@@ -129,7 +105,7 @@ class TruthGateway:
         self._stopping = False
         self.unknown_topics: set[bytes] = set()
 
-        # --- contact gate, same rule as the beacon gate -----
+        # Contact state, same rule as gs_tcp.
         self.flag_path = os.environ.get("ORRERY_LINK_GATE_FILE", "")
         self.bypass = os.environ.get("ORRERY_LINK_GATE", "") == "force-link"
         self.bypass_source = 1 if self.bypass else 0  # 0 default, 1 env, 2 file
@@ -146,10 +122,8 @@ class TruthGateway:
         self._context = zmq.Context.instance()
         self._sub = self._context.socket(zmq.SUB)
         self._sub.connect(f"tcp://127.0.0.1:{block.truth}")
-        # Subscribe-all, route-by-topic: "TRUTH" is a PREFIX of "TRUTH_CONTACT",
-        # so topic-prefix filters here would double-book the contact frame.
-        # The socket carries truth packets and nothing else; the per-frame
-        # PACKET_IDS lookup below is what decides what gets stamped.
+        # Subscribe to all topics: "TRUTH" is a prefix of "TRUTH_CONTACT", so a
+        # prefix filter would deliver contact frames twice. PACKET_IDS routes them.
         self._sub.setsockopt(zmq.SUBSCRIBE, b"")
 
         self._server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -160,7 +134,7 @@ class TruthGateway:
 
         self._poller = select.poll()
         self._poller.register(self._server.fileno(), select.POLLIN)
-        # NB: the SUB socket is NOT fd-polled (see run()); _drain_sub owns it.
+        # The SUB socket is drained in _drain_sub, not fd-polled.
         self._clients: dict[int, socket.socket] = {}
         self._log(
             f"truth gateway up: zmq tcp://127.0.0.1:{block.truth} -> "
@@ -196,7 +170,7 @@ class TruthGateway:
             pass
 
     def _serve_client_read(self, fd: int) -> None:
-        """Inbound bytes on the truth port are refused, never acted on."""
+        """Read and discard inbound bytes on the truth port."""
         client = self._clients[fd]
         try:
             data = client.recv(4096)
@@ -221,13 +195,8 @@ class TruthGateway:
     def _broadcast(self, frame: bytes) -> None:
         """Send one frame to every client, whole or not at all.
 
-        The sockets are nonblocking, so a ``sendall`` interrupted by a full
-        buffer raises mid-frame and leaves the stream desynchronized - the
-        root cause found by the TRUTH-WIRE-HOST audit : a
-        slow host reader was handed a truncated header (it looked like a
-        "10-byte handshake") followed by misaligned bytes that parse as
-        nothing. A peer whose buffer filled is not reading: it is dropped loudly,
-        so every SURVIVING client keeps a stream whose framing is total.
+        A client whose socket buffer is full is dropped, since a partial send
+        would desynchronize its stream.
         """
         for fd in list(self._clients):
             try:
@@ -247,7 +216,7 @@ class TruthGateway:
         return gate_open(self.contact_seen, self.dark_code, self.bypass)
 
     def _emit_gate_state(self) -> None:
-        """The indicator rides the wire only while the wire is open."""
+        """Send the contact state packet, only while in contact."""
         self._last_gate_emit = time.monotonic()
         self._broadcast(
             build_frame(
@@ -264,7 +233,7 @@ class TruthGateway:
         )
 
     def _service_gate(self) -> None:
-        """~1 Hz flag re-read plus the indicator heartbeat."""
+        """Re-read the bypass flag about once a second and send the periodic contact state."""
         now = time.monotonic()
         if now - self._last_flag_check >= 1.0:
             self._last_flag_check = now
@@ -281,18 +250,15 @@ class TruthGateway:
                     )
                 )
                 if self._open():
-                    self._emit_gate_state()  # the indicator change must show at once
+                    self._emit_gate_state()  # report a bypass change immediately
         if self.contact_seen and self._open() and now - self._last_gate_emit >= HEARTBEAT_S:
             self._emit_gate_state()
 
     def _note_contact_row(self, payload: bytes) -> None:
-        """Read the verdict BEFORE deciding this row's own fate (ordering rule).
+        """Update contact state from a contact row before deciding whether that row passes.
 
-        The row announcing the dark - horizon OR margin - is itself
-        swallowed: a radio does not deliver the telegram saying 'we just
-        fell below the noise floor' - while the row announcing the return
-        crosses first, because reacquisition announcing itself is how
-        reacquisition looks. Identical ordering to the beacon gate.
+        The row that reports loss of contact is dropped; the row that reports
+        reacquisition is forwarded. Same ordering as gs_tcp.
         """
         if len(payload) != CONTACT_BYTES:
             if not self._short_row_warned:
@@ -320,8 +286,7 @@ class TruthGateway:
             and int(dark_code) != 0
             and int(dark_code) != self.dark_code
         ):
-            # The note rule, identical to the C door: dark-to-dark keeps the
-            # door shut but changes the story; say the story, change nothing.
+            # A change between out-of-contact reasons is logged; contact stays closed.
             old_word = DARK_WORDS.get(self.dark_code, "UNKNOWN DARK")
             new_word = DARK_WORDS.get(int(dark_code), "UNKNOWN DARK")
             self._log(
@@ -346,12 +311,7 @@ class TruthGateway:
             self._emit_gate_state()
 
     def request_stop(self) -> None:
-        """Ask the pump to finish: same exit path SIGTERM takes, in-process.
-
-        The orrery never calls this (containers die on signals); the tests
-        that exercise the broadcast rule do, and a gateway that cannot stop
-        is a gateway whose ports die with the pytest process.
-        """
+        """Stop the pump loop in-process, as SIGTERM does; used by tests."""
         self._stopping = True
 
     def close(self) -> None:
@@ -367,12 +327,8 @@ class TruthGateway:
     def run(self) -> None:
         """Pump until SIGTERM or ``request_stop``.
 
-        Frames flow gateway-ward only; nothing checks. The ZMQ side is
-        DRAINED nonblocking every iteration, not polled by
-        fd: ``select.poll`` on a pyzmq fd demonstrably misses readiness
-        (measured in the field here - ``zmq.EVENTS`` said POLLIN while the
-        fd poll reported nothing). The socket's own state is the truth;
-        that is why pyzmq exposes EVENTS in the first place.
+        The ZMQ socket is drained nonblocking each iteration because
+        ``select.poll`` on a pyzmq fd can miss readiness.
         """
         last_beat = time.monotonic()
         while not self._stopping:
@@ -395,12 +351,7 @@ class TruthGateway:
         self.close()
 
     def _drain_sub(self) -> None:
-        """Take every queued truth frame; never block the pump on ZMQ.
-
-        The gate decides AFTER the verdict is read (see _note_contact_row):
-        out of contact nothing crosses, and what was suppressed is counted -
-        the drop ledger is the door's own testimony.
-        """
+        """Forward queued truth frames without blocking; count frames dropped out of contact."""
         while True:
             try:
                 topic, payload = self._sub.recv_multipart(zmq.NOBLOCK)
@@ -408,8 +359,7 @@ class TruthGateway:
                 return
             packet_id = PACKET_IDS.get(topic)
             if packet_id is None:
-                # An unmapped topic is a contract break, not a packet: counted
-                # nowhere, stamped as nothing, and said out loud when first met.
+                # Log an unknown topic once and drop its frames.
                 if topic not in self.unknown_topics:
                     self.unknown_topics.add(topic)
                     self._log(f"REFUSING frames on unknown truth topic {topic!r}")
@@ -424,7 +374,7 @@ class TruthGateway:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Entry point: fleet.sh starts one gateway per vehicle with --instance."""
+    """Run one gateway; fleet.sh starts one per vehicle with --instance."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--instance", type=int, default=0, help="fleet port block to serve")
     ap.add_argument("--name", default="", help="vehicle name for log lines")

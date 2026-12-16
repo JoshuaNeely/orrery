@@ -1,12 +1,6 @@
-"""The station script's own rules, pinned offline.
+"""Static checks on scripts/cosmos_stack.sh's plugin load path.
 
-A green word from a wrapper is a claim; the registry is the proof. Two failures
-on the load path are pinned here: a crashed load that still printed "loaded",
-and a version bump that unloaded the NEW version's name as a silent no-op while
-the half-installed entry listed a plugin serving no targets. Neither lesson
-survived in code until it was a test. These read the script's text, the way the
-firmware guard's tests do: cheap, offline, and refusing a failure class that has
-already happened once.
+The script unloads the entry the registry lists and confirms the plugin serves targets.
 """
 
 from __future__ import annotations
@@ -19,13 +13,7 @@ STACK = REPO / "scripts" / "cosmos_stack.sh"
 
 
 def test_the_load_never_unloads_the_name_of_what_is_not_loaded() -> None:
-    """Unload by what `cli list` carries, never by the version being installed.
-
-    The entry is versioned (openc3-cosmos-orrery-<ver>.gem__<n>): unloading
-    the NEW version's name before a bump is the no-op that let the old entry
-    survive, the load half-install beside it, and the replace teardown kill the
-    fresh microservices.
-    """
+    """The script unloads the entry `cli list` reports, not the version being installed."""
     text = STACK.read_text(encoding="utf-8")
     assert re.search(r"run_cli list DEFAULT.*openc3-cosmos-orrery-", text, re.S), (
         "cosmos_stack.sh no longer asks the registry which entry is loaded"
@@ -36,12 +24,7 @@ def test_the_load_never_unloads_the_name_of_what_is_not_loaded() -> None:
 
 
 def test_a_loaded_plugin_must_be_SERVING_before_the_script_says_loaded() -> None:
-    """The post-load tripwire: get_target_names answers SAT_CHIEF, or exit 1.
-
-    A listed-but-not-serving entry is the half-installed registry; the gates
-    would meet it three minutes later as a missing-packet timeout, which is
-    how a station bug becomes folklore.
-    """
+    """After loading, the script requires get_target_names to include SAT_CHIEF."""
     text = STACK.read_text(encoding="utf-8")
     assert "get_target_names" in text, "the registry tripwire left with the last fix"
     assert "SAT_CHIEF" in text
@@ -50,7 +33,7 @@ def test_a_loaded_plugin_must_be_SERVING_before_the_script_says_loaded() -> None
 
 
 def test_the_crash_and_the_lie_still_refuse() -> None:
-    """Both guards survive a rewrite: the crash backtrace and the lying cache."""
+    """The script checks for a crash backtrace and a stale registry message."""
     text = STACK.read_text(encoding="utf-8")
     assert "in '<main>'" in text, "the crash signature check is gone"
     assert "No version change detected" in text, "the lying-registry check is gone"

@@ -1,10 +1,7 @@
-"""Fleet addressing tests: port blocks and names.
+"""Fleet addressing: port blocks and target names derived from the scenario.
 
-The binding contract is the FIRST test: instance 0 must be every pre-fleet
-port exactly, because the yard's bench dials instance 0 and the fleet
-promises physics-neutrality. The contract: a scenario's vehicles
-are *derived* - block index is the port slot, the name is the COSMOS
-target - and the hand-authored ground map (plugin.txt) must agree.
+A vehicle's block index is its port slot, its name gives the COSMOS target, and
+cosmos_plugin/plugin.txt must agree.
 """
 
 from __future__ import annotations
@@ -32,15 +29,7 @@ TWIN_OPS = REPO / "sim" / "scenarios" / "twin_ops.toml"
 
 
 def test_instance_zero_is_the_legacy_port_set() -> None:
-    """Ports the twin fleet's first vehicle dials: the yard's bench set.
-
-    A fleet index moves a vehicle's slots, never instance 0's: the bench, the ground
-    map and the COSMOS targets are cut against these numbers. The fleet's trajectory
-    hashes are measured where the flight is - ``tests/test_station_keeping.py`` -
-    where chief and deputy hash apart because one of them burns, and a 5% change to
-    the deputy's ``izz`` moves the chief's hash too: the chief is pointing at the
-    bird the nozzles move.
-    """
+    """Instance 0 uses the base port set."""
     p = ports(0)
     assert (p.beacon, p.uplink) == (5050, 5051)
     assert p.sensor_endpoint == "tcp://*:5580"
@@ -48,11 +37,11 @@ def test_instance_zero_is_the_legacy_port_set() -> None:
     assert p.truth_endpoint == "tcp://*:5590"
     assert p.echo_endpoint == "tcp://*:5591"
     assert p.echo_dial == "tcp://127.0.0.1:5591"
-    assert p.truth_tcp == 5150  # truth lands beside, never among
+    assert p.truth_tcp == 5150
 
 
 def test_port_blocks_never_collide_across_the_fleet() -> None:
-    """Two vehicles sharing a port is a fleet bug, not a misconfiguration."""
+    """No two of the first 32 instances share a port."""
     seen: dict[int, str] = {}
     for n in range(32):
         p = ports(n)
@@ -72,17 +61,13 @@ def test_port_blocks_never_collide_across_the_fleet() -> None:
 
 
 def test_negative_instance_is_a_loud_error() -> None:
-    """No silent modulo: a negative fleet index is a caller bug."""
+    """A negative instance raises."""
     with pytest.raises(ValueError, match="instance"):
         ports(-1)
 
 
 def test_truth_targets_derive_and_never_share_a_namespace() -> None:
-    """Every flight target derives exactly one truth target.
-
-    A derived rule, not a config field - and the two sides can never
-    name-clash, for any fleet the scenarios define.
-    """
+    """Each flight target derives one truth target, and the two name sets are disjoint."""
     assert truth_target("SAT_CHIEF") == "TRUTH_CHIEF"
     assert truth_target("SAT_DEPUTY") == "TRUTH_DEPUTY"
     flight = {v.cosmos_target for v in scenario_vehicles(TWIN_OPS)}
@@ -91,11 +76,11 @@ def test_truth_targets_derive_and_never_share_a_namespace() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The fleet derives from the scenario - no hand-declared identity.
+# Vehicle identity derived from the scenario.
 
 
 def test_sat_target_derives_from_the_spacecraft_name() -> None:
-    """One rule, no field: the name IS the target."""
+    """The COSMOS target is SAT_ plus the upper-cased spacecraft name."""
     assert sat_target("chief") == "SAT_CHIEF"
     assert sat_target("deputy") == "SAT_DEPUTY"
     flight = {sat_target(n) for n in ("chief", "deputy")}
@@ -103,7 +88,7 @@ def test_sat_target_derives_from_the_spacecraft_name() -> None:
 
 
 def test_scenario_vehicles_derive_the_fleet_in_block_order() -> None:
-    """Block order is the frequency plan; the name is the identity."""
+    """Vehicles come out in scenario order with derived targets."""
     vehicles = scenario_vehicles(REPO / "sim" / "scenarios" / "chief.toml")
     assert vehicles == [
         Vehicle(
@@ -113,12 +98,12 @@ def test_scenario_vehicles_derive_the_fleet_in_block_order() -> None:
             truth_target="TRUTH_CHIEF",
         )
     ]
-    assert vehicles[0].ports.beacon == 5050  # block 0 is the legacy block
+    assert vehicles[0].ports.beacon == 5050
     assert scenario_spacecraft(REPO / "sim" / "scenarios" / "detumble_forge.toml") == ["w0"]
 
 
 def test_port_base_shifts_slots_never_identities() -> None:
-    """Two scenario fleets on one box: the WHOLE fleet moves, names stay."""
+    """port_base shifts every vehicle's ports and keeps the names."""
     base = scenario_vehicles(REPO / "sim" / "scenarios" / "twin_ops.toml")
     shifted = scenario_vehicles(REPO / "sim" / "scenarios" / "twin_ops.toml", port_base=2)
     assert [(v.name, v.cosmos_target) for v in shifted] == [(v.name, v.cosmos_target) for v in base]
@@ -128,7 +113,7 @@ def test_port_base_shifts_slots_never_identities() -> None:
 
 
 def test_interface_names_follow_the_plugin_convention() -> None:
-    """These names derive from the scenario: pin the rule."""
+    """Interface names follow the plugin convention."""
     base = scenario_vehicles(REPO / "sim" / "scenarios" / "twin_ops.toml")
     assert [(flight_interface(v), truth_interface(v)) for v in base] == [
         ("GS_TCP_INT", "TRUTH_CHIEF_INT"),
@@ -137,14 +122,9 @@ def test_interface_names_follow_the_plugin_convention() -> None:
 
 
 def test_plugin_map_agrees_with_the_derived_fleet() -> None:
-    """The scenario file and the ground plugin must say the same thing.
+    """Every derived target maps to the matching ports in the hand-written plugin.txt.
 
-    plugin.txt is hand-authored ground config (interfaces connect fixed
-    ports); this pin is what turns a renumbered, renamed, or reordered
-    scenario without a plugin edit into a test failure - instead of
-    telemetry silently arriving under the wrong target. The plugin is
-    ERB-templated, so resolve its VARIABLEs before parsing, and route
-    each interface's ports through its MAP_TARGET line.
+    plugin.txt is ERB-templated, so VARIABLEs are resolved before parsing.
     """
     text = (REPO / "cosmos_plugin" / "plugin.txt").read_text()
     variables = dict(re.findall(r"^VARIABLE (\w+) (\S+)", text, re.MULTILINE))
@@ -159,18 +139,18 @@ def test_plugin_map_agrees_with_the_derived_fleet() -> None:
         mapped = re.match(r"\s+MAP_TARGET (\S+)", line)
         if mapped and current is not None:
             target_ports[mapped.group(1)] = current
-    for scenario in ("chief.toml", "twin_ops.toml"):  # the fleet file too
+    for scenario in ("chief.toml", "twin_ops.toml"):
         for vehicle in scenario_vehicles(REPO / "sim" / "scenarios" / scenario):
             assert vehicle.cosmos_target in target_ports, f"{vehicle.cosmos_target} unmapped"
             assert vehicle.truth_target in target_ports, f"{vehicle.truth_target} unmapped"
             block = vehicle.ports
-            # flight iface: write = uplink, read = beacon
+            # flight interface: write = uplink, read = downlink
             assert target_ports[vehicle.cosmos_target] == (block.uplink, block.beacon)
-            # truth iface: one port, read+write both (the gateway is tlm-only)
+            # truth interface: one port for read and write (telemetry only)
             assert target_ports[vehicle.truth_target] == (block.truth_tcp, block.truth_tcp)
 
 
-# --- orbital sanity (the lesson) ---------------------------------
+# --- orbital sanity ---------------------------------------------
 
 _MU_EARTH = 3.986004418e14  # m^3/s^2, WGS-84 gravitational constant
 
@@ -189,15 +169,7 @@ def _rv_blocks() -> list[tuple[str, list[float], list[float]]]:
 
 
 def test_declared_orbits_orbit_and_do_not_fall() -> None:
-    """Every rv block must fly near-circular at its radius - in SI.
-
-    The fleet lived with velocity = [0, 7.5461, 0] for weeks: a km/s value
-    in the m/s interface. BSK accepted it, gravity obeyed it, the vehicles
-    free-fell, and nothing checked it until the acceptance check met
-    a one-frame epoch skew (free-fall g x 1 s = 8.1 m/s dwarfs a 1 cm/s
-    receiver). The schema cannot catch this - 7.5 m/s is a legal velocity -
-    so the fleet file itself is checked against the orbit it claims.
-    """
+    """Every rv orbit has a near-circular speed in m/s, catching km/s values the schema accepts."""
     rows = _rv_blocks()
     assert rows, "no rv orbits found - did the scenario format change?"
     for name, r, v in rows:

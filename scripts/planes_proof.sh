@@ -1,26 +1,19 @@
 #!/usr/bin/env bash
-# Two birds, two binaries, one world: the factory's claim, read from inside the
-# containers that booted them.
+# Check that each vehicle in a two-vehicle fleet runs firmware built for it.
 #
-# A per-vehicle build list is only a claim until a flight shows that the binary
-# a craft actually ran was cut for THAT craft. So: raise the twin world, read
-# each container's own plane through its own mount (the organ one bird carries
-# and its twin does not, the provenance stamp each sees, the wake table each
-# landed), and grade every claim where it is true rather than where it is
-# convenient. Nothing is read from the host: a host-side witness would pass with
-# the wrong directory mounted, which is the failure this bench exists to catch.
+# Reads, from inside each container, whether the camera app was compiled, the
+# provenance stamp, and the startup table used at boot. Reading from the host
+# would miss a wrong mount.
 #
-#   scripts/planes_proof.sh                       # twin_cam: chief with the eye, deputy without
-#   PLANES_SCENARIO=... scripts/planes_proof.sh   # any world of two birds whose organs differ
+#   scripts/planes_proof.sh                       # twin_cam: chief has a camera, deputy does not
+#   PLANES_SCENARIO=... scripts/planes_proof.sh   # any two-vehicle scenario whose apps differ
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 RUNTIME="${RUNTIME:-docker}"
 SCENARIO="${PLANES_SCENARIO:-sim/scenarios/twin_cam.toml}"
-# The compiled organ this bench grades and the birds on either side of it.
-# twin_cam mounts a camera on chief only; a world where that is not true proves
-# nothing, and the first pair of witnesses says so rather than passing quietly.
+# The app present on WITH and absent on WITHOUT.
 EYE_APP="${PLANES_EYE_APP:-cam}"
 WITH="${PLANES_WITH:-chief}"
 WITHOUT="${PLANES_WITHOUT:-deputy}"
@@ -45,13 +38,9 @@ read_inside() { $RUNTIME exec "orrery-$1" bash -c "$2" 2>/dev/null; }
 cleanup() { bash "$REPO/scripts/fleet.sh" down >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-# The world raises both craft and refuses any boot that cannot account for
-# itself; every witness below reads what that refusal vouched for, from the
-# other side of the container wall.
 bash "$REPO/scripts/fleet.sh" up "$SCENARIO" || exit 1
 
-# 1. The compile lists differ where the mounts do: the eye's object file is in
-#    one plane and not the other, as each craft itself sees it.
+# 1. The camera app is compiled for one vehicle and not the other.
 inside "$WITH" "test -e '$SO_PATH'"
 check $? "orrery-$WITH flew a plane that compiled ${EYE_APP}.so" "read through its own mount"
 inside "$WITHOUT" "test -e '$SO_PATH'"
@@ -59,8 +48,7 @@ inside "$WITHOUT" "test -e '$SO_PATH'"
 check $? "orrery-$WITHOUT flew a plane that compiled NO ${EYE_APP}.so" \
     "absent, as its bird never mounted the organ"
 
-# 2. Two builds, two provenances: each container reads its own stamp through its
-#    own mount, and each equals what the guard computes for that bird here.
+# 2. Each container's stamp matches this tree, and the two stamps differ.
 stamp_with="$(read_inside "$WITH" "head -n1 '$STAMP_PATH'")"
 stamp_without="$(read_inside "$WITHOUT" "head -n1 '$STAMP_PATH'")"
 for pair in "$WITH:$stamp_with" "$WITHOUT:$stamp_without"; do
@@ -78,8 +66,7 @@ done
 check $? "the two craft booted two different builds" \
     "${stamp_with:0:12} against ${stamp_without:0:12}"
 
-# 3. Each craft woke through its OWN scenario table - not the image fallback and
-#    not its neighbour's: the boot sentence carries the vehicle name.
+# 3. Each vehicle booted from its own scenario startup table.
 for bird in "$WITH" "$WITHOUT"; do
     log="$($RUNTIME logs "orrery-$bird" 2>&1 || true)"
     if grep -q "startup table: scenario door ($bird)" <<<"$log"; then

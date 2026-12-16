@@ -1,7 +1,5 @@
 #!/bin/bash
-# orrery_defs/cpu2/container-start: boot on this CPU's landed startup table.
-# Same door law as cpu1 (see that script); the yard flies cpu1 today, and
-# cpu2 keeps the law so a second CPU never silently opts out of it.
+# Boot cpu2 on the vehicle's startup table, as cpu1/container-start does.
 
 TABLE="cf/cfe_es_startup.scr"
 if [ -n "${ORRERY_VEHICLE:-}" ] && [ -f "cf/cfe_es_startup.${ORRERY_VEHICLE}.scr" ]; then

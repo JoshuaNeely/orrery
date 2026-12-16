@@ -1,8 +1,7 @@
-"""CAM ground probe: command the cameras, read both views, watch the store.
+"""CAM ground probe: command the cameras, compare commanded and actual state, check the store.
 
-CAM_HK (what the flight software commanded) and BSK_LINK_CAM_STATE_TLM (what
-the device confirms) must converge; they diverge only where the app refuses a
-command and EVS says so. Modes: control, spam, record, twins, store, snap.
+CAM_HK (commanded) and BSK_LINK_CAM_STATE_TLM (device) must agree except where
+the app refuses a command. Modes: control, spam, record, twins, store, snap.
 """
 
 from __future__ import annotations
@@ -27,10 +26,10 @@ CAM_PACKETS = (
 
 
 class CamHk:
-    """The commanded view: one decoded CAM_HK_TLM packet."""
+    """One decoded CAM_HK_TLM packet: the commanded camera state."""
 
     def __init__(self, pkt: bytes, model: Packet) -> None:
-        """Decode CAM_HK_TLM: what the bus was told, leaf by leaf."""
+        """Decode CAM_HK_TLM."""
 
         def u(leaf: str) -> int:
             return model.wire_get(pkt, leaf)
@@ -59,10 +58,10 @@ class CamHk:
 
 
 class CamState:
-    """One BSK_LINK_CAM_STATE_TLM: what the device is, not what was asked."""
+    """One decoded BSK_LINK_CAM_STATE_TLM packet: the actual camera state."""
 
     def __init__(self, pkt: bytes, model: Packet) -> None:
-        """Decode BSK_LINK_CAM_STATE_TLM: what the device is."""
+        """Decode BSK_LINK_CAM_STATE_TLM."""
 
         def u(leaf: str) -> int:
             return model.wire_get(pkt, leaf)
@@ -73,11 +72,11 @@ class CamState:
         self.shutter = u(".Shutter")
         self.rate = wire_float(pkt, model.byte_offset(".RenderRateS"))
         self.captured = u(".Captured")
-        self.frames_recorded = u(".FramesRecorded")  # store outlet sends
-        self.snapshots = u(".Snapshots")  # shutter-pulse deliveries
+        self.frames_recorded = u(".FramesRecorded")  # captures sent to the store
+        self.snapshots = u(".Snapshots")  # triggered single captures
 
     def key(self) -> tuple[int, float]:
-        """The state identity: transitions are (shutter, rate) pairs."""
+        """Return the (shutter, rate) pair that identifies a state transition."""
         return (self.shutter, round(self.rate, 6))
 
     def __str__(self) -> str:
@@ -90,10 +89,10 @@ class CamState:
 
 
 class CamStorage:
-    """One BSK_LINK_CAM_STORAGE_TLM: bsk_link's /cf/img ledger."""
+    """One decoded BSK_LINK_CAM_STORAGE_TLM packet: bsk_link's /cf/img totals."""
 
     def __init__(self, pkt: bytes, model: Packet) -> None:
-        """Decode BSK_LINK_CAM_STORAGE_TLM: the store's own totals."""
+        """Decode BSK_LINK_CAM_STORAGE_TLM."""
         self.sim_time_s = wire_float(pkt, model.byte_offset(".SimTimeS"))
         self.files_stored = model.wire_get(pkt, ".FilesStored")
         self.bytes_stored = model.wire_get(pkt, ".BytesStored")
@@ -114,7 +113,7 @@ class CamStorage:
         )
 
     def recorder_str(self) -> str:
-        """The recorder half on one line: the bound and what did about it."""
+        """Format the recorder capacity, usage and eviction counters on one line."""
         return (
             f"capacity={self.capacity_bytes}B/{self.capacity_files} files "
             f"now={self.files_now}/{self.capacity_files} used={self.used_bytes}B "
@@ -130,12 +129,12 @@ def set_config(model: Packet, seq: int, shutter: int, camera_id: int, rate_s: fl
 
 
 def snap(cmd_model: Packet, seq: int) -> bytes:
-    """Build a CAM_CMD FC 2 SNAP: the shutter pulse, header-only with no argument."""
+    """Build a CAM_CMD FC 2 SNAP trigger (header only, no payload)."""
     return build_cmd(cmd_model.msgid, 2, seq=seq)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Drive (or just watch) one camera run; returns process exit code."""
+    """Drive or watch one camera run and return the process exit code."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--instance", type=int, default=0, help="fleet port block")
     ap.add_argument(
@@ -163,10 +162,8 @@ def main(argv: list[str] | None = None) -> int:
         f"CamState=0x{cs_model.msgid:04X} CamStorage=0x{store_model.msgid:04X} mode={args.mode}"
     )
 
-    # Cadence (spam), in wall seconds from connect; the paced sim keeps these
-    # ~= sim seconds. The close waits for the boot stream to end (firstPass
-    # streams 11 renders past every check, so closing earlier would grade the
-    # shutter against a pattern it does not own).
+    # Spam-mode schedule in wall seconds from connect (about sim seconds when paced).
+    # The first close waits until the boot render stream has ended.
     sends = {
         20.0: ("accept-close", (0, 1, 4.0)),
         34.0: ("accept-reopen", (1, 1, 4.0)),
@@ -175,11 +172,8 @@ def main(argv: list[str] | None = None) -> int:
         42.0: ("ghost-eye", (1, 7, 2.0)),
         45.0: ("accept-restore", (1, 1, 2.0)),
     }
-    # The two-camera script: every order is well-formed (refusals belong to the
-    # command run), each camera gets its own cadence, and the closing/reopening
-    # targets camera 2 while camera 1 holds a DIFFERENT commanded pair, so the
-    # audit can prove camera 1 never blinked. One commanded pair per vehicle:
-    # this proves the pair follows the named camera, not the other way round.
+    # Two-camera schedule: camera 2 closes and reopens while camera 1 holds a
+    # different setting, so commands to one camera must not affect the other.
     sends_twins = {
         18.0: ("eye2-open", (1, 2, 3.0)),
         28.0: ("eye1-fast", (1, 1, 2.5)),
@@ -188,13 +182,9 @@ def main(argv: list[str] | None = None) -> int:
     }
     if args.mode == "twins":
         sends = sends_twins
-    # The pulse script: the bench scenario declares the outlet door pulse-only
-    # (record_mode = "snap"), so the cadence never admits anything and every
-    # frame that lands is a pulse's doing. The first pulse fires while the
-    # camera streams; the second fires after the shutter closes: it opens the
-    # shutter, delivers one frame, and closes it again. The pre-pulse line
-    # records what the device had already captured, so the run can prove the
-    # pulse's frame is newer than the ask, never an old file handed over early.
+    # Snap schedule: the scenario stores only triggered captures (record_mode = "snap").
+    # One trigger fires while streaming, one after the shutter closes; a trigger on a
+    # closed shutter opens it for one frame and closes it again.
     sends_snap = {8.0: ("stream-open", (1, 1, 1.0)), 48.0: ("shutter-close", (0, 1, 1.0))}
     pulses = {30.0: "pulse-open-leg", 55.0: "pulse-closed-leg"}
     sent: list[str] = []
@@ -207,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     last_store: CamStorage | None = None
     store_seen = 0
     transitions: list[CamState] = []  # distinct (shutter, rate) states, in order
-    by_id: dict[int, CamState] = {}  # latest confirmed view per camera (twins)
+    by_id: dict[int, CamState] = {}  # latest device state per camera (twins)
     trans_by_id: dict[int, list[CamState]] = {}  # per-camera transitions (twins)
     closed_window: list[tuple[float, int]] = []  # (t, captured) while shutter closed
     last_poll = 0.0
@@ -264,9 +254,7 @@ def main(argv: list[str] | None = None) -> int:
                 cs_seen += 1
                 state = CamState(pkt, cs_model)
                 if args.mode == "twins":
-                    # Per-camera screening: read the device view BY CAMERA -
-                    # the id in the frame decides which instrument a
-                    # transition belongs to.
+                    # Track transitions per camera id.
                     by_id[state.camera_id] = state
                     per_eye = trans_by_id.setdefault(state.camera_id, [])
                     if not per_eye or per_eye[-1].key() != state.key():
@@ -281,9 +269,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.mode == "snap" and (
                     last_cs is None or state.snapshots != last_cs.snapshots
                 ):
-                    # The delivery moment, on its own line: the bench grades
-                    # the pulse's timing from here - a snapshot arriving late
-                    # is a cadence frame, not a pulse.
+                    # Log the delivery time of each triggered capture.
                     print(f"t={now:5.1f}s pulse witness: {state}")
                 last_cs = state
             elif msgid == store_model.msgid:
@@ -317,10 +303,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         verdict = "CAM CONTROL OK" if not reasons else "CAM CONTROL FAILED"
     elif args.mode == "record":
-        # The camera is a payload. Nobody commands anything here - the
-        # outlet lives in TOML (record_rate) and its whole life must be
-        # visible without a single uplink: sim sends (CamState.recorded),
-        # bsk_link files (CamStorage), and the four-number HK repeating both.
+        # No commands: recording is configured by record_rate in the scenario TOML.
+        # CamState.recorded, CamStorage and CAM_HK must all show it.
         keys = []
         if last_store is None:
             reasons.append("no CamStorage frame ever arrived: the ledger is deaf")
@@ -347,13 +331,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
         verdict = "CAM RECORD OK" if not reasons else "CAM RECORD FAILED"
     elif args.mode == "store":
-        # The recorder bounds, read off the wire. The bench scenario sizes a
-        # tiny recorder (a few frames of empty sky), so the run must show
-        # the whole life: declared size arrived (never state 3), files
-        # landed, the watermark passed, the bound refused - and the loud
-        # absence: nothing is requested on this bench, so no receipt was
-        # ever proven, nothing was evictable, and the eviction counter stays
-        # zero. A store that recycles unproven bytes fails here by name.
+        # The scenario sizes a tiny recorder: files must be stored, the capacity
+        # must refuse captures, and with no transfers nothing may be evicted or acked.
         if last_store is None:
             reasons.append("no CamStorage frame ever arrived: the ledger is deaf")
         else:
@@ -387,11 +366,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"recycled {last_store.files_evicted}, but only {last_store.files_stored} "
                     f"landed and {last_store.files_now} stand: a deletion out of nothing"
                 )
-            # evicted > 0 alongside acked == 0 is not a violation by itself:
-            # receipts can be INHERITED (a catalog carried them across a
-            # boot), and the wire cannot tell inherited from invented. The
-            # bench scripts check that where it is observable: on the named
-            # recycled lines and the boot's "proven=N carried" event.
+            # evicted > 0 with acked == 0 is allowed: acks can carry over from a previous boot.
             if last_store.transfers_acked != 0:
                 reasons.append(
                     "a class 1 completion was counted as receipt: 'sent' is not 'received'"
@@ -415,10 +390,7 @@ def main(argv: list[str] | None = None) -> int:
                         "FramesTransferred moved with no request flown: a lie, not a feature"
                     )
             if last_cs is not None:
-                # Refusals are a SUBSET of the recorded-vs-stored divergence:
-                # the airgap can eat frames too. More refusals than divergence
-                # would mean the same loss counted twice, or a counter inventing
-                # captures nobody sent.
+                # Refused captures are a subset of recorded-minus-stored.
                 diverged = last_cs.frames_recorded - last_store.files_stored
                 if last_store.captures_lost > diverged:
                     reasons.append(
@@ -427,13 +399,8 @@ def main(argv: list[str] | None = None) -> int:
                     )
         verdict = "CAM STORE OK" if not reasons else "CAM STORE FAILED"
     elif args.mode == "snap":
-        # The shutter-pulse rule, read from the ground: two asks left the bus,
-        # two frames left the shutter, two files landed - and nothing else
-        # did, because this bench's record door is pinned shut. The HK/SimState
-        # pair must agree exactly: a pulse the sim swallowed silently is the
-        # defect this whole surface was built to make loud. And the run that
-        # pulsed a CLOSED shutter must end CLOSED: a pulse borrows the shutter,
-        # it does not re-decide the ground's steady command.
+        # Two triggers sent, two captures delivered, two files stored, and nothing else.
+        # A trigger on a closed shutter must leave it closed.
         if last_cs is None or last_store is None or last_hk is None:
             reasons.append("the pulse leg went deaf on the device, ledger, or HK view")
         else:
@@ -455,9 +422,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
         verdict = "CAM SNAP OK" if not reasons else "CAM SNAP FAILED"
     elif args.mode == "twins":
-        # The two-eyed rule, screened from the ground: both cameras confirm
-        # themselves independently, the commanded pair follows the NAMED
-        # camera, and a command aimed at one camera never edits the other.
+        # Both cameras report independently and a command to one never changes the other.
         if not {1, 2} <= set(by_id):
             reasons.append(f"the device view never showed both eyes: ids={sorted(by_id)}")
         for eye_id, state in sorted(by_id.items()):
@@ -479,9 +444,7 @@ def main(argv: list[str] | None = None) -> int:
                 reasons.append(f"the twins leg refused {last_hk.errs} well-formed orders")
             if last_hk.camera_id != 2:
                 reasons.append(f"the commanded eye ended at {last_hk.camera_id}, want 2")
-            # Per-camera divergence audit, the twins run's own screen: CAM_HK is the
-            # commander's word for ONE camera; that camera's CamState is the
-            # device's word. They must agree exactly - for the named camera.
+            # CAM_HK reports the last commanded camera; its CamState must match exactly.
             if eye2 is not None and (last_hk.shutter, round(last_hk.rate_cmd, 3)) != eye2.key():
                 reasons.append(
                     f"per-eye divergence: CAM_HK commands {last_hk.shutter}/"

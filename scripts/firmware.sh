@@ -1,46 +1,18 @@
 #!/usr/bin/env bash
-# Firmware provenance: refuse to fly an orrery this tree did not build.
+# Firmware provenance: refuse to launch firmware this tree did not build.
 #
-#   scripts/firmware.sh stamp   write the stamp (cfs_mission/build.sh does this
-#                               at the end of every successful build)
-#   scripts/firmware.sh check   refuse if the stamp disagrees (every launcher
-#                               of container-start does this)
-#   scripts/firmware.sh current ask the same question without the refusal: exit
-#                               0 when the plane on disk matches this tree, so a
-#                               launcher rebuilds only what disagrees
+#   scripts/firmware.sh stamp   write the stamp (cfs_mission/build.sh runs this)
+#   scripts/firmware.sh check   fail if the stamp disagrees with this tree
+#   scripts/firmware.sh current exit 0 if the build matches this tree, silently
 #   scripts/firmware.sh hash    print the provenance hash
-#   scripts/firmware.sh inputs  print what the hash is taken over
+#   scripts/firmware.sh inputs  print the files the hash covers
 #
-# WHY. Launchers start cfs_mission/mission/build/exe/cpu1/container-start -
-# a binary that sits on disk whether or not it matches the sources that
-# produced it. The registry digest baked into the firmware catches a REGISTRY
-# change; a trajectory digest may or may not move for anything else. Neither
-# says the plain sentence "you edited C and rebuilt nothing", and the cost of
-# not saying it is an afternoon debugging flight software that is not the
-# flight software in front of you. This says it before the container starts,
-# not three minutes into a boot.
-#
-# The stamp is a CONTENT hash of the inputs, not an mtime comparison, and
-# that distinction is the whole design: a `git checkout` rewrites mtimes
-# without changing a byte, so an mtime guard cries wolf after every branch
-# switch, gets ignored, and dies the way ignored guards die. Inputs are the
-# tracked files under cfs_mission/ that the compiler reads - including the
-# generated part headers, so a rendered registry edit counts as an input and
-# an unrendered one is caught twice over - plus the cFS pin in
-# cfs_mission/cfs.lock: the core is fetched, not vendored, so the pin is the
-# fact to record, and moving it is a deliberate act that must re-fleet the
-# orrery. Prose is not an input; see provenance_inputs().
-#
-# Escape hatch: ORRERY_ALLOW_STALE=1 flies anyway and SAYS SO on every
-# launch, for the case where the guard is right and you still want the flight.
+# The stamp is a content hash (mtimes change on checkout) of the build inputs
+# under cfs_mission/ plus the cFS pin. ORRERY_ALLOW_STALE=1 skips the check.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# ORRERY_VEHICLE aims this guard at ONE bird's plane -
-# `mission/build-<vehicle>/` - exactly as build.sh built it. Unset grades the
-# all-parts plane at `mission/build`, which is what cfs_mission/build.sh
-# compiles when no vehicle was named. The name is checked before it can touch
-# any path.
+# ORRERY_VEHICLE selects mission/build-<vehicle>/; unset selects the all-parts mission/build/.
 ORRERY_VEHICLE="${ORRERY_VEHICLE:-}"
 if [ -n "$ORRERY_VEHICLE" ] && ! [[ "$ORRERY_VEHICLE" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
     echo "firmware.sh: ORRERY_VEHICLE=$ORRERY_VEHICLE names no plane" \
@@ -58,11 +30,8 @@ die() {
     exit 1
 }
 
-# The pinned cFS core, read straight out of cfs_mission/cfs.lock. Not from git,
-# and not by calling scripts/fetch_cfs.sh: the stamp is taken inside the build
-# container and checked outside it, so the reader has to be a grep that works
-# anywhere. The two readers of the pin agree by test
-# (tests/test_firmware_guard.py), not by hope.
+# The pinned cFS commit from cfs.lock, read with grep so it works inside and outside
+# the build container. tests/test_firmware_guard.py keeps it in step with fetch_cfs.sh.
 cfs_pin() {
     local pin
     pin=$(grep -m1 -E '^[[:space:]]*commit[[:space:]]*=' "$LOCK" 2>/dev/null |
@@ -72,7 +41,7 @@ cfs_pin() {
     printf '%s\n' "$pin"
 }
 
-# What cFS is actually checked out on disk, when there is one. Empty if not.
+# The cFS commit checked out on disk, or empty.
 cfs_checkout() {
     local dir
     dir=$(grep -m1 -E '^[[:space:]]*checkout[[:space:]]*=' "$LOCK" 2>/dev/null |
@@ -82,39 +51,18 @@ cfs_checkout() {
 }
 
 
-# What the stamp is taken over: tracked files under cfs_mission/ that the
-# compiler actually reads, plus the generated files it reads that git does not
-# track - the applist fragment (which organs this plane compiles) and
-# inc/orrery_store.h (the recorder sizes bsk_link compiles in). A scenario fact
-# that reaches the binary must move the stamp, or the guard blesses a build that
-# was made from a different world. Tracked inputs exclude two things, both
-# deliberate and both tested:
-#
-#   *.md            prose is not an input. Documentation lives next to the code
-#                   and gets edited far more often than it; grounding the whole
-#                   orrery every time a sentence improves would train people to set
-#                   ORRERY_ALLOW_STALE, which is worse than no guard at all.
-#   cfs.lock        the pin is not a file to hash, it is a FACT to name: it
-#                   enters below as `cfs-pin <commit>`, so editing its prose
-#                   cannot re-stamp the mission while moving its commit must.
-#
-# Narrowing the input set is the dangerous kind of edit to this file, because a
-# guard that sees less keeps passing - so tests/test_firmware_guard.py pins both
-# the exclusions and the inclusion of every header and source that changes the
-# binary.
+# Files the stamp covers: tracked files under cfs_mission/ except *.md and cfs.lock
+# (its commit is hashed separately), plus the generated app-list fragment, store
+# header and app-list marker. tests/test_firmware_guard.py pins this set.
 provenance_inputs() {
-    # NUL-separated, because paths are data and a filename with a space is a
-    # real thing that has broken build scripts before.
+    # NUL-separated so paths may contain spaces.
     (
         cd "$REPO" 2>/dev/null || die "cannot enter $REPO to list its inputs"
         {
             "${GIT[@]}" ls-files -z -- cfs_mission 2>/dev/null |
                 grep -zv -E '\.md$|^cfs_mission/cfs\.lock$'
             if [ -n "$ORRERY_VEHICLE" ]; then
-                # A vehicle stamp hashes the organs THAT bird compiles: its
-                # own fragment, required. A missing fragment changes the
-                # input set silently, and a guard that sees less keeps
-                # passing - so this half of the rule refuses, loudly.
+                # A vehicle stamp requires that vehicle's app-list fragment.
                 frag="cfs_mission/mission/orrery_defs/mission_applist_${ORRERY_VEHICLE}.cmake"
                 [ -f "$frag" ] ||
                     die "vehicle stamp needs its fragment $frag - land it with codegen.emit_applist --vehicle"
@@ -122,18 +70,11 @@ provenance_inputs() {
             elif [ -f cfs_mission/mission/orrery_defs/mission_applist.cmake ]; then
                 printf 'cfs_mission/mission/orrery_defs/mission_applist.cmake\0'
             fi
-            # The recorder sizes reach the binary through bsk_link's own
-            # #include, so a `[[store]]` capacity is as much an input as the C
-            # file that reads it. Generated, therefore untracked, therefore
-            # named here - hashed whenever the tree carries one.
+            # Generated store sizes, compiled into bsk_link.
             if [ -f cfs_mission/mission/orrery_defs/inc/orrery_store.h ]; then
                 printf 'cfs_mission/mission/orrery_defs/inc/orrery_store.h\0'
             fi
-            # The marker is what cmake ACTUALLY read - the per-CPU passes
-            # take their fragment from this file, not from any -D. While it
-            # exists it is part of the fact this plane came from: swapping a
-            # plane's marker under a built tree moves the stamp's input set
-            # and the check says STALE, as every out-of-band edit must.
+            # The app-list choice cmake read for this build.
             if [ -f "${PLANE_DIR#"$REPO"/}/orrery_applist_choice" ]; then
                 printf '%s\0' "${PLANE_DIR#"$REPO"/}/orrery_applist_choice"
             fi
@@ -143,25 +84,15 @@ provenance_inputs() {
 
 # sha256 over "hash  path" lines in a fixed order, plus the cFS pin line.
 provenance() {
-    # cd into the repo, because `git ls-files` answers in paths relative to the
-    # REPOSITORY ROOT while callers stand wherever they stand: the mission build
-    # calls this from cfs_mission/, where "cfs_mission/mission/orrery_defs/..."
-    # resolves to nothing and the guard - correctly - refused to hash a tree it
-    # could not read. Hashing must mean the same thing from any directory, or it
-    # means nothing: the stamp would differ per caller, which is a guard that
-    # fails on Tuesdays for reasons nobody can name.
+    # Run from the repo root: input paths are root-relative.
     (
         cd "$REPO" 2>/dev/null || die "cannot enter $REPO to hash it"
         local -a inputs=()
         mapfile -d '' -t inputs < <(provenance_inputs)
         [ "${#inputs[@]}" -gt 0 ] || die "no build inputs under cfs_mission/ - refusing to hash nothing"
-        # Hash the inputs BEFORE piping them, so a failure aborts the stamp rather
-        # than flowing into it: on the other side of a pipe, the digest is computed
-        # from whatever did arrive and the pipeline's exit status belongs to `awk`.
-        # That is how a guard reports a missing file and prints a hash anyway.
+        # Hash before piping so a missing file aborts instead of yielding a partial hash.
         local sums
-        # -r: never run sha256sum with no arguments - it would read stdin, which
-        # inside a command substitution is not a failure but a hang.
+        # -r: sha256sum with no arguments would hang reading stdin.
         sums=$(printf '%s\0' "${inputs[@]}" | xargs -0 -r sha256sum) ||
             die "a tracked cfs_mission file is missing from the tree - nothing trustworthy to hash"
         {
@@ -171,10 +102,7 @@ provenance() {
     )
 }
 
-# The core on disk is allowed to disagree with the pin only until someone builds
-# against it. Checked at launch because a swapped-out core is invisible in every
-# other signal this orrery produces: the binary still boots, and the mission stops
-# reproducing somewhere else's machine.
+# Fail unless the cFS checkout on disk is at the pinned commit.
 check_core() {
     local got want
     want=$(cfs_pin) || return 1
@@ -217,14 +145,10 @@ case "$cmd" in
         provenance
         ;;
     inputs)
-        # What the stamp is taken over, one path per line. A verb rather than a
-        # comment: the safety of a narrowed input set depends on being inspectable
-        # (tests/test_firmware_guard.py asks this script, not a human).
         provenance_inputs | tr '\0' '\n'
         ;;
     stamp)
-        # Refuse to bless a build of the wrong core: the stamp is a promise about
-        # what was compiled, and the pin is part of what was compiled.
+        # never stamp a build of an unpinned core
         check_core || exit 1
         hash=$(provenance) || exit 1
         mkdir -p "$(dirname "$STAMP_FILE")"
@@ -263,10 +187,6 @@ case "$cmd" in
         echo "firmware: provenance OK ${want:0:12} (cFS $(cfs_pin | cut -c1-7))"
         ;;
     current)
-        # The launcher's stale-only question: exit 0 means the plane on disk came
-        # from this tree, so nothing is built for it. Silence is the point -
-        # `check` is the sentence a human reads, this verb is the yes/no the
-        # mission init is asked before it compiles.
         if [ "${ORRERY_ALLOW_STALE:-0}" = 1 ]; then
             exit 0
         fi

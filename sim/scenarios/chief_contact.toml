@@ -1,32 +1,10 @@
-# chief + a ground station: the contact rung's digest-immutability plant.
+# chief.toml plus a ground station, used to check that computing contact does
+# not change the trajectory digest relative to chief.toml.
 #
-# A line-by-line clone of chief.toml with ONLY the ground segment added: the
-# [[ground_station]] registry and the vehicle's reference to it. It exists to
-# be flown under the anchored ceremony (ENABLE@9 SET_GAIN@16, 100 s): the
-# trajectory digest printed here MUST be bit-identical to what chief.toml
-# plain prints under the same pins - a station computes access and feeds no
-# physics, so the cadence cannot feel it. (The digest hashes attitude
-# cadence - (tick, |omega|), sim/lockstep.py; an orbit-only leak would slip
-# past it, and the access probe is what grades the verdict.)
-# Both runs are compared inside one live session rather than across flights: a
-# cross-flight ledger drifts with orrery and is not evidence. The site sits at
-# 20.5 deg east so the equatorial bird
-# crosses AOS (min elevation 5) at t ~= 12 s: the ground track closes at the
-# inertial rate minus the spin (0.058 deg/s) and the elevation cone opens at
-# a 19.8 deg central angle - the verdict gets a dark-to-lit crossing inside
-# the graded window, and the probe predicts the same instant from those same
-# two numbers.
+#   uv run python -m sim.forge_scenario --scenario sim/scenarios/chief_contact.toml --duration 60
 #
-# chief operations plant: the full vehicle minus
-# thrusters, as a bskforge TOML. Pure plant on purpose - NO [spacecraft.fsw]:
-# the flight software lives in cFS and commands through the lockstep link.
-#
-#   uv run python -m sim.forge_scenario --scenario sim/scenarios/chief.toml --duration 60
-#
-# Physics deltas from detumble_forge.toml (which stays frozen as the parity
-# record): actuation moves to the reaction wheels, the scan grid drops to
-# 0.1 s (wheel/sensor reality; the loop ticks on the 1 s control boundaries),
-# and the rate knowledge comes from the simulated IMU, not a Python model.
+# The site at 20.5 deg east gives acquisition of signal (min elevation 5 deg)
+# at t ~= 12 s, inside the checked window.
 
 [simulation]
 name = "chief operations plant"
@@ -34,9 +12,8 @@ duration = 120.0
 
 [simulation.dt]
 dynamics = 0.1
-# fsw is the FSW tick: the world check, sensor frames, beacon and every
-# anchored digest ride this rate. It must stay an integer multiple of
-# dynamics, and retuning it re-anchors every baseline - full ceremony.
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
 fsw = 1.0
 
 [world]
@@ -45,7 +22,7 @@ central_body = "earth"
 [world.sun]
 position = [1.496e11, 0.0, 0.0]
 
-# --- the ground segment: a place on the planet, referenced below -----------
+# --- ground station -----------------------------------------------------------
 [[ground_station]]
 name = "bench_site"
 lat = 0.0
@@ -59,8 +36,8 @@ min_elevation = 5.0
 type = "centered_dipole"
 
 [[spacecraft]]
-name = "chief"  # operational identity: the COSMOS target derives from it (SAT_CHIEF)
-ground_stations = ["bench_site"]  # the contact reference: the verdict rides this bus
+name = "chief"  # COSMOS target SAT_CHIEF
+ground_stations = ["bench_site"]  # contact is computed against this station
 
 [spacecraft.hub]
 mass = 300.0
@@ -75,10 +52,7 @@ type = "rv"
 
 [spacecraft.orbit.rv]
 position = [7.0e6, 0.0, 0.0]
-# SI - metres per second. Circular at r=7000 km is sqrt(mu/r)=7546 m/s;
-# this line once said 7.5461 (km/s), which the schema cannot refuse and
-# gravity happily obeyed: the fleet free-fell until the acceptance check
-# caught it. tests/test_fleet.py keeps that from returning.
+# m/s, not km/s: circular at r = 7000 km is sqrt(mu/r) = 7546 m/s.
 velocity = [0.0, 7546.1, 0.0]
 
 [spacecraft.attitude.initial]
@@ -86,10 +60,8 @@ sigma_BN = [0.05, -0.08, 0.11]
 omega_BN_B = [0.05, -0.04, 0.03]
 
 # --- actuators: three orthogonal reaction wheels -----------------------------
-# max_torque 2 N m on a 750 kg m^2 bus closes the loop in tens of seconds;
-# momentum capacity J*omega_max = 0.2 * 628 = 125 N m s per axis vs the ~37
-# N m s the detumble from this tumble stores - comfortable, and saturation is
-# still reachable if the rule ever demands it (the effector clamps internally).
+# Capacity J*omega_max = 0.2 * 628 = 125 N m s per axis; detumbling this rate
+# stores about 37 N m s.
 
 [[spacecraft.effectors]]
 type = "reactionWheels"
@@ -113,9 +85,9 @@ max_speed = 628.0
 max_torque = 2.0
 jitter_model = "none"
 
-# --- sensing: the suite the FSW gets to know the universe through -----------
-# Bias mirrors sim/detumble_scenario.GYRO_BIAS_RADS; noise seeds are derived
-# from the ModelTag by bskforge (deterministic per scenario, no Python RNG).
+# --- sensors -----------------------------------------------------------------
+# Gyro bias matches sim/detumble_scenario.GYRO_BIAS_RADS; bskforge seeds noise
+# from each ModelTag, so runs are deterministic.
 
 [[spacecraft.sensors]]
 type = "imuSensor"
@@ -162,9 +134,7 @@ type = "magnetometer"
 name = "mag"
 noise_sigma = 1.0e-8
 
-# The vehicle's own GNSS opinion - the manifest picks the part,
-# the plant builds a SimpleNav receiver from it. Delete this block and the
-# NavState stream (0x08CF) goes silent: absence declared, not zero-filled.
+# GNSS receiver: publishes NavState (0x08CF). Without it, no NavState is sent.
 [[spacecraft.sensors]]
 type = "gpsReceiver"
 name = "gnss"

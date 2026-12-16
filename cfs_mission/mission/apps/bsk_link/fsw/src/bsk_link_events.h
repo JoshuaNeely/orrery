@@ -1,5 +1,4 @@
-/*
- * bsk_link event identifiers. / */
+/* bsk_link event identifiers. */
 
 #ifndef BSK_LINK_EVENTS_H
 #define BSK_LINK_EVENTS_H
@@ -20,24 +19,23 @@
 #define BSK_LINK_ONBOARD_INF_EID     14 /* basilisk onboard state (throttled)*/
 #define BSK_LINK_NAV_INF_EID         15 /* basilisk GNSS fix (throttled)      */
 #define BSK_LINK_ATTSTATE_INF_EID    16 /* basilisk ST attitude (throttled)      */
-#define BSK_LINK_FIT_INF_EID           17 /* fit verdict (on change only)     */
-#define BSK_LINK_FIT_ERR_EID           18 /* stale firmware vs manifest: aborts */
-#define BSK_LINK_FIT_REPORT_EID        19 /* rows claimed-or-denied, named      */
+#define BSK_LINK_FIT_INF_EID           17 /* equipment check result (on change) */
+#define BSK_LINK_FIT_ERR_EID           18 /* firmware/manifest mismatch: aborts */
+#define BSK_LINK_FIT_REPORT_EID        19 /* installed and missing rows, named  */
 #define BSK_LINK_OPNAV_INF_EID         20 /* basilisk OpNav knowledge (CAM)     */
 #define BSK_LINK_CAM_STATE_INF_EID     21 /* basilisk CamState row               */
-#define BSK_LINK_FUEL_INF_EID          22 /* basilisk fuel ledger (throttled)    */
+#define BSK_LINK_FUEL_INF_EID          22 /* basilisk fuel state (throttled)     */
 #define BSK_LINK_CAM_INF_EID           22 /* cam config forwarded to sim         */
 #define BSK_LINK_STORE_INF_EID         23 /* image file completed under /cf/img  */
 #define BSK_LINK_STORE_ERR_EID         24 /* store open/write/rename refused     */
 #define BSK_LINK_STORE_WATERMARK_INF_EID 25 /* recorder crossed the warn line    */
 #define BSK_LINK_STORE_FULL_ERR_EID      26 /* capture refused: store at its bound */
-#define BSK_LINK_STORE_EVICT_INF_EID     27 /* proven-received file recycled       */
-#define BSK_LINK_STORE_ACKWRN_INF_EID    28 /* ack-pending overflow: proof         */
-                                            /* capacity, not transfer capacity     */
+#define BSK_LINK_STORE_EVICT_INF_EID     27 /* ground-acknowledged file deleted    */
+#define BSK_LINK_STORE_ACKWRN_INF_EID    28 /* ack-pending table overflow          */
 #define BSK_LINK_BURN_INF_EID            29 /* burn frame forwarded to the sim     */
-#define BSK_LINK_WAKE_INF_EID            30 /* sequencer strobed on the frame edge  */
+#define BSK_LINK_WAKE_INF_EID            30 /* sequencer woken on the frame edge    */
 #define BSK_LINK_WAKE_ERR_EID            31 /* sequencer wake refused by the bus     */
-#define BSK_LINK_CONTACT_INF_EID         32 /* basilisk access verdict (contact)     */
+#define BSK_LINK_CONTACT_INF_EID         32 /* basilisk ground access (contact)      */
 #define BSK_LINK_POWER_STATE_INF_EID     34 /* basilisk electrical budget (power)    */
 #define BSK_LINK_TIME_SET_INF_EID        35 /* clock set accepted, agrees with frame */
 #define BSK_LINK_TIME_SET_ERR_EID        36 /* clock cmd refused (mode/dir/schema)   */
@@ -45,9 +43,9 @@
 #define BSK_LINK_TIME_SYNC_INF_EID       38 /* time authority changed by the ground  */
 #define BSK_LINK_THERMAL_STATE_INF_EID   39 /* basilisk temperature gauge (thermal)  */
 #define BSK_LINK_HINGE_STATE_INF_EID     40 /* basilisk hinged appendage (structure) */
-#define BSK_LINK_DOWNLINK_STATE_INF_EID  41 /* basilisk downlink ledger (traffic)    */
-#define BSK_LINK_LAW_INF_EID               42 /* one plant-law handover forwarded    */
-#define BSK_LINK_AUTHORITY_STATE_INF_EID  43 /* basilisk effector authority ledger  */
+#define BSK_LINK_DOWNLINK_STATE_INF_EID  41 /* basilisk downlink counters (traffic)  */
+#define BSK_LINK_LAW_INF_EID               42 /* control mode change forwarded      */
+#define BSK_LINK_AUTHORITY_STATE_INF_EID  43 /* basilisk effector authority table   */
 #define BSK_LINK_SUN_ASPECT_INF_EID      33 /* basilisk sun aspect                  */
 
 #endif /* BSK_LINK_EVENTS_H */

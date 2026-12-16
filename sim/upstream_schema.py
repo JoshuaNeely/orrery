@@ -1,9 +1,7 @@
-"""The bskforge hardware blocks this repo's registry may name.
+"""bskforge hardware block names that `registry/parts.toml` may reference.
 
-Read from the schema rather than hand-kept, so a `registry/parts.toml` row
-naming a type upstream dropped fails the parts check instead of building a wire
-nothing feeds. bskforge is imported inside the functions: `sim.parts` stays
-readable without it.
+Read from the bskforge schema so a row naming a removed type fails the parts
+check. bskforge is imported lazily so `sim.parts` works without it.
 """
 
 from __future__ import annotations
@@ -12,10 +10,9 @@ from typing import Union, get_args, get_origin
 
 
 def schema_hardware_blocks() -> set[str]:
-    """Hardware declared INSIDE an effector block: [spacecraft.effectors.fuel_tank].
+    """Return hardware blocks nested in effectors, e.g. [spacecraft.effectors.fuel_tank].
 
-    Derived from the schema, not hand-kept: an optional field whose type is
-    another effector-schema model is a block; lists of devices stay out.
+    An optional field whose type is an effector-schema model counts; device lists do not.
     """
     from bskforge.schema import effectors as effector_schema
     from bskforge.schema.effectors import EffectorConfig
@@ -34,11 +31,9 @@ def schema_hardware_blocks() -> set[str]:
 
 
 def schema_craft_hardware_blocks() -> set[str]:
-    """Hardware declared at CRAFT level: ``[spacecraft.power]``.
+    """Return spacecraft-level hardware sections, e.g. ``[spacecraft.power]``.
 
-    Not derived from field shape: a craft-level optional model is as likely a
-    scenario knob as hardware. A section is hardware when a parts row mounts
-    a wire on it, and the loader refuses rows naming types the schema lacks.
+    These are the parts-registry types that are also SpacecraftSection fields.
     """
     from bskforge.schema.spacecraft import SpacecraftSection
 

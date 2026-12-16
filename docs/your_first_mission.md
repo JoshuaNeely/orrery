@@ -1,81 +1,64 @@
 # Your first mission
 
-You do not need to know cFS, Basilisk, or anything about how this project is
-built inside. You need a text editor and one file. This page takes you from
-empty file to flying mission.
+This page takes you from an empty file to a flying mission. You do not need
+to know cFS or Basilisk; you need a text editor and one TOML file.
 
 ## What a scenario is
 
-A scenario is one TOML file in `sim/scenarios/`. It says four things:
+A scenario is one TOML file in `sim/scenarios/`. It says:
 
 - **how long** the mission runs,
-- **what world** the spacecraft live in (the sun, the magnetic field),
-- **which spacecraft** exist, and where each starts out in orbit,
-- **what hardware is bolted to each one** — sensors it can see with,
-  effectors it can push with.
+- **what environment** the spacecraft fly in (central body, Sun, magnetic field),
+- **which spacecraft** exist and where each starts in orbit,
+- **what hardware each one carries**: sensors and effectors.
 
-That file is the mission's only source of truth. The ground station's command
-and telemetry definitions, the list of programs each onboard computer boots,
-and even which organics get *compiled into the flight binary* are all derived
-from it. The simulator, the flight software, and the ground station can never
-disagree, because they were all generated from the same sentences you wrote.
+Everything else is derived from that file: the COSMOS command and telemetry
+definitions, the apps each flight computer boots, and which apps are compiled
+into each spacecraft's flight software.
 
 ## What you need
 
-Docker and [uv](https://docs.astral.sh/uv/). That's all — no cFS source, no
-simulator install, no ground-station setup. The first run downloads the pinned
-copies and builds them (a few minutes, once), and refuses to launch anything
-until those builds succeed. The same first run fetches the ephemeris kernels that
-`lunar_pair.toml` places its Moon and Sun with (about 114 MiB, into the engine
-volume); `uv run python -m sim.kernels --check` says where they live and what is
-missing.
+Docker and [uv](https://docs.astral.sh/uv/). The first run fetches and builds
+the pinned cFS, Basilisk and renderer (a few minutes, once). It also downloads
+the ephemeris kernels `lunar_pair.toml` uses (about 114 MiB);
+`uv run python -m sim.kernels --check` shows where they are and what is missing.
 
 ```bash
 git clone https://github.com/stephen-ritter/orrery && cd orrery
 ```
 
-## See one fly before you write one
+## Run an example first
 
 ```bash
-scripts/fleet.sh up sim/scenarios/twin_ops.toml   # build, launch, wait until both craft report healthy
-scripts/fleet.sh status                           # who is up, the world's latest line, the last receipt
-scripts/fleet.sh down                             # stop; the world's own log carries its physics fingerprint
+scripts/fleet.sh up sim/scenarios/twin_ops.toml       # build, launch, wait for both spacecraft to boot
+scripts/fleet.sh status sim/scenarios/twin_ops.toml   # containers, the world's latest log line, the last flight record
+scripts/fleet.sh down                                 # stop; the world logs its trajectory digest
 ```
 
-Optional, to watch it from a ground control screen: `scripts/cosmos_stack.sh`
-starts a real ground station at http://localhost:2900 — targets `SAT_CHIEF`
-and `SAT_DEPUTY`, streaming live telemetry.
+To watch from a ground station, run `scripts/cosmos_stack.sh`. COSMOS starts
+at http://localhost:2900 with targets `SAT_CHIEF` and `SAT_DEPUTY`.
 
-## Copy the nearest mission, then edit
+## Copy the nearest example
 
-Writing a mission from an empty file is possible and rarely worth it. The
-example missions differ along exactly the axes a mission differs along:
-
-| Start from | It is |
+| Start from | What it is |
 | --- | --- |
-| `chief.toml` | one spacecraft: wheels, sensors, no camera |
-| `twin_ops.toml` | two spacecraft in one world, mounted differently |
-| `camera_ops.toml` | a spacecraft that declares a camera |
-| `camera_downlink.toml` | one spacecraft whose images reach the ground: the mission plant |
-| `lunar_pair.toml` | two spacecraft on one bound relative orbit, in a world the ephemerides place |
+| `chief.toml` | one spacecraft: wheels and sensors, no camera |
+| `twin_ops.toml` | two spacecraft in one simulation, with different hardware |
+| `camera_ops.toml` | a spacecraft with a camera |
+| `camera_downlink.toml` | one spacecraft whose images are downlinked; the end-to-end mission scenario |
+| `lunar_pair.toml` | two spacecraft on a bound relative orbit, with ephemeris-placed Moon and Sun |
 
 ```bash
 cp sim/scenarios/chief.toml sim/scenarios/my_mission.toml
 ```
 
-## Or start from a clean sheet: your first bird
+## Or write one from scratch
 
-Copying is what you do once you know which mission is nearest. To know the
-feeling of the whole circuit, write one vehicle from scratch — a file, a
-name orrery has never launched, and nothing else to edit anywhere:
+A new spacecraft needs only a scenario file with a name orrery has not used:
 
-```toml my-first-bird
-# my first bird: a file, a name of your own, and orrery builds everything
-# else. This is the whole file orrery needs: `scripts/fleet.sh up` takes a file
-# like this one and launches it, so what you read here is literally what boots.
-
+```toml
 [simulation]
-name = "my first bird"
+name = "my first spacecraft"
 duration = 120.0
 
 [simulation.dt]
@@ -89,7 +72,7 @@ central_body = "earth"
 type = "centered_dipole"
 
 [[spacecraft]]
-name = "wren"                      # a name orrery has never launched: nothing else to edit
+name = "wren"                      # a new name; nothing else needs editing
 
 [spacecraft.hub]
 mass = 150.0
@@ -103,10 +86,10 @@ izz = 240.0
 type = "rv"
 
 [spacecraft.orbit.rv]
-position = [7.0e6, 0.0, 0.0]
-velocity = [0.0, 7546.1, 0.0]      # m/s (yes, metres): circular orbit at 7000 km
+position = [7.0e6, 0.0, 0.0]       # m
+velocity = [0.0, 7546.1, 0.0]      # m/s: circular orbit at 7000 km radius
 
-# --- point with three wheels: the rule wants authority on every axis ---------
+# --- three reaction wheels: attitude control needs authority on every axis ---
 
 [[spacecraft.effectors]]
 type = "reactionWheels"
@@ -127,7 +110,7 @@ direction_B = [0.0, 0.0, 1.0]
 max_speed = 1200.0
 max_torque = 0.2
 
-# --- sense: the IMU is the FSW's inner balance; the camera earns the attitude row
+# --- sensors -----------------------------------------------------------------
 
 [[spacecraft.sensors]]
 type = "imuSensor"
@@ -142,91 +125,77 @@ type = "magnetometer"
 name = "mag"
 ```
 
-Save it as `sim/scenarios/my_first_bird.toml`, and launch:
+Save it as `sim/scenarios/my_first_spacecraft.toml` and launch:
 
 ```bash
-scripts/fleet.sh up sim/scenarios/my_first_bird.toml
+scripts/fleet.sh up sim/scenarios/my_first_spacecraft.toml
 ```
 
-Read the run as product, not noise: the launcher says `generated services:
-wren` (compose learned your bird from the file), the mission init says
-`[plane] building wren` (every bird flies the firmware cut for it, and a new
-name is built rather than borrowed), the boot door says
-`startup table: scenario door (wren)` (it woke the wake list
-your mounts imply, and the run refuses if it woke anything else), and the
-ground opens `gs_tcp downlink :5050`. Then `fleet.sh status` while it
-flies, `down` when done — which prints the trajectory fingerprint of the
-physics your file actually ran. The ground face arrives too:
-`scripts/regen_defs.sh sim/scenarios/my_first_bird.toml` writes the COSMOS
-defs for SAT_WREN *and* its `carries` screen, cataloging the camera beside
-the wheels without anyone typing either.
+The launch output shows each step:
+
+- `generated services: wren`: compose services were generated for the new name.
+- `[plane] building wren`: firmware is built for this spacecraft.
+- `startup table: scenario door (wren)`: the flight software booted the app
+  list derived from its hardware.
+- `gs_tcp downlink :5050`: the ground link is open.
+
+Use `fleet.sh status` while it flies and `fleet.sh down` when done.
+`scripts/regen_defs.sh sim/scenarios/my_first_spacecraft.toml` writes the
+COSMOS definitions for `SAT_WREN` and its equipment screen.
 
 ## The file, block by block
 
 ```toml
 [simulation]
-duration = 120.0        # seconds of simulated flight
+duration = 120.0        # seconds of simulated time
 
-[world]                 # the sun — leave as is for your first mission
-[environment]           # Earth's magnetic field — leave as is
+[world]                 # central body and Sun
+[environment]           # magnetic field
 
 [[spacecraft]]
-name = "chief"          # the ONLY identity you write; see below
+name = "chief"          # the spacecraft's identity; see below
 
-[spacecraft.hub]        # the bus: mass and inertia, kg and kg·m²
+[spacecraft.hub]        # mass (kg) and inertia (kg·m²)
 mass = 300.0
 
-[spacecraft.orbit]      # where it starts: position and velocity
+[spacecraft.orbit]      # initial position and velocity
 type = "rv"
 [spacecraft.orbit.rv]
-position = [7.0e6, 0.0, 0.0]    # METERS — 7.0e6 m is 7000 km altitude-ish
-velocity = [0.0, 7546.1, 0.0]   # METERS PER SECOND — a km/s value here
-                                # sinks a spacecraft from orbit and the
-                                # physics won't warn you, it will obey
+position = [7.0e6, 0.0, 0.0]    # metres
+velocity = [0.0, 7546.1, 0.0]   # metres per second, not km/s
 
-[[spacecraft.sensors]]  # a device it can see with
-type = "starTracker"    #   must be a registered type (see below)
-name = "st"             #   this vehicle's name for this instance
+[[spacecraft.sensors]]  # a sensor
+type = "starTracker"    #   must be a type in registry/parts.toml
+name = "st"             #   this instance's name
 
-[[spacecraft.effectors]]  # a device it can push with
+[[spacecraft.effectors]]  # an actuator
 type = "reactionWheels"
 inertia = 0.2
 ```
 
-Everything else in the example files (`[spacecraft.attitude.initial]`,
-noise terms, wheel tables) is starting conditions and hardware detail: safe
-to edit later, safe to leave alone now.
+The other blocks in the examples (`[spacecraft.attitude.initial]`, noise
+terms, wheel tables) are initial conditions and hardware detail.
 
-**`name` is everything downstream.** `name = "chief"` creates the ground
-station target `SAT_CHIEF`, the telemetry stream `TRUTH_CHIEF`, and the
-onboard wake-up list `cfe_es_startup.chief.scr`. Two spacecraft in one file
-may never share a name, and the **block order** assigns ground ports (first
-block gets the default port set, the next gets the next pair) — reorder
-blocks on purpose, not by accident.
+**`name` drives everything downstream.** `name = "chief"` creates the COSMOS
+targets `SAT_CHIEF` and `TRUTH_CHIEF` and the startup table
+`cfe_es_startup.chief.scr`. Names must be unique within a file. **Block order**
+assigns ports: the first block gets the default ports, the next block the next
+set, so reorder blocks only on purpose.
 
-## The five edits people actually make
+## Common edits
 
-1. **Fly longer or shorter** — `duration`.
-2. **Rename a vehicle** — change its `name` once. A *brand-new* name the
-   orrery has never launched needs nothing else either: `up` generates its
-   container services from the scenario itself and builds its plane —
-   every bird flies the firmware cut for it, and there is no shared binary
-   for a new name to fall back on.
-   [adding a spacecraft](adding_a_spacecraft.md) walks the whole circuit.
-3. **Take a device away** — delete its `[[spacecraft.sensors]]` or
-   `[[spacecraft.effectors]]` block. This is a real edit, not a visual one:
-   the device stops streaming to the ground, the onboard program that served
-   it stops booting, and its code stops being compiled into that vehicle's
-   flight binary at all. Absence is a first-class fact.
-4. **Add a device** — copy a mount block of the type you want. The `type`
-   value must exist in `registry/parts.toml` (grep it for the exact word,
-   e.g. `grep bskforge_type registry/parts.toml`). Each vehicle has a
-   allowed-count per type; mounting a sixth sun sensor gets refused at the
-   door, naming the part and the count.
-5. **Add a second spacecraft** — copy its whole `[[spacecraft]]` block (new
-   names obey the note above). Give it a *different mount list* and you
-   have a heterogeneous fleet: each craft boots and reports exactly what it
-   carries, and the one that lacks a camera simply never mentions cameras.
+1. **Change the duration**: `duration`.
+2. **Rename a spacecraft**: change its `name`. A new name needs nothing else;
+   `up` generates its services and builds its firmware. See
+   [adding a spacecraft](adding_a_spacecraft.md).
+3. **Remove a device**: delete its `[[spacecraft.sensors]]` or
+   `[[spacecraft.effectors]]` block. Its telemetry, the app that serves it and
+   that app's code all disappear from that spacecraft.
+4. **Add a device**: copy a block of the type you want. The `type` must be a
+   `bskforge_type` in `registry/parts.toml`. Each type has a per-spacecraft
+   limit; exceeding it is an error that names the part and the limit.
+5. **Add a spacecraft**: copy a whole `[[spacecraft]]` block and give it a new
+   name. Spacecraft may carry different hardware; each reports only what it has.
 
 ## Fly it
 
@@ -234,48 +203,37 @@ blocks on purpose, not by accident.
 scripts/fleet.sh up sim/scenarios/my_mission.toml
 ```
 
-Read the output as it goes — the door is ordered, and each step refuses
-before the next: it derives each vehicle's wake-up list from the file, cuts
-the build list to what this fleet can actually wake (a mount that quietly
-requires a service the fleet can't provide stops here, naming both),
-compiles, stamps the binary with what it built from, launches, and waits for
-**every craft to report that it woke on its own list** — a vehicle silently
-booting the image's default list is a refused launch, not a lucky one.
+`up` derives each spacecraft's startup table and app list, refuses a device
+that needs an app the spacecraft cannot run, builds and stamps the firmware,
+launches, and waits until every spacecraft reports booting its own startup
+table.
 
-Then `scripts/fleet.sh status` while it flies and `scripts/fleet.sh down`
-when you are done. The world prints its trajectory fingerprint — a hash of
-the physics it actually simulated — as it ends: at the stop boundary when
-`down` takes a perpetual run, before `FLEET RUN OK` when a finite duration
-runs out. Against an unchanged world it is the same run after run — that is
-what makes a change to your file *prove* something.
+When the world ends it prints a trajectory digest, a hash of the simulated
+attitude history. An unchanged scenario gives the same digest every run.
 
-`scripts/fleet.sh run` is the one-command form of the whole exchange: fly the
-duration, land the world's log, its frame store and a receipt under
-`state/flights/`, then stop the fleet. That order is the point — the frames
-live inside the world container, so a teardown that came first would delete the
-run's only evidence. `fleet.sh wait` is the same landing on its own, for a fleet
-another shell raised.
+`scripts/fleet.sh run <scenario>` flies the full duration, saves the world log,
+camera frames and a flight record under `state/flights/`, then stops the fleet.
+The frames live inside the world container, so they are copied before the
+teardown. `fleet.sh wait` does the save step for a fleet started elsewhere.
 
-## If the door refuses you
+## Errors
 
-| It says | It means |
+| Message | Meaning |
 | --- | --- |
-| `ORRERY_VEHICLES names no vehicle` | compose was raised without the launcher — `docker compose up` refuses to guess a fleet: use `scripts/fleet.sh up <scenario.toml>` |
-| an unknown device `type` at world build | the word isn't in `registry/parts.toml` — check spelling against a `bskforge_type` row |
-| too many mounts of one type | the registry caps that part per vehicle — merge blocks or use a different name/type |
-| an entailment refusal at `up` | a part you mounted needs an onboard service this fleet can't serve — the sentence names both halves |
-| ports already in use / craft already up | an orrery is already flying: `scripts/fleet.sh down` first |
-| a trajectory fingerprint moved at `down` | the physics changed — for anchored missions this is deliberate business with a recorded reason, never a baseline edit: see [data provenance](data_provenance.md) |
+| `ORRERY_VEHICLES names no vehicle` | compose was started without `scripts/fleet.sh`; use `scripts/fleet.sh up <scenario.toml>` |
+| unknown device `type` | the type is not in `registry/parts.toml`; check the `bskforge_type` spelling |
+| too many mounts of one type | the registry limits that part per spacecraft |
+| a missing-dependency error at `up` | a device needs an app the spacecraft cannot run; the message names both |
+| ports in use | another fleet is running; run `scripts/fleet.sh down` |
+| the trajectory digest changed | the physics changed; see [data provenance](data_provenance.md) |
 
-## Where to go next
+## Next
 
-- [Adding a scenario](adding_a_scenario.md) — the complete rules this page
-  summarizes: ports, wake lists, the build-list chain, the acceptance ritual.
-- [Adding a spacecraft](adding_a_spacecraft.md) — a brand-new vehicle name,
-  end to end.
-- [Adding a part](adding_a_sensor.md) — a device type this fleet has never
-  carried before.
-- [What the scenario rules](what_the_scenario_rules.md) — exactly which
-  facts the file decides, and which file decides the rest.
-- [Your data's provenance](data_provenance.md) — what the printed hashes are
-  and when they may legitimately move.
+- [Adding a scenario](adding_a_scenario.md): ports, startup tables, app lists
+  and acceptance checks.
+- [Adding a spacecraft](adding_a_spacecraft.md): a new spacecraft name, end to end.
+- [Adding a sensor](adding_a_sensor.md): a new device type.
+- [What the scenario decides](what_the_scenario_rules.md): which facts come
+  from the scenario and which from other files.
+- [Data provenance](data_provenance.md): truth versus onboard knowledge, and
+  what the digests mean.

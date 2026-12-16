@@ -39,8 +39,7 @@ if [ "$drift" -eq 0 ]; then
     echo "CFDP SEQUENCE WIDTH OK ($WANT => 2-byte ids on both engines)"
 fi
 
-# A wider field is only safe while the redis transaction counter fits it: the
-# counter only goes up, so check it against the field's capacity.
+# The transaction counter only grows; check it still fits the field.
 API="${ORRERY_API_CONTAINER:-cosmos-openc3-cosmos-cmd-tlm-api-1}"
 BUCKET_REDIS="${ORRERY_REDIS_CONTAINER:-cosmos-openc3-redis-1}"
 # redis-cli ships in the redis container, not the API image; the password comes from the API's env.

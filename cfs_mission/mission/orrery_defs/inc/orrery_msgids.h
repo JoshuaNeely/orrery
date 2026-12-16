@@ -1,12 +1,6 @@
 /*
- * orrery custom-app Software Bus message IDs.
- *
- * Same construction as the mission's sbn_msgids.h: target MID base (from
- * global_core_api_base_msgid_values.h: cpu1 cmd 0x1800, tlm 0x0800) plus the
- * topic ID mirrored from the mission EDS XML. Ground definitions generated
- * by codegen/eds2cosmos carry the identical numbers, pinned by golden tests.
- * Registered part MsgIds are generated from registry/parts.toml into
- * orrery_part_msgids.h and included below - landing a part edits no C.
+ * orrery app Software Bus message IDs: the cpu1 MID base plus the topic ID from orrery_topicids.h.
+ * Part MIDs are generated from registry/parts.toml into orrery_part_msgids.h.
  */
 #ifndef ORRERY_MSGIDS_H
 #define ORRERY_MSGIDS_H
@@ -15,19 +9,19 @@
 #include "orrery_topicids.h"
 #include "orrery_part_msgids.h"
 
-/** \brief Ingested Basilisk sensor frame (bsk_link -> fcs, beacon) */
+/** \brief Ingested Basilisk sensor frame (bsk_link -> fcs, downlink) */
 #define BSK_LINK_SENSOR_FRAME_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_SENSOR_FRAME_TLM_TOPICID)
 
-/** \brief FCS torque command (fcs -> bsk_link -> sim, beacon) */
+/** \brief FCS torque command (fcs -> bsk_link -> sim, downlink) */
 #define BSK_LINK_TORQUE_COMMAND_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_TORQUE_COMMAND_TLM_TOPICID)
 
-/** \brief fcs housekeeping telemetry (fcs -> beacon) */
+/** \brief fcs housekeeping telemetry (fcs -> downlink) */
 #define FCS_HK_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_FCS_HK_TLM_TOPICID)
 
-/** \brief lockstep step ack (fcs -> bsk_link -> sim; bus-internal, never beacon) */
+/** \brief lockstep step ack (fcs -> bsk_link -> sim; bus-internal, not downlinked) */
 #define BSK_LINK_STEP_ACK_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_STEP_ACK_TLM_TOPICID)
 
-/** \brief fit report (bsk_link -> obc_hk; bus-internal, never beacon) */
+/** \brief installed-equipment report (bsk_link -> obc_hk; bus-internal, not downlinked) */
 #define BSK_LINK_FIT_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_FIT_STATE_TLM_TOPICID)
 
 /** \brief fcs ground commands: NOOP / ENABLE / DISABLE / BURNSTOP */
@@ -42,33 +36,28 @@
 /** \brief fcs wheel supervisor threshold with payload (ground only) */
 #define FCS_SET_WHEEL_LIMIT_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_SET_WHEEL_LIMIT_TOPICID)
 
-/** \brief fcs authority rule: ENABLE/DISABLE stamped to a frame (ground only) */
+/** \brief fcs ENABLE/DISABLE applied from a given frame (ground only) */
 #define FCS_SET_AUTHORITY_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_SET_AUTHORITY_TOPICID)
 
-/** \brief fcs plant-law handover: which side commands one effector (ground only) */
+/** \brief fcs control mode handover: who commands one effector (ground only) */
 #define FCS_SET_LAW_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_SET_LAW_TOPICID)
 
 /** \brief file downlink request with payload (ground only) */
 #define FCS_CFDP_DOWN_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_CFDP_DOWN_TOPICID)
 
-/** \brief fcs burn command with payload (ground only; own packet per the
- * SetGain rule - an argument-bearing command is its own interface) */
+/** \brief fcs burn command with payload (ground only) */
 #define FCS_BURN_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_BURN_TOPICID)
 
-/** \brief gs_tcp bridge commands: NOOP / SEND_VCC (ground only;
- * the bridge's first command channel) */
+/** \brief gs_tcp bridge commands: NOOP / SEND_VCC (ground only) */
 #define GS_TCP_CMD_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_GS_TCP_CMD_TOPICID)
 
-/** \brief gs_tcp window rebaseline (ground only; payloadless - the new
- * baseline rides the frame's GCC tag, see gs_tcp.xml) */
+/** \brief gs_tcp counter resync; the baseline is the frame's GCC tag (ground only) */
 #define GS_TCP_RESYNC_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_GS_TCP_RESYNC_TOPICID)
 
-/** \brief ground command count ledger (gs_tcp -> beacon; the bridge's first
- * telemetry row - the EDS carries it into rs_mid_table and the beacon without
- * a hand-written subscription line anywhere) */
+/** \brief ground command counter telemetry (gs_tcp -> downlink) */
 #define GS_TCP_VCC_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_GS_TCP_VCC_TLM_TOPICID)
 
-/** \brief OBC housekeeping telemetry (hk_app -> beacon) */
+/** \brief OBC housekeeping telemetry (obc_hk -> downlink) */
 #define OBC_HK_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_OBC_HK_TLM_TOPICID)
 
 /** \brief OBC hk ground commands: NOOP */
@@ -77,10 +66,7 @@
 /** \brief OBC housekeeping request (scheduler) */
 #define OBC_HK_SEND_HK_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_OBC_HK_SEND_HK_TOPICID)
 
-/* Camera payload (cam app): the command surface. SET_CONFIG is a
- * ground-only upload (its payload never reaches the sim by this MID; the app
- * re-emits the accepted command as BSK_LINK_CAM_CONFIG_TLM, the same relay
- * shape as fcs torque). */
+/* Camera (cam app). cam re-sends each accepted SET_CONFIG as BSK_LINK_CAM_CONFIG_TLM. */
 
 /** \brief cam ground commands (COSMOS -> cam) */
 #define CAM_CMD_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_CAM_CMD_TOPICID)
@@ -88,35 +74,29 @@
 /** \brief cam housekeeping request (scheduler -> cam) */
 #define CAM_SEND_HK_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_CAM_SEND_HK_TOPICID)
 
-/** \brief camera config upload (COSMOS -> cam, own packet per SetGain rule) */
+/** \brief camera config upload (COSMOS -> cam) */
 #define CAM_SET_CONFIG_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_CAM_SET_CONFIG_TOPICID)
 
-/** \brief cam housekeeping telemetry (cam -> beacon) */
+/** \brief cam housekeeping telemetry (cam -> downlink) */
 #define CAM_HK_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_CAM_HK_TLM_TOPICID)
 
-/** \brief accepted camera config (cam -> bsk_link -> sim, never gates) */
+/** \brief accepted camera config (cam -> bsk_link -> sim) */
 #define BSK_LINK_CAM_CONFIG_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_CAM_CONFIG_TLM_TOPICID)
 #define BSK_LINK_CAM_STORAGE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_CAM_STORAGE_TLM_TOPICID)
 
-/** \brief one tick of an accepted burn (fcs -> bsk_link -> sim, never gates;
- * apply-once, so a silent craft stops thrusting - see bsk_link.xml) */
+/** \brief one tick of an accepted burn (fcs -> bsk_link -> sim), applied once */
 #define BSK_LINK_BURN_COMMAND_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_BURN_COMMAND_TLM_TOPICID)
 
-/** \brief one plant-law handover (fcs -> bsk_link -> sim, never gates; apply-once,
- * so a silent craft leaves the law where the last honoured frame put it) */
+/** \brief one control mode handover (fcs -> bsk_link -> sim), applied once */
 #define BSK_LINK_LAW_COMMAND_TLM_MID \
     (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_LAW_COMMAND_TLM_TOPICID)
 #define BSK_LINK_TIME_SET_MID  (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_BSK_LINK_TIME_SET_TOPICID)
 #define BSK_LINK_TIME_SYNC_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_BSK_LINK_TIME_SYNC_TOPICID)
 
-/** \brief cFS TIME service commands (link uses SET_MET to slave MET to the
- * sim timecode) */
+/** \brief cFS TIME service commands (bsk_link sets MET from the simulation time) */
 #define ORRERY_TIME_CMD_MID (SAMPLE_CPU1_CMD_MID_BASE + ORRERY_TIME_CMD_TOPICID)
 
-/** \brief sequencer wake strobe (bsk_link -> sc, one per sensor frame)
- *
- * sc's own seat, upstream's number, sent by the link: see the wake rule in
- * orrery_topicids.h and BSK_Link_WakeSequencer. */
+/** \brief SC wakeup (bsk_link -> sc, one per sensor frame) */
 #define ORRERY_SC_WAKEUP_MID (SAMPLE_CPU1_CMD_MID_BASE + ORRERY_SC_WAKEUP_TOPICID)
 
 #endif /* ORRERY_MSGIDS_H */

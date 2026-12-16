@@ -1,27 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-    orrery camera payload (cam_app) - hand-authored on the fcs.xml
-    idiom: this XML is the single definition source for ground defs
-    (codegen/eds2cosmos), the EdsLib link DB, and - via cfe-topicids.xml
-    topics - the runtime MsgIds mirrored in orrery_defs/inc/orrery_msgids.h.
+    orrery camera (cam app).
 
-    The contract is the commanded eye: the ground points it (shutter,
-    render rate), the cam app forwards one CAM_CONFIG frame per accepted
-    command to the sim through bsk_link, and CAM_HK reports the FSW-side
-    counters beside the Recorded/Stored/Transferred witnesses - each fed
-    only by the mechanism that earns it, so a frozen or zero counter names
-    the layer that stalled. Divergence between what was commanded and what
-    the sim's CamState frame confirms is the defect class the HK catches.
-
-    Both knobs were flown before they were defined: the shutter and render
-    rate take effect at runtime in
-    the sim process (camera.cpp re-reads module fields every update;
-    vizInterface gates image requests on isOn and a renderRate modulo),
-    each is reversible mid-flight, and every transition left the
-    trajectory digest byte-identical. The modulo is also why SET_CONFIG
-    refuses renderRate <= 0 at the app: zero divides by zero, and
-    the sim door refuses again - a knob that can crash the vehicle is not
-    a knob.
+    The ground sets the shutter and render rate; cam forwards each accepted command to the
+    simulation as a CamConfig frame through bsk_link. CAM_HK reports the commanded state and
+    counters, and BSK_LINK/CamState reports what the simulation applied. SET_CONFIG refuses a
+    render rate <= 0 because vizInterface divides by it.
 -->
 <PackageFile xmlns="http://www.ccsds.org/schema/sois/seds">
   <Package name="CAM" shortDescription="Orrery camera payload (command surface)">
@@ -39,34 +23,17 @@
         </ConstraintSet>
       </ContainerDataType>
 
-      <!-- FC 1 is retired, not renumbered: the ground inventory
-           /cf/manifest.txt is published by the store itself (bsk_link writes
-           it with its catalog at the boot census and at every mutation), so
-           no command opens or refreshes a ledger anymore. The number stays
-           unclaimed - a stray FC 1 meets the invalid-function-code path,
-           counted and named on EVS - and FC 2 keeps its identity: scripts,
-           schedules, and muscle memory written against SNAP must not move. -->
-      <!-- The shutter pulse: header-only like NOOP. "Look now" needs no
-           argument - the eye is the one this app already commands, at the
-           rate it already runs. What the pulse does lives on the sim side
-           of the airgap (CamConfig.Pulse): open the shutter if it stands
-           closed, deliver the NEXT capture to the store outside the record
-           cadence, and restore. CAM_HK.SnapshotCmds counts the asks;
-           CamState.Snapshots counts the frames that actually left the
-           shutter - the divergence pair again, because the app that
-           forwards cannot grade the delivery. -->
+      <!-- FC 1 is reserved and refused as an invalid function code; FC 2 stays SNAP. -->
+      <!-- SNAP: deliver the next capture to the store outside the record cadence, opening the shutter
+           if closed. CAM_HK.SnapshotCmds counts requests; CamState.Snapshots counts deliveries. -->
       <ContainerDataType name="SnapCmd" baseType="CommandBase">
         <ConstraintSet>
           <ValueConstraint entry="Sec.FunctionCode" value="2" />
         </ConstraintSet>
       </ContainerDataType>
 
-      <!-- Payload-bearing commands ride their OWN interface (own MsgId), the
-           SetGainPkt law: the payloadless FC-subtype pattern loses argument
-           fields in codegen (CFE FCS_SET_GAIN precedent, pinned by
-           test_eds2cosmos). Shutter is the module's own scale (1 open, 0
-           closed); RenderRateS is the image interval in SECONDS - the
-           ground's unit - the sim door converts to the module's nanoseconds. -->
+      <!-- Argument-bearing commands get their own MsgId: the function-code pattern drops argument
+           fields in codegen. Shutter: 1 open, 0 closed. RenderRateS is in seconds. -->
       <ContainerDataType name="SetConfigCmd" baseType="CFE_HDR/CommandHeader">
       </ContainerDataType>
 
@@ -98,14 +65,7 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- The ledger counters, FSW-side view: what was commanded and
-           forwarded, plus Recorded/Stored/Transferred - each counter moves
-           only when its own mechanism reports, so a stale one names the
-           layer that stalled. The sim's CONFIRMED state (render rate in
-           use, images captured) rides the BSK_LINK/CamState registry row,
-           NOT this packet: the divergence pair lives on the ground screen
-           (HK.RenderRateCmd vs CamState.RenderRateS), because the app that
-           commands has no business grading its own delivery. -->
+      <!-- FSW-side counters. The simulation's applied state is in BSK_LINK/CamState. -->
       <ContainerDataType name="HkTlm_Payload" shortDescription="cam payload housekeeping">
         <EntryList>
           <Entry name="CommandCounter" type="BASE_TYPES/uint8" shortDescription="valid commands received" />

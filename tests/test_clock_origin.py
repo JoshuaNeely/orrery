@@ -1,8 +1,4 @@
-"""The clock-origin knob shifts wire timecodes only; physics stays raw.
-
-Seeding the world ~30 days in makes a 30-day ATS tag ~100 ticks away; the knob
-must never touch the simulation, which integrates from zero.
-"""
+"""The clock origin offsets wire timecodes only; the simulation integrates from zero."""
 
 from __future__ import annotations
 
@@ -16,13 +12,8 @@ LOCKSTEP_SRC = (REPO / "sim/lockstep.py").read_text(encoding="utf-8")
 
 
 def test_the_clock_origin_labels_the_wire_never_the_plant() -> None:
-    """The origin belongs in LockstepRig.sim_time_s, never in ForgeBody.
-
-    LockstepRig.sim_time_s is what the link feeds the craft (MET included);
-    ForgeBody reads raw CurrentNanos to stamp burn messages and cam deadlines,
-    so a label leaking there would change the physics the timecodes describe.
-    """
-    rig = object.__new__(LockstepRig)  # the property's math, no Basilisk needed
+    """The origin offsets `LockstepRig.sim_time_s`; ForgeBody and the pacer use raw sim time."""
+    rig = object.__new__(LockstepRig)  # exercise the property without Basilisk
     rig.sim = SimpleNamespace(TotalSim=SimpleNamespace(CurrentNanos=5_000_000_000))
     rig.time_origin_s = 0.0
     assert rig.sim_time_s == 5.0, "the default origin must move NOTHING (digest safety)"
@@ -43,8 +34,7 @@ def test_the_clock_origin_labels_the_wire_never_the_plant() -> None:
         "pace divides LABEL by wall-clock: an offset world would report millions "
         "of sim-seconds achieved on the first tick"
     )
-    # inside run_to: every comparison below mixes a label with raw nanos if
-    # the offset is dropped: the run never stops, and pace sleeps for months.
+    # run_to and the pacer must subtract the origin before comparing with raw nanos.
     assert "macros.sec2nano(sim_time_s - self.time_origin_s)" in LOCKSTEP_SRC, (
         "the run_to horizon compares a LABEL against raw CurrentNanos: an "
         "offset world never reaches its stop line"

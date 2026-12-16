@@ -1,36 +1,11 @@
-"""RENDEZVOUS: a ground-computed transfer to a 10 km stand-off, then a stare.
+"""Rendezvous scenario: a stored-ATS Hohmann transfer to a 10 km stand-off, then pointing.
 
-The Hohmann rung proved a ground-computed plan flies as ONE stored ATS; the
-formation-camera rung proved a camera knows its sister by pixels. This client
-marries them with orrery's one new rule (``sim.gaze``): the CHIEF is born
-80 km below its deputy, transfers up on two precisely aimed runs, and from
-the second the plan says so, steers its camera boresight (-Z_B) onto the
-deputy and holds it.
-
-Everything the ground decides, it decides BEFORE the first command, from
-two-body arithmetic alone:
-
-* the run axes are the exact prograde directions at their fire instants, not
-  the plant's folklore ``+Y/-Y`` - a run along the true velocity keeps the
-  apsis line unrotated, which retires the Hohmann era's measured apsidal
-  bias (that bias was the price of firing at a fixed body axis);
-* the deputy's BORN PHASE is chosen so that at the transfer's arrival second
-  the deputy rides exactly ``STANDOFF_M`` ahead along-track: one Hohmann
-  fixes arrival time and place together, so the phasing is the only knob,
-  and the scenario's TOML carries its answer (the offline test checks the
-  TOML against this arithmetic);
-* the gaze engage second is a pure function of the same plan, and the bench
-  hands it to the WORLD (``forge_scenario --gaze chief:deputy:T``) - one
-  arithmetic, two doors, and an offline test refusing drift between the
-  scenario, the flag, and this client.
-
-The verdicts, all measured from the two truth streams: the orbit lands
-circular, the fuel books close, the separation arrives inside the stand-off
-band and never collapses to a collision, and the pointing angle -
-boresight against the TRUE line of sight - holds inside 80% of the camera's
-half-FOV for the whole stare. At 10 km the deputy is one pixel; orrery
-does not grade one pixel. It grades the exact geometry those pixels would
-live in, and the rendered scene - played by hand - shows the rest.
+The chief starts 80 km below the deputy, transfers up with two prograde burns, then
+points its camera boresight (-Z_B) at the deputy (``sim.gaze``). The burn plan, the
+deputy's initial phase and the pointing start time all come from ``plan()``; the
+scenario TOML and ``forge_scenario --gaze`` must match it (an offline test checks).
+Checks use the two truth streams: final eccentricity, fuel totals, separation band
+and pointing error within 80% of the camera half-FOV.
 """
 
 from __future__ import annotations
@@ -66,39 +41,36 @@ from sim.ground_probe import CFS, MISSION_DEFS, GroundClient, build_cmd
 from sim.hohmann_ats import GAP, RUNG_WAIT, said
 from sim.scheduled_flight import sc_start_ats, tbl_abort, tbl_activate, tbl_load, tbl_validate
 
-G0 = 9.80665  # m/s^2 - standard gravity, the rocket-equation conversion
-ISP_S = 100.0  # s - the factory Isp the burn era measured
-BUS_KG = 150.0  # kg - the chaser's declared bus
-TANK_KG = 8.0  # kg - covers the nozzle-priced transfer (~7.27) + pulse slack + 10%
-FORCE_N = 50.0  # N - the along-track pair's honest authority (hohmann era)
+G0 = 9.80665  # m/s^2 - standard gravity
+ISP_S = 100.0  # s - thruster Isp
+BUS_KG = 150.0  # kg - chaser dry mass
+TANK_KG = 8.0  # kg - covers the planned transfer (~7.27 kg) plus margin
+FORCE_N = 50.0  # N - along-track thruster force
 
-R_HIGH = 7.0e6  # m - the deputy's station-keeping circular orbit
-R_LOW = 6.92e6  # m - the chaser's birth orbit, 80 km below
-STANDOFF_M = 10_000.0  # m - the along-track gap the arrival is phased for
-T1 = 60  # s - the first tag (the ladder demonstrably completes by sim t~16)
+R_HIGH = 7.0e6  # m - deputy's circular orbit
+R_LOW = 6.92e6  # m - chaser's initial orbit, 80 km below
+STANDOFF_M = 10_000.0  # m - along-track gap at arrival
+T1 = 60  # s - first ATS time tag, after the table load completes
 
 ATS_NAME = "SC.ATS_TBL1"
-ATS_FILE = "sc_ats_rendz.tbl"  # 16 chars: the craft keeps 19
+ATS_FILE = "sc_ats_rendz.tbl"  # flight software limits the name to 19 chars
 
 
 @dataclass
 class TableRung:
-    """One rung of THIS mission's table ladder: word, command, silence.
+    """One step of the table-load sequence: expected event text, command, failure text.
 
-    The dataclass mirrors Hohmann's ``Rung`` on purpose - the ceremony is
-    identical - but it is a SEPARATE class, because ``Rung.command`` loads
-    Hohmann's filename from its own module, and a borrowed ladder is exactly
-    the mistake of the bench (see ``build_ladder``).
+    Separate from ``hohmann_ats.Rung`` because that class loads Hohmann's table file.
     """
 
     words: tuple[str, ...]
     refusal: str
-    enter: str = ""  # which command this rung sends when the client arrives
-    stuck: str = ""  # a refusal that means "withdraw and offer again"
+    enter: str = ""  # command sent on entering this step
+    stuck: str = ""  # event text that means "abort and retry the load"
     deadline: float = 0.0
 
     def command(self, pkts: dict, client: GroundClient) -> None:
-        """Send what entering this rung sends. The craft's words decide the rest."""
+        """Send this step's entry command."""
         tbl = pkts["CFE_TBL_CMD"]
         if self.enter == "load":
             client.send_packet(tbl_load(tbl, f"/cf/{ATS_FILE}"))
@@ -111,21 +83,10 @@ class TableRung:
 
 
 def build_ladder(n_cmds: int, n_bytes: int) -> tuple[dict[str, TableRung], dict[str, str]]:
-    """This mission's ladder, sized by the image the client just composed.
+    """Table-load steps for this mission's ATS image and the step order.
 
-    The ladder must name THIS mission's image, and one flight is the whole
-    argument: a client composed a two-run rendezvous table, landed it as
-    ``sc_ats_rendz.tbl``, and a ladder borrowed from another client commanded the
-    craft to load a stale ``/cf/sc_ats_hohmann.tbl`` the shared /cf shelf had
-    kept. It LOADED (the file existed), it VALIDATED (the rung greps a shape,
-    "Verify ATS Table: command count", never the numbers), and the craft flew
-    the wrong mission for forty minutes before the separation and fuel records
-    confessed: 103.9 km apart, 3.569 kg
-    spent, a third Hohmann burn lighting up mid-stare. Two rules, both here:
-
-    * THE LADDER LOADS THE FILE ITS OWN CLIENT LANDED - names, not habits;
-    * validate accepts only the counts THIS image implies. A wrong table can
-      still load and still validate; it can no longer pass for the right one.
+    Validation requires this image's command and byte counts, so a stale table left
+    in /cf by another scenario cannot pass.
     """
     rungs: dict[str, TableRung] = {
         "load": TableRung(
@@ -161,31 +122,16 @@ def build_ladder(n_cmds: int, n_bytes: int) -> tuple[dict[str, TableRung], dict[
     return rungs, ladder_next
 
 
-# the stare's geometry: orrery's camera FOV is 0.05 rad (half: 0.025);
-# the verdict demands the boresight inside 80% of the half-FOV - tighter
-# than "somewhere in frame", looser than a claim about one-pixel jitter.
+# 80% of the camera's 0.025 rad half-FOV.
 POINTING_MAX_RAD = 0.020
-SEP_MAX_M = 13_000.0  # m - 3 km of band over the phased 10 km: the plan
-#     fires its runs at whole seconds while the phase was solved on exact
-#     time, and a sub-second tag slip is km-scale at orbital speed
-COLLISION_FLOOR_M = 500.0  # m - closer than this and the world flew a crash
-SETTLE_S = 2.0  # s the era gave HK and truth to catch a door-close word
-STARE_SETTLE_S = 180.0  # s the 90-degree slew gets (90 % settling ~90 s +
-#     margin) before the verdict watches; the rule holds its aim to ~1e-5
-#     rad/s of slow kinematic circulation, so the window rides the young,
-#     well-married minutes of the stare
-STARE_WINDOW_S = 240.0  # s of held stare the verdict samples; engage at
-#     t_gaze = T2 + dt2 + 20 so settle + window close inside the flight
-SAME_SECOND_S = 0.15  # s: the two truth frames a pointing sample may be apart
-#     AT CLOSE RANGE THE RECORD MUST PAIR ITS NUMBERS OR IT MEASLES ITS OWN
-#     LATENCY: the deputy travels ~7.5 km per second, so a 2 s old frame is a
-#     15 km LIE about where it is - at the 4.6 km of the flight that
-#     swung the apparent line of sight past 100 deg and the stare verdict
-#     graded 137.18 deg of a record artifact while the wheels (integrated
-#     from the world log: 192.6 deg, complete) said the boresight had ARRIVED.
-#     Flight 1's 104 km geometry hid the same defect at ~8 deg. Pairs or none:
-#     an unpaired second is a gap, never a verdict.
-E_CIRCULAR_MAX = 5.0e-4  # the Hohmann era's measured circular band
+SEP_MAX_M = 13_000.0  # m - whole-second burn tags shift arrival by kilometres
+COLLISION_FLOOR_M = 500.0  # m - closer than this counts as a collision
+SETTLE_S = 2.0  # s for HK and truth to catch up after the burn-done event
+STARE_SETTLE_S = 180.0  # s for the 90-degree slew to settle before sampling
+STARE_WINDOW_S = 240.0  # s of pointing sampled after settling
+SAME_SECOND_S = 0.15  # s - max time skew between paired truth frames
+#     (the deputy moves ~7.5 km/s, so unpaired frames give a false line of sight)
+E_CIRCULAR_MAX = 5.0e-4  # eccentricity below which the orbit counts as circular
 
 
 def _n(r: float) -> float:
@@ -195,7 +141,7 @@ def _n(r: float) -> float:
 
 @dataclass(frozen=True)
 class Plan:
-    """The whole mission as arithmetic: two runs, one phase, one engage second."""
+    """The precomputed mission: two burns, the deputy phase and the pointing start."""
 
     dv1: float
     dv2: float
@@ -214,13 +160,9 @@ class Plan:
 
 
 def plan() -> Plan:
-    """The mission from the declared constants; no truth enters here.
+    """Compute the mission from the constants alone, without truth data.
 
-    The rocket equation prices each run at the mass it will actually find;
-    vis-viva opens the transfer ellipse; half a period is the coast; and
-    the deputy's birth angle is solved so the arrival finds it
-    ``STANDOFF_M`` ahead. Whole-second runs re-price themselves honestly
-    (``dv*_bought``), because a plan that tunes its own prices is a guess.
+    ``dv*_bought`` is the delta-v actually delivered by the whole-second burn durations.
     """
     v_low, v_high = math.sqrt(MU / R_LOW), math.sqrt(MU / R_HIGH)
     dv1 = v_low * (math.sqrt(2.0 * R_HIGH / (R_LOW + R_HIGH)) - 1.0)
@@ -228,21 +170,15 @@ def plan() -> Plan:
     dv2 = v_high - math.sqrt(MU * (2.0 / R_HIGH - 1.0 / a_t))
     t_coast = math.pi * math.sqrt(a_t**3 / MU)
 
-    phi1 = _n(R_LOW) * T1  # the chaser has moved this far when burn 1 fires
-    axis1 = (-math.sin(phi1), math.cos(phi1), 0.0)  # inertial = body: born-quiet
+    phi1 = _n(R_LOW) * T1  # chaser's orbit angle when burn 1 fires
+    axis1 = (-math.sin(phi1), math.cos(phi1), 0.0)  # body frame equals inertial at start
     axis2 = (math.sin(phi1), -math.cos(phi1), 0.0)  # prograde at the apsis line phi1+pi
 
     def leg(mass: float, dv: float, l1: float) -> tuple[float, float, float]:
-        """Whole-second duration for ``dv``, and what it then actually buys.
+        """Return whole-second duration, fuel used and delta-v delivered for ``dv``.
 
-        THE FUEL METER CHARGES PER NOZZLE, NOT PER NEWTON: the cross-X
-        allocation spends every requested component separately, so a burn
-        along a unit axis costs ``|ax|+|ay|+|az|`` kg-equivalent, never 1.0.
-        Measured rule: a 3.8-degree axis paid +6.4%
-        the straight-line price refused to carry (7.379 kg spent against a
-        promised 6.832; priced per nozzle the plan itself says 7.268 and the
-        books close inside the record band). Only the requested direction
-        pushes, so the bought dv divides by the same factor.
+        Fuel is charged per thruster axis, so a burn along a unit axis costs
+        ``|ax|+|ay|+|az|`` times the single-axis fuel; ``l1`` is that factor.
         """
         kg = mass * (1.0 - math.exp(-dv / (ISP_S * G0)))
         dur = max(1.0, round(kg * ISP_S * G0 / FORCE_N))
@@ -254,8 +190,7 @@ def plan() -> Plan:
     dt2, kg2, dv2_bought = leg(BUS_KG + TANK_KG - kg1, dv2, l1)
     t2 = round(T1 + t_coast)
 
-    # the deputy's born phase, so its angle at the arrival second rides
-    # STANDOFF_M along-track ahead of the chaser's arrival (angle phi1 + pi)
+    # deputy's initial angle so it is STANDOFF_M ahead when the chaser arrives at phi1 + pi
     theta_dep = phi1 + math.pi + STANDOFF_M / R_HIGH - _n(R_HIGH) * (T1 + t_coast)
 
     return Plan(
@@ -277,12 +212,11 @@ def plan() -> Plan:
 
 
 def gaze_engage_s() -> float:
-    """The absolute second the world must start its stare - one arithmetic, two doors."""
+    """Sim time at which the simulation starts pointing at the deputy."""
     return float(plan().t_gaze)
 
 
-# the birth states the scenario declares (sim/scenarios/rendezvous.toml);
-# the offline test re-derives every digit from plan() and refuses drift.
+# Initial states declared in sim/scenarios/rendezvous.toml; an offline test checks them.
 V_LOW = math.sqrt(MU / R_LOW)
 V_HIGH = math.sqrt(MU / R_HIGH)
 R_CHASER0 = (R_LOW, 0.0, 0.0)
@@ -290,7 +224,7 @@ V_CHASER0 = (0.0, V_LOW, 0.0)
 
 
 def target_birth() -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-    """The deputy's declared birth state, derived - the TOML copies these digits."""
+    """The deputy's initial position and velocity, as the scenario TOML declares them."""
     th = plan().theta_dep
     return (
         (R_HIGH * math.cos(th), R_HIGH * math.sin(th), 0.0),
@@ -299,21 +233,16 @@ def target_birth() -> tuple[tuple[float, float, float], tuple[float, float, floa
 
 
 def arrival_arc_m(pl: Plan) -> float:
-    """Closed-form along-track arc between the two at the leg-2 second [m].
-
-    Both runs fire at whole seconds while the phase was solved on exact
-    time, so this prints kilometres, not promises - the verdict measures
-    the truth either way.
-    """
+    """Predicted along-track arc between the two vehicles at the burn-2 time [m]."""
     dep_ang = pl.theta_dep + _n(R_HIGH) * pl.t2
-    ch_ang = pl.phi1 + math.pi  # the unrotated ellipse keeps the apsis line
+    ch_ang = pl.phi1 + math.pi
     arc = ((dep_ang - ch_ang) % (2.0 * math.pi)) * R_HIGH
     return min(arc, 2.0 * math.pi * R_HIGH - arc)
 
 
 @dataclass
 class Watch:
-    """The flight's mutable story, stage by stage, with the stare's tallies."""
+    """Mutable run state: current stage and pointing statistics."""
 
     stage: str = "sense"
     mark: int = 0
@@ -326,14 +255,14 @@ class Watch:
     settle_at: float = 0.0
     stare_stop: float = float("inf")
     worst_pointing: float = 0.0
-    worst_at: float = 0.0  # sim-second of the worst aim, for the autopsy
+    worst_at: float = 0.0  # sim time of the worst pointing error
     min_sep: float = float("inf")
     samples: int = 0
     trace: list[tuple[float, float]] = field(default_factory=list)  # (sim-s, rad)/30 s
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Fly the rendezvous and grade it; returns the process exit code."""
+    """Run the rendezvous scenario and check it; returns the process exit code."""
     ap = argparse.ArgumentParser(description="ground plan and verdicts for the RENDEZVOUS rung")
     ap.add_argument("--instance", type=int, default=0, help="the chaser's fleet port block")
     ap.add_argument("--target-instance", type=int, default=1, help="the deputy's truth block")
@@ -357,9 +286,6 @@ def main(argv: list[str] | None = None) -> int:
     seq.add(pl.t2, burn_packet(pkts, FORCE_N, pl.dt2, pl.axis2))
     image = seq.image(description="orrery rendezvous: two exact legs, one stored ATS")
 
-    # THE LADDER IS THIS MISSION'S OWN, sized by the image above: it loads the
-    # file this client lands, and the craft's counts must read this table back
-    # (build_ladder carries the bench story of the borrowed ladder).
     rungs, ladder_next = build_ladder(
         len(seq.entries),
         sum(ATS_HDR_BYTES + len(packet) for _, packet in seq.entries),
@@ -382,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
     w = Watch()
 
     def require(cond: bool, verdict: str) -> None:
-        """Fail LOUD but keep flying: a half-run hides a ledger."""
+        """Print the result and record a failure without stopping the run."""
         if cond:
             print(verdict)
         else:
@@ -390,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"FAIL: {verdict}")
 
     def go(next_stage: str, wait: float = RUNG_WAIT) -> None:
-        """Arrive on a rung: new mark, its entry command, its deadline."""
+        """Enter a stage: reset the event mark, send its command and set its deadline."""
         w.stage = next_stage
         w.mark = len(log.events)
         w.due_at = time.monotonic() + GAP
@@ -401,7 +327,7 @@ def main(argv: list[str] | None = None) -> int:
             w.starts += 1
             client.send_packet(sc_start_ats(pkts["SC_CMD"]))
 
-    deadline = time.monotonic() + 3600.0  # half an orbit WILL NOT hurry
+    deadline = time.monotonic() + 3600.0  # the transfer coast alone is half an orbit
     try:
         while time.monotonic() < deadline and w.stage not in ("done", "stuck"):
             pkt = client.recv_packet(min(deadline, time.monotonic() + 0.2))
@@ -501,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             if stage == "watch":
-                # The ground commands NOTHING from here: two tags, two fires.
+                # No ground commands from here; the ATS fires both burns.
                 if sim_t < T1:
                     if latest[IMPULSE] != 0.0 or latest[TRUTH_BURN_ID] != 0.0:
                         require(
@@ -574,14 +500,12 @@ def main(argv: list[str] | None = None) -> int:
                 dep = deputy.latest
                 ang = stare_sample(latest, dep)
                 if ang is None or dep is None:
-                    continue  # a late twin is a gap, not a verdict: SAME_SECOND_S
+                    continue  # unpaired frames are skipped, see SAME_SECOND_S
                 sep = _separation(latest, dep)
                 w.min_sep = min(w.min_sep, sep)
                 if ang > w.worst_pointing:
                     w.worst_pointing, w.worst_at = ang, sim_t
-                # a worst-number-only verdict cannot be autopsied: flight 3's
-                # 137 deg named no WHEN, and WHEN is the whole investigation
-                # (mid-slew? settled then kicked? one bad frame?)
+                # sampled trace so a failure shows when the error occurred
                 if not w.trace or sim_t - w.trace[-1][0] >= 30.0:
                     w.trace.append((sim_t, ang))
                 w.samples += 1
@@ -621,10 +545,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         client.close()
 
-    # the exit gate is COMPLETION, not absence-of-failure (trio's rehearsal
-    # proved the old shape : a dead world leaves zero failed
-    # verdicts and this gate passed the corpse). Neutral to a successful
-    # flight - that one reaches 'done' with zero fails either way.
+    # Pass requires reaching 'done': a dead simulation produces no failures.
     if fails or w.stage != "done":
         print(
             f"the flight ended at stage {w.stage!r} - never 'done'; verdicts failed: {len(fails)}"
@@ -643,23 +564,15 @@ def main(argv: list[str] | None = None) -> int:
 def stare_sample(
     chief_frame: Sequence[float], deputy_frame: Sequence[float] | None
 ) -> float | None:
-    """The pointing angle for one PAIR of truth frames, or None if unpaired.
-
-    SAME_SECOND_S is the whole rule (its comment carries the 137-deg story):
-    the deputy moves ~7.5 km per second, so a late frame is not a blurry
-    measurement, it is a measurement of a DIFFERENT geometry. An unpaired
-    second is a gap - the record scores pairs or it scores nothing.
-    """
+    """Pointing angle for a pair of truth frames within SAME_SECOND_S, else None."""
     if deputy_frame is None or abs(deputy_frame[0] - chief_frame[0]) > SAME_SECOND_S:
         return None
-    # truth slots 7..9 are the MRP sigma_BN (the EDS field is 4-wide but the
-    # encoder writes 3 - the burn ledger's offset is that padding's fault,
-    # sim/burn_probe.py)
+    # slots 7..9 are the MRP sigma_BN (the EDS field is 4 wide; the encoder writes 3)
     return pointing_angle_rad(chief_frame[7:10], chief_frame[1:4], deputy_frame[1:4])
 
 
 def _rv(frame: Sequence[float]) -> tuple[list[float], list[float]]:
-    """Position and velocity out of the 22-double truth frame (hohmann's rule)."""
+    """Position and velocity from the 22-double truth frame."""
     return list(frame[1:4]), list(frame[4:7])
 
 

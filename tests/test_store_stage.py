@@ -1,26 +1,9 @@
-"""The store stage's rule, pinned where it lives: scripts/store_stage.sh.
+"""scripts/store_stage.sh clears a vehicle's onboard store (`/cf/img` and manifests) before boot.
 
-A frame in `/cf/img` is a claim that THIS craft's camera saw something, and the
-store's inventory is the census that says so. Both live in the host build tree,
-which survives every `down`, so a craft that boots into a stage someone else
-filled adopts their frames: an inventory of files this flight can never have
-made, a queue spending receipts never earned here, and an "empty store lists no
-files" assertion reading someone else's afternoon.
-
-The fence is old; its COVERAGE was the defect. It stood only in `scripts/fleet.sh
-up`, and orrery has a second road into a flight - a launcher that `docker run`s
-its own craft and flies the world on the host venv never passes through `up`. That
-run woke a "no camera declared" check on frames a previous camera flight had
-recorded, and failed its empty-store precondition on inherited bytes while the
-claim it exists to grade (the camera stayed asleep) passed. So the rule moved into
-one script that BOTH doors speak, and
-these tests are what stop "both doors" decaying back into "whichever door I
-remembered".
-
-One behavior here is a scar rather than a choice, and it is pinned separately:
-the teardown runs at the CRAFT'S BOOT, before the core starts, never at world boot.
-A teardown after ES boot deletes the inventory the census just published, which is a
-worse lie than the one it fixes.
+The store lives in the host build tree and survives `down`, so without the sweep a new run
+inherits old files. Both fleet.sh `up` and the container boot script call the sweep, because
+a launcher that runs the container directly never goes through `up`. The sweep runs at
+container boot, before cFE starts; sweeping after ES boot would delete the published inventory.
 """
 
 from __future__ import annotations
@@ -41,9 +24,9 @@ def run(
     *args: str,
     fresh: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """The fence, as a craft's boot door or orrery door would call it."""
+    """Run the sweep script as a container boot or fleet.sh would."""
     env = dict(os.environ)
-    env.pop("FRESH_STORE", None)  # hermetic: the rule is the default, never inherited
+    env.pop("FRESH_STORE", None)
     if fresh is not None:
         env["FRESH_STORE"] = fresh
     return subprocess.run(
@@ -56,10 +39,9 @@ def run(
 
 
 def seed(stage: Path) -> dict[str, Path]:
-    """A stage as a previous flight leaves it, plus the build files beside it.
+    """Create a store directory as a previous run leaves it, plus build files beside it.
 
-    The build files are part of the test: `/cf` also holds the startup tables and
-    the linked apps, and a fence that clears those is worse than no fence.
+    The build files must survive the sweep.
     """
     made = {
         "img": stage / "img",
@@ -81,7 +63,7 @@ def seed(stage: Path) -> dict[str, Path]:
 
 
 def test_a_fresh_boot_sweeps_the_store_and_only_the_store(tmp_path: Path) -> None:
-    """Three names go, everything else stands, and the fence says it fired."""
+    """The sweep removes img/ and both manifests, keeps build files and prints a notice."""
     made = seed(tmp_path)
     done = run(tmp_path, "sweep", "--who", "test", "--scenario", "sim/scenarios/chief.toml")
     assert done.returncode == 0, done.stderr
@@ -93,7 +75,7 @@ def test_a_fresh_boot_sweeps_the_store_and_only_the_store(tmp_path: Path) -> Non
 
 
 def test_a_clean_stage_gives_the_fence_nothing_to_say(tmp_path: Path) -> None:
-    """Silence means "there was nothing here" - never "I decided to keep it"."""
+    """Sweeping an empty or missing directory prints nothing."""
     done = run(tmp_path, "sweep", "--who", "test", "--scenario", "chief.toml")
     assert done.returncode == 0 and done.stdout.strip() == ""
     missing = run(tmp_path / "no-such-build", "sweep", "--who", "test")
@@ -101,7 +83,7 @@ def test_a_clean_stage_gives_the_fence_nothing_to_say(tmp_path: Path) -> None:
 
 
 def test_a_named_override_keeps_the_store_and_announces_itself(tmp_path: Path) -> None:
-    """The one subject the override exists for is inheritance - so it must travel."""
+    """FRESH_STORE=0 keeps the store, prints a notice and writes the scenario stem to KEEP_STORE."""
     made = seed(tmp_path)
     done = run(
         tmp_path,
@@ -114,14 +96,12 @@ def test_a_named_override_keeps_the_store_and_announces_itself(tmp_path: Path) -
     )
     assert made["img"].exists() and made["manifest.txt"].exists()
     assert "FRESH_STORE=0" in done.stdout and "inheritance is the thing under test" in done.stdout
-    # the override has to survive a `docker` boundary, so the door writes it
-    # down, as a STEM: a craft knows its scenario as a path (/work/... in a
-    # container)
+    # The marker holds the scenario stem because containers see a different path.
     assert (tmp_path / "KEEP_STORE").read_text(encoding="utf-8").strip() == "camera_store"
 
 
 def test_an_unparsable_override_is_refused_rather_than_guessed(tmp_path: Path) -> None:
-    """Guessing here means deleting the bytes a bench exists to protect."""
+    """An invalid FRESH_STORE value fails without touching the store."""
     made = seed(tmp_path)
     done = run(tmp_path, "sweep", "--who", "test", fresh="maybe")
     assert done.returncode != 0, "an ambiguous override must stop the boot, not choose a side"
@@ -130,7 +110,10 @@ def test_an_unparsable_override_is_refused_rather_than_guessed(tmp_path: Path) -
 
 
 def test_a_craft_honors_the_marker_and_a_second_craft_honors_it_too(tmp_path: Path) -> None:
-    """A fleet boots two craft off one stage, so the marker is not spent by the first."""
+    """KEEP_STORE protects the store for every vehicle of the same scenario.
+
+    A different scenario booting clears the store and reports the stale marker.
+    """
     seed(tmp_path)
     run(
         tmp_path,
@@ -153,8 +136,7 @@ def test_a_craft_honors_the_marker_and_a_second_craft_honors_it_too(tmp_path: Pa
         assert (tmp_path / "img").exists(), f"{craft} swept the store its scenario seeded"
         assert "names this scenario (camera_store)" in done.stdout
 
-    # the override is scoped, not spent: it ends when a DIFFERENT plant boots (or
-    # when `fleet.sh down` clears it), never silently at the first craft that uses it
+    # The override ends when a different scenario boots or `fleet.sh down` clears it.
     other = run(
         tmp_path,
         "sweep",
@@ -168,7 +150,7 @@ def test_a_craft_honors_the_marker_and_a_second_craft_honors_it_too(tmp_path: Pa
 
 
 def test_a_seed_written_for_one_plant_does_not_vouch_for_another(tmp_path: Path) -> None:
-    """A crashed bench's marker cannot shield the next flight's inherited bytes."""
+    """A KEEP_STORE marker for another scenario is removed and the store swept."""
     seed(tmp_path)
     (tmp_path / "KEEP_STORE").write_text("camera_store\n", encoding="utf-8")
     done = run(
@@ -184,13 +166,7 @@ def test_a_seed_written_for_one_plant_does_not_vouch_for_another(tmp_path: Path)
 def test_the_inherited_bytes_that_broke_the_ladder_cannot_survive_a_boot(
     tmp_path: Path,
 ) -> None:
-    """The inherited-bytes regression, replayed in a tmp dir.
-
-    `startup-table`'s `[never]` run asserts that an empty store lists no files.
-    It woke on frames and a manifest that listed them - the shape below,
-    reproduced on the unfixed tree at rc=1 - because the camera benches before it
-    recorded into the same host stage and no door torn down it.
-    """
+    """A sweep removes inherited images and manifest so an empty-store check sees none."""
     seed(tmp_path)
     run(tmp_path, "sweep", "--who", "test", "--scenario", "sim/scenarios/chief.toml")
     assert not (tmp_path / "manifest.txt").exists(), "an inherited inventory outlived the sweep"
@@ -198,7 +174,7 @@ def test_the_inherited_bytes_that_broke_the_ladder_cannot_survive_a_boot(
 
 
 def test_both_doors_speak_the_law_and_neither_invents_its_own() -> None:
-    """Two callers, one statement of the rule, and a deletion nobody duplicated."""
+    """container-start and fleet.sh both call store_stage.sh; neither deletes the store itself."""
     boot = BOOT_DOOR.read_text(encoding="utf-8")
     assert "store_stage.sh" in boot, "the craft's boot door no longer sweeps the store"
     assert boot.index("store_stage.sh") < boot.index("./core-cpu1"), (
@@ -224,13 +200,10 @@ def test_both_doors_speak_the_law_and_neither_invents_its_own() -> None:
 
 
 def test_the_world_does_not_sweep_and_that_is_not_an_oversight() -> None:
-    """The scar pin: a world-side teardown is a WORSE bug than the one it fixes.
+    """`sim.forge_scenario` does not sweep the store.
 
-    A first attempt at this fix torn down at `sim.forge_scenario` boot, which every
-    bench path reaches. It broke `startup-table` on "the store signed no
-    inventory" at rc=1: by then the craft was up and had published its census, so
-    the teardown deleted the evidence the census exists. The rule therefore stands at
-    the craft's boot door and nowhere else.
+    The simulation starts after flight software has published its inventory, so sweeping there
+    would delete it.
     """
     world = WORLD.read_text(encoding="utf-8")
     assert "store_stage.sh sweep" not in world, (

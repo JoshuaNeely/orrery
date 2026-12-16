@@ -6,20 +6,10 @@
  * complete CCSDS command packets from the ground onto the SB. New messages
  * reach COSMOS by regenerating the table, not by editing this app.
  *
- * Command in (:5051) and beacon out (:5050) are separate ports, as a real bird
- * separates its receiver from its transmitter: bytes arriving on the beacon
- * port are counted and discarded, so the command path is a property of the
- * interface rather than of client politeness.
- *
- * Framing is plain CCSDS - the primary header's data-field length octet gives
- * packet extent - so OpenC3 rides a length protocol. Peers may come and go at
- * any time; telemetry with no downlink peer is counted and dropped.
- *
- * The one message-aware exception is the contact gate, which reads the verdict
- * field of BSK_LINK/ContactState and no other payload: a gate that could not
- * see the horizon could not enforce it. Its mirror in orrery_bus_msg.h is
- * generated from the same EDS XML and pinned by _Static_assert, so the field
- * cannot drift from what the ground defs decode.
+ * Uplink (:5051) and downlink (:5050) are separate ports; bytes received on
+ * the downlink port are counted and discarded. Framing is plain CCSDS, using
+ * the primary header length field. The only payloads read are
+ * BSK_LINK/ContactState (ground contact) and the uplink command-count prefix.
  */
 
 #include "gs_tcp_app.h"
@@ -53,57 +43,24 @@ static union
 
 /* -------------------------------------------------------------------------- */
 /*
- * The contact gate: the airgap is real only if the bus says so.
+ * Ground contact. The simulation publishes CONTACTSTATE (horizon and link
+ * margin); out of contact the downlink stops and uplink frames are refused.
+ * The flight software is unaffected.
  *
- * The world computes the horizon (groundLocation), measures the link
- * (LinkBudget) and samples the verdict onto the bus as CONTACTSTATE. This app
- * enforces it: below the horizon, or below the margin the link was declared to
- * need, the beacon stops flowing and uplink frames are refused, like a radio
- * out of range. The threshold never rides the wire - this gate decides on the
- * world's DarkCode, never on arithmetic it does not own. Nothing here touches
- * the SB side, so the craft's FSW never learns: the mission keeps being told
- * the verdict while the ground cannot hear or speak.
- *
- * Absence rule: a vehicle referencing no station never streams a verdict row,
- * the gate never arms, and both sockets stay always-on.
- *
- * Bypass rule (bench debugging, never onboard): a flag file the bridge
- * re-reads once per second keeps packets flowing while the world's rows still
- * honestly say LOS. Precedence is the most recent, most specific statement:
- * flag file (if configured and readable) > boot env ORRERY_LINK_GATE >
- * enforce. A missing file falls through to the env; garbage in a present file
- * is enforce - forgetting can only make the bench more honest.
- *
- * These are the two message-aware exceptions in this file, and both are
- * deliberate: the gate reads the world's verdict, and the ground command count
- * below decides from the bytes themselves whether a frame is the ground's next
- * frame. Neither is the craft's business - the FSW sees the same packets either
- * way; what changes is whether the bridge obeys a frame and what it says when
- * it does not.
+ * A vehicle with no ground station never sends a contact row, so both links
+ * stay open. A debug bypass keeps the link open regardless; precedence is
+ * flag file (re-read at 1 Hz) > boot env ORRERY_LINK_GATE > enforce. A missing
+ * file defers to the env; an unparsable file means enforce.
  */
 
-/* Gate rule: the world's why-dark is the one authority. The reference has no
- * tie: the tail's zero sentinel keeps dark at 0 while visible, so this
- * degenerates exactly into the horizon-only rule - same crossings, same
- * swallow-by-ordering. The floor rides no wire and this gate cannot know the
- * threshold; it obeys the verdict, never the arithmetic. An unknown code
- * shuts the link (only LINK opens): obey the number, translate it on the
- * console.
- *
- * Fail-open before the first row is the absence rule, kept deliberately: a
- * vehicle referencing no station ships no rows by design, and a gate that
- * shut without a verdict would cut every station-less stream (the fleet
- * twins and every digest anchor fly that way). A dead world is a liveness
- * question for the bench, not a gate that guesses. */
+/* In contact if no contact row has arrived yet, DarkCode is 0 (LINK), or bypass is set. */
 static bool GS_TCP_GateOpen(void)
 {
     return !GS_TCP_AppData.ContactSeen || GS_TCP_AppData.VerdictDark == 0 ||
            GS_TCP_AppData.Bypass;
 }
 
-/* The why-dark word, same dictionary the defs' <States> and the screen
- * read; an unknown code speaks as itself rather than being mistranslated
- * into yesterday's taxonomy. */
+/* No-contact reason name, matching the ground definition's <States>. */
 static const char *GS_TCP_DarkWord(uint64 Code)
 {
     switch (Code) {
@@ -119,10 +76,8 @@ static const char *GS_TCP_DarkWord(uint64 Code)
 }
 
 /*
- * Read the bypass flag: 1 = force-link, 0 = enforce, and \p Absent is set
- * when there is nothing to say (no path configured, or the file is gone) -
- * the caller then falls back to the boot env. A present-but-unparsable file
- * is NOT absence: it speaks, and it says enforce.
+ * Read the bypass flag file: true = force-link. \p Absent is set when no path
+ * is configured or the file is missing; an unparsable file means enforce.
  */
 static bool GS_TCP_ReadFlag(bool *Absent)
 {
@@ -138,7 +93,7 @@ static bool GS_TCP_ReadFlag(bool *Absent)
     File = fopen(GS_TCP_AppData.FlagPath, "r");
     if (File == NULL)
     {
-        return false; /* absent: the env gets its turn */
+        return false;
     }
     *Absent = false;
     Token[0] = '\0';
@@ -154,10 +109,7 @@ static void GS_TCP_SetBypass(bool Bypass, uint8 Source, const char *Why)
 {
     if (Bypass == GS_TCP_AppData.Bypass)
     {
-        /* No edge: silence is the normal reading. The speaker is still
-         * recorded - a file that AGREES with the boot env is nonetheless the
-         * live rule, and the gate-state row should say so - but a file re-read
-         * every second must not re-announce a state that has not changed. */
+        /* No change: record the source but send no event. */
         if (Source != 0)
         {
             GS_TCP_AppData.BypassSource = Source;
@@ -168,15 +120,14 @@ static void GS_TCP_SetBypass(bool Bypass, uint8 Source, const char *Why)
     GS_TCP_AppData.BypassSource = (Source != 0) ? Source : GS_TCP_AppData.BypassSource;
     if (!GS_TCP_GateOpen())
     {
-        GS_TCP_AppData.LastBlackout = 0; /* released into dark: the cut re-forms */
+        GS_TCP_AppData.LastBlackout = 0; /* re-arm the uplink refusal event */
     }
     CFE_EVS_SendEvent(GS_TCP_GATE_FLAG_EID, CFE_EVS_EventType_INFORMATION,
                       "LINK GATE bypass %s (%s): %s", Bypass ? "ENGAGED" : "released",
                       GS_TCP_AppData.BypassSource == 2 ? "flag file" : "boot env", Why);
 }
 
-/* Re-read the flag file, throttled to ~1 Hz (the flag is a human act; a
- * per-packet stat() over ~30 pkts/s telemetry would buy nothing). */
+/* Re-read the bypass flag file at most once per second. */
 static void GS_TCP_ServiceGateFlag(void)
 {
     time_t Now    = time(NULL);
@@ -191,24 +142,18 @@ static void GS_TCP_ServiceGateFlag(void)
     Force                        = GS_TCP_ReadFlag(&Absent);
     if (Absent)
     {
-        return; /* file says nothing (or nothing is configured): whatever the */
-                /* boot env decided at init stands                              */
+        return; /* boot env setting stands */
     }
     GS_TCP_SetBypass(Force, 2, Force ? "comms forced while the horizon may disagree"
                                      : "back to the verdict");
 }
 
-/* Defined with the downlink transport below; the contact rule here has to be able
- * to silence a beacon that already has rows queued. */
 static void GS_TCP_ClearAllTxFifos(void);
 
 /*
- * Read one SB packet's verdict BEFORE deciding whether this packet (or any
- * other) may cross to the ground. Ordering is the rule: the row that announces
- * the dark - horizon OR margin - is itself swallowed - a real radio does not deliver the telegram saying
- * "we just fell out of range", the ground learns by going quiet - while the
- * row that announces AOS crosses first, because reacquisition announcing
- * itself is exactly how reacquisition looks.
+ * Update contact state from a CONTACTSTATE row before the row is forwarded,
+ * so the row reporting loss of signal is dropped and the one reporting
+ * acquisition is sent.
  */
 static void GS_TCP_ServiceGateVerdict(const CFE_SB_Buffer_t *BufPtr, CFE_MSG_Size_t Size)
 {
@@ -224,7 +169,7 @@ static void GS_TCP_ServiceGateVerdict(const CFE_SB_Buffer_t *BufPtr, CFE_MSG_Siz
     }
     if (Size < sizeof(BskContactStateTlm_t))
     {
-        return; /* a short row is a contract break, not a verdict */
+        return; /* short row: ignore */
     }
     Row = (const BskContactStateTlm_t *)BufPtr;
 
@@ -234,11 +179,7 @@ static void GS_TCP_ServiceGateVerdict(const CFE_SB_Buffer_t *BufPtr, CFE_MSG_Siz
         (Row->Payload.DarkCode != 0) &&
         (GS_TCP_AppData.VerdictDark != Row->Payload.DarkCode))
     {
-        /* Dark-to-dark: the door stays shut either way, but the REASON
-         * moved, and the reason is the operator's whole conversation -
-         * "the trees" and "the noise floor" are different crews. This is
-         * a note, not an edge: no swallow rule engages, nothing crosses
-         * the wire differently, the counts do not move. */
+        /* Still out of contact, but the reason changed: report it only. */
         CFE_EVS_SendEvent(GS_TCP_DARK_NOTE_EID, CFE_EVS_EventType_INFORMATION,
                           "LINK GATE dark REASON %s -> %s (cnr=%.1f dB, margin=%.1f dB)",
                           GS_TCP_DarkWord(GS_TCP_AppData.VerdictDark),
@@ -257,8 +198,8 @@ static void GS_TCP_ServiceGateVerdict(const CFE_SB_Buffer_t *BufPtr, CFE_MSG_Siz
     if (WasOpen && !NowOpen)
     {
         GS_TCP_AppData.BlackoutCount++;
-        GS_TCP_AppData.LastBlackout = 0; /* new blackout: re-arm the loud refusal */
-        GS_TCP_ClearAllTxFifos();        /* dark means dark, including what is queued */
+        GS_TCP_AppData.LastBlackout = 0; /* re-arm the uplink refusal event */
+        GS_TCP_ClearAllTxFifos();        /* drop queued downlink too */
         CFE_EVS_SendEvent(GS_TCP_GATE_CUT_EID, CFE_EVS_EventType_INFORMATION,
                           "LINK GATE OUT OF CONTACT (%s): beacon silenced, uplink refused "
                           "(cnr=%.1f dB, margin=%.1f dB, el=%.2f deg, range=%.0f km, "
@@ -281,7 +222,7 @@ static void GS_TCP_ServiceGateVerdict(const CFE_SB_Buffer_t *BufPtr, CFE_MSG_Siz
 /* -------------------------------------------------------------------------- */
 
 /**
- * Queue one telemetry row for one beacon client. Whole row or nothing.
+ * Queue one whole telemetry row for one downlink client.
  */
 static void GS_TCP_TxEnqueue(GS_TCP_Client_t *Client, const uint8 *Packet, size_t Len)
 {
@@ -290,14 +231,11 @@ static void GS_TCP_TxEnqueue(GS_TCP_Client_t *Client, const uint8 *Packet, size_
 
     if (Len == 0 || Len > sizeof(((GS_TCP_TxSlot_t *)0)->Data))
     {
-        return; /* the caller bounds by the same macro; belt and braces */
+        return;
     }
     if (Next == Client->TxHead)
     {
-        /* Backlog full: this reader has been behind for GS_TCP_TX_SLOTS rows,
-         * which is a dead peer rather than a stall, and the honest response is
-         * to shed load and say so once - not to grow without bound. Still a
-         * WHOLE row dropped: the stream stays framed either way. */
+        /* Backlog full: drop the whole row and report once. */
         Client->TxQueueDrops++;
         if (Client->TxQueueDrops == 1)
         {
@@ -321,12 +259,7 @@ static void GS_TCP_TxEnqueue(GS_TCP_Client_t *Client, const uint8 *Packet, size_
 }
 
 /**
- * Hand this client's backlog to the socket, as far as it will take.
- *
- * One row at a time, and a row leaves the ring only when its LAST byte has been
- * written. A partial write is normal on a nonblocking socket and is simply
- * resumed at its offset on the next pass; abandoning it is what put truncated
- * frames on the wire before, see GS_TCP_TX_SLOTS.
+ * Write this client's backlog until the socket blocks; partial rows resume at their offset.
  */
 static void GS_TCP_TxDrain(GS_TCP_Client_t *Client)
 {
@@ -346,7 +279,7 @@ static void GS_TCP_TxDrain(GS_TCP_Client_t *Client)
                 Slot->Sent = 0;
                 Client->TxHead = (uint16)((Client->TxHead + 1) % GS_TCP_TX_SLOTS);
             }
-            continue; /* keep pumping while the socket accepts */
+            continue;
         }
         if (Sent < 0 && errno == EINTR)
         {
@@ -354,10 +287,9 @@ static void GS_TCP_TxDrain(GS_TCP_Client_t *Client)
         }
         if (Sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
         {
-            return; /* peer busy: the next service pass resumes mid-row */
+            return; /* resume on the next pass */
         }
-        /* Hard error: the peer is gone. ServiceTcp reaps the socket; a backlog
-         * for a dead fd is only memory meanwhile. */
+        /* Hard error: discard the backlog; ServiceTcp closes the socket. */
         Client->TxHead = 0;
         Client->TxTail = 0;
         return;
@@ -372,10 +304,7 @@ static void GS_TCP_TxClear(GS_TCP_Client_t *Client)
 }
 
 /**
- * Abandon every downlink backlog. Used when the contact gate closes: rows
- * buffered before loss-of-signal must not reach the ground after the beacon has
- * gone dark, or "out of contact the beacon is silent" becomes a statement about
- * the average rather than about any given packet.
+ * Discard every downlink backlog, so nothing is sent after loss of signal.
  */
 static void GS_TCP_ClearAllTxFifos(void)
 {
@@ -394,8 +323,6 @@ static void GS_TCP_Broadcast(const uint8 *Packet, size_t Len)
     bool   HadPeer = false;
     size_t Slot;
 
-    /* Downlink pool only, by construction: an uplink socket never sees a
-     * byte of telemetry. */
     for (Slot = 0; Slot < GS_TCP_MAX_CLIENTS; Slot++)
     {
         GS_TCP_Client_t *Client = &GS_TCP_AppData.TlmClients[Slot];
@@ -403,7 +330,7 @@ static void GS_TCP_Broadcast(const uint8 *Packet, size_t Len)
         {
             HadPeer = true;
             GS_TCP_TxEnqueue(Client, Packet, Len);
-            GS_TCP_TxDrain(Client); /* the common case still leaves immediately */
+            GS_TCP_TxDrain(Client);
         }
     }
 
@@ -451,10 +378,7 @@ static size_t GS_TCP_PacketLength(const uint8 *Header)
 /* -------------------------------------------------------------------------- */
 
 /**
- * Drop one client and free its slot.
- *
- * \p Role labels the pool in the EVS text so an operator can tell which half
- * of the ground link went away.
+ * Close one client and free its slot; \p Role names uplink or downlink in the event.
  */
 static void GS_TCP_CloseClient(GS_TCP_Client_t *Client, const char *Role, const char *Why,
                                uint32 *PoolCount)
@@ -471,12 +395,7 @@ static void GS_TCP_CloseClient(GS_TCP_Client_t *Client, const char *Role, const 
 /* -------------------------------------------------------------------------- */
 
 /**
- * Service one DOWNLINK client's receive side - which is to say: refuse it.
- *
- * Bytes written to the beacon port cannot be commands by policy, so they are
- * counted and discarded (the connection stays up: the peer is almost
- * certainly still listening for telemetry, and dropping it would blind COSMOS
- * over a typo in an interface file).
+ * Discard and count bytes received on a downlink client; the connection stays open.
  */
 static void GS_TCP_ServiceDownlinkRx(GS_TCP_Client_t *Client)
 {
@@ -507,10 +426,7 @@ static void GS_TCP_ServiceDownlinkRx(GS_TCP_Client_t *Client)
 /* -------------------------------------------------------------------------- */
 
 /**
- * Has the no-count refusal event already named this message id this boot?
- * The ring is small on purpose: "who is still writing bare" is a short list,
- * and an ERROR is not a heartbeat. Repeats count forever in GccBare and in
- * GS_TCP_VCC_TLM - the tally keeps the truth even when the console stays quiet.
+ * Return true if the no-count refusal event already named this msgid this boot, else record it.
  */
 static bool GS_TCP_BareNamed(uint16 MsgId)
 {
@@ -532,13 +448,7 @@ static bool GS_TCP_BareNamed(uint16 MsgId)
 /* -------------------------------------------------------------------------- */
 
 /**
- * Emit one GS_TCP_VCC_TLM row: the bridge's first telemetry, and the operator's
- * only window into the count. Emitted at boot, on every resync, on SEND_VCC,
- * and every GS_TCP_VCC_ROW_SECS - the periodic row is what makes "read VCC
- * before resyncing" possible without asking, and the boot marker is what makes
- * a stale ground counter read as A BOOT instead of an eternal mystery mismatch.
- * The row rides its own EDS entry into rs_mid_table and the beacon, so no
- * hand-written forwarding line exists to forget.
+ * Publish GS_TCP_VCC_TLM: at boot, on resync, on SEND_VCC and every GS_TCP_VCC_ROW_SECS.
  */
 static void GS_TCP_EmitVccTlm(void)
 {
@@ -558,7 +468,7 @@ static void GS_TCP_EmitVccTlm(void)
     Row.Payload.LastBadMsgId   = GS_TCP_AppData.GccLastBadMsgId;
     Row.Payload.Resyncs        = GS_TCP_AppData.GccResyncs;
     Row.Payload.MetSecsAtBoot  = GS_TCP_AppData.GccMetAtBoot;
-    Row.Payload.Enforcement    = 1; /* strict; a declaration, not a knob */
+    Row.Payload.Enforcement    = 1; /* always strict */
 
     GS_TCP_AppData.GccRowSecs = CFE_TIME_GetMETseconds();
     CFE_SB_TransmitMsg(CFE_MSG_PTR(Row.TelemetryHeader), true);
@@ -567,11 +477,8 @@ static void GS_TCP_EmitVccTlm(void)
 /* -------------------------------------------------------------------------- */
 
 /**
- * Dispatch the bridge's own commands. First command channel gs_tcp ever had:
- * a wire that enforces a rule has to be able to be TOLD things (resync) and to
- * ANSWER (SEND_VCC). The baseline itself was already applied at the peel site
- * - resync cannot wait on a pipe read, or the next frame would race the
- * healing - so what dispatch adds is the audible receipt: the row.
+ * Dispatch gs_tcp's own commands. RESYNC takes effect in ServiceUplinkRx; here it
+ * only publishes the VCC row.
  */
 static void GS_TCP_ServiceCommands(void)
 {
@@ -587,14 +494,12 @@ static void GS_TCP_ServiceCommands(void)
         switch (IdValue)
         {
             case GS_TCP_RESYNC_MID:
-                /* the baseline itself was applied at the peel site; this is
-                 * the audible receipt of it */
                 GS_TCP_EmitVccTlm();
                 break;
 
             case GS_TCP_CMD_MID:
                 CFE_MSG_GetFcnCode(&BufPtr->Msg, &FcnCode);
-                if (FcnCode == 1) /* SEND_VCC: the answer cannot predate the ask */
+                if (FcnCode == 1) /* SEND_VCC */
                 {
                     GS_TCP_EmitVccTlm();
                 }
@@ -612,8 +517,7 @@ static void GS_TCP_ServiceCommands(void)
                 break;
 
             default:
-                /* Nothing else is subscribed on this pipe; a wrong MsgId here
-                 * is a routing defect, not an event storm (the fcs idiom). */
+                /* nothing else is subscribed on this pipe */
                 break;
         }
     }
@@ -654,22 +558,17 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
         return;
     }
 
-    /* peel every complete packet off the accumulation buffer */
+    /* inject every complete packet in the buffer */
     while ((size_t)Client->Backlog >= GS_TCP_PRIMARY_HDR)
     {
-        bool   Stamped  = false; /* did this frame arrive numbered? */
-        bool   Obey     = true;  /* may it reach the Software Bus?  */
+        bool   Stamped  = false; /* frame carried a count */
+        bool   Obey     = true;  /* forward to the SB            */
         uint32 Gcc      = 0;
         uint16 LawMsgId;
 
         /*
-         * Ground command count. The tag is the
-         * leading nibble of the first byte, so ONE comparison says whether a
-         * count is present - and it cannot be a false positive from a real
-         * frame, whose first byte is a 14-bit message id and so never exceeds
-         * 0x3F. Strip the four bytes BEFORE the boundary is computed: length
-         * belongs to the CCSDS frame, and the count rides outside the counted
-         * region, so no length anywhere in the system changes.
+         * Strip the command-count prefix before reading the CCSDS length. The tag
+         * nibble cannot collide with a frame's first byte, which is at most 0x3F.
          */
         if (((Client->Partial[0] & GS_TCP_GCC_TAG_MASK) == GS_TCP_GCC_TAG) &&
             ((size_t)Client->Backlog >= GS_TCP_GCC_PREFIX_BYTES))
@@ -685,11 +584,7 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
             Client->Backlog -= GS_TCP_GCC_PREFIX_BYTES;
             if (!GS_TCP_AppData.GccStampBeat)
             {
-                /* First stamped frame of the boot: the byte rule crossing the airgap.
-                 * The value is quoted so the ground can compare what it stamped with
-                 * what the vehicle read - endianness has no other record. READ, not
-                 * accepted: whether this frame obeys is decided below, and under the
-                 * rule a first frame can absolutely be refused. */
+                /* Report the first counted frame read this boot (not necessarily accepted). */
                 GS_TCP_AppData.GccStampBeat = true;
                 CFE_EVS_SendEvent(GS_TCP_GCC_STAMP_EID, CFE_EVS_EventType_INFORMATION,
                                   "ground command count: first stamped uplink frame read "
@@ -699,7 +594,7 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
             }
             if ((size_t)Client->Backlog < GS_TCP_PRIMARY_HDR)
             {
-                return; /* the count landed a moment before its frame */
+                return; /* wait for the frame header */
             }
         }
 
@@ -717,25 +612,15 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
         LawMsgId = (uint16)(((uint16)Client->Partial[0] << 8 | Client->Partial[1]) &
                             GS_TCP_GCC_MSGID_MASK);
 
-        /* The station's shadow advances once per frame it WRITES - which is
-         * once per frame this door reads, obeyed or refused: a refused command
-         * still cost its writer a count. One line, one place, at the top of
-         * the chain, so the shadow names the frame being decided (per-branch
-         * arithmetic is how this model was wrong on each of its first two
-         * flights, and the pin in tests/test_gcc_link.py counts occurrences). */
+        /* The modelled station count advances once per frame read, accepted or refused.
+         * tests/test_gcc_link.py counts the assignments to it. */
         GS_TCP_AppData.StationNext =
             (GS_TCP_AppData.StationNext + 1u) & GS_TCP_GCC_MAX;
 
         if (!GS_TCP_GateOpen())
         {
-            /* Out of contact, commands do not arrive and nothing says why: a
-             * real radio offers no explanations, it just stops answering. The
-             * frame is consumed (the bytes did reach the ground station); the
-             * peer's own timeout is the news. The first refusal of each
-             * blackout is said loud on the console, where orrery reads it.
-             * The gate outranks the count rule on purpose, RESYNC included:
-             * a swallowed frame advances nothing and refuses nothing, because
-             * a link you cannot reach cannot be re-baselined. */
+            /* Out of contact: consume the frame silently (RESYNC included), with one
+             * event per loss of signal. The count rule does not apply. */
             GS_TCP_AppData.UplinkRefused++;
             if (GS_TCP_AppData.LastBlackout == 0)
             {
@@ -750,27 +635,8 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
         }
         else if (!Stamped)
         {
-            /* No count, no obey. Until the station numbers its commands, the
-             * own frames are what this catches - the refusal
-             * is not an oversight of the window rule, and the bare tally is the
-             * scoreboard for that gap. Counted every frame; the ERROR names each msgid once
-             * per boot, because a CF burst is a storm and an event queue is not
-             * a log file. */
+            /* Frames without a count are refused; the event names each msgid once per boot. */
             GS_TCP_AppData.GccBare++;
-            /* What the rule costs while the station writes bare. A bare frame
-             * carries no number, so the vehicle can only model the writer: one
-             * command, one count, no retransmission, restart announced by
-             * resync. StationNext is that model - the anchored count, +1 per
-             * frame read, obeyed or refused, since a refused command still
-             * costs its writer a number. It is not a drift detector and
-             * pretends to be nothing else: while the station is bare the
-             * vehicle writes nothing that could disagree with it. So
-             * GccStation counts frames refused for want of a number (the
-             * station's own bill until it stamps its commands) and GccLost
-             * counts frames refused for being out of window, which no stamper
-             * would have saved. A row reading GccStation=0 says the station
-             * owes nothing more. A swallowed frame is never counted as a cost:
-             * the gate outranks this branch already. */
             GS_TCP_AppData.GccStation++;
             if (!GS_TCP_BareNamed(LawMsgId))
             {
@@ -785,19 +651,10 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
         }
         else if (LawMsgId == (GS_TCP_RESYNC_MID & GS_TCP_GCC_MSGID_MASK))
         {
-            /* The exempt command, exempt BY MSGID at the peel site: it re-baselines
-             * the window FROM ITS OWN TAG (the packet is payloadless by rule, so the
-             * tag cannot be contradicted), and still rides on to the bridge's own
-             * pipe, whose dispatch emits the row that proves the new window. Loud
-             * by design: the most guarded command on the bus is the one that
-             * silences every guard. */
+            /* RESYNC (exempt by msgid) sets vcc from its own count and is still forwarded. */
             uint32 Old = GS_TCP_AppData.Vcc;
             GS_TCP_AppData.Vcc = Gcc;
             GS_TCP_AppData.GccResyncs++;
-            /* RESYNC re-anchors BOTH shadows: a station restarts its counter
-             * when its session restarts and says so here, so the count after
-             * the announcement is this one plus one, and whatever the shadows
-             * carried before belongs to a window that no longer exists. */
             GS_TCP_AppData.StationNext = (Gcc + 1u) & GS_TCP_GCC_MAX;
             CFE_EVS_SendEvent(GS_TCP_GCC_RESYNC_ERR_EID, CFE_EVS_EventType_ERROR,
                               "ground command count re-baselined: vcc=%lu -> %lu (resync=%lu),"
@@ -808,15 +665,8 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
         }
         else if (Gcc != ((GS_TCP_AppData.Vcc + 1u) & GS_TCP_GCC_MAX))
         {
-            /* The rung's whole purpose in five lines: a duplicate would fire a
-             * second time, a gap would slip past a command nobody received, and
-             * for a burn either one is not a nuisance but the accident. ERROR
-             * EVERY refusal - the design says a reject is loud because the craft
-             * is refusing to obey, and the two quoted numbers are what the
-             * operator reads before healing the window. */
+            /* Duplicate or skipped count: refuse, with an ERROR event every time. */
             GS_TCP_AppData.GccRejected++;
-            /* numbered and out of window: a stamper would not have saved this
-             * one, so the cost book calls it lost whoever the writer is */
             GS_TCP_AppData.GccLost++;
             GS_TCP_AppData.GccLastBad    = Gcc;
             GS_TCP_AppData.GccLastBadMsgId = LawMsgId;
@@ -857,7 +707,7 @@ static void GS_TCP_AcquireClients(int ListenFd, GS_TCP_Client_t *Pool, const cha
 {
     int ClientFd;
 
-    /* accept is nonblocking: loop drains the backlog */
+    /* nonblocking accept: drain the backlog */
     while ((ClientFd = accept(ListenFd, NULL, NULL)) >= 0)
     {
         size_t Slot;
@@ -886,7 +736,7 @@ static void GS_TCP_AcquireClients(int ListenFd, GS_TCP_Client_t *Pool, const cha
         }
         if (Slot == GS_TCP_MAX_CLIENTS)
         {
-            close(ClientFd); /* full house */
+            close(ClientFd); /* no free slot */
         }
     }
 }
@@ -897,17 +747,14 @@ static void GS_TCP_ServiceTcp(void)
 {
     size_t Slot;
 
-    GS_TCP_ServiceGateFlag(); /* the bypass is a human act; ~1 Hz is plenty */
+    GS_TCP_ServiceGateFlag();
 
     GS_TCP_AcquireClients(GS_TCP_AppData.TlmListenFd, GS_TCP_AppData.TlmClients, "downlink",
                           &GS_TCP_AppData.TlmClientCount);
     GS_TCP_AcquireClients(GS_TCP_AppData.CmdListenFd, GS_TCP_AppData.CmdClients, "uplink",
                           &GS_TCP_AppData.CmdClientCount);
 
-    /* Drain the beacons whether or not a new row arrived this pass: a peer that
-     * was busy at the last row still owes everything queued before it. The loop
-     * wakes at least 4x/s on the SB timeout, so a descheduled reader catches up
-     * within a quarter second. */
+    /* Drain downlink backlogs every pass, even if no new row arrived. */
     for (Slot = 0; Slot < GS_TCP_MAX_CLIENTS; Slot++)
     {
         if (GS_TCP_AppData.TlmClients[Slot].Fd >= 0)
@@ -931,13 +778,7 @@ static void GS_TCP_ServiceTcp(void)
 
 /* -------------------------------------------------------------------------- */
 
-/**
- * Bind one of the two listeners. Returns the fd, or -1 after an EVS error.
- */
-/* Fleet addressing: a real unit compiles its ports in and never has an
- * environment; the host override exists so N mission containers can fly on
- * one box. Compiled default unless the env names a sane port - a garbage
- * env must degrade to the default, never to a silent wrong port. */
+/* Port from \p EnvName if valid, else the default; lets spacecraft share a host. */
 static uint16 GS_TCP_ResolvePort(const char *EnvName, uint16 CompiledDefault)
 {
     const char *Env   = getenv(EnvName);
@@ -955,6 +796,7 @@ static uint16 GS_TCP_ResolvePort(const char *EnvName, uint16 CompiledDefault)
     return (uint16)Value;
 }
 
+/** Bind a nonblocking listener; returns the fd, or -1 after an error event. */
 static int GS_TCP_BindListener(uint16 Port)
 {
     int                Fd;
@@ -1029,11 +871,7 @@ static int32 GS_TCP_AppInit(void)
         return Status;
     }
 
-    /* Events get their own queue (see GS_TCP_EVT_LONG_MID): one 50-slot pipe
-     * cannot be deepened, so a burst of event messages and a burst of telemetry
-     * would compete for the same slots, and the core drops from whichever one
-     * arrived into a full queue. Two queues double the room and, far more
-     * usefully, name the culprit: a drop now says which pipe overflowed. */
+    /* Separate event pipe (see GS_TCP_EVT_LONG_MID). */
     Status = CFE_SB_CreatePipe(&GS_TCP_AppData.EvtPipe, GS_TCP_PIPE_DEPTH, "GS_TCP.EvtPipe");
     if (Status != CFE_SUCCESS)
     {
@@ -1042,14 +880,7 @@ static int32 GS_TCP_AppInit(void)
         return Status;
     }
 
-    /* Third queue: bsk_link's own per-step rows (torque, power, sensor). After the
-     * split by class, every residual drop named one of exactly two
-     * MsgIds - BSK_LINK_TORQUE_COMMAND_TLM (0x08C9) and BSK_LINK_POWER_STATE_TLM
-     * (0x08DC) - so the overflow was never the bus as a whole: it was one queue
-     * shared between a per-step producer and everything else. Class routing means a
-     * per-step pulse can only spend its own slots. The class is taken from the
-     * generated table's own name prefix, so it follows the table instead of drifting
-     * from it. */
+    /* Separate pipe for bsk_link's per-step rows, selected by the BSK_LINK_ name prefix. */
     Status = CFE_SB_CreatePipe(&GS_TCP_AppData.HotPipe, GS_TCP_PIPE_DEPTH, "GS_TCP.HotPipe");
     if (Status != CFE_SUCCESS)
     {
@@ -1060,9 +891,7 @@ static int32 GS_TCP_AppInit(void)
 
     for (i = 0; i < ORRERY_MID_COUNT; i++)
     {
-        /* SubscribeEx, not Subscribe: the plain form takes the core's per-MsgId
-         * limit of 4, and EVS bursts arrive six at a time on one MsgId - see
-         * GS_TCP_MSG_LIMIT_PER_ID for the failures that bought this number. */
+        /* SubscribeEx to raise the per-MsgId limit (GS_TCP_MSG_LIMIT_PER_ID). */
         if (ORRERY_MID_TABLE[i].MsgId == GS_TCP_EVT_LONG_MID ||
             ORRERY_MID_TABLE[i].MsgId == GS_TCP_EVT_SHORT_MID)
         {
@@ -1091,10 +920,7 @@ static int32 GS_TCP_AppInit(void)
         }
     }
 
-    /* The bridge's own commands ride their own pipe. The two
-     * subscriptions are hand-written because the generated table carries
-     * TELEMETRY only (commands are not forwarded to the beacon - there is
-     * nowhere to forward a frame the ground just wrote). */
+    /* gs_tcp's own commands; the generated table lists telemetry only. */
     Status = CFE_SB_CreatePipe(&GS_TCP_AppData.CmdPipe, GS_TCP_PIPE_DEPTH, "GS_TCP.CmdPipe");
     if (Status != CFE_SUCCESS)
     {
@@ -1116,18 +942,14 @@ static int32 GS_TCP_AppInit(void)
         }
     }
 
-    /* The window opens empty and the boot marker rides every row: a ground
-     * that disagrees with vcc reads the MET and learns it is arguing with a
-     * BOOT, not with a lost frame. */
+    /* The boot MET in every VCC row lets the ground tell a reboot from a lost frame. */
     GS_TCP_AppData.GccMetAtBoot = CFE_TIME_GetMETseconds();
     GS_TCP_EmitVccTlm();
 
     GS_TCP_AppData.TlmPort = GS_TCP_ResolvePort("ORRERY_TLM_PORT", GS_TCP_TLM_PORT);
     GS_TCP_AppData.CmdPort = GS_TCP_ResolvePort("ORRERY_CMD_PORT", GS_TCP_CMD_PORT);
 
-    /* Gate boot rule: the env is the blunt door for a whole run; the flag
-     * file (if a path is configured) is live rule from the next read on.
-     * Nothing here is scenario config: digests and baselines never see it. */
+    /* Contact bypass: the env sets the boot value; the flag file, if configured, overrides it. */
     GS_TCP_AppData.Bypass = (getenv("ORRERY_LINK_GATE") != NULL &&
                              strcmp(getenv("ORRERY_LINK_GATE"), "force-link") == 0);
     GS_TCP_AppData.BypassSource = GS_TCP_AppData.Bypass ? 1 : 0;
@@ -1153,11 +975,7 @@ static int32 GS_TCP_AppInit(void)
                       (unsigned int)GS_TCP_AppData.TlmPort, (unsigned int)GS_TCP_AppData.CmdPort,
                       (unsigned long)Subscribed, (unsigned int)ORRERY_MID_COUNT);
 
-    /* The gate says its own sentence, on its own EID: EVS truncates event text
-     * (CFE_EVS_MAX_EVENT_TEXT_LEN), and a flag path squeezed onto the end of a
-     * long INIT line is exactly the part that gets cut. Short here means the
-     * rule survives to the console. Arms only on a verdict row - the absence
-     * rule - and the armed event says so when it happens. */
+    /* Separate event so EVS text truncation cannot cut off the flag path. */
     CFE_EVS_SendEvent(GS_TCP_GATE_BOOT_EID, CFE_EVS_EventType_INFORMATION,
                       "LINK GATE boot: %s; flag %s", GS_TCP_AppData.Bypass ? "FORCE-LINK" : "enforce",
                       GS_TCP_AppData.FlagPath[0] != '\0' ? GS_TCP_AppData.FlagPath : "unset");
@@ -1167,26 +985,14 @@ static int32 GS_TCP_AppInit(void)
 
 /* -------------------------------------------------------------------------- */
 
-/**
- * Take everything one pipe is holding and forward it. Returns the rows handled.
- *
- * The exit is as measured as the work: CFE_SB_TIME_OUT means the queue was
- * empty, which is the normal way out; any other status means the loop stopped
- * with rows possibly still queued - the one exit that can overflow a pipe
- * next to an app that looks perfectly healthy.
- */
-/** Forward everything the event queue holds, right now. Returns the rows sent.
- *
- * The two queues exist for room, and room is worthless if the split costs an
- * ordering rule. One rule exists: FCS's "staged authority in force" event must
- * reach the ground no later than the torque row it authorises, because the
- * bench reads that order as proof that authority entered on the stamp. FCS
- * emits the event, EVS queues it synchronously, and only then does FCS
- * publish the torque - so whenever a telemetry row is about to cross, every
- * event emitted before it is already in the event queue, and draining that
- * queue first restores the guarantee exactly rather than probabilistically. */
+/** Forward everything the event pipe holds; returns the rows sent. */
 static int GS_TCP_ForwardEvents(int Timeout, uint64 *Empty, uint64 *Odd);
 
+/**
+ * Forward up to GS_TCP_DRAIN_MAX rows from one pipe; returns the rows handled.
+ * With \p PrecedeEvents, pending events are sent before each row to preserve
+ * emission order (FCS emits its event before the torque row it authorises).
+ */
 static int GS_TCP_ServicePipe(CFE_SB_PipeId_t Pipe, int Timeout, uint64 *Empty, uint64 *Odd,
                               bool PrecedeEvents)
 {
@@ -1200,10 +1006,7 @@ static int GS_TCP_ServicePipe(CFE_SB_PipeId_t Pipe, int Timeout, uint64 *Empty, 
         Status = CFE_SB_ReceiveBuffer(&BufPtr, Pipe, Rows == 0 ? Timeout : CFE_SB_POLL);
         if (Status != CFE_SUCCESS)
         {
-            /* Two ordinary ways to find a queue empty, and this instrument once
-             * mistook one of them for a fault: CFE_SB_TIME_OUT ends a blocking
-             * read, CFE_SB_NO_MESSAGE (0xCA000002) ends a poll. Only a third
-             * status means rows may have been left behind. */
+            /* TIME_OUT and NO_MESSAGE mean empty; any other status may leave rows queued. */
             if (Status == CFE_SB_TIME_OUT || Status == CFE_SB_NO_MESSAGE)
             {
                 (*Empty)++;
@@ -1226,16 +1029,12 @@ static int GS_TCP_ServicePipe(CFE_SB_PipeId_t Pipe, int Timeout, uint64 *Empty, 
         CFE_MSG_GetSize(&BufPtr->Msg, &PacketSize);
         if (PacketSize >= GS_TCP_PRIMARY_HDR && PacketSize <= CFE_MISSION_SB_MAX_SB_MSG_SIZE)
         {
-            /* A telemetry row never overtakes an event that was emitted before
-             * it: see GS_TCP_ForwardEvents. Harmless for the event drain itself,
-             * which passes false. */
             if (PrecedeEvents)
             {
                 GS_TCP_ForwardEvents(CFE_SB_POLL, Empty, Odd);
             }
 
-            /* verdict first (this row may decide its own fate), then the gate:
-             * out of contact the beacon is simply dark. */
+            /* update contact state first: this row may change it */
             GS_TCP_ServiceGateVerdict(BufPtr, PacketSize);
             if (GS_TCP_GateOpen())
             {
@@ -1264,7 +1063,7 @@ void GS_TCP_AppMain(void)
     int              Rows;
     int              EvtRows;
     int              TlmRows;
-    int              WaitIdx   = 0;    /* which queue takes this pass's blocking read */
+    int              WaitIdx   = 0;    /* pipe that gets this pass's blocking read */
     int              HotRows;
     uint32           GapPeekMs   = 0;  /* longest in-pass span, idle wait included  */
     uint32           AwayPeakMs  = 0;  /* longest span with the pipe NOT in hand    */
@@ -1275,10 +1074,10 @@ void GS_TCP_AppMain(void)
     uint64           Empties     = 0;  /* drains that ended on an empty queue      */
     uint64           OddStops    = 0;  /* drains that ended for any other reason   */
     uint32           BurstPeak   = 0;  /* most rows taken from one queue at once   */
-    uint32           GapWarned   = 0;  /* which thresholds have already spoken     */
+    uint32           GapWarned   = 0;  /* thresholds already reported              */
     uint32           BurstWarned = 0;
-    time_t           WitnessAt   = 0;  /* next record line                        */
-    uint64           WitnessBase = 0;  /* rows drained when the last line went out   */
+    time_t           WitnessAt   = 0;  /* next periodic pacing event              */
+    uint64           WitnessBase = 0;  /* rows drained at the last pacing event      */
     struct timespec  Tdone;            /* when the previous pass finished            */
     bool             First       = true;
     struct timespec  T0;
@@ -1312,17 +1111,9 @@ void GS_TCP_AppMain(void)
             }
             First = false;
 
-            /* Drain both queues, then give the sockets their turn. The blocking
-             * read alternates between them so neither holds a delivered row back
-             * for more than one timeout (GS_TCP_SB_TIMEOUT, 50 ms); the other
-             * queue is polled on the same pass.
-             *
-             * Two queues because one cannot be deepened - OS_QUEUE_MAX_DEPTH is
-             * pinned with the core at 50 - and bursts land at the enable boundary
-             * and at boot. Separating events from telemetry doubles the room and
-             * names the traffic that overflows: the core's notice carries the
-             * pipe name. */
-            int Wait = WaitIdx; /* which queue carries this pass's blocking read */
+            /* Drain all three pipes, then service the sockets. The blocking read
+             * rotates between pipes; the others are polled. */
+            int Wait = WaitIdx;
             WaitIdx = (WaitIdx + 1) % 3;
 
             EvtRows = GS_TCP_ServicePipe(GS_TCP_AppData.EvtPipe,
@@ -1352,19 +1143,14 @@ void GS_TCP_AppMain(void)
             GS_TCP_ServiceTcp();
             GS_TCP_ServiceCommands();
 
-            /* the ledger row, so the console is never stale when an operator
-             * needs VCC before healing the window (the MET may sit at 0 until
-             * the world sets it; the cadence simply starts with it) */
+            /* periodic VCC row */
             if ((uint32)(CFE_TIME_GetMETseconds() - GS_TCP_AppData.GccRowSecs) >=
                 GS_TCP_VCC_ROW_SECS)
             {
                 GS_TCP_EmitVccTlm();
             }
 
-            /* Record, not verdict: this app's queue cannot go deeper than
-             * OS_QUEUE_MAX_DEPTH, so "the ground dropped a row" has exactly two
-             * causes and the fix differs. Report each threshold once per boot:
-             * the loop failed to come back, or the arrivals outran the queue. */
+            /* Pacing record: report each threshold once per boot (see GS_TCP_GAP_WRN_MS). */
             clock_gettime(CLOCK_MONOTONIC, &T1);
             {
                 uint32 Ms = (uint32)((T1.tv_sec - T0.tv_sec) * 1000 +
@@ -1400,10 +1186,7 @@ void GS_TCP_AppMain(void)
 
             clock_gettime(CLOCK_MONOTONIC, &Tdone);
 
-            /* Periodic, because the archived console is snapshotted before any
-             * exit path runs. One line per GS_TCP_WITNESS_S, INFORMATION level:
-             * drained counts rows since the last line (the arrival rate), and the
-             * three peaks are cumulative over the flight. */
+            /* Periodic pacing event: rows since the last event, cumulative peaks. */
             {
                 time_t Now = time(NULL);
                 if (WitnessAt == 0)

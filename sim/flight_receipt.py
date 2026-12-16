@@ -1,14 +1,9 @@
-"""One finished flight, landed outside the containers that held it.
+"""Collect a finished run's results out of its containers into a run summary.
 
-`fleet.sh wait` calls this once the world has exited: the exit code, the world
-log and the camera store stop being a stopped container's private property, and
-``receipt.json`` records that the flight is over. A `down` after this point is a
-teardown rather than an erasure.
-
-The world mounts its state read-only, so the host is the receipt's only writer.
-A verdict follows the container's exit code; the log's closing lines are carried
-beside it as evidence, never as the decision. Camera store paths come from
-``mkdtemp`` and may contain uppercase letters.
+`fleet.sh wait` calls this after the world container exits: it copies the exit
+code, world log and camera store to the host and writes ``receipt.json`` last.
+The result follows the exit code; the log's closing lines are kept as context.
+Camera store paths come from ``mkdtemp`` and may contain uppercase letters.
 """
 
 from __future__ import annotations
@@ -23,7 +18,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-#: Verbatim closing lines kept in the receipt, so a claim has its text beside it.
+#: Number of closing log lines kept verbatim in the summary.
 CLOSING_KEEP = 12
 
 _STORE = re.compile(r"camera(\S+) store outlet ON \(.* -> ([^)\s]+)\)?\s*$")
@@ -36,16 +31,16 @@ _LINK_KEYS = ("stale", "foreign", "bad", "retransmits")
 
 
 class ReceiptError(RuntimeError):
-    """The evidence could not be read: never write a receipt without it."""
+    """Raised when run results cannot be read; no summary is written."""
 
 
 def sh(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run one host command, capturing everything, never raising on a bad rc."""
+    """Run a host command, capturing output, without raising on a nonzero exit."""
     return subprocess.run(args, capture_output=True, text=True, check=False)
 
 
 def container_facts(runtime: str, container: str) -> dict[str, Any]:
-    """Read one container's account of its end: exit code, time, id, declared run."""
+    """Inspect a container: exit code, finish time, id and run labels."""
     proc = sh(runtime, "inspect", "--format", "{{json .}}", container)
     if proc.returncode != 0:
         raise ReceiptError(f"{runtime} cannot inspect {container}: {proc.stderr.strip()}")
@@ -53,7 +48,7 @@ def container_facts(runtime: str, container: str) -> dict[str, Any]:
 
 
 def facts_from_inspect(container: str, raw: dict[str, Any]) -> dict[str, Any]:
-    """Pick the receipt's fields out of `inspect`'s report of one container."""
+    """Extract the summary fields from one container's `inspect` output."""
     env = dict(e.split("=", 1) for e in raw.get("Config", {}).get("Env", []) if "=" in e)
     argv = [str(a) for a in raw.get("Args", [])]
     duration = argv[argv.index("--duration") + 1] if "--duration" in argv else ""
@@ -69,7 +64,7 @@ def facts_from_inspect(container: str, raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def read_log(runtime: str, container: str) -> str:
-    """The world's whole log, stdout and stderr as one stream: this file is the evidence."""
+    """Return the world container's full log, stdout and stderr combined."""
     proc = sh(runtime, "logs", container)
     if proc.returncode != 0:
         raise ReceiptError(f"{runtime} cannot read {container}'s log: {proc.stderr.strip()}")
@@ -77,7 +72,7 @@ def read_log(runtime: str, container: str) -> str:
 
 
 def parse_closing(text: str) -> dict[str, Any]:
-    """Pull every structured fact the world prints on its way out from its log."""
+    """Parse the structured end-of-run lines from the world log."""
     lines = [line for line in text.splitlines() if line.strip()]
     stores: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -110,7 +105,7 @@ def parse_closing(text: str) -> dict[str, Any]:
 
 
 def verdict_for(exit_code: int | None, markers: list[str]) -> str:
-    """Decide on the exit code, naming a wedge `stalled` so it is never called a finish."""
+    """Map the exit code to a result; a hung run is reported as `stalled`."""
     if exit_code == 0:
         return "ok"
     if any("LOCKSTEP STALL" in marker for marker in markers):
@@ -119,11 +114,9 @@ def verdict_for(exit_code: int | None, markers: list[str]) -> str:
 
 
 def healthy_for(verdict: str, link: dict[str, int] | None) -> bool | None:
-    """Apply the yard's own ledger rule: a healthy lockstep run carries no stale frame.
+    """Return True when the run exited ok with zero stale, foreign and bad lockstep frames.
 
-    The world prints that rule and exits 0 whatever the counters say, so a verdict
-    on the exit code alone would call a run with a stale torque clean. None when
-    the run never printed a ledger at all: no counters, no claim either way.
+    The world exits 0 regardless of these counters. None when no counters were printed.
     """
     if link is None:
         return None
@@ -131,7 +124,7 @@ def healthy_for(verdict: str, link: dict[str, int] | None) -> bool | None:
 
 
 def copy_store(runtime: str, container: str, source: str, parent: Path) -> dict[str, Any]:
-    """Carry one in-container camera directory into `parent`; a loss is recorded."""
+    """Copy one container camera directory into `parent`, recording any failure."""
     parent.mkdir(parents=True, exist_ok=True)
     proc = sh(runtime, "cp", f"{container}:{source}", str(parent))
     if proc.returncode != 0:
@@ -147,12 +140,12 @@ def copy_store(runtime: str, container: str, source: str, parent: Path) -> dict[
 
 
 def plant_sha256(path: Path) -> str:
-    """Digest the flying plant, so a receipt is about one version of one scenario."""
+    """Hash the scenario file so the summary identifies the exact configuration run."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def write_receipt(out: Path, payload: dict[str, Any]) -> Path:
-    """Land the receipt last, so a half-written flight is never read as a finished one."""
+    """Write receipt.json; written last, so its presence means collection finished."""
     out.mkdir(parents=True, exist_ok=True)
     side = out / "receipt.json"
     side.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -167,7 +160,7 @@ def collect(
     craft: tuple[str, ...] = (),
     keep_store: bool = True,
 ) -> dict[str, Any]:
-    """Read a finished flight, move its frames out, and land its receipt under `out`."""
+    """Collect a finished run's results and write its summary under `out`."""
     facts = container_facts(runtime, world)
     log = read_log(runtime, world)
     closing = parse_closing(log)
@@ -203,7 +196,7 @@ def collect(
 
 
 def summary_line(payload: dict[str, Any]) -> str:
-    """Say on one line what the flight cost and where its evidence landed."""
+    """Format a one-line summary of the run and where its results are."""
     flight = payload["flight"]
     frames = sum(int(store.get("files", 0)) for store in payload["store"])
     size = sum(int(store.get("bytes", 0)) for store in payload["store"])
@@ -221,7 +214,7 @@ def summary_line(payload: dict[str, Any]) -> str:
 
 
 def show(out: Path) -> int:
-    """Print one finished flight from its receipt, the line `fleet.sh status` says."""
+    """Print the one-line summary `fleet.sh status` shows for a finished run."""
     side = out / "receipt.json"
     if not side.is_file():
         print(f"flight_receipt: no receipt.json under {out}", file=sys.stderr)
@@ -233,7 +226,7 @@ def show(out: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI door: collect one finished world's evidence into `--out`."""
+    """CLI entry point: collect one finished run's results into `--out`."""
     ap = argparse.ArgumentParser(prog="flight_receipt", description=__doc__.splitlines()[0])
     ap.add_argument("--runtime", default="docker")
     ap.add_argument("--container", default="orrery-world")

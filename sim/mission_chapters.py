@@ -1,9 +1,6 @@
-"""The two chapters that need more than a session: the loop and the ladder.
+"""Mission stages that wait on simulation time: attitude control and scheduled actions.
 
-Kept apart from sim/mission.py because each one waits on the WORLD rather than on
-the ground: the attitude chapter waits for a sensor frame number, the scheduled
-chapter waits for sim seconds to pass. Both grade physical consequences - what the
-torque rows say, what the craft said - never the fact that a command was accepted.
+Both check observed effects (torque telemetry, FSW events), not command acceptance.
 """
 
 from __future__ import annotations
@@ -21,30 +18,22 @@ from sim.ground_probe import build_cmd
 if TYPE_CHECKING:
     from sim.mission import Mission
 
-# FCS_DEFAULT_KP in fcs_app.c: the gain the loop is born with.
+# FCS_DEFAULT_KP in fcs_app.c.
 DEFAULT_KP = (60.0, 50.0, 45.0)
-# The gain this mission commands from the ground, and the DIFFERENT gain its ladder
-# carries. They must not match: a scheduled entry that never fired would otherwise be
-# indistinguishable from the ground command that ran earlier, and "+21 +22 +23" in the
-# craft's mouth is only evidence because no ground command ever said those numbers.
+# Gains commanded directly and by the ATS; they differ so a scheduled change is
+# distinguishable from the direct one.
 GROUNDED_KP = (11.0, 12.0, 13.0)
 SCHEDULED_KP = (21.0, 22.0, 23.0)
 ATS_IMAGE = "/cf/sc_mission.ats"
 ATS_NAME = "SC.ATS_TBL1"
-#: Extra craft seconds between an entry's due time and the wait for its narration,
-#: and between the ladder's two entries. The chain's own cost is not a constant: it
-#: is measured per bench by the ladder's calibration pass.
+#: Margin in seconds after an ATS entry is due, and between the two entries.
 ATS_FIRE_GRACE_S = 20
 
 
 def implied_kp(m: Mission, frames: list[int]) -> list[tuple[int, tuple[float, ...]]]:
-    """Per frame, the gain the loop was actually running: torque / (-omega).
+    """Per frame, the gain fcs applied: torque / (-omega) for the same frame number.
 
-    The claim is exact, not approximate: fcs applies -Kp * omega of the sensor frame
-    with the SAME frame number, so a frame carries its own verdict on which gain was
-    in force. Frames whose rate is too small to divide by are skipped, never guessed -
-    and a closed loop drives the rate toward zero, so late in a flight this record
-    thins out. That is why the ladder's verdict does not rest on it.
+    Frames with a near-zero rate component are skipped, so a damped loop yields few rows.
     """
     out = []
     for f in frames:
@@ -56,57 +45,42 @@ def implied_kp(m: Mission, frames: list[int]) -> list[tuple[int, tuple[float, ..
 
 
 def measured(m: Mission) -> list[tuple[int, tuple[float, ...]]]:
-    """The frames where both a rate row and a torque row exist."""
+    """Implied gains for every frame with both a rate and a torque record."""
     return implied_kp(m, sorted(set(m.log.torque_by_frame) & set(m.log.sensor_omega)))
 
 
 def fits(got: tuple[float, ...], want: tuple[float, ...], tol: float = 0.02) -> bool:
-    """Does a measured gain triple agree with the one that was commanded?"""
+    """Whether a measured gain triple matches ``want`` within relative ``tol``."""
     return all(abs(g - w) <= tol * max(abs(w), 1e-9) for g, w in zip(got, want, strict=True))
 
 
 def kp_in_words(v: tuple[float, ...]) -> str:
-    """The triple as the CRAFT says it: `%+.3g` per axis, space separated."""
+    """Format a gain triple as FSW events print it: `%+.3g` per axis, space separated."""
     return " ".join(f"{x:+.3g}" for x in v)
 
 
 def narrates_gain(text: str, want: tuple[float, ...]) -> bool:
-    """Does the craft claim THIS gain, however it entered force?
-
-    Two sentences mean the same thing: a stamp in the future stages the rule
-    (``staged gain in force from frame N``), a stamp already past applies it on
-    arrival (``gain set``). Only the numbers decide whose gain it was.
-    """
+    """Whether an FSW event reports gain ``want`` as staged or applied."""
     return ("staged gain in force" in text or "gain set" in text) and (kp_in_words(want) in text)
 
 
 def say_kp(v: tuple[float, ...]) -> str:
-    """One readable triple for the report's evidence column."""
+    """Format a gain triple for the report."""
     return "/".join(f"{x:.1f}" for x in v)
 
 
 def f_attitude(m: Mission) -> None:
-    """The loop: who is in charge, what gain it runs, and when a change lands.
+    """Check attitude control from torque telemetry.
 
-    Three claims, all read off frames rather than off an acknowledgement:
-
-    * the world publishes NO torque rows until the flight software is given
-      authority - before that the sim's own rate model is what moves;
-    * the rows that then arrive obey torque = -Kp * omega with the SHIPPED gain;
-    * a gain carrying a frame stamp in its future enters force on that frame, not on
-      its arrival, which is the ordering rule that keeps a rate change from landing
-      mid-frame and kicking the vehicle.
-
-    The first run is why this chapter runs BEFORE anything else that commands the
-    controller. Measured on a craft an earlier chapter had already enabled, 13 torque
-    rows arrive "before we sent anything"; measured first, it is 0 at boot and 16 after
-    the enabling command. The same words mean opposite things depending on what ran
-    earlier, so the order is part of the claim, not a detail of it.
+    * no torque before the controller is enabled (so this must run before anything
+      that enables it);
+    * torque = -Kp * omega with the default gain once enabled;
+    * a gain change stamped for a future frame takes effect on that frame.
     """
     torque_id = m.pkts["BSK_LINK_TORQUE_COMMAND_TLM"].msgid
     before_rows = 0
     deadline = time.monotonic() + 6
-    while time.monotonic() < deadline:  # no FCS command sent by us yet
+    while time.monotonic() < deadline:
         pkt = m.ground.recv_packet(deadline)
         if pkt is None:
             continue
@@ -122,13 +96,8 @@ def f_attitude(m: Mission) -> None:
     m.watch_telemetry(4)
     born = [g for _f, g in measured(m) if fits(g, DEFAULT_KP)]
 
-    # Propagation decides whether a stamp is future or past by the time it lands: the
-    # uplink needs tens of frames, and a stamp taken from the last measurable frame is
-    # history on arrival. Either way the craft says which frame its gain took force -
-    # ``staged gain in force from frame N``, or ``gain applied on arrival`` with the
-    # frame it was already at - and THAT frame, not the one we asked for, is the time
-    # this claim is made about. Frames before it must still be running the old gain;
-    # the craft's own declared Kp says the new one took.
+    # The uplink can take longer than the requested frame, so the check uses the frame
+    # the FSW reports the gain took effect on, not the requested one.
     rows_before = measured(m)
     apply_at = (max(f for f, _g in rows_before) if rows_before else 0) + 8
     m.send(
@@ -144,12 +113,9 @@ def f_attitude(m: Mission) -> None:
     )
     m.watch_telemetry(18)
     rows = measured(m)
-    # The frame the craft itself names as when its gain took force: staged rules say
-    # "from frame N", applied-on-arrival rules name the frame they were already at.
     words = [t for _n, _e, t in m.log.evs_events if narrates_gain(t, GROUNDED_KP)]
     said = words[-1] if words else ""
-    # The frame may be named by the companion sentence ("already past (last frame
-    # N)") rather than by the gain line itself, so take it from the whole stream.
+    # The frame number may be in a separate event, so search every event.
     frames_said = [
         int(n)
         for t in (_t for _n, _e, _t in m.log.evs_events)
@@ -160,15 +126,10 @@ def f_attitude(m: Mission) -> None:
     later = [g for f, g in rows if f >= force_at]
     held = bool(earlier) and all(fits(g, DEFAULT_KP) for g in earlier)
     moved = [g for g in later if fits(g, GROUNDED_KP)]
-    # The inferred gain dies with the rate: a loop that has done its job leaves
-    # nothing to divide by, so the frames that could carry the new gain run out. The
-    # craft's own declared Kp does not need a rate, and its sentence places the change
-    # in time - together they say WHICH rule the loop obeys, damped or not.
+    # Implied gains vanish once the rate damps out, so the HK gain is what confirms it.
     declared = m.fcs_kp()
     took = declared is not None and fits(declared, GROUNDED_KP)
-    # A supervisor trip stops the torque publisher and kills the staged rule by design,
-    # so its absence is explained by the trip, not by the command: the craft's sentence
-    # is the reason and must reach the report rather than read as "silent".
+    # A safe-mode trip cancels the staged gain; report it so the failure is explained.
     trips = [t for _n, _e, t in m.log.evs_events if "ENABLED->SAFE" in t]
     tripped = trips[-1] if trips else ""
 
@@ -202,33 +163,18 @@ def f_attitude(m: Mission) -> None:
 
 
 def f_scheduled_actions(m: Mission) -> None:
-    """The ladder: a table the ground composed, PUT over the air, fired unattended.
+    """Upload an ATS table over CFDP, start it, and check its commands execute unattended.
 
-    This is the project's central mechanism, so the verdict is physical rather than
-    procedural: the image must land and pass the craft's own validator, the four rungs
-    must each be spoken for by the craft, and then - with the ground silent except for
-    one housekeeping poll - two independent records must appear:
-
-    * the command counter moves by MORE than that single poll explains, so stored
-      entries executed on the craft's own initiative;
-    * the craft narrates a gain the ground never asked for (``staged gain in force``,
-      or ``gain set`` when its stamp was already past on arrival).
-
-    A rate-based verdict fails on a ladder that did fire: a closed loop drives the
-    rate to zero, so late in a flight there is nothing left to divide by. The frame
-    agreement is reported when measurable and required never.
-
-    An entry cannot be due before the image carrying it arrives, and the world keeps
-    advancing while the chain carries it: the tag axis is the world's frame, which the
-    craft's MET mirrors, and the first pass carries no entry worth firing so that its
-    skip measures what one upload costs on THIS bench. The console's `Set MET` line is
-    not that clock: it stops being printed after boot while the craft sails on, so a
-    schedule written from it fires or expires by luck.
+    Passes when the table loads, validates, activates and starts, the fcs command counter
+    moves, and FSW reports the scheduled gain. A
+    calibration upload with already-expired entries first measures how many frames an
+    upload takes, so the real entries are scheduled after the table arrives. Times are
+    in simulation frames, which FSW MET follows.
     """
     from sim.scheduled_flight import sc_start_ats, tbl_activate, tbl_load, tbl_validate
 
     def build(noop_at: float, gain_at: float | None, frame_now: int) -> bytes:
-        """One ladder image: a NOOP and a SET_GAIN at absolute MET tags."""
+        """Build an ATS image: a NOOP and an optional SET_GAIN at absolute MET times."""
         seq = AtsSequence()
         seq.add_command(noop_at, "FCS_CMD.NoopCmd")
         if gain_at is not None:
@@ -239,21 +185,18 @@ def f_scheduled_actions(m: Mission) -> None:
                     "Kp_0": SCHEDULED_KP[0],
                     "Kp_1": SCHEDULED_KP[1],
                     "Kp_2": SCHEDULED_KP[2],
-                    # The frame belongs to the world and MET to the craft's own clock:
-                    # no offset converts one into the other, so the stamp is a few
-                    # frames out and the rule applies when the entry can run at all.
+                    # MET and frame number are not exactly convertible, so stamp a few
+                    # frames ahead.
                     "ApplyFrame": frame_now + 10,
                 },
             )
         return seq.image()
 
     def run_rungs(image: bytes) -> tuple[list[str], int, str, int]:
-        """PUT the image, work the four rungs, report them on the frame axis.
+        """Upload the image and send load, validate, activate and start.
 
-        Returns the rung words, the world frame before the upload, the craft's own
-        explanation for a start that did not run, and the chain cost: frames the world
-        advanced from that reading to the ``ATS`` answer. The schedule rides this axis,
-        not the console's `Set MET` line (docs/what_the_scenario_rules.md).
+        Returns (per-step results, frame before upload, last "skipped" event, frames
+        elapsed from upload to the ATS start response).
         """
         read_at = m.log.max_frame
         stage = m.out / "sc_mission.ats"
@@ -267,8 +210,7 @@ def f_scheduled_actions(m: Mission) -> None:
             ("load", tbl_load(tbl_cmd, ATS_IMAGE), "Successful load into working buffer"),
             ("validate", tbl_validate(tbl_cmd, ATS_NAME), "Verify ATS Table: command count"),
             ("activate", tbl_activate(tbl_cmd, ATS_NAME), "Successfully Updated"),
-            # Either answer counts: listening only for success turns a late
-            # `All ATS commands were skipped` into the craft's silence.
+            # Match any ATS response, including `All ATS commands were skipped`.
             ("start", sc_start_ats(m.pkts["SC_CMD"]), "ATS "),
         ):
             m.send(packet)
@@ -280,9 +222,7 @@ def f_scheduled_actions(m: Mission) -> None:
         skip = [t for _n, _e, t in m.log.evs_events if "were skipped" in t]
         return words, read_at, (skip[-1] if skip else ""), cost
 
-    # The ladder is tagged in the world's frames and the ground learns that clock only
-    # from the beacon, so a chapter run alone must wait for frames rather than borrow
-    # another chapter's.
+    # Wait for a sensor frame number in telemetry; the schedule is based on it.
     for _ in range(12):
         if m.log.max_frame > 0:
             break
@@ -297,9 +237,7 @@ def f_scheduled_actions(m: Mission) -> None:
         )
         return
 
-    # Calibration pass: every entry tagged long past. The craft's answer -
-    # `All ATS commands were skipped` - is the measurement, and its validator and all
-    # four rungs are proven on the way to it.
+    # Calibration upload: entries already expired, so FSW skips them; measures upload cost.
     cal_rungs, _read, _skip, cal_cost_raw = run_rungs(build(1.0, None, m.log.max_frame))
     cal_cost = max(cal_cost_raw, 0)
     if not any("start:ok" in w for w in cal_rungs):
@@ -312,8 +250,7 @@ def f_scheduled_actions(m: Mission) -> None:
         )
         return
 
-    # Real pass: entries due past the chain this bench has just cost, twice over -
-    # the second upload pays the same toll while the craft waits for its entries.
+    # Schedule entries twice the measured upload cost ahead.
     base = m.log.max_frame
     noop_at = base + 2 * cal_cost + ATS_FIRE_GRACE_S
     gain_at = noop_at + ATS_FIRE_GRACE_S
@@ -321,26 +258,22 @@ def f_scheduled_actions(m: Mission) -> None:
     landed = m.hash_in_craft(ATS_IMAGE)
 
     moved_by, gain_rows, ladder_words, ran = 0, [], [], False
-    # None means NO RECEIPT WAS READ, which is not the same claim as zero: a bare 0
-    # would blame the sequencer for a packet the ground never captured.
+    # None means no SC HK was received, which is different from a delta of zero.
     ats_by: int | None = None
     before_fcs, before_ats = m.fcs_count(), m.ats_count()
     if any("start:ok" in w for w in rung_words):
-        # Baselines are taken before the wait: the entries run while the ground waits
-        # for the narration, so a counter read only after it shows the poll that
-        # followed the ladder, not the ladder.
+        # Baselines are read above, before the entries can run.
         ran, _took = m.wait_event(
             chain_cost + 4 * ATS_FIRE_GRACE_S, f"Kp={kp_in_words(SCHEDULED_KP)}"
         )
-        # Read the counters only once the ladder is over: the entry that sets the gain
-        # is itself a stored command, and a poll beaten to it counts one less.
+        # Wait for the ATS to finish before reading the counters.
         m.wait_event(2 * ATS_FIRE_GRACE_S + 15.0, "Execution Completed")
-        m.ask_hk()  # read the counters, then leave the ground silent
+        m.ask_hk()
         m.watch_telemetry(5)
         counted = m.fcs_count()
         counted_ats = m.ats_count()
         m.watch_telemetry(55.0)
-        m.ask_hk()  # the ONLY command sent in the silent window
+        m.ask_hk()  # the only ground command in this window
         m.watch_telemetry(6)
         if before_fcs is not None and counted is not None:
             moved_by = counted - before_fcs

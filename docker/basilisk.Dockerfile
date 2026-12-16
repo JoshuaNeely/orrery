@@ -1,10 +1,6 @@
-# orrery-bsk — the Basilisk engine: the lockstep world that mission
-# containers gate on, and where trajectory digests are born. It is the
-# yard's determinism boundary: same tree, same digests, or the baselines
-# are anecdotes.
-#
-# Like docker/cfs.Dockerfile, the repository is MOUNTED at /work, never
-# copied; dependencies resolve at first run via `uv sync --frozen`.
+# orrery-bsk: the Basilisk engine image for the world, truth gateways and sync.
+# The repository is mounted at /work; dependencies install at first run
+# (`uv sync --frozen`). Run with OMP_NUM_THREADS=1 so digests are reproducible.
 #
 #   build:  scripts/image.sh basilisk
 #   run:    docker run --rm --network host --user $(id -u):$(id -g) \
@@ -12,19 +8,13 @@
 #             -v orrery-bsk-venv:/opt/engine -v orrery-bsk-eds:/opt/edslink \
 #             orrery-bsk:dev bash -c 'uv sync --frozen && \
 #               /opt/engine/venv/bin/python -m sim.forge_scenario --zmq --pace'
-#
-# OMP_NUM_THREADS=1 is the runner's job: BLAS thread count changes float
-# summation order, and digests are float.
 
-# Same base as docker/cfs.Dockerfile on purpose: gcc-14 (python:3.12-slim's)
-# fails EdsLib's -Werror build; digests deserve one toolchain judgment.
-# Base pinned by digest, not tag (standing policy: version pins are
-# the cross-session contract). Bumping this line is a deliberate act.
+# Ubuntu's gcc, as in cfs.Dockerfile: gcc-14 fails EdsLib's -Werror build.
+# Pinned by digest.
 FROM ubuntu:24.04@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90
 
-# EdsLib's build deps (see edslink/build.sh `check`) + python3-dev headers:
-# the container builds its OWN EdsLib binding; CPython extensions are not
-# portable between interpreters. git: uv resolves the forge from its git URL.
+# EdsLib build deps (edslink/build.sh `check`), python3-dev for the binding,
+# and git for uv to fetch bskforge.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     ca-certificates \
@@ -42,12 +32,8 @@ LABEL org.opencontainers.image.title="orrery-bsk" \
       org.opencontainers.image.description="The Basilisk simulation engine: one lockstep world whose stepped ticks gate on acks from the flight containers; where trajectory digests are born" \
       org.opencontainers.image.licenses="MIT"
 
-# uv at build time, venv at first run: the build context stays blind to the
-# checkout. Curl-pipe because Ubuntu's python is PEP 668 externally managed.
-
-# The venv volume mounts at /opt/engine, NOT at the venv itself: uv deletes and
-# recreates a venv whose interpreter moved, and nothing can delete a mount
-# point. The venv must be a directory inside the mount.
+# The venv lives at /opt/engine/venv, inside the volume rather than at its
+# mount point, so uv can delete and recreate it.
 
 WORKDIR /work
 

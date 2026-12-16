@@ -1,47 +1,26 @@
-# orrery formation-camera plant: ONE world, TWO vehicles - this file IS the
-# fleet. One Basilisk process, one clock, one sun; each [[spacecraft]] block
-# is an independently-flown vehicle with its own cFS container, its own
-# lockstep gate and its own port block (block INDEX = port slot, block NAME =
-# COSMOS target SAT_<name>/TRUTH_<name>). See twin_cam.toml for the fleet
-# fine print (shared RNG seed caveat included).
+# Two-spacecraft formation camera scenario. Each [[spacecraft]] block runs its
+# own cFS container; block index sets the port slot and the name sets the COSMOS
+# targets (SAT_<name>, TRUTH_<name>). See twin_cam.toml.
 #
-# The formation camera: chief's camera points straight DOWN and the deputy
-# hovers 100 m below it, so the sister vehicle rides the frame center while
-# the Earth fills the narrow FOV as the measuring cloth.
-#
-# Pointing rules, measured:
-#   * The capture camera renders the OTHER spacecraft. An unnamed craft takes
-#     the renderer's built-in model: a 2.6 m bus under a 5.0 x 5.7 m array, so
-#     at 100 m through this 0.2 rad FOV - a 20 m frame - the sister is a
-#     ~146 px slab, most of the picture rather than a bird in it.
-#   * A declared [spacecraft.viz] model_key draws the named mesh from the
-#     render image's assets, authored at 2.0 m across: ~51 px here, with sky
-#     around it. twin_ops.toml does this; this plant does not yet.
-#   * A circular deputy below the chief carries its own circular speed:
-#     the line of sight leads at |v_d| - |v_c| = 0.008 m/s -> 0.2 px/s
-#     across the frame (on its Y - this camera puts along-track on Y):
-#     the blob's motion is itself an ephemeris record (intercept 0 px =
-#     on the boresight).
-#   * Dayside +X start (sun at +X): the disc is full, the deputy is full-moon
-#     - the geometry where a rendered vehicle cannot hide in shadow.
-#
-#
+# chief's camera points nadir and deputy holds 100 m below it, so deputy sits
+# at the frame centre with Earth behind. Without a [spacecraft.viz] model_key,
+# scryer draws a 2.6 m bus with a 5.0 x 5.7 m array (~146 px at 100 m in this
+# 0.2 rad field). Deputy leads by 0.008 m/s along track, about 0.2 px/s on the
+# image Y axis. Both start on the sunlit +X side.
 [simulation]
 name = "orrery formation camera (sister vehicle in the chief's frame)"
 duration = 180.0
 
 [simulation.dt]
 dynamics = 0.1
-# The fleet's world tick (see chief.toml for the fine print): one number
-# for the whole world, every vehicle's frames and acks ride it.
+# Flight software tick and lockstep rate, shared by every vehicle.
 fsw = 1.0
 
 [world]
 central_body = "earth"
 
 [world.sun]
-# Dayside start: chief sits under the sun on +X, so the nadir camera looks at a
-# fully-lit disc and its deputy is fully-lit too (full-moon geometry).
+# Sun on +X: chief starts on the dayside, so Earth and deputy are fully lit.
 position = [1.496e11, 0.0, 0.0]
 
 [environment]
@@ -66,14 +45,12 @@ izz = 540.0
 type = "rv"
 
 [spacecraft.orbit.rv]
-# The camera_record orbit: circular at r = 25 000 km, where the camera's
-# estimators see a limb and the deputy's 100 m below reads as pixels.
+# camera_record's orbit: circular at r = 25 000 km.
 position = [2.5e7, 0.0, 0.0]
 velocity = [0.0, 3993.0, 0.0]
 
 [spacecraft.attitude.initial]
-# Nadir from tick zero (the camera_record recipe, MRP tan(45/4 deg) about -Y):
-# flight software only has to HOLD it, and the camera looks straight at the deputy.
+# Nadir from t = 0 (MRP tan(90/4 deg) about -Y); flight software only holds it.
 sigma_BN = [0.0, -0.41421356, 0.0]
 omega_BN_B = [0.0, 0.0, 0.0]
 
@@ -144,9 +121,7 @@ type = "magnetometer"
 name = "mag"
 noise_sigma = 1.0e-8
 
-# The vehicle's own GNSS opinion - the manifest picks the part,
-# the plant builds a SimpleNav receiver from it. Delete this block and the
-# NavState stream (0x08CF) goes silent: absence declared, not zero-filled.
+# GNSS receiver: publishes NavState (0x08CF). Without it, no NavState is sent.
 [[spacecraft.sensors]]
 type = "gpsReceiver"
 name = "gnss"
@@ -155,9 +130,7 @@ name = "gnss"
 sample_time = 1.0
 
 # --- vehicle 1: deputy (block 1 = beacon 5052/5053, link 5600/5601, truth 5152) -
-# same blueprint, own world-body: 100 m straight below the chief on its own
-# circular orbit, its own slow tumble (attitude is its own business; only its
-# POSITION is the formation's promise).
+# Same design, 100 m below chief on its own circular orbit, with its own slow tumble.
 
 [[spacecraft]]
 name = "deputy"
@@ -174,9 +147,7 @@ izz = 540.0
 type = "rv"
 
 [spacecraft.orbit.rv]
-# 100 m radially below chief, circular at its own radius (v = 3993.008):
-# the only relative motion is the 0.008 m/s along-track lead of a lower
-# circular orbit - the blob's measured crawl is the record against it.
+# Circular at its own radius (v = 3993.008 m/s): leads chief by 0.008 m/s along track.
 position = [2.49999e7, 0.0, 0.0]
 velocity = [0.0, 3993.008, 0.0]
 
@@ -258,18 +229,15 @@ name = "gnss"
 [spacecraft.logging.state]
 sample_time = 1.0
 
-# the rendered camera needs the interface; cameras render through it
+# required for the rendered camera
 [visualization]
 enabled = true
 live_stream = false
 broadcast_stream = false
 no_display = true
 
-# --- the formation camera ------------------------------------------------------
-# Narrow by design: at 100 m a 0.2 rad FOV puts the frame at 20 m wide, so
-# the built-in deputy covers about a third of it and its drift is a third of
-# a pixel per second - geometry written in pixels. Every capture is recorded:
-# the store outlet (record_rate) is the pixel record's ledger.
+# --- formation camera ----------------------------------------------------------
+# A 0.2 rad field is 20 m wide at 100 m. Every capture is stored (record_rate).
 [[camera]]
 parent = "chief"
 camera_id = 1
@@ -279,14 +247,10 @@ field_of_view = 0.2
 sky_box = "black"
 record_rate = 1
 
-# The recorder the store outlet writes into, sized before flight. A store
-# with no declared capacity cannot say when it is full, and "full" is the
-# moment the craft needs a rule instead of an improvisation. Both bounds are
-# declared because one is not enough: bytes bound the volume, files bound the
-# catalog's reach, and frame size follows the scene - 1.6 KB of empty sky,
-# 230 KB with a sister vehicle on the disc.
+# Onboard file store capacity. Frames range from 1.6 KB (empty sky) to 230 KB
+# (another spacecraft against Earth).
 [[store]]
 parent = "chief"
 payload = "cam"
 capacity_bytes = 67108864    # 64 MiB: a few hundred frames of a bright target
-capacity_files = 512         # the most files the manifest can list honestly today
+capacity_files = 512         # manifest file limit

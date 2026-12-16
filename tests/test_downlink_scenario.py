@@ -1,16 +1,7 @@
-"""``sim/scenarios/downlink_probe.toml``: a queue that waits for its horizon and closes.
+"""``sim/scenarios/downlink_probe.toml`` exercises ``BSK_LINK/DownlinkState``.
 
-The scenario exists so the ``BSK_LINK/DownlinkState`` row has a world to be landed by — the
-yard's rule that a row is not shipped until something flies it. What it flies is the
-narrowest case that still makes the row's claim: one craft, held, no actuators, one station
-behind a 75 deg door, one declared queue. Nothing moves the vehicle but its orbit, so the
-ledger's shape is attributable to the geometry and the clock alone.
-
-The numbers below are measured on the shipped file: dark to 49.9 s, 47.1 s of contact, peak
-elevation 89.27 deg, the site last up at 96.9 s, and the declared 2e6 bits — 2.1 s of drain at
-the declared rate — all landed while the site is still up. Seats follow that order: the window
-the file declares, the drain asking for nothing before it, the book closing inside it, and
-the frame carrying exactly what the module reports at the same step.
+One spacecraft with no actuators, one ground station with a 75 deg minimum elevation, and
+one queue that drains entirely during the single pass.
 """
 
 from __future__ import annotations
@@ -31,26 +22,25 @@ SHIPPED = fz.DEFAULT_SCENARIO.parent / "downlink_probe.toml"
 SITE = "gate"
 DRAIN = "hold"
 
-# The declaration, restated as the arithmetic the seats hold the world to.
+# Values declared in downlink_probe.toml.
 QUEUE_BITS = 2.0e6
 RATE_BPS = 1.0e6
 DOOR_ELEV_DEG = 75.0
-# The window this file's site and orbit produce at the declared epoch.
+# Expected pass geometry for the declared orbit and station.
 MIN_CONTACT_S = 40.0
 MAX_CONTACT_S = 55.0
 MIN_PEAK_ELEV_DEG = 85.0
-# The gate is an event on the dynamics rate: one step between the site's verdict and the
-# drain's ask is the most the plant can be blamed for.
+# The access check is a dynamics-rate event, so the rate request may lag access by one step.
 MAX_GATE_LAG_S = 0.1
 
-# The yard's speed rule for a scenario: flying it is a fraction of a second of wall.
+# Wall-clock and duration limits for a scenario test.
 WALL_BUDGET_S = 60.0
 MAX_DURATION_S = 240.0
 
 
 @dataclass(frozen=True)
 class Flight:
-    """One flight of the shipped probe: the site's verdict, the drain's book, the wire."""
+    """Per-step access, downlink module output, and decoded DOWNLINKSTATE frames."""
 
     dt_s: float
     times: list[float]
@@ -65,24 +55,17 @@ class Flight:
 
     @property
     def first_up(self) -> int:
-        """The step whose verdict first says the site can see the craft."""
+        """Index of the first step with station access."""
         return self.visible.index(True)
 
     @property
     def last_up(self) -> int:
-        """The last such step, so ``LOS`` is the step after it."""
+        """Index of the last step with station access."""
         return len(self.visible) - 1 - self.visible[::-1].index(True)
 
 
 def _fly(path: Path = SHIPPED) -> Flight:
-    """Fly the shipped world step for step, keeping the verdict, the module and the frames.
-
-    The frames come from the row's provider, which is what ``plant_observers`` puts on the
-    wire for ``DOWNLINKSTATE`` (``tests/test_stream_table.py`` pins that mapping and the
-    refusal doors around it). Every field of the frame is then compared against the module's
-    own report at the same step, so a landing that lost, duplicated or re-ordered frames
-    cannot pass by being right on average.
-    """
+    """Fly the scenario, recording access, downlink output and DOWNLINKSTATE each step."""
     config = load_scenario(path)
     (sc_cfg,) = config.spacecraft
     built = fz.ScenarioRunner(config).build()
@@ -132,12 +115,12 @@ def _fly(path: Path = SHIPPED) -> Flight:
 
 @pytest.fixture(scope="module")
 def flight() -> Flight:
-    """One flight, shared: every seat reads the same steps of the same world."""
+    """One flight shared by the module's tests."""
     return _fly()
 
 
 def test_the_pass_this_file_declares_fits_inside_its_horizon(flight: Flight) -> None:
-    """The bench is a real pass: dark, up, dark again, all inside the declared duration."""
+    """The run covers one full pass: no access, access, then no access."""
     assert not flight.visible[0], (
         "the site is in view at t=0: the door no longer hides the craft, so this bench "
         "cannot show a queue waiting on a horizon"
@@ -160,7 +143,7 @@ def test_the_pass_this_file_declares_fits_inside_its_horizon(flight: Flight) -> 
 
 
 def test_the_drain_asks_for_nothing_while_the_site_is_dark(flight: Flight) -> None:
-    """The horizon gate's own output: zero ask, nothing landed, the queue whole."""
+    """Before access the rate request is zero and the queue is untouched."""
     dark = range(flight.first_up)
     assert all(flight.ask_bps[i] == 0.0 for i in dark), (
         f"the drain asked for {max(flight.ask_bps[i] for i in dark):.6g} bit/s while the "
@@ -186,7 +169,7 @@ def test_the_drain_asks_for_nothing_while_the_site_is_dark(flight: Flight) -> No
 
 
 def test_the_book_closes_while_the_site_is_still_up(flight: Flight) -> None:
-    """The declared volume lands, and lands before LOS: a finished transfer, not a cut one."""
+    """The whole queue is delivered before loss of signal."""
     assert flight.delivered_bits[-1] == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
         f"the pass landed {flight.delivered_bits[-1]:.6g} of a {QUEUE_BITS:.6g}-bit queue"
     )
@@ -201,7 +184,7 @@ def test_the_book_closes_while_the_site_is_still_up(flight: Flight) -> None:
 
 
 def test_the_ledger_obeys_the_policy_the_frame_names(flight: Flight) -> None:
-    """Under ``DELIVERED ONLY`` the two counters are one number, on every step."""
+    """Under ``DELIVERED ONLY``, cumulative removed bits equal cumulative delivered bits."""
     for index, frame in enumerate(flight.frames):
         assert frame.removal_policy == 1, (
             f"the frame at {flight.times[index]:.1f} s names policy {frame.removal_policy}, "
@@ -225,7 +208,7 @@ def test_one_active_rate_and_nothing_between(flight: Flight) -> None:
 
 
 def test_the_frame_is_the_drains_own_book(flight: Flight) -> None:
-    """Every field the wire carries equals the module's report at the same step."""
+    """Every DOWNLINKSTATE field equals the module's output at the same step."""
     for index, frame in enumerate(flight.frames):
         assert frame.downlink_id == 1, (
             f"step {index} reports drain {frame.downlink_id}: the file declares one, so any "
@@ -257,7 +240,7 @@ def test_the_frame_is_the_drains_own_book(flight: Flight) -> None:
 
 
 def test_flying_the_probe_is_cheap() -> None:
-    """The yard's rule for a scenario: a small world, flown in a fraction of its seconds."""
+    """downlink_probe runs within the scenario duration and wall-clock limits."""
     config = load_scenario(SHIPPED)
     assert float(config.simulation.duration) <= MAX_DURATION_S
     started = time.monotonic()

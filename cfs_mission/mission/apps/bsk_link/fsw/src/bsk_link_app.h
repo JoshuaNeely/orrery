@@ -1,5 +1,4 @@
-/*
- * bsk_link application global data and constants. / */
+/* bsk_link application global data and constants. */
 
 #ifndef BSK_LINK_APP_H
 #define BSK_LINK_APP_H
@@ -12,92 +11,55 @@
 #include "orrery_frames.h"
 
 /**
- * \name Configuration \{ / */
+ * \name Configuration \{ */
 
-/** Basilisk scenario ZMQ sensor feed (Basilisk binds PUB; see protos/README.md).
- *  The mission container shares the host network namespace, so loopback reaches
- *  a scenario running on the host. */
+/** Basilisk sensor feed (Basilisk binds PUB); loopback reaches a host-side scenario. */
 #define BSK_LINK_ZMQ_ENDPOINT "tcp://127.0.0.1:5580"
 
-/** Basilisk scenario command sink (Basilisk binds PULL, sim/detumble_scenario.py).
- *  This app is the only writer: fcs torque commands leave cFS through here. */
+/** Basilisk command sink (Basilisk binds PULL); the only path for commands into the sim. */
 #define BSK_LINK_ZMQ_CMD_ENDPOINT "tcp://127.0.0.1:5581"
 
-/** ZMQ topic of the sensor feed (first multipart frame; see sim/detumble_scenario.py).
- *  The sensor frame is the CONTROL path, the barrier's record, so it stays
- *  hand-wired here; every OBSERVABILITY frame (ONBOARD, NAVSTATE, ...) is a
- *  registry row in orrery_frames.h and needs no define in this file. */
+/** ZMQ topic of the sensor frame; observability frames are registry rows in orrery_frames.h. */
 #define BSK_LINK_SENSOR_TOPIC "SENSOR"
-/** Boot handshake: the world's declared part fit, not telemetry.
- *  Its container has no TopicId on purpose - no MsgId, no ground definition,
- *  no beacon line. A handshake that reached the ground would tempt someone to
- *  grade the ground's opinion of the fit instead of the spacecraft's. */
+/** Boot handshake with the sim's equipment manifest; it has no MsgId and stays onboard. */
 #define BSK_LINK_FIT_TOPIC "FIT"
 
-/** ZMQ topic of the commanded torque (egress; the sim decodes it with the same DB) */
+/** ZMQ topic of the commanded torque (egress). */
 #define BSK_LINK_CMD_TOPIC "CMD"
 
-/** ZMQ topic of the lockstep barrier ack (egress). fcs answers
- *  every processed frame; the sim holds its next Basilisk step for this. */
+/** ZMQ topic of the lockstep step ack (egress); the sim holds its next step until it arrives. */
 #define BSK_LINK_ACK_TOPIC "ACK"
 
-/** ZMQ topic of the camera config (egress). Fire-and-forget like
- *  CMD, unlike ACK it never gates: a lost config is ground-diagnosed by the
- *  CAM_HK-vs-CamState divergence pair, not by a barrier the physics waits on. */
+/** ZMQ topic of the camera config (egress); fire-and-forget, never blocks the step. */
 #define BSK_LINK_CAM_TOPIC "CAM"
 
-/** ZMQ topic of the per-tick burn frame (egress). One frame per sensor frame
- *  while fcs holds an open quota, and apply-ONCE downstream: each frame buys
- *  exactly one tick of thrust, so a craft that stops egressing stops pushing.
- *  Fire-and-forget like CAM — a dropped frame costs one tick of honest
- *  under-thrust, visible as claim-vs-applied divergence at the bench. */
+/** ZMQ topic of the per-tick burn frame (egress); each frame applies exactly one tick of thrust. */
 #define BSK_LINK_BURN_TOPIC "BURN"
 
-/** ZMQ topic of one plant-law handover (egress). One frame per handover,
- *  egressed on the frame the switch takes effect, and apply-ONCE downstream:
- *  the effector moves once, so a duplicate would be a law that flipped twice.
- *  Fire-and-forget like BURN - a lost frame leaves the effector with its
- *  previous owner, which the plant's own row reports. */
+/** ZMQ topic of a control mode change (egress); each frame is applied exactly once. */
 #define BSK_LINK_LAW_TOPIC "LAW"
 
-/* Store outlet: image bytes ride the sensor feed as their own topic
- * (fire-and-forget like every other sim frame), sliced so one frame never
- * has to hold a whole PNG. */
+/* Image bytes arrive on their own sensor-feed topic, sliced into chunks. */
 #define BSK_LINK_IMG_TOPIC      "IMG"
 #define BSK_LINK_IMG_SLICE_MAX  16384
 
-/* The recorder (the scenario's [[store]] row for this vehicle). The bound is
- * compiled in, so the only flight-time question is what the store holds right
- * now. */
+/* Image store; dot-named files are internal and never listed. */
 #define BSK_LINK_STORE_DIR        "/cf/img"
 #define BSK_LINK_STORE_CATALOG     BSK_LINK_STORE_DIR "/.catalog"
 #define BSK_LINK_STORE_CATALOG_PART BSK_LINK_STORE_DIR "/.catalog.part"
 
-/** The ground's inventory, published by the store itself beside its catalog
- *  (boot census + every mutation). It lives OUTSIDE /cf/img - the store
- *  directory holds only requestable frames - and the ground requests
- *  /cf/manifest.txt through FCS_CFDP_DOWN by this exact name; one name, one
- *  rule, both sides. Draft-and-swap like the catalog: a reader mid-fetch
- *  holds the whole old inventory, never a half line. */
+/** Store inventory for the ground, kept outside /cf/img and written via temp file and rename. */
 #define BSK_LINK_STORE_MANIFEST      "/cf/manifest.txt"
 #define BSK_LINK_STORE_MANIFEST_PART "/cf/manifest.part"
-                                 /* dot names are store internals: the boot
-                                  * walk and the ground's inventory both skip
-                                  * them, so the index is never its own file */
 #define BSK_LINK_STORE_PATH_MAX   96 /* enough for the longest frame path + headroom */
 #define BSK_LINK_STORE_WATERMARK  80 /* percent of either bound that warns ground */
 #define BSK_LINK_STORE_NOMINAL    0
 #define BSK_LINK_STORE_NEAR_FULL  1
 #define BSK_LINK_STORE_FULL       2
-#define BSK_LINK_STORE_UNCLAIMED  3 /* this vehicle declares no recorder: the
-                                     * store is written, never enforced          */
+#define BSK_LINK_STORE_UNCLAIMED  3 /* this vehicle declares no recorder: no bound */
 
 /**
- * Sensor frame to decode off the link. These are EDS identities from the
- * mission's own XML, compiled into orrery_eds_db by edslink/ and linked into
- * this app: the simulator and the flight software are literaly reading the
- * same compiled schema, so a changed field order is a link/build failure
- * rather than silently wrong floats. \{ */
+ * EDS identities of the sensor frame, compiled from the mission XML into orrery_eds_db. \{ */
 #define BSK_LINK_SENSOR_TYPE EdsContainer_BSK_LINK_SensorFrame_DATADICTIONARY
 #define BSK_LINK_SENSOR_TYPE_NAME "BSK_LINK/SensorFrame"
 #define BSK_LINK_FIELD_SIMTIME "SimTimeS"
@@ -109,39 +71,19 @@
 #define BSK_LINK_OMEGA_AXES 3
 /** \} */
 
-/**
- * Field walks are declared in the generated registry table (orrery_frames.h),
- * which carries every observability identity. */
 
-/** Command pipe depth. Lockstep puts TWO egress messages per sensor frame on
- *  this pipe (torque when enabled, always the ack), so the depth counts in
- *  pairs, not frames. */
+/** Command pipe depth; lockstep queues two egress messages (torque, ack) per sensor frame. */
 #define BSK_LINK_PIPE_DEPTH 8
 
-/** Reader wait, ms: how long the reader task sleeps when the world's socket has
- *  nothing. A frame wakes it at once, so this is never a tick cost; it is the
- *  connect-retry cadence and the latency of stopping, and it matches
- *  ZMQ_RECONNECT_IVL so a sim that starts after cFS is picked up in one wait. */
+/** Reader poll timeout, ms; matches ZMQ_RECONNECT_IVL. */
 #define BSK_LINK_READER_WAIT_MS 250
 
-/** Reader task shape: it runs the frame decode path, so it carries the stack and
- *  priority the boot record gives the app itself - the same standing as every
- *  other organ of this craft. Both must track generate_startup.cmake's
- *  bsk_link line. */
+/** Reader task stack and priority; keep in step with the bsk_link line in generate_startup.cmake. */
 #define BSK_LINK_READER_STACK    131072
 #define BSK_LINK_READER_PRIORITY 55
 
-/* TIME AUTHORITY: how far a ground TIME SET may sit from the last frame's
- * physics time before the craft calls it out (EVS INFORMATION shout, set obeyed
- * - FREEZE means the ground owns the clock). Generous against loop delay
- * (the ground reads sim time off the beacon, so a full one-way lag is
- * included), tight enough that a jump is never silent. */
+/* Largest TIME SET offset from the last frame's sim time accepted without a warning. */
 #define BSK_LINK_TIME_SET_TOL_S 0.5
-
-/* The fit report is event telemetry: it re-crosses the bus only when the fit
- * KNOWLEDGE changes (boot handshake, session events). The operator's heartbeat
- * is obc_hk's OBC_HK, which mirrors the last knowledge every second
- * regardless. Never on the tick the physics rides. */
 
 /** Emit one EVS event per N decoded sensor frames (plus the first) */
 #define BSK_LINK_SENSOR_EVENT_EVERY 100
@@ -149,18 +91,13 @@
 /** Emit one EVS event per N forwarded torque frames (plus the first) */
 #define BSK_LINK_TORQUE_EVENT_EVERY 100
 
-/** queued-while-disconnected cap for the egress PUSH socket (bytes bounded
- *  by frame size; when full, sends fail EAGAIN and are counted as drops --
- *  a dead sim must never grow cFS memory without limit) */
+/** Egress PUSH send queue cap; sends fail with EAGAIN when full and count as drops. */
 #define BSK_LINK_EGRESS_HWM 32
 
 /** Max link frames consumed per main-loop pass (keeps the SB pipe responsive) */
 #define BSK_LINK_DRAIN_BUDGET 16
 
-/** Ticks to wait before judging claimed-but-silent rows. The world
- *  publishes every declared part every tick, so five is generous; judging
- *  earlier would call a device missing before its first frame could land,
- *  and a verdict that flickers is a verdict nobody reads. */
+/** Ticks to wait before reporting declared rows that have not streamed. */
 #define BSK_LINK_FIT_GRACE_TICKS 5
 
 /** \} */
@@ -171,8 +108,7 @@
  */
 
 /**
- * Generic world-frame message: header + raw container bytes. One slot per
- * registry row, sized for the largest observability payload. */
+ * Observability frame message: header plus raw EDS container bytes. */
 typedef struct
 {
     CFE_MSG_TelemetryHeader_t TelemetryHeader;
@@ -180,15 +116,12 @@ typedef struct
 } BSK_Link_WorldFrameTlm_t;
 
 /**
- * Fit verdict: one of three agreements, or the one disagreement that stops the
- * mission. DEGRADED and DENIED are reported and flown on: a channel that is
- * off is a channel that is off, and the FSW never invents the missing data
- * (the absence rule). */
+ * Equipment check result; only STALE stops the mission. */
 typedef enum
 {
     BSK_LINK_FIT_UNKNOWN = 0, /* no manifest heard (a world without the frame) */
     BSK_LINK_FIT_MATCHED,     /* declared == built == streaming                */
-    BSK_LINK_FIT_SILENT,      /* the manifest claims rows the bus never sent   */
+    BSK_LINK_FIT_SILENT,      /* the manifest declares rows the bus never sent */
     BSK_LINK_FIT_DENIED,      /* the bus sends rows the manifest denies        */
     BSK_LINK_FIT_STALE        /* registry digest disagrees: refuse to fly      */
 } BSK_Link_FitVerdict_t;
@@ -207,20 +140,18 @@ typedef struct
     uint32 TorqueFwdCount;     /* torque frames written to the sim               */
     uint32 TorqueDropCount;    /* egress queue full / send failed                */
     uint32 AckRecvCount;       /* step acks taken off the bus                    */
-    uint32 AckFwdCount;        /* step acks written to the sim (opens its gate)  */
-    uint32 AckDropCount;       /* ack egress failed: the sim will hang and abort */
+    uint32 AckFwdCount;        /* step acks written to the sim                   */
+    uint32 AckDropCount;       /* ack egress failed: the sim stalls and aborts   */
     uint32 CamRecvCount;       /* cam configs taken off the bus                  */
     uint32 CamFwdCount;        /* cam configs written to the sim                 */
     uint32 CamDropCount;       /* wrong length or egress send failed             */
     uint32 BurnRecvCount;      /* burn frames taken off the bus (1 Hz while open)*/
     uint32 BurnFwdCount;       /* burn frames written to the sim (each = 1 tick) */
     uint32 BurnDropCount;      /* wrong length or egress failed: one tick lost   */
-    uint32 LawRecvCount;       /* handover frames taken off the bus                */
-    uint32 LawFwdCount;        /* handovers written to the sim (each moves one wire)*/
-    uint32 LawDropCount;       /* wrong length or egress failed: order lost        */
-    /* Store outlet: reassembly of the sim's IMG chunk stream into
-     * /cf/img files. The fd belongs to the ONE open capture; ordering is
-     * TCP's, so anything out of sequence is damage to count, not to chase. */
+    uint32 LawRecvCount;       /* mode change frames taken off the bus           */
+    uint32 LawFwdCount;        /* mode changes written to the sim                */
+    uint32 LawDropCount;       /* wrong length or egress failed: change lost     */
+    /* Reassembly of the sim's IMG chunks into one open /cf/img file. */
     osal_id_t StoreFd;         /* OSAL id of the open .part, UNDEFINED idle    */
     uint64 StoreCam;           /* capture identity of the open stream            */
     uint64 StoreCapture;
@@ -232,91 +163,60 @@ typedef struct
     uint32 StorePublishFail;   /* CamStorage TLM rejected (reported once)        */
     uint64 FilesStored;        /* complete files under /cf/img since boot        */
     uint64 BytesStored;        /* payload bytes across those files               */
-    /* The recorder's bound, compiled in from the flying scenario's [[store]]
-     * rows (codegen/emit_store). */
+    /* Recorder bounds from the scenario's [[store]] rows (codegen/emit_store). */
     uint8  StoreClaimed;       /* 1: this vehicle ships a declared recorder      */
     uint64 StoreCapacityBytes;
     uint32 StoreCapacityFiles;
     uint32 StoreFilesNow;      /* complete files occupying the store right now   */
     uint64 StoreUsedBytes;
-    uint64 StoreGeneration;    /* store mutations (landed or recycled): the
-                                * manifest's turn to follow the store's          */
-    uint64 FilesEvicted;       /* proven-received files recycled to make room    */
+    uint64 StoreGeneration;    /* store changes (added or deleted)               */
+    uint64 FilesEvicted;       /* acknowledged files deleted to make room        */
     uint64 CapturesLost;       /* captures refused because the store was full    */
     uint64 TransfersAcked;     /* files an acknowledged transfer proved received */
     uint8  StoreState;         /* BSK_LINK_STORE_{NOMINAL,NEAR,FULL}             */
-    uint8  RefusedActive;      /* 1 while the stream below is refused: the slices
-                                * of a refused capture must not sneak back       */
-    uint64 RefusedCam;         /* in through the out-of-order branch             */
+    uint8  RefusedActive;      /* 1 while the current capture is refused         */
+    uint64 RefusedCam;
     uint64 RefusedCapture;
-    BskCamStorageTlm_t CamStorageTlm; /* the ledger as the bus sees it           */
-    uint32 TimeSyncCount;      /* clock commands sent: STCF+MET slaved to the sim  */
+    BskCamStorageTlm_t CamStorageTlm; /* the store index as published on the bus */
+    uint32 TimeSyncCount;      /* clock commands sent: STCF+MET follow the sim     */
     uint32 SeqWakeCount;       /* sequencer wakes sent: one per sensor frame      */
     uint32 SeqWakeFail;        /* wakes the bus refused (first one is an EVS)     */
     uint32 WorldFrameCounts[BSK_LINK_FRAME_ROWS];      /* per registry row      */
     uint32 WorldFramePublishFail[BSK_LINK_FRAME_ROWS]; /* rejected, reported once */
 
-    /* Boot handshake: three views of the same question - what the
-     * scenario's TOML CLAIMS, what this binary was BUILT with
-     * (BSK_LINK_FIT_REGISTRY_HASH and the generated table), and what the bus
-     * actually STREAMS. The declared pair arrives from the world; the built
-     * pair is compiled in; the streaming mask is derived from the row counters
-     * above. Nothing here is telemetry: the report is the event bus. */
-    uint32 FitFrameCount;    /* manifests heard since boot                     */
-    uint32 FitDeclaredBits;  /* last declared fit mask                         */
+    /* Equipment check: declared by the sim, built into this binary, and streaming on the bus. */
+    uint32 FitFrameCount;    /* manifests received since boot                  */
+    uint32 FitDeclaredBits;  /* last declared equipment mask                   */
     uint32 FitStreamingBits; /* last derived streaming mask                    */
-    uint32 FitSilentBits;    /* claimed, never seen                            */
+    uint32 FitSilentBits;    /* declared, never seen                           */
     uint32 FitDeniedBits;    /* seen, denied by the manifest                   */
-    /* Instance attribution: slot k counts the k-th id-carrying frame row.
-     * The world ships the declared ids in the manifest; the streamed twin
-     * is this spacecraft's own observation, read from each arriving
-     * frame's id field by name. A verdict on ids names the instance that
-     * stalled, not just the part. */
-    uint32 FitDeclaredIds[BSK_LINK_FIT_ID_SLOTS]; /* ids claimed per slot    */
+    /* Per-instance ids: slot k covers the k-th id-carrying frame row. */
+    uint32 FitDeclaredIds[BSK_LINK_FIT_ID_SLOTS]; /* ids declared per slot   */
     uint32 FitStreamedIds[BSK_LINK_FIT_ID_SLOTS]; /* ids seen in frames      */
-    uint8  FitIdSlot;        /* slot of the current id-level verdict           */
-    uint32 FitIdBits;        /* id mask of the current id-level verdict        */
-    bool   FitIdDenied;      /* the id-level verdict denies a stream           */
-    uint32 FitDeclaredHash;  /* registry digest the world started with         */
-    uint64 FitDeclaredTypes; /* hardware presence mask; the world's
-                              * word on its own hardware. bsk_link forwards
-                              * it in FitState and judges NOTHING with it:
-                              * presence is declared, never streamed-against,
-                              * because an absent instrument leaves no stream
-                              * to disagree with. */
+    uint8  FitIdSlot;        /* slot of the current id-level result            */
+    uint32 FitIdBits;        /* id mask of the current id-level result         */
+    bool   FitIdDenied;      /* the id-level result denies a stream            */
+    uint32 FitDeclaredHash;  /* registry digest the sim started with           */
+    uint64 FitDeclaredTypes; /* hardware presence mask; forwarded in
+                              * FitState, never checked against streams */
     uint8  FitVerdict;       /* BSK_Link_FitVerdict_t, for transitions only    */
-    bool   FitAbort;         /* stale firmware: refuse to fly (see FitFrame)   */
-    uint32 FitRefusedTicks;  /* barrier ticks refused because of that abort    */
+    bool   FitAbort;         /* firmware/registry mismatch: refuse to fly       */
+    uint32 FitRefusedTicks;  /* step ticks refused because of that abort       */
 
-    /* Last decoded frame, for events, the sensor-frame MsgId on the bus, and
-     * housekeeping. */
+    /* Last decoded frame, for events, the sensor-frame MsgId and housekeeping. */
     double LastSimTimeS;
     double OmegaBnB[BSK_LINK_OMEGA_AXES];
     uint64 LastFrame;
 
-    /* TIME AUTHORITY. While TimeFollowFrame is true the sensor frame re-slaves
-     * MET every tick (BSK_Link_SyncMissionTime) and a ground TIME SET is
-     * REFUSED - one authority at a time, so a set never quietly races the next
-     * frame's SET by a tick. FREEZE hands the clock to the ground: the frame
-     * stops touching it, TIME SET is obeyed forward-only, and every verdict is
-     * an EVS event - the craft compared the ground's claim to its own last
-     * frame time and says which it believed. Boot state is FOLLOW (forgetting
-     * can only leave the clock in physics' hands, the gate flag's default
-     * direction). bsk_link owns this because it owns the sync loop: time is
-     * the one subject this bridge is allowed an opinion about, and the opinion
-     * is only ever "these bytes are not a clock I should believe yet". */
+    /* Time authority: FOLLOW (boot default) sets MET from each frame and refuses TIME SET;
+     * FREEZE gives the clock to the ground and accepts TIME SET forward-only. */
     bool   TimeFollowFrame;
     uint32 TimeSetCount;        /* accepted sets (any mode)                  */
     uint32 TimeSetRefusedCount; /* refused sets: mode, direction, or schema   */
 
-    /* Telemetry this app puts on the bus for fcs and the beacon. Header is
-     * initialized once (like the stock apps) so sequence counts flow. The
-     * observability frames are one generic slot per registry row: the payload
-     * is the raw EDS container image, byte-identical to the typed messages
-     * this app emitted before the registry table (plain LE payload, no
-     * padding), so every bus consumer keeps casting the same struct. */
+    /* Bus telemetry for fcs and the downlink; one raw EDS container per registry row. */
     BskSensorFrameTlm_t SensorFrameTlm;
-    BskFitStateTlm_t    FitStateTlm;   /* fit report for obc_hk (bus-internal)  */
+    BskFitStateTlm_t    FitStateTlm;   /* equipment report for obc_hk            */
     uint32              FitStatePublishFail; /* rejected publishes (counted)    */
     BSK_Link_WorldFrameTlm_t WorldFrameTlm[BSK_LINK_FRAME_ROWS];
 } BSK_LinkAppData_t;
@@ -324,7 +224,7 @@ typedef struct
 extern BSK_LinkAppData_t BSK_LinkAppData;
 
 /**
- * \brief Application entry point (startup table: BSK_LINK_AppMain). / */
+ * \brief Application entry point (startup table: BSK_LINK_AppMain). */
 void BSK_LINK_AppMain(void);
 
 #endif /* BSK_LINK_APP_H */

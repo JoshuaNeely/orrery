@@ -1,13 +1,7 @@
-"""Multi-vehicle lockstep tests: one world step, every ack first.
+"""Multi-vehicle lockstep without containers: fake ZMQ ackers speak real EDS frames.
 
-These are the ONLY tests that exercise the fleet check without containers:
-fake ackers (ZMQ SUB+PUSH threads speaking real EDS frames) answer one or
-both channels and prove the three fleet contracts:
-
-1. a tick completes only after EVERY channel acked (frame counters match);
-2. one silent mission stalls the world - loudly, naming the vehicle;
-3. the legacy single-channel entry (loose callbacks) is unchanged, so every
-   frozen digest rides the same code path it always did.
+Covers: a step completes only after every channel acks the same frame, a silent vehicle
+stalls the simulation with its name in the error, and the single-channel constructor works.
 """
 
 from __future__ import annotations
@@ -40,19 +34,14 @@ from sim.lockstep import (
     trajectory_sha256,
 )
 
-# The fake ackers speak REAL EDS frames, so this module needs the compiled
-# database like the other link tests do. Without the guard the failure was
-# cryptic in the worst way: the publisher silently encoded nothing and the
-# world turned zero frames ("a perpetual world should just keep turning",
-# assert 0 >= 3) - a missing artifact reporting as a physics bug. The orrery
-# proved this by wiping edslink/dist; the skip names the command instead.
+# The fake ackers encode real EDS frames, so the compiled database is required.
 pytestmark = pytest.mark.skipif(
     not available(), reason="run edslink/build.sh to build the EDS database"
 )
 
 
 class _FakeTotalSim:
-    """A clock that scans: one 1-second process step per SingleStepProcesses."""
+    """A clock that advances one second per `SingleStepProcesses`."""
 
     def __init__(self) -> None:
         self.CurrentNanos = 0
@@ -66,29 +55,27 @@ class _FakeTotalSim:
 
 
 class _FakeSim:
-    """Just enough sim for the loop without Basilisk: no TaskList -> grid 0."""
+    """Minimal sim for the loop without Basilisk; no TaskList."""
 
     def __init__(self) -> None:
         self.TotalSim = _FakeTotalSim()
 
     def activeEvents(self) -> tuple[()]:
-        """The rig checks events on every scan; this world declares none."""
+        """Return no events."""
         return ()
 
 
 def _sensor_frame_parts(payload: bytes) -> int:
-    """The Frame number inside a packed BSK_LINK/SensorFrame."""
+    """Return the Frame number inside a packed BSK_LINK/SensorFrame."""
     lib = _lib()
     obj = entry("BSK_LINK/SensorFrame")(lib.PackedObject(payload))
     return int(obj["Frame"]())
 
 
 class _Acker:
-    """A fake mission container: hears SENSOR frames, answers StepAck over PUSH.
+    """A fake flight container: reads SENSOR frames and answers StepAck over PUSH.
 
-    With ``torque`` set it behaves like fcs in ENABLE mode: a TorqueCommand for
-    the frame rides the same PUSH socket BEFORE the StepAck (the ordering the
-    real app documents and the check relies on).
+    With ``torque`` set it acts like fcs in ENABLE mode: TorqueCommand first, then StepAck.
     """
 
     def __init__(
@@ -126,7 +113,7 @@ class _Acker:
             frame = _sensor_frame_parts(body)
             self.frames_seen.append(frame)
             if not self._ack or frame in self.frames_acked:
-                continue  # idempotent like fcs: one answer per frame
+                continue  # one answer per frame, like fcs
             if self._torque is not None:
                 self._push.send_multipart(
                     [TOPIC_CMD, bytes(encode_torque_command(0.0, self._torque, frame))]
@@ -152,13 +139,7 @@ def _channel(name: str, sink: list[np.ndarray]) -> RigChannel:
 
 
 def test_channel_publishes_only_registered_topics() -> None:
-    """Observer topics must be landed registry rows.
-
-    A provider on an unregistered topic would reach bsk_link as its
-    "unexpected topic" event mid-flight; better to refuse the wiring before
-    the world exists - sim and spacecraft learn about parts from exactly
-    one file.
-    """
+    """A channel rejects an observer topic that is not an implemented registry part."""
     with pytest.raises(ValueError, match="not landed registry parts"):
         RigChannel(
             name="bogus",
@@ -202,14 +183,14 @@ def _rig(
 
 
 def test_every_channel_gates_one_world_tick(tmp_path: Path) -> None:
-    """A tick returns only when BOTH fake containers acked the SAME frame."""
+    """A step returns only after both fake containers ack the same frame."""
     sink_a: list[np.ndarray] = []
     sink_b: list[np.ndarray] = []
     rig, _ = _rig(tmp_path, [_channel("alpha", sink_a), _channel("beta", sink_b)])
     ackers = [_Acker(f"ipc://{tmp_path}/sensor{i}", f"ipc://{tmp_path}/cmd{i}") for i in range(2)]
     try:
         for _ in range(3):
-            torque = rig.control_tick()  # zero torque: the ackers send no CMD frame
+            torque = rig.control_tick()
             assert torque == pytest.approx(np.zeros(3))
         assert rig.frame == 3
         for acker in ackers:
@@ -221,7 +202,7 @@ def test_every_channel_gates_one_world_tick(tmp_path: Path) -> None:
             assert len(channel.rate_history) == 3
             assert len(channel.external_torque_history) == 3
             assert all(entry_t is None for _, entry_t in channel.external_torque_history)
-        assert sink_a and sink_b  # every vehicle's effector got its zero
+        assert sink_a and sink_b
         assert (rig.stale_torques, rig.foreign_frames, rig.bad_frames) == (0, 0, 0)
     finally:
         for acker in ackers:
@@ -230,7 +211,7 @@ def test_every_channel_gates_one_world_tick(tmp_path: Path) -> None:
 
 
 def test_each_gate_books_its_own_torque(tmp_path: Path) -> None:
-    """ENABLE-mode fakes command DIFFERENT vectors; neither may leak."""
+    """Each channel applies only its own commanded torque."""
     sink_a: list[np.ndarray] = []
     sink_b: list[np.ndarray] = []
     rig, _ = _rig(tmp_path, [_channel("alpha", sink_a), _channel("beta", sink_b)])
@@ -258,7 +239,7 @@ def test_each_gate_books_its_own_torque(tmp_path: Path) -> None:
                 assert answered is not None and answered == pytest.approx(np.array(want))
         assert sink_a and all(t == pytest.approx(np.array(sink_a[0])) for t in sink_a)
         assert sink_b and all(t == pytest.approx(np.array(sink_b[0])) for t in sink_b)
-        assert not np.allclose(sink_a[0], sink_b[0])  # distinct rules, no cross-talk
+        assert not np.allclose(sink_a[0], sink_b[0])
         assert (rig.stale_torques, rig.foreign_frames, rig.bad_frames) == (0, 0, 0)
     finally:
         for acker in ackers:
@@ -267,7 +248,7 @@ def test_each_gate_books_its_own_torque(tmp_path: Path) -> None:
 
 
 def test_silent_mission_stalls_the_world_and_is_named(tmp_path: Path) -> None:
-    """One dead container is a named stall - the world never ticks past it."""
+    """One silent container raises `LockStalled` naming it and nothing is applied."""
     sink_live: list[np.ndarray] = []
     sink_dead: list[np.ndarray] = []
     rig, _ = _rig(
@@ -279,27 +260,22 @@ def test_silent_mission_stalls_the_world_and_is_named(tmp_path: Path) -> None:
     try:
         with pytest.raises(LockStalled, match="dead-mission"):
             rig.control_tick()
-        assert rig.frame == 1  # the tick exists but the world will not advance
-        assert sink_live == [] and sink_dead == []  # nothing applied on a stalled tick
+        assert rig.frame == 1
+        assert sink_live == [] and sink_dead == []
     finally:
         acker.close()
         rig.close()
 
 
-# --- the first-tick peer gate (the stall rule) ---------------------
+# --- first-step wait for peers ------------------------------------
 
 
 def test_first_tick_holds_for_a_late_dialer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A craft that boots after the world gets frame 1 - the world waits, not dies.
+    """The first step waits for a vehicle that connects after the simulation starts.
 
-    The orrery rule this pins: the 10 s barrier deadline is SHORTER than a real
-    craft boot, so a world that ticks immediately would execute its own stall
-    before the craft ever connects (: FIT runs where the craft
-    booted green and received nothing - the world had already died at frame 1).
-    The gate holds frame 1; the late dialer's ACCEPTED opens it; the re-shout
-    does the rest, exactly as the fleet's boot choreography needs.
+    The barrier deadline is shorter than a real flight software boot, so frame 1 waits for the peer.
     """
     monkeypatch.setenv("ORRERY_FIRST_TICK_WAIT_S", "10")
     sink: list[np.ndarray] = []
@@ -315,7 +291,7 @@ def test_first_tick_holds_for_a_late_dialer(
 
     threading.Thread(target=_dial_late, daemon=True).start()
     try:
-        rig.control_tick()  # would raise LockStalled if the gate or re-shout failed
+        rig.control_tick()
         assert rig.frame == 1
     finally:
         appended.wait(3.0)
@@ -327,15 +303,13 @@ def test_first_tick_holds_for_a_late_dialer(
 def test_world_waits_then_stalls_when_nobody_dials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No dialer: the gate times out, then the barrier says its classic sentence."""
+    """With no peer, the first step waits for the timeout and then raises `LockStalled`."""
     monkeypatch.setenv("ORRERY_FIRST_TICK_WAIT_S", "0.2")
     rig, _ = _rig(tmp_path, [_channel("lonely", [])], ack_timeout_s=0.5, ack_retry_s=0.1)
     started = time.monotonic()
     try:
         with pytest.raises(LockStalled, match="no StepAck"):
             rig.control_tick()
-        # the stall message is the loud sentence; the gate only delays it
-        # honestly
         assert time.monotonic() - started >= 0.2
         assert rig.frame == 1
     finally:
@@ -343,7 +317,7 @@ def test_world_waits_then_stalls_when_nobody_dials(
 
 
 def test_legacy_single_channel_entry_is_unchanged(tmp_path: Path) -> None:
-    """The loose-callback constructor (every frozen digest's door) still works."""
+    """The single-channel constructor with loose callbacks runs as channel 0."""
     applied: list[np.ndarray] = []
     rig, _ = (
         LockstepRig(
@@ -365,14 +339,14 @@ def test_legacy_single_channel_entry_is_unchanged(tmp_path: Path) -> None:
         f"ipc://{tmp_path}/truth",
         f"ipc://{tmp_path}/echo",
     )
-    rig.attach_link(sockets)  # the pre-fleet surface: channel 0
+    rig.attach_link(sockets)
     rig.flush_link()
     acker = _Acker(f"ipc://{tmp_path}/sensor", f"ipc://{tmp_path}/cmd")
     try:
         for _ in range(2):
             rig.control_tick()
         assert rig.frame == 2
-        assert len(rig.rate_history) == 2  # property maps to channel 0
+        assert len(rig.rate_history) == 2
         assert rig.rate_history is rig.channels[0].rate_history
         assert len(applied) == 2
     finally:
@@ -381,7 +355,7 @@ def test_legacy_single_channel_entry_is_unchanged(tmp_path: Path) -> None:
 
 
 def test_rig_refuses_an_empty_fleet_and_a_bare_single() -> None:
-    """Two constructors that command nothing are caller bugs, loudly."""
+    """The constructor rejects an empty channel list and a single channel without a gyro."""
     with pytest.raises(ValueError, match="channels"):
         LockstepRig(_FakeSim(), control_period_s=1.0, channels=[])
     with pytest.raises(ValueError, match="gyro"):
@@ -389,14 +363,14 @@ def test_rig_refuses_an_empty_fleet_and_a_bare_single() -> None:
 
 
 def test_ack_decodes_what_fcs_would_answer(tmp_path: Path) -> None:
-    """The fake acker speaks the real StepAck codec (round-trip through EDS)."""
+    """StepAck round-trips through the EDS codec."""
     encoded = bytes(encode_step_ack(3.5, 7, 1, 2))
     ack = decode_step_ack(encoded)
     assert (ack.sim_time_s, ack.frame, ack.mode, ack.torques_issued) == (3.5, 7, 1, 2)
 
 
 def test_perpetual_run_stops_on_request_at_a_boundary(tmp_path: Path) -> None:
-    """run_to(inf) turns until request_stop(); the world ends at a tick."""
+    """``run_to(inf)`` runs until ``request_stop()`` and stops on a step boundary."""
     sink: list[np.ndarray] = []
     rig, _ = _rig(tmp_path, [_channel("eternal", sink)])
     acker = _Acker(f"ipc://{tmp_path}/sensor0", f"ipc://{tmp_path}/cmd0")
@@ -406,7 +380,7 @@ def test_perpetual_run_stops_on_request_at_a_boundary(tmp_path: Path) -> None:
         try:
             rig.run_to(math.inf)
             outcome["ok"] = True
-        except BaseException as exc:  # surfaced through outcome, not swallowed
+        except BaseException as exc:
             outcome["error"] = exc
 
     thread = threading.Thread(target=_run, daemon=True)
@@ -422,7 +396,7 @@ def test_perpetual_run_stops_on_request_at_a_boundary(tmp_path: Path) -> None:
         assert outcome.get("ok") is True, outcome
         assert rig.frame >= 3
         assert len(rig.rate_history) == rig.frame
-        assert len(sink) == rig.frame  # every tick applied, none half-done
+        assert len(sink) == rig.frame
         assert (rig.stale_torques, rig.foreign_frames, rig.bad_frames) == (0, 0, 0)
     finally:
         acker.close()
@@ -430,30 +404,22 @@ def test_perpetual_run_stops_on_request_at_a_boundary(tmp_path: Path) -> None:
 
 
 def test_stop_before_run_ends_immediately_without_scanning(tmp_path: Path) -> None:
-    """A pre-set stop is honored: zero scans, zero frames, a clean return."""
+    """A stop requested before ``run_to`` returns without stepping."""
     sink: list[np.ndarray] = []
     rig, _ = _rig(tmp_path, [_channel("never", sink)])
     rig.request_stop()
-    rig.run_to(math.inf)  # returns at once - no scan, so no acks needed
+    rig.run_to(math.inf)
     assert rig.frame == 0
     assert sink == []
 
 
 def test_fingerprint_grades_time_and_rate_and_nothing_else() -> None:
-    """The RECORD-SENSITIVITY audit, pinned as rule.
+    """`trajectory_sha256` hashes only (time, |omega|) pairs.
 
-    The "trajectory" digest is a hash of ``(tick, |omega|)`` pairs - an
-    attitude-cadence fingerprint, not a trajectory: position is not even
-    expressible in its input. This is why the deputy's digest correctly
-    held across an orbit change, and why pair-digest benches grade command
-    placement and noise sequence, never orbital physics. If a future owner
-    decides the fingerprint must see position, THIS test is where the
-    contract changes - change every lean-on digest's prose in the same
-    commit, or the rule below becomes the next comfortable lie.
+    Position is not an input, so the digest cannot detect orbit changes.
     """
     base = [(0.0, 1e-5), (1.0, 9e-6), (2.0, 8e-6)]
     assert trajectory_sha256(base) == trajectory_sha256(list(base))
-    # bit-level sensitivity: the smallest rate move IS a different cadence -
+    # A one-ulp change in rate or a change in time changes the digest.
     assert trajectory_sha256([(0.0, 1e-5 + 1e-15), *base[1:]]) != trajectory_sha256(base)
-    # and a time move likewise; neither has room for a position:
     assert trajectory_sha256([(0.5, 1e-5), *base[1:]]) != trajectory_sha256(base)

@@ -1,19 +1,11 @@
-# Fallback wake-up table: codegen/emit_startup.py derives a startup table
-# per vehicle from the scenario and the registry, and orrery door lands
-# it (docs/what_the_scenario_rules.md). This build-time table is what a
-# hand-run compose orrery boots - and it names only apps THIS build built:
-# the build list itself is the scenario's wake list (codegen/emit_applist
-# lands mission_applist.cmake), so a variant that never grew the camera has
-# no cam object to boot, and this table cannot promise one.
-# tests/test_startup_table.py pins the two sources of this grammar to each
-# other - edit registry/apps.toml, and this file's list must follow.
+# Fallback cfe_es_startup.scr, used when no per-vehicle table from codegen/emit_startup.py is
+# installed. It lists only apps this build compiled. tests/test_startup_table.py checks it
+# against registry/apps.toml.
 function (generate_cfs_startup_script CFS_INSTALL_DIR)
     set (STARTUP_FILE "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/${CFS_INSTALL_DIR}/cfe_es_startup.scr")
 
-    # One record per app, boot order; the grammar is ES's (eight fields, ';'
-    # ends each, no comments). The core's own lib answers first - nothing
-    # decides whether it exists. Every mission app then rides the build
-    # list: its line enters the table only if the app was compiled in.
+    # One ES startup record per app (eight fields, ';' ends each, no comments).
+    # cfe_assert is always written; each app is written only if it was built.
     set (LINE_cfe_assert   "CFE_LIB, cfe_assert,  CFE_Assert_LibInit, ASSERT_LIB,    0,   0,     0x0, 0;\n")
     set (LINE_sch_lab      "CFE_APP, sch_lab,     SCH_LAB_AppMain,    SCH_LAB,      35,   32768, 0x0, 0;\n")
     set (LINE_bsk_link     "CFE_APP, bsk_link,     BSK_LINK_AppMain,   BSK_LINK,     55,   131072, 0x0, 0;\n")
@@ -26,12 +18,9 @@ function (generate_cfs_startup_script CFS_INSTALL_DIR)
     set (LINE_sc           "CFE_APP, sc,           SC_AppMain,         SC,           70,   131072, 0x0, 0;\n")
 
     file (WRITE ${STARTUP_FILE} "${LINE_cfe_assert}")
-    # sc last, the way the prebaked era booted it: the ATS executor comes up
-    # only after every organ it will command is listening ( revival,
-    # registry/apps.toml).
+    # sc starts last, after every app its ATS commands is listening.
     foreach (APP sch_lab bsk_link fcs obc_hk cam cf_tcp gs_tcp cf sc)
-        # the tail's idiom: IN_LIST wants policy CMP0057, which this install
-        # scope never promised
+        # list(FIND) rather than IN_LIST, which needs policy CMP0057.
         list (FIND ARGN ${APP} SHOULD_START)
         if (SHOULD_START GREATER -1)
             file (APPEND ${STARTUP_FILE} "${LINE_${APP}}")

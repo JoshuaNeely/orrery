@@ -1,44 +1,28 @@
-# orrery parts registry: the sensor circuit made data.
-# One [[part]] row per cataloged part: the bskforge type the spacecraft
-# builds, the wire identity the frame crosses, the FSW that moves it, and the
-# acceptance check it must arrive with. Generators and checks READ this
-# file (sim/parts.py); tests/test_parts.py pins that every row agrees with
-# the topic tables, MsgIds, EVS ids and containers, like a wrong C struct.
+# orrery parts registry: one [[part]] row per sensor or data stream the simulation
+# publishes to flight software, with its bskforge type, wire identity, consuming
+# app and acceptance check. Read by sim/parts.py; tests/test_parts.py checks each
+# row against the topic tables, MsgIds, EVS ids and EDS containers.
 #
-# Field notes:
-#   topic_offset  TELEMETRY_BASE_TOPICID + offset == the Define in
-#                 cfe-topicids.xml; the mirror headers derive the MsgId from
-#                 it (orrery_msgids.h), never the other way around.
-#   instances     how many mount blocks of a named type ONE vehicle may
-#                 carry; a type without a raised limit is single. The forge
-#                 enforces it at world build - a scenario cannot quietly
-#                 mount hardware no wire reports.
-#   stream_slot   the row's position in the publish order the digest ledger
-#                 hashes (unique, dense from one); presence is the named
-#                 FACT saying a spacecraft can feed the frame, provider the
-#                 function that packs it. Blind to the firmware digest on
-#                 purpose: world wiring is not firmware semantics.
-#   subscribers   bus consumers AFTER bsk_link republishes ([] = the frame
-#                 exists for ground observation only).
-#   check       the acceptance promise: kind truth_pair = flight opinion vs
-#                 truth must DIFFER at device scale and AGREE as one world,
-#                 bounded from the part's own declared sigmas; epoch strict =
-#                 raw velocity pairs may not cross any skew.
-#   declared      FIELD NAMES into the vehicle's own device block, so the
-#                 check reads numbers from the manifest that built the device
-#                 instead of restating them. A named sigma that is missing or
-#                 zero stops the check: a bound of nothing grades a tautology.
+#   topic_offset  TELEMETRY_BASE_TOPICID + offset, the TopicId in cfe-topicids.xml
+#   instances     how many mounts of a type one vehicle may carry (default 1)
+#   stream_slot   unique publish order, dense from 1; `presence` and `provider` name
+#                 the simulation fact and function that produce the frame
+#   subscribers   bus consumers after bsk_link republishes ([] = ground only)
+#   [part.exhibit] truth-vs-flight check: truth_pair must differ at sensor scale
+#                 and agree within bounds from the declared sigmas
+#   [part.declared] device-block field names the check reads its sigmas from;
+#                 a missing or zero sigma fails the check
 
 schema_version = 1
 
-# --- registered circuits ----------------------------------------------------
+# --- implemented parts -------------------------------------------------------
 
 [[part]]
 name = "gnss"
 display = "GNSS receiver (orbital knowledge)"
-landed = true                          # reality-checks run against landed rows (test_parts)
+landed = true
 bskforge_type = "gpsReceiver"
-plant_output = "transOutMsg"           # the device's fix message, one artifact
+plant_output = "transOutMsg"
 zmq_topic = "NAVSTATE"
 stream_slot = 2
 presence = "plant_nav"
@@ -52,10 +36,9 @@ evs_info = "BSK_LINK_NAV_INF_EID"
 evs_info_id = 15
 evs_label = "GNSS fix"
 consumer = "bsk_link"
-subscribers = []                       # ground watches; fcs has no opinion on orbits
+subscribers = []
 
 [part.declared]
-# the TOML lines that BUILD the device double as the bounds that ACCEPT it
 pos_sigma = "pos_sigma_m"
 vel_sigma = "vel_sigma_m_s"
 
@@ -67,27 +50,21 @@ flight_pos = "RBN_N"
 truth_pos = "R_BN_N"
 flight_vel = "VBN_N"
 truth_vel = "V_BN_N"
-floor = 0.2                            # under 0.2 sigma: the flight side reads an oracle
-ceiling = "3sqrt3"                     # GM clamps each component at 3 sigma: norm <= 3*sqrt(3)*sigma
-epoch = "strict"                       # |skew| > 0.5 s is refused, not corrected
+floor = 0.2
+ceiling = "3sqrt3"                     # per-component clamp at 3 sigma bounds the norm by 3*sqrt(3)*sigma
+epoch = "strict"                       # |skew| > 0.5 s is rejected
 
-# --- bundles ----------------------------------------------------------------
-# One frame, many parts: the OnboardState bundle's meaning is split across
-# bsk_link (publisher), fcs (supervisor) and obc_hk (mirror). Recorded here
-# so the registry is the complete map; the fit verdict gives presence
-# semantics to every row, bundles included.
+# --- bundles -----------------------------------------------------------------
+# One frame carrying several devices' readings; bsk_link publishes it, fcs and
+# obc_hk consume it.
 
 [[part]]
 name = "onboard"
 display = "onboard knowledge bundle (wheels/ST/CSS/mag in one frame)"
 kind = "bundle"
 landed = true
-# The parts listed are the hardware whose READINGS this frame carries: wheel
-# speeds, ST quaternion, CSS cosines, magnetometer field. The effector belongs
-# in a sensor list because its bytes are in the frame: the fit vocabulary is
-# "would this vehicle stream this frame?". The IMU does NOT belong: its
-# reading rides the barrier's SENSOR frame, so a vehicle with only an IMU
-# streams no bundle.
+# Devices whose readings this frame carries. The IMU is not listed: its reading
+# travels in the SENSOR frame.
 bskforge_types = ["reactionWheels", "starTracker", "coarseSunSensor", "magnetometer"]
 zmq_topic = "ONBOARD"
 stream_slot = 1
@@ -105,454 +82,295 @@ consumer = "bsk_link"
 subscribers = ["fcs", "obc_hk"]
 
 [part.instances]
-# This container fixes four cosines (TOML order), so four CSS mounts per
-# vehicle is the limit - and this row, not the forge, states it. The wheel
-# AXES count lives inside one effector block (a shape of the frame, not a
-# mount count) and stays a forge check until the axes themselves go plural.
+# The container holds four sun-sensor cosines, in TOML order.
 coarseSunSensor = 4
-
-# --- attitude knowledge (star tracker) ---------------------------------------
 
 [[part]]
 name = "attitude"
 display = "star tracker (attitude knowledge)"
-landed = true                          # the circuit flew: device, provider, frame, check
+landed = true
 bskforge_type = "starTracker"
-plant_output = "attitude"              # the device's own STSensorMsg: quaternion only
+plant_output = "attitude"
 zmq_topic = "ATTSTATE"
 stream_slot = 3
 presence = "plant_attitude"
 provider = "attitude_state"
 eds_container = "BSK_LINK/AttitudeState"
-container_bytes = 48                   # SimTimeS + Frame + StqBn[4]; the ST's message
-#   carries quaternion ONLY (Basilisk STSensorMsgPayload) - rate knowledge is
-#   the gyro's business (SENSOR frame), not this device's output.
+container_bytes = 48                   # STSensorMsgPayload has the quaternion only
 topic_offset = 208
 topic_name = "BSK_LINK_ATTITUDE_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_ATTITUDE_STATE_TLM"
 evs_info = "BSK_LINK_ATTSTATE_INF_EID"
 evs_info_id = 16
 evs_label = "ST attitude"
-consumer = "bsk_link"                  # the generic consumer: zero C edits
-subscribers = []                       # ground observation; fcs reads rates, not attitudes
+consumer = "bsk_link"
+subscribers = []
 
 [part.declared]
-# the same TOML line that BUILDS the noise judges it: white_noise is the
-# per-axis attitude error sigma the plant device was configured with
+# white_noise is the star tracker's per-axis attitude error sigma
 angle_sigma = "white_noise"
 
 [part.exhibit]
 kind = "truth_pair"
-compare = "rotation_mrp"               # quaternion (scalar-first) vs MRP: angle gap
+compare = "rotation_mrp"               # quaternion (scalar-first) vs MRP
 flight_packet = "BSK_LINK_ATTITUDE_STATE_TLM"
 truth_packet = "TRUTH_STATE_TLM"
-flight_pos = "STQ_BN"                  # flight opinion: ST quaternion
-truth_pos = "SIGMA_BN"                 # truth: MRP of the same rotation
-floor = 0.2                            # under 0.2*sigma: the ST reads an oracle
-ceiling = "3sqrt3"                     # per-axis Gaussian: |theta| beyond 3sqrt3*sigma is a second world
-epoch = "strict"                       # same TICK: at 0.08 rad/s one second is 4 degrees
+flight_pos = "STQ_BN"
+truth_pos = "SIGMA_BN"
+floor = 0.2
+ceiling = "3sqrt3"                     # per-axis Gaussian bound
+epoch = "strict"
 
-# --- camera knowledge (CAM) ---------------------------------------------------
-# The OpNav circuit: scryer paints, Basilisk's camera module receives, the
-# limb/horizon estimators turn pixels into a planet vector, and ONLY that
-# estimate crosses the airgap. Knowledge-channel rules by construction: the
-# frame carries no actuator meaning, fcs subscribes nothing, and the pair
-# digests must print unchanged with the renderer on or off.
-# The row is deliberately UNLANDED: codegen, the C table, the TopicId, the
-# COSMOS defs and the fit mask learn this part only when a plant actually
-# streams the frame (the registry's landed-line rule - declared reality is
-# not landed reality). Landing adds: the TopicId/interface via codegen, and
-# the acceptance exhibit every landed part promises.
+# --- camera knowledge (CAM) -----------------------------------------------------
+# Limb/horizon estimators turn rendered images into a planet vector; only that
+# estimate reaches flight software, never image bytes.
 
 [[part]]
 name = "opnav"
 display = "Optical navigation (planet knowledge from rendered images, CAM)"
-landed = true                          # the circuit exists end to end (CAM ceremony)
-# The presence gate is the craft's [[camera]] section - a top-level module
-# section, not a sensor/effector-union device, and the test_parts catalog
-# seam learned that door (catalog before factory, one rule, new shape).
+landed = true
+# Present when the vehicle has a [[camera]] section.
 bskforge_type = "camera"
-plant_output = "opNavOutMsg"           # horizonOpNav's knowledge message
+plant_output = "opNavOutMsg"
 zmq_topic = "OPNAV"
 stream_slot = 4
 presence = "plant_opnav"
 provider = "opnav_state"
 eds_container = "BSK_LINK/OpNavState"
-container_bytes = 72                   # SimTimeS + Frame + RBnB[3] + four uint64 flags
-topic_offset = 209                     # 204 ONBOARD, 205 OBC_HK, 206 retired (sps), 207/208 NAV/ATT
+container_bytes = 72
+topic_offset = 209
 topic_name = "BSK_LINK_OPNAV_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_OPNAV_STATE_TLM"
 evs_info = "BSK_LINK_OPNAV_INF_EID"
-evs_info_id = 20                       # 14..19 serve ONBOARD/NAV/ATTSTATE and the FIT verdict
+evs_info_id = 20
 evs_label = "OpNav knowledge"
-consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
-fsw_apps = ["cam"]                     # the camera's payload authority wakes with the camera
-subscribers = []                       # knowledge channel: ground watches; fcs never reads it
+consumer = "bsk_link"
+fsw_apps = ["cam"]                     # cam runs on vehicles that mount a camera
+subscribers = []
 
 [part.declared]
-# the instrument's own angular scale: the LOS may err by nothing a bigger
-# lens would have resolved anyway - the bound rides the declared FOV
+# the bound is the camera's field of view
 angle_sigma = "field_of_view"
 
 [part.exhibit]
 kind = "truth_pair"
-compare = "los_angle"                  # flight Vector3 vs truth rotated into body: angle gap
+compare = "los_angle"                  # flight vector vs truth rotated into body frame
 flight_packet = "BSK_LINK_OPNAV_STATE_TLM"
 truth_packet = "TRUTH_STATE_TLM"
-flight_pos = "RBN_B"                   # flight opinion: planet vector from pixels
-truth_pos = "R_BN_N"                   # truth: rotated by truth attitude into body frame
-floor = 0.0                            # the renderer device is NOISELESS by design: the
-#                                       oracle guard here is exactness itself - a gap of
-#                                       exactly zero means the wire copied the truth vector
-ceiling = "declared"                   # over 1 FOV the two wires describe different skies
-epoch = "strict"                       # knowledge rides the same world tick
+flight_pos = "RBN_B"
+truth_pos = "R_BN_N"
+floor = 0.0                            # the rendered estimate is noiseless
+ceiling = "declared"
+epoch = "strict"
 
-# The command surface's ground truth: the sim's CONFIRMED device state. Two rows
-# one hardware: "opnav" is what the pixels SAY (the estimator's opinion);
-# "camstate" is what the device IS - shutter, render rate in use, images
-# captured - read from the camera module's live fields, which an early
-# spike proved are truthfully re-read every update (camera.cpp UpdateState).
-# CAM_HK carries what was COMMANDED; this row carries what the sim CONFIRMS;
-# the ground screens them side by side and their divergence is the defect
-# class (a lost command shows as RenderRateCmd != RenderRateS long before a
-# human would read a log).
+# The camera state Basilisk actually applied (shutter, render rate, captures).
+# CAM_HK reports what was commanded; a gap between the two shows a lost command.
 [[part]]
 name = "camstate"
 display = "Camera device state (confirmed shutter, rate, captures, store outlet)"
-landed = true                          # the circuit exists end to end
-bskforge_type = "camera"               # same presence gate as "opnav": [[camera]]
-plant_output = ""                      # not a plant message: the forge samples the module
+landed = true
+bskforge_type = "camera"
+plant_output = ""                      # sampled from the camera module, not a message
 zmq_topic = "CAMSTATE"
 stream_slot = 5
 presence = "plant_cam"
 provider = "cam_state"
 eds_container = "BSK_LINK/CamState"
-container_bytes = 64                   # SimTimeS + Frame + CameraId + Shutter + RenderRateS + Captured + FramesRecorded + Snapshots
-topic_offset = 211                     # TM+210 is CAM_HK (hand-written app row)
+container_bytes = 64                   # SimTimeS, Frame, CameraId, Shutter, RenderRateS, Captured, FramesRecorded, Snapshots
+topic_offset = 211
 topic_name = "BSK_LINK_CAM_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_CAM_STATE_TLM"
 evs_info = "BSK_LINK_CAM_STATE_INF_EID"
-evs_info_id = 21                       # 20 is the opnav row
+evs_info_id = 21
 evs_label = "CamState"
-consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
-fsw_apps = ["cam"]                     # same authority, same presence: one wake list
-subscribers = []                       # ground screens it; the cam app forwards, never reads
-instance_field = "CameraId"            # the handshake counts instances: every CamState
-#                                       says which camera it came from, so a verdict can name
-#                                       the camera that stalled. The opnav row stays
-#                                       single-eyed until its knowledge goes plural.
+consumer = "bsk_link"
+fsw_apps = ["cam"]
+subscribers = []
+instance_field = "CameraId"            # identifies which camera reported
 
 [part.store]
-# declared behavior: this part owns a recorder outlet. The store generator
-# (codegen/emit_store.py) iterates such declarations, so "which organs keep
-# files" is a registry fact and NOTHING in the generator names the camera.
-payload = "cam"                        # the identity the store ledger knows this recorder by
-rate_block = "camera"                  # where the world declares the mount's write rate:
-rate_field = "record_rate"             # rate > 0 => bytes are being written => a sized [[store]] is required
+# This part owns an onboard-store recorder (codegen/emit_store.py).
+payload = "cam"
+rate_block = "camera"
+rate_field = "record_rate"             # a nonzero rate requires a sized [[store]]
 
 [[part]]
 name = "fuel"
 display = "Fuel tank ledger (the thermodynamic books, on the bus)"
-landed = true                          # the circuit exists end to end
-bskforge_type = "fuel_tank"            # nested hardware block of a thruster set:
-#                                       [spacecraft.effectors.fuel_tank]. Presence is
-#                                       the plant's own wiring - a vehicle claims this
-#                                       row exactly when a tank message was built, so
-#                                       thrusters-without-tank declare nothing and the
-#                                       bus stays silent (absence, not zeros).
-plant_output = "fuelTankOutMsg"        # the tank's own message, one artifact
+landed = true
+bskforge_type = "fuel_tank"            # [spacecraft.effectors.fuel_tank]; no tank, no frame
+plant_output = "fuelTankOutMsg"
 zmq_topic = "FUELSTATE"
 stream_slot = 6
 presence = "plant_fuel"
 provider = "fuel_state"
 eds_container = "BSK_LINK/FuelState"
-container_bytes = 48                   # SimTimeS + Frame + remaining + spent + starved + throttled
-topic_offset = 216                     # 204 ONBOARD, 207/208 NAV/ATT, 209 OPNAV, 211 CAMSTATE, 215 BURN
+container_bytes = 48
+topic_offset = 216
 topic_name = "BSK_LINK_FUEL_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_FUEL_STATE_TLM"
 evs_info = "BSK_LINK_FUEL_INF_EID"
-evs_info_id = 22                       # 14..16 frames, 17..19 the FIT verdict, 20/21 opnav/camstate
+evs_info_id = 22
 evs_label = "fuel ledger"
-consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
-subscribers = []                       # the craft stays fuel-blind by design: no
-#                                       app reads the tank. The row exists so the OPERATOR
-#                                       can watch the books from downlink bytes alone.
+consumer = "bsk_link"
+subscribers = []                       # no onboard app reads fuel
 
 [[part]]
 name = "contact"
 display = "Ground access verdict (the horizon's opinion, on the bus)"
-landed = true                          # the circuit exists end to end
-#                                       NO bskforge_type: this row is INFRASTRUCTURE, not
-#                                       vehicle hardware. Stations are places on the planet
-#                                       ([[ground_station]] registry, referenced per vehicle);
-#                                       the world computes access and samples the union verdict
-#                                       onto the bus. No fit TYPE bit exists for it (it names no
-#                                       type), no mount rule, no HK presence entry; the row-claim
-#                                       in the FIT manifest is a fact about this vehicle's DATA
-#                                       BUS (does this frame stream), claimed exactly when the
-#                                       vehicle references a station - never a claim that the
-#                                       craft knows anything about contact.
-plant_output = "accessOutMsg"          # Basilisk groundLocation: one AccessMsg per
-#                                       (station, vehicle) pair; the row carries their UNION.
+landed = true
+# No bskforge_type: present when the vehicle references a [[ground_station]].
+plant_output = "accessOutMsg"          # Basilisk groundLocation; the row carries the union over stations
 zmq_topic = "CONTACTSTATE"
 stream_slot = 7
 presence = "plant_contact"
 provider = "contact_state"
 eds_container = "BSK_LINK/ContactState"
-container_bytes = 80                   # verdict five + RF tail: CnrDb MarginDb RxPowerDbw FsplDb DarkCode
-topic_offset = 218                     # 217 is the FitState handshake frame (an app frame, not a part)
+container_bytes = 80                   # includes CnrDb, MarginDb, RxPowerDbw, FsplDb, DarkCode
+topic_offset = 218                     # 217 is the FitState handshake frame
 topic_name = "BSK_LINK_CONTACT_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_CONTACT_STATE_TLM"
 evs_info = "BSK_LINK_CONTACT_INF_EID"
-evs_info_id = 32                       # 23..28 serve the store ledger, 29-31 burn/wake: 32 is the next free voice
+evs_info_id = 32
 evs_label = "access verdict"
-consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
-subscribers = []                       # the craft learns NOTHING: no app reads the verdict,
-#                                       and during a real blackout a real radio knows nothing
-#                                       either. The row exists so the station's screens show
-#                                       what the bridge will one day enforce - truth and
-#                                       behavior agreeing from independent bytes.
+consumer = "bsk_link"
+subscribers = []                       # no onboard app reads contact state
 
 [[part]]
 name = "sunaspect"
 display = "sun aspect (coarse sun sensor cosines, on the bus)"
-landed = true                          # the circuit exists end to end
-bskforge_type = "coarseSunSensor"      # the plant's own sun cells: the first row landed
-#                                       By PURE SELECTION - registry row +
-#                                       provider method, the loop's table walk streaming it
-#                                       with no shared code opened. Existing fleets that
-#                                       already mount sun cells gain the frame the moment
-#                                       this row lands: derivation does not ask permission,
-#                                       absence was only ever about the DEVICE.
-plant_output = "cssDataOutMsg"         # per-cell raw cosine message, one artifact per cell
+landed = true
+bskforge_type = "coarseSunSensor"
+plant_output = "cssDataOutMsg"
 zmq_topic = "SUNASPECT"
-stream_slot = 8                        # the stream's tail: new frames join last (fuel's
-#                                       append-only rule, honored row eight times over)
+stream_slot = 8
 presence = "plant_css"
 provider = "css_state"
 eds_container = "BSK_LINK/SunAspect"
-container_bytes = 48                   # SimTimeS + Frame + four cell cosines (TOML order,
-#                                       the OnboardState CssCos idiom; NaN = no such cell)
-topic_offset = 219                     # 216 fuel, 217 FIT handshake, 218 contact
+container_bytes = 48                   # four cosines in TOML order; NaN = no such cell
+topic_offset = 219
 topic_name = "BSK_LINK_SUN_ASPECT_TLM_TOPICID"
 mid_name = "BSK_LINK_SUN_ASPECT_TLM"
 evs_info = "BSK_LINK_SUN_ASPECT_INF_EID"
-evs_info_id = 33                       # 32 is the contact row; 23..31 serve store/burn/wake
+evs_info_id = 33
 evs_label = "sun aspect"
-consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
-subscribers = []                       # sun-blind by design aboard (fuel's shape): the
-#                                       craft reads nothing; the OPERATOR watches the sky.
-#                                       No check declared - the row promises no verdict,
-#                                       and inventing a truth-pair for cells with no
-#                                       declared sigma would grade a tautology.
-instances = { coarseSunSensor = 4 }    # the mount rule the container's four cells legislate:
-#                                       a fourth cell is still a sun sensor, a fifth is a
-#                                       scenario that meant to buy a bigger container.
+consumer = "bsk_link"
+subscribers = []
+instances = { coarseSunSensor = 4 }    # four cells fit the container
 
 [[part]]
 name = "power"
 display = "electrical budget (battery books, array watts, load sides, on the bus)"
-landed = true                          # the circuit exists end to end
-bskforge_type = "power"                # the CRAFT-LEVEL hardware block [spacecraft.power]:
-#                                       the bskforge power phase builds the family (battery,
-#                                       one array, loads) and the plant's wiring is the
-#                                       presence - a vehicle claims this row exactly when a
-#                                       battery was built (absence, never zero-filled).
-#                                       One block per craft is the schema's own rule: a
-#                                       section, not a list, so no mount table to legislate.
-plant_output = "batPowerOutMsg"        # the battery's own books; the array and each load
-#                                       side are sampled from the same nodes the battery
-#                                       integrates, so the frame cannot disagree with its own sum
+landed = true
+bskforge_type = "power"                # [spacecraft.power]; present when a battery is built
+plant_output = "batPowerOutMsg"
 zmq_topic = "POWERSTATE"
-stream_slot = 9                        # the stream's tail: new frames join last
-#                                       (fuel's append-only rule, honored row nine times over)
+stream_slot = 9
 presence = "plant_power"
 provider = "power_state"
 eds_container = "BSK_LINK/PowerState"
-container_bytes = 56                   # SimTimeS + Frame + level + net + array + hk + wheels
-#                                       (Basilisk sign rule rides: loads negative, so the
-#                                       four spend/earn fields sum to the battery net)
-topic_offset = 220                     # 216 fuel, 217 FIT handshake, 218 contact, 219 sun
+container_bytes = 56                   # Basilisk sign convention: loads negative, fields sum to battery net
+topic_offset = 220
 topic_name = "BSK_LINK_POWER_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_POWER_STATE_TLM"
 evs_info = "BSK_LINK_POWER_STATE_INF_EID"
-evs_info_id = 34                       # 32 contact, 33 sun aspect: 34 is the next free voice
+evs_info_id = 34
 evs_label = "electrical budget"
-consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
-subscribers = []                       # watt-blind by design aboard (fuel's shape): the
-#                                       craft acts on nothing electrical - the read-only rule
-#                                       says a dead battery is a loud fact, not a rudder, and
-#                                       enforcement would be its own schema decision. The
-#                                       OPERATOR keeps the books from downlink bytes alone.
+consumer = "bsk_link"
+subscribers = []
 
 [[part]]
 name = "thermal"
 display = "temperature gauge (one thermometer's report of one node, in Celsius)"
-landed = true                          # the circuit exists end to end
-bskforge_type = "thermal"              # the CRAFT-LEVEL block [spacecraft.thermal]: nodes and
-#                                       gauges share one section, so the section is the
-#                                       presence - a vehicle claims this row exactly when a
-#                                       thermometer was built (absence, never zero-filled).
-plant_output = "tempOutMsg"            # the gauge's own report. The node's temperature is the
-#                                       simulation's number: it belongs to the truth channel, so
-#                                       it never rides this wire (sensor data -> FSW -> downlink).
+landed = true
+bskforge_type = "thermal"              # [spacecraft.thermal]; present when a thermometer is built
+plant_output = "tempOutMsg"            # gauge reading; the node temperature stays on the truth channel
 zmq_topic = "THERMALSTATE"
-stream_slot = 10                       # the stream's tail: new frames join last
+stream_slot = 10
 presence = "plant_thermal"
 provider = "thermal_state"
 eds_container = "BSK_LINK/ThermalState"
-container_bytes = 32                   # SimTimeS + Frame + GaugeId + Temp_C, every field an
-#                                       8-byte scalar, so the wire is sequential with no padding
-topic_offset = 222                     # 220 power, 221 GS_VCC: a retired id stays retired
+container_bytes = 32
+topic_offset = 222
 topic_name = "BSK_LINK_THERMAL_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_THERMAL_STATE_TLM"
 evs_info = "BSK_LINK_THERMAL_STATE_INF_EID"
-evs_info_id = 39                       # 34 power, 35-38 time authority (36 is an error voice)
+evs_info_id = 39
 evs_label = "temperature gauge"
-consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
-subscribers = []                       # no thermal actuator exists aboard, so a hot panel is a
-#                                       loud fact for the operator, not a rudder for the craft
-#                                       GaugeId names the gauge inside the payload itself; the
-#                                       row carries no instance_field because the declared-id
-#                                       region is for parts the ground aims knowledge AT, and a
-#                                       thermometer is read-only in both directions
-instances = { thermal = 4 }            # four thermometers per vehicle: the cap the container,
-#                                       the ground screens and the forge's mount check share
-# No [part.exhibit]: the gauge's truth is the node it reads, and no truth packet
-# carries degrees. tests/test_thermal_exhibit.py grades that pair where both
-# numbers exist - in the plant - rather than inventing a wire to compare on.
+consumer = "bsk_link"
+subscribers = []
+instances = { thermal = 4 }            # cap shared by container, screens and forge mount check
+# No [part.exhibit]: no truth packet carries temperature; tests/test_thermal_exhibit.py
+# compares gauge and node inside the simulation.
 
 [[part]]
 name = "hinge"
 display = "hinged appendage (one joint's angle and rate, in degrees)"
-landed = true                          # the circuit exists end to end
-bskforge_type = "hinge"                # the CRAFT-LEVEL list [[spacecraft.hinge]]: one entry
-#                                       per joint, so a vehicle claims this row exactly when a
-#                                       joint was built (absence, never zero-filled). Hinge
-#                                       entries carry no `type` field, so the list's presence
-#                                       is the whole declaration.
-plant_output = "hingedRigidBodyOutMsg" # the joint's own state message, one artifact
+landed = true
+bskforge_type = "hinge"                # [[spacecraft.hinge]], one entry per joint
+plant_output = "hingedRigidBodyOutMsg"
 zmq_topic = "HINGESTATE"
-stream_slot = 11                       # the stream's tail: new frames join last
+stream_slot = 11
 presence = "plant_hinge"
 provider = "hinge_state"
 eds_container = "BSK_LINK/HingeState"
-container_bytes = 40                   # SimTimeS + Frame + HingeId + Angle_deg + AngleRate_dps,
-#                                       every field an 8-byte scalar: sequential, no padding
-topic_offset = 223                     # 222 thermal: a retired id stays retired
+container_bytes = 40                   # HingeId is 1-based over the declared joints
+topic_offset = 223
 topic_name = "BSK_LINK_HINGE_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_HINGE_STATE_TLM"
 evs_info = "BSK_LINK_HINGE_STATE_INF_EID"
-evs_info_id = 40                       # 39 thermal
+evs_info_id = 40
 evs_label = "hinge angle"
-consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
-subscribers = []                       # nothing aboard reads its own flex: a swinging array is
-#                                       a fact for the ground and for the bus's own rate, never
-#                                       a rudder - no anti-swing control exists to be fed
-#   HingeId names the joint inside the payload itself, 1-based over the declared joints, so the
-#   frame naming a swinging array is the frame from it. No instance_field: the declared-id
-#   region is for parts the ground aims knowledge AT, and a joint is read-only in both
-#   directions - no command in the yard drives a stage.
-instances = { hinge = 2 }              # two joints per vehicle: the pair of arrays the container,
-#                                       the screens and the forge's mount check all hold
-# No [part.declared]: a joint declares no error term. Its angle and rate are the simulation's
-# own states, so the frame is truth shipped, in the class of fuel and power - it promises no
-# verdict, and no bound is invented for a number that has no instrument to disagree with.
-# What the row does promise is physics, and tests/test_hinge_plant.py seats it: the beat is
-# 2*pi*sqrt(I/k), the damped envelope falls with time constant 2I/c, and the bus counter-rotates
-# by I_panel*thetaDot/I_hub. What the row must NEVER promise is a held reference: the schema's
-# angle_ref_deg moves nothing, because no motor stage is built - see the same test.
+consumer = "bsk_link"
+subscribers = []
+instances = { hinge = 2 }              # cap shared by container, screens and forge mount check
+# No [part.declared]: joint angle and rate are simulation states with no sensor
+# error. tests/test_hinge_plant.py checks the period, damping and hub reaction;
+# angle_ref_deg has no effect because no hinge motor is built.
 
 [[part]]
 name = "downlink"
 display = "downlink queue ledger (bytes waiting, rate moving, counters since t=0)"
-landed = true                          # the circuit exists end to end
-#                                       NO bskforge_type: a [[downlinks]] row is traffic over a
-#                                       tie, not a device the craft carries, so it claims no
-#                                       presence bit - the mask speaks hardware types only, and
-#                                       inventing a type for a byte count would cost every type
-#                                       that sorts after it a bit. Presence here is the plant's
-#                                       own wiring: a vehicle claims this frame exactly when a
-#                                       drain was built for it, so a scenario that never speaks
-#                                       of bits ships no ledger (absence, never zero-filled).
-plant_output = "downlinkOutMsg"        # the drain's own report, one artifact per declared tie
+landed = true
+# No bskforge_type: present when the vehicle declares [[downlinks]].
+plant_output = "downlinkOutMsg"
 zmq_topic = "DOWNLINKSTATE"
-stream_slot = 12                       # the stream's tail: new frames join last
+stream_slot = 12
 presence = "plant_downlink"
 provider = "downlink_state"
 eds_container = "BSK_LINK/DownlinkState"
-container_bytes = 80                   # SimTimeS + Frame + DownlinkId + LinkActive + Policy +
-#                                       ask + delivered rate + queued + two cumulative counters,
-#                                       every field an 8-byte scalar: sequential, no padding
-topic_offset = 224                     # 223 hinge: a retired id stays retired
+container_bytes = 80                   # DownlinkId is 1-based over the vehicle's [[downlinks]] rows
+topic_offset = 224
 topic_name = "BSK_LINK_DOWNLINK_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_DOWNLINK_STATE_TLM"
 evs_info = "BSK_LINK_DOWNLINK_STATE_INF_EID"
-evs_info_id = 41                       # 40 hinge
+evs_info_id = 41
 evs_label = "downlink ledger"
-consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
-subscribers = []                       # nothing aboard reads its own queue. The flight software
-#                                       flies the same loop whether 2e6 bits wait or none do, and
-#                                       the horizon verdict that rules the drain is likewise never
-#                                       sent onboard - a craft that cannot hear the station does
-#                                       not learn it either, which is what a real blackout looks
-#                                       like from inside.
-#   The ledger reads itself through RemovalPolicy: DELIVERED ONLY puts nothing past the radio
-#   until it lands, so Removed == Delivered; ATTEMPTED clears a packet as soon as the radio spent
-#   a retry on it, so Removed sits at or above Delivered. Both counters ship because the pair is
-#   the conservation law. The module's droppedDataRate ships with neither: its unit changes with
-#   this same policy - bytes under one declaration, attempts under the other - and a field whose
-#   unit depends on a sibling declaration cannot be published at all.
-#   BitRateRequestBps is the horizon gate's own output: the declared rate while the site clears
-#   its elevation floor, 0 while it does not. A frame that reported bits delivered to a site
-#   which cannot hear the craft would contradict the contact frame beside it.
-#   DownlinkId names the drain inside the payload, 1-based over the vehicle's declared rows, so
-#   the frame naming a half-emptied queue is the frame from the tie that holds it. No
-#   instance_field: the declared-id region is for parts the ground aims knowledge AT, and a
-#   drain is read-only in both directions - no command in the yard starts or stops a playback.
-# No [part.declared] and no truth_pair: this is plant truth in the class of fuel and power - the
-# queue is the simulation's own state, shipped once, so it cannot differ from itself. What the
-# row promises instead is arithmetic, and tests/test_downlink_exhibit.py seats it: what leaves
-# storage equals what landed plus what was given up on, to the last bit, and no byte moves while
-# the site's verdict is false.
+consumer = "bsk_link"
+subscribers = []
+# Removed == Delivered under DELIVERED ONLY; Removed >= Delivered under ATTEMPTED.
+# BitRateRequestBps is 0 while the station is below its elevation floor.
+# No [part.declared]: the queue is simulation state. tests/test_downlink_exhibit.py
+# checks bits removed = delivered + dropped, and no transfer while out of contact.
 
 [[part]]
 name = "authority"
 display = "effector authority ledger (who commands each effector, asks vs honoured)"
-landed = true                          # the circuit exists end to end
-#                                       NO bskforge_type and NO plant_output: command
-#                                       authority is the plant's wiring, not a device the
-#                                       craft carries and no single device message reports.
-#                                       The frame says who writes each effector's command
-#                                       input, so it claims no presence bit - the mask
-#                                       speaks hardware types only. Presence is the plant's
-#                                       own wiring: a vehicle feeds this frame exactly when
-#                                       it mounts an effector the authority door can name.
+landed = true
+# No bskforge_type: present when the vehicle mounts a commandable effector.
 zmq_topic = "AUTHORITYSTATE"
-stream_slot = 13                       # the stream's tail: new frames join last
+stream_slot = 13
 presence = "plant_authority"
 provider = "authority_state"
 eds_container = "BSK_LINK/AuthorityState"
-container_bytes = 88                   # SimTimeS + Frame + two owners + two asks/honoured/
-#                                       refused triples + one vehicle-wide refusal, every
-#                                       field an 8-byte scalar: sequential, no padding
-topic_offset = 226                     # 225 is the handover egress frame above
+container_bytes = 88                   # WheelsOwner, NozzlesOwner, asks/honoured/refused per effector
+topic_offset = 226
 topic_name = "BSK_LINK_AUTHORITY_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_AUTHORITY_STATE_TLM"
 evs_info = "BSK_LINK_AUTHORITY_STATE_INF_EID"
-evs_info_id = 43                       # 42 is the handover egress voice
+evs_info_id = 43
 evs_label = "authority ledger"
-consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
-subscribers = []                       # the craft flies the loop whoever owns the effector:
-#                                       the wire the door re-points is inside the plant, so
-#                                       nothing onboard reads this ledger to fly. The ground
-#                                       reads it to learn whether its order moved anything,
-#                                       which is the only place that question gets answered.
-# No [part.declared] and no truth_pair: the ledger is plant truth in the class of the
-# downlink books - who commands an effector is the wiring the sim door holds, shipped once,
-# so it cannot differ from itself. What the row promises is arithmetic, and
-# tests/test_authority.py seats it: for each mounted effector asks minus honoured equals
-# refused, an honoured ask is the frame that said the effector moved, and an order naming
-# hardware this vehicle does not mount raises RefusedNoEffector and no effector's asks.
-# WheelsOwner and NozzlesOwner are fixed fields because the yard has exactly two commandable
-# effectors; 0 is UNMOUNTED, never a mode an absent effector is in.
+consumer = "bsk_link"
+subscribers = []
+# No [part.declared]: tests/test_authority.py checks asks - honoured = refused per
+# effector. Owner fields: 0 means the effector is not mounted.

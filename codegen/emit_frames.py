@@ -1,25 +1,17 @@
-"""Generate the registry's flight-side identity surfaces.
+"""Generate the flight-side identity files from registry/parts.toml.
 
-registry/parts.toml is the source. Every LANDED row whose consumer is
-``bsk_link`` is rendered onto every surface a part needs to exist in the
-firmware:
+Every implemented row whose consumer is ``bsk_link`` is rendered into:
 
-  - ``orrery_frames.h``      the world-frame table for the generic consumer
+  - ``orrery_frames.h``      the frame table for bsk_link
   - ``orrery_fit_types.h``   hardware presence bit numbers (the type mask)
-  - ``orrery_part_topicids.h``  mission topic IDs (flight-C mirror)
+  - ``orrery_part_topicids.h``  mission topic IDs (C copy)
   - ``orrery_part_msgids.h``    SB MsgIds derived from those topics
   - ``cfe-topicids.xml``        the <Define> region between the GENERATED
     markers (EdsLib + ground defs read this file)
 
-A part joins the airgap fleet by landing its registry row and re-running
-this generator: zero C edits, zero hand-edited identity lines. App topics
-(fcs, obc_hk, the link control frames) are NOT parts and stay
-hand-written; the generated region and headers sit beside them.
-
-The C side (bsk_link.c) resolves each container against the linked EDS
-database at startup and REFUSES a row whose real size differs from the
-registry's - so the table, the schema, and the registry must all agree at
-boot, not merely at commit time.
+Adding a part needs only its registry row and a rerun. App topics (fcs, obc_hk,
+link control frames) stay hand-written. bsk_link.c refuses at startup a row whose
+EDS size differs from the registry's.
 
     uv run python -m codegen.emit_frames
 """
@@ -44,8 +36,7 @@ OUT_TOPICIDS = DEFS / "inc" / "orrery_part_topicids.h"
 OUT_MSGIDS = DEFS / "inc" / "orrery_part_msgids.h"
 TOPICIDS_XML = DEFS / "eds" / "cfe-topicids.xml"
 
-# markers of the generated region inside the hand-written topicids XML;
-# the region is replaced wholesale, the markers themselves stay
+# Markers around the generated region of the hand-written topicids XML.
 XML_BEGIN = "    <!-- BEGIN GENERATED (codegen/emit_frames.py): registered part topics -->"
 XML_END = "    <!-- END GENERATED (codegen/emit_frames.py): registered part topics -->"
 
@@ -70,15 +61,9 @@ _HEADER = f"""/* {_GENERATED}
 
 
 def frame_rows(parts: list[Part]) -> list[Part]:
-    """The registry rows that exist in firmware: landed, consumer bsk_link.
+    """Return implemented bsk_link rows in registry order, checking each has a full identity.
 
-    The predicate lives in ``sim.parts`` (the sim's fit mask uses the same
-    order, so a bit index means the same part on both sides of the airgap);
-    this wrapper adds what only a generator cares about: a row that reaches
-    firmware must carry its whole identity.
-
-    Registry order (not sorted): the generated text mirrors the catalog's
-    own order, so a reader can diff the file against the TOML line by line.
+    The selection is ``sim.parts``'s, so bit indices match the simulation's mask.
     """
     rows = registry_frame_rows(parts)
     for row in rows:
@@ -92,11 +77,9 @@ def frame_rows(parts: list[Part]) -> list[Part]:
 
 
 def table_row(part: Part, slot: int) -> str:
-    """One C initializer, with the registry row's name above it for the reader.
+    """Render one C initializer with the row's name in a comment above it.
 
-    The id column is the frame's instance attribution: the EDS entry naming
-    WHICH device this frame carries, and the manifest slot it counts into.
-    Rows with one opinion and no which carry NULL and -1.
+    The id column names the EDS entry that identifies the device instance, or NULL, -1.
     """
     ident = f'"{part.instance_field}", {slot}' if part.instance_field else "NULL, -1"
     return (
@@ -109,17 +92,10 @@ def table_row(part: Part, slot: int) -> str:
 
 
 def emit_fit_types(parts: list[Part]) -> str:
-    """Presence bit numbers for the type mask, from the one rule.
+    """Render the type-mask bit numbers header in ``sim/parts.fit_type_list`` order.
 
-    ``sim/parts.fit_type_list`` order IS the mask's bit order - the same
-    contract style as the frame table: the manifest carries the bit
-    numbers, ``obc_hk`` reads them by these macros, and the OBC HK entry
-    list is pinned against the same list by a test. Nobody hand-keeps an
-    order; adding a type re-runs this generator and rebuilds, and the
-    digest (which covers the type vocabulary) turns any skipped rebuild
-    into a boot-time FIT ABORT instead of a silently mislabelled presence.
-    A header of its own, so a housekeeping app that only reads bit numbers
-    does not drag the frame table into its image.
+    A stale build fails at boot on the digest. Separate from the frame table so
+    obc_hk does not link it.
     """
     types = fit_type_list(parts)
     lines = [
@@ -151,7 +127,7 @@ def emit_fit_types(parts: list[Part]) -> str:
 
 
 def emit_frames_header(parts: list[Part]) -> str:
-    """Render the whole generated header; only LANDED bsk_link rows are tabled."""
+    """Render the frame table header from implemented bsk_link rows."""
     rows = frame_rows(parts)
     max_payload = max((p.container_bytes for p in rows), default=0)
     lines = [_HEADER]
@@ -191,7 +167,7 @@ def emit_frames_header(parts: list[Part]) -> str:
 
 
 def emit_part_topicids(parts: list[Part]) -> str:
-    """Topic IDs of the registered parts: the same numbers the XML carries."""
+    """Render the part topic ID header, matching the XML."""
     rows = frame_rows(parts)
     lines = [
         f"/* {_GENERATED}\n"
@@ -213,7 +189,7 @@ def emit_part_topicids(parts: list[Part]) -> str:
 
 
 def emit_part_msgids(parts: list[Part]) -> str:
-    """SB MsgIds of the registered parts, base + topic like every custom MID."""
+    """Render the part MsgId header (base + topic)."""
     rows = frame_rows(parts)
     lines = [
         f"/* {_GENERATED}\n"
@@ -258,7 +234,7 @@ def render_topicids_xml(xml: str, parts: list[Part]) -> str:
 
 
 def main() -> int:
-    """Write every registry-derived surface where the build will find it."""
+    """Write every registry-derived file."""
     parts = load_registry()
     OUT.write_text(emit_frames_header(parts))
     OUT_FIT_TYPES.write_text(emit_fit_types(parts))

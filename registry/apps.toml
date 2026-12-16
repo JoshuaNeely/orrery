@@ -1,24 +1,15 @@
-# orrery app inventory: what the core wakes, and on whose word.
-# One [[app]] row per module the ES startup table can name, in boot order -
-# ES starts apps as it reads them. codegen/emit_startup.py plus the parts
-# registry's fsw_apps fields decide which rows a scenario wakes.
+# cFS apps a vehicle can run, one [[app]] row each, in ES startup (boot) order.
+# codegen/emit_startup.py and the parts registry's fsw_apps decide which run.
 #
-# Field notes:
-#   when          "baseline" = the vehicle's plumbing, woken on every vehicle;
-#                 "declared" = payload authority, woken only on a vehicle whose
-#                 scenario mounts a part whose fsw_apps names this app.
-#   eds_packages  the EDS packages this app owns. The ground-scope generator
-#                 (codegen/eds2cosmos --scope-scenario) cuts a vehicle's
-#                 dictionary with it: no command for an app that vehicle never
-#                 wakes, and a packet no app owns is a build refusal.
-#   requires      apps this one needs awake on the same bus.
-#   shipped_with  "core" = present on every image whatever the scenario says
-#                 (codegen/emit_applist); absent = the scenario's wake list
-#                 decides whether the app exists at all.
+#   when          "baseline": runs on every vehicle; "declared": runs only when a
+#                 mounted part lists this app in its fsw_apps
+#   eds_packages  EDS packages the app owns; scopes each vehicle's ground dictionary
+#   requires      apps that must also run on the same bus
+#   shipped_with  "core": built into every image regardless of scenario
 
 schema_version = 1
 
-# --- the vehicle's plumbing: baseline, in boot order -------------------------
+# --- baseline apps, in boot order ---------------------------------------------
 
 [[app]]
 name = "cfe_assert"
@@ -70,10 +61,8 @@ stack = 65536
 when = "baseline"
 eds_packages = ["OBC"]
 
-# --- the payload authorities: woken by declaration ---------------------------
-# cam's entailments: the store's request path answers through CF and the PDU
-# bridge, so an unsatisfiable wake list is refused at boot, not at request
-# time.
+# --- camera and the file-transfer bridge it requires --------------------------
+# cam requires cf and cf_tcp to serve file requests; a missing one fails at boot.
 
 [[app]]
 name = "cam"
@@ -95,7 +84,7 @@ priority = 69
 stack = 65536
 when = "baseline"
 
-# --- plumbing again: the ground door, then the file-transfer engine -----------
+# --- ground link and file transfer -------------------------------------------
 
 [[app]]
 name = "gs_tcp"
@@ -117,11 +106,8 @@ stack = 131072
 when = "baseline"
 eds_packages = ["CF"]
 
-# SC boots LAST: the executor of stored commands comes up only after every
-# app it will command is listening. The link sends SC its own 8-byte wakeup
-# once per frame, right after slaving the clock to that frame's timecode
-# (bsk_link.c BSK_Link_WakeSequencer), so whole-second ATS tags fire on frame
-# boundaries. SC checks its wakeup struct and refuses a frame that is not one.
+# SC starts last, after every app it commands. bsk_link sends it one wakeup per
+# frame, so whole-second ATS tags fire on frame boundaries.
 [[app]]
 name = "sc"
 class = "CFE_APP"

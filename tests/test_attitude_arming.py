@@ -1,19 +1,8 @@
-"""The attitude control law only moves when the ground arms it.
+"""The attitude controller produces torque only after the ground sends ENABLE.
 
-In the lockstep the world hands the law to flight software (``sim/detumble_scenario.py``,
-the ``lockstep`` argument) and ``fcs`` boots in ``FCS_MODE_DISABLED``, so a spinning
-spacecraft produces no torque until the ground sends ENABLE. ``scripts/fleet.sh`` sends
-no commands: it starts containers, waits, and collects evidence. That is why
-``chief.toml``, ``subsecond.toml`` and ``contact_door.toml`` - the scenarios that start
-at ~0.07 rad/s and ask for a tenth of that - print ``DETUMBLE FAILED`` beside
-``peak torque = 0.0000 N m`` through that door, and why no green flight argues either
-way: the scenarios the fleet habitually flies, ``lunar_pair.toml`` among them, start at
-zero rate. ``tests/test_lockstep_fleet.py`` feeds frames and torques through a python
-peer that behaves like an armed ``fcs``, which pins the wire and not the arming.
-
-The seats here hold each premise the flight rests on, and they cost nothing. The flight
-is opt-in because it is the only one that needs Docker, a built mission, and sole use of
-the stack:
+``fcs`` boots in ``FCS_MODE_DISABLED`` and ``scripts/fleet.sh`` sends no commands, so a
+spinning scenario flown through ``fleet.sh`` alone prints ``DETUMBLE FAILED``. The
+static checks are free; the Docker flight is opt-in:
 
     ORRERY_FLEET_TESTS=1 .venv/bin/pytest -q tests/test_attitude_arming.py
 """
@@ -36,16 +25,14 @@ APP_H = (FCS_DIR / "fcs_app.h").read_text(encoding="utf-8")
 EVENTS_H = (FCS_DIR / "fcs_events.h").read_text(encoding="utf-8")
 BENCH = (REPO / "sim" / "command_count.py").read_text(encoding="utf-8")
 
-# A single-craft scenario that starts spinning, has a station to be commanded
-# through, and asks for nothing else: no camera, so no scene generator to wait on.
+# Single-spacecraft scenario that starts spinning, has a ground station and no camera.
 SCENARIO = REPO / "sim" / "scenarios" / "chief_contact.toml"
 CRAFT = "orrery-chief"
 
-# What fcs prints when the law is armed (FCS_ENABLE_INF_EID); the flight waits on
-# these words and one seat below checks the craft still prints them.
+# Text of the FCS_ENABLE_INF_EID event that the flight test waits on.
 ENABLE_WORDS = "control loop ENABLED"
 
-# The flight's own wall-clock budget: boot, arm, then the 180 sim-s horizon at 1x.
+# Wall-clock budgets: boot, arm, then the 180 sim-s horizon at 1x.
 BOOT_TIMEOUT_S = 150.0
 FLIGHT_TIMEOUT_S = 420.0
 
@@ -60,7 +47,7 @@ needs_fleet = pytest.mark.skipif(
 def _fleet(
     *args: str, env: dict[str, str] | None = None, timeout: int = 600
 ) -> subprocess.CompletedProcess[str]:
-    """One `scripts/fleet.sh` call, captured, never raising on a non-zero return."""
+    """Run `scripts/fleet.sh` with captured output; a non-zero return does not raise."""
     merged = {**os.environ, **(env or {})}
     return subprocess.run(
         ["bash", str(REPO / "scripts" / "fleet.sh"), *args],
@@ -74,7 +61,7 @@ def _fleet(
 
 
 def _console(craft: str = CRAFT) -> str:
-    """Everything the craft has printed since it booted, console lines included."""
+    """Return the spacecraft container's console output since boot."""
     return subprocess.run(
         ["docker", "logs", craft],
         capture_output=True,
@@ -94,7 +81,7 @@ def _world_running() -> bool:
 
 
 def _wait_for(said: Callable[[], bool], limit: float, why: str) -> None:
-    """Poll a predicate until it holds or the budget runs out, then say what didn't."""
+    """Poll a predicate once a second until it holds, or raise with `why` after `limit` s."""
     deadline = time.monotonic() + limit
     while time.monotonic() < deadline:
         if said():
@@ -104,7 +91,7 @@ def _wait_for(said: Callable[[], bool], limit: float, why: str) -> None:
 
 
 def _send_enable() -> None:
-    """Open a ground session and arm the law, exactly as `sim/command_count.py` does."""
+    """Send FCS ENABLE over the ground uplink, as `sim/command_count.py` does."""
     from codegen.eds2cosmos import build_eds
     from sim.command_count import FCS_ENABLE_FC
     from sim.fleet import ports
@@ -123,7 +110,7 @@ def _send_enable() -> None:
             client.send_packet(build_cmd(enable.msgid, FCS_ENABLE_FC))
             client.close()
             return
-        except OSError as exc:  # the gateway is still opening its socket
+        except OSError as exc:  # gateway socket not open yet
             last = exc
             time.sleep(1.0)
     raise AssertionError(f"the craft's uplink never listened on {block.uplink}: {last}")
@@ -131,7 +118,7 @@ def _send_enable() -> None:
 
 @pytest.fixture()
 def armed_flight() -> Iterator[Path]:
-    """One flight of a spinning scenario, with the law armed from the ground."""
+    """Fly a spinning scenario with the controller enabled from the ground; yield its run dir."""
     before = set((REPO / "state" / "flights").glob(f"{SCENARIO.stem}-*"))
     _fleet("down")
     up = _fleet("up", str(SCENARIO.relative_to(REPO)), env={"DURATION": "180"})
@@ -149,9 +136,7 @@ def armed_flight() -> Iterator[Path]:
             "fcs never reported the law armed; its log ends: " + _console()[-400:],
         )
         _wait_for(lambda: not _world_running(), FLIGHT_TIMEOUT_S, "the flying world never stopped")
-        # The frames and logs live inside the world container: `wait` lands them
-        # before anything tears it down. Its return code is the world's verdict, and
-        # the seat below grades that verdict from the evidence rather than here.
+        # `wait` copies the world's logs out before teardown; the test checks the result.
         _fleet("wait", str(SCENARIO.relative_to(REPO)), timeout=300)
         landed = [
             run
@@ -165,11 +150,7 @@ def armed_flight() -> Iterator[Path]:
 
 
 def test_the_scenario_starts_spinning_and_can_be_commanded() -> None:
-    """The premise of the flight below: a tumble to lose, and a station to arm it from.
-
-    If someone settles this scenario's initial rate or drops its ground station, the
-    flight stops proving anything and this says so in the second it happens.
-    """
+    """The flight scenario starts with a tumble, has a ground station and no camera."""
     import tomllib
 
     with SCENARIO.open("rb") as handle:
@@ -186,12 +167,7 @@ def test_the_scenario_starts_spinning_and_can_be_commanded() -> None:
 
 
 def test_fcs_boots_unarmed_so_enable_is_the_step_that_matters() -> None:
-    """`FCS_AppInit` arms nothing, and ENABLE is function code 1 on both sides.
-
-    A freshly booted craft holds its law off, which is what makes the ground command
-    load-bearing. Should the boot mode become ENABLED, a spinning scenario would pass
-    through `fleet.sh` on its own and the flight below would prove nothing.
-    """
+    """`FCS_AppInit` boots disabled, and ENABLE is function code 1 in C and Python."""
     boots = re.search(r"static int32 FCS_AppInit\(void\).*?\n\}", APP_C, re.DOTALL)
     assert boots, "FCS_AppInit not found: this seat no longer reads the boot path"
     assert "FCS_MODE_DISABLED" in boots.group(0), "fcs no longer boots in FCS_MODE_DISABLED"
@@ -210,7 +186,7 @@ def test_fcs_boots_unarmed_so_enable_is_the_step_that_matters() -> None:
 
 
 def test_the_craft_still_says_the_words_the_flight_listens_for() -> None:
-    """`ENABLE_WORDS` is searched for in the craft's console, so the C owns it."""
+    """`ENABLE_WORDS` matches the text fcs sends with FCS_ENABLE_INF_EID."""
     assert "#define FCS_ENABLE_INF_EID" in EVENTS_H, "the ENABLE event id is gone from fcs_events.h"
     spoken = re.search(r"CFE_EVS_SendEvent\(\s*FCS_ENABLE_INF_EID.*?\);", APP_C, re.DOTALL)
     assert spoken, "nothing sends FCS_ENABLE_INF_EID: the event exists only on paper"
@@ -221,12 +197,7 @@ def test_the_craft_still_says_the_words_the_flight_listens_for() -> None:
 
 @needs_fleet
 def test_ground_enable_arms_the_law_and_the_spin_damps(armed_flight: Path) -> None:
-    """One ENABLE arms real flight software, and the spin damps.
-
-    Torque leaves the craft and the rate falls under the scenario's own acceptance
-    rule: the assertion that a python peer imitating an armed `fcs` cannot make, and
-    that a scenario starting at zero rate has no occasion to make.
-    """
+    """One ground ENABLE makes fcs command torque, and the rate falls below the acceptance ratio."""
     from sim.detumble_scenario import CONVERGENCE_RATIO
 
     log = (armed_flight / "world.log").read_text(encoding="utf-8", errors="replace")

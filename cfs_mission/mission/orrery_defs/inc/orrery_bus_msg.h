@@ -1,13 +1,8 @@
 /*
- * orrery bus structs for the Basilisk link frames and fcs telemetry.
+ * Software bus structs for the Basilisk link frames and the orrery apps' commands and telemetry.
  *
- * Byte layout is owned by the EDS packages (orrery_defs/eds/bsk_link.xml,
- * fcs.xml): COSMOS defs and the EdsLib database are generated from them, and
- * bsk_link moves these exact payload bytes across the ZMQ link. That makes
- * sizeof() a wire contract, so every payload here is packed and pinned:
- * an edit that introduces implicit padding fails this header, not the
- * spacecraft, and the size asserts below tie each payload to the byte
- * count its published decoder expects.
+ * The EDS packages in orrery_defs/eds own the byte layout. Every payload is packed and its
+ * size is pinned by a _Static_assert, so a layout change fails the build.
  */
 #ifndef ORRERY_BUS_MSG_H
 #define ORRERY_BUS_MSG_H
@@ -16,7 +11,7 @@
 
 #include "cfe_msg_hdr.h"
 
-/* BSK_LINK/SensorFrame: what the satellite's instruments report. */
+/* BSK_LINK/SensorFrame: body rate from the simulation. */
 typedef struct
 {
     double   SimTimeS;   /* sim time [s]                        */
@@ -24,9 +19,7 @@ typedef struct
     uint64   Frame;      /* sim frame counter                   */
 } __attribute__((packed)) BskSensorFrame_Payload_t;
 
-/* BSK_LINK/OnboardState: everything else the OBC reads off its buses.
- * Wheel axes fixed at three, CSS at four - the schema, this struct and the
- * sim's provider all state the same mission hardware. */
+/* BSK_LINK/OnboardState: wheel, star tracker, CSS and magnetometer readings. */
 typedef struct
 {
     double   SimTimeS;     /* sim time [s]                           */
@@ -37,10 +30,7 @@ typedef struct
     double   MagB[3];      /* measured field, body frame [T]         */
 } __attribute__((packed)) BskOnboardState_Payload_t;
 
-/* BSK_LINK/NavState: the satellite's OPINION of its orbit — a modelled
- * GNSS receiver's fix produced world-side with a seeded error model, the
- * honest sibling of TruthState: the pair must differ (receiver scale) and
- * agree (one world), and only this one may ever touch the flight bus. */
+/* BSK_LINK/NavState: modelled GNSS receiver fix, with the simulation's seeded error model applied. */
 typedef struct
 {
     double   SimTimeS;        /* sim time [s]                        */
@@ -49,21 +39,19 @@ typedef struct
     double   VBnN[3];         /* receiver velocity fix, inertial [m] */
 } __attribute__((packed)) BskNavState_Payload_t;
 
-/* BSK_LINK/FuelState: the tank's thermodynamic ledger, sampled onto the bus
- * by the world. No onboard app reads it - the craft stays fuel-blind by
- * design; this row exists so the operator can watch the books from
- * downlink bytes. Counts ride as double: the whole frame is LE doubles. */
+/* BSK_LINK/FuelState: tank state for the ground; no onboard app reads it.
+ * Counts are doubles because the whole frame is little-endian doubles. */
 typedef struct
 {
     double   SimTimeS;        /* sim time [s]                        */
     uint64   Frame;           /* sim frame counter                   */
-    double   FuelRemainingKg; /* tank mass now; NaN = books not open */
+    double   FuelRemainingKg; /* tank mass now; NaN = no tank data   */
     double   FuelSpentKg;     /* declared load minus remaining [kg]  */
     double   TicksStarved;    /* world ticks withheld for a dry tank */
     double   TicksThrottled;  /* world ticks squeezed to fit the tank*/
 } __attribute__((packed)) BskFuelState_Payload_t;
 
-/* BSK_LINK/TorqueCommand: what the flight software commands. */
+/* BSK_LINK/TorqueCommand: body torque commanded by the flight software. */
 typedef struct
 {
     double   SimTimeS;      /* sim time of the source frame [s] */
@@ -71,9 +59,7 @@ typedef struct
     uint64   Frame;         /* source frame counter             */
 } __attribute__((packed)) BskTorqueCmd_Payload_t;
 
-/* BSK_LINK/StepAck: lockstep barrier ack. fcs answers every
- * sensor frame it processes; the sim holds the next Basilisk step until the
- * ack for the frame it just published arrives. */
+/* BSK_LINK/StepAck: lockstep ack; the simulation holds its next step until the ack for its last frame arrives. */
 typedef struct
 {
     double   SimTimeS;   /* sim time of the acked frame [s]      */
@@ -89,14 +75,8 @@ typedef struct
     BskStepAck_Payload_t      Payload;
 } BskStepAckTlm_t;
 
-/* BSK_LINK/FitState: the craft's standing fit report. bsk_link announces
- * its handshake state when the fit KNOWLEDGE changes - boot handshake and
- * session events, then silence for a healthy session (measured: any
- * cadence beside the physics eventually lands in the window the
- * trajectory is assembled in) - so obc_hk, which may only mirror the bus,
- * can carry the fit to the beacon on its own 1 Hz wake. A restatement,
- * never a re-judgement: the bytes are the state the last manifest
- * produced, and the frame never gates, never acks, touches no rule. */
+/* BSK_LINK/FitState: installed-equipment report, published by bsk_link when the
+ * handshake result changes so obc_hk can mirror it into housekeeping. */
 typedef struct
 {
     double   SimTimeS;      /* sim time of the tick that carried it [s]   */
@@ -105,10 +85,10 @@ typedef struct
     uint8    AlignPad[3];   /* explicit EDS pad, not a compiler pad       */
     uint32   DeclaredBits;  /* frame rows the world declares              */
     uint32   StreamedBits;  /* frame rows the bus actually streamed       */
-    uint32   SilentBits;    /* claimed and never streamed (absence)       */
-    uint32   DeniedBits;    /* streamed and denied (alarm)                */
-    uint32   BuiltHash;     /* registry digest this firmware was BUILT with */
-    uint32   WorldHash;     /* registry digest the WORLD started with     */
+    uint32   SilentBits;    /* declared and never streamed                */
+    uint32   DeniedBits;    /* streamed but not declared (alarm)          */
+    uint32   BuiltHash;     /* registry digest this firmware was built with */
+    uint32   WorldHash;     /* registry digest the simulation started with */
     uint64   DeclaredTypes; /* hardware presence mask (fit_type_list order) */
 } __attribute__((packed)) BskFitState_Payload_t;
 
@@ -148,8 +128,7 @@ typedef struct
     BskTorqueCmd_Payload_t    Payload;
 } BskTorqueCmdTlm_t;
 
-/* FCS ground commands (FC in FCS_CMD_MID, payload in the separate
- * FCS_SET_GAIN_MID - see fcs.xml for why gain upload is its own packet). */
+/* FCS ground commands: function codes on FCS_CMD_MID; argument-bearing commands have their own MIDs. */
 typedef struct
 {
     CFE_MSG_CommandHeader_t CommandHeader;
@@ -177,8 +156,7 @@ typedef struct
     FcsSetGain_Payload_t    Payload;
 } FcsSetGainCmd_t;
 
-/* FCS_SET_WHEEL_LIMIT: the supervisor threshold, own packet for the
- * same schema-honest reason as SetGain - an argument needs a real payload. */
+/* FCS_SET_WHEEL_LIMIT: wheel-speed threshold for the safe-mode supervisor. */
 typedef struct
 {
     double WheelLimit; /* per-wheel |speed| trip threshold [rad/s] */
@@ -190,15 +168,8 @@ typedef struct
     FcsSetWheelLimit_Payload_t Payload;
 } FcsSetWheelLimitCmd_t;
 
-/* FCS_SET_AUTHORITY: "enter mode M from sensor frame >= ApplyFrame". The
- * stamped sibling of the payloadless FC-dispatch ENABLE/DISABLE, and it
- * exists for the same measured reason as SetGain: arrival order decided
- * which frame's torque first carried authority - a coin binary layout
- * biases (the frame, not the arrival, names when a rule starts). Mode speaks
- * the FCS_CMD vocabulary so ground has
- * ONE name for the state; the legacy pair stays legal, on-arrival, for
- * stored ceremonies written before the stamp. Packed with an explicit pad -
- * this struct, not compiler padding, defines the wire. */
+/* FCS_SET_AUTHORITY: enter Mode starting at sensor frame ApplyFrame, so the switch
+ * lands on a known frame rather than on arrival. ENABLE/DISABLE remain on-arrival forms. */
 typedef struct
 {
     uint8  Mode;        /* 1 = ENABLE, 2 = DISABLE (FCS_CMD numbering)      */
@@ -212,12 +183,8 @@ typedef struct
     FcsSetAuthority_Payload_t Payload;
 } FcsSetAuthorityCmd_t;
 
-/* FCS_CFDP_DOWN: the ground's request to hand one file to CF for
- * downlink; CF speaks CFDP, FCS only relays. Packed with an explicit pad -
- * an argument-bearing command's wire is defined by this struct, never by
- * compiler padding. Class numbering is CF's own (0 = class 1, 1 = class 2);
- * "keep" is not an argument, because deleting a craft file is not something
- * a request may smuggle in. */
+/* FCS_CFDP_DOWN: ask CF to downlink one onboard file; FCS relays it as a CF TX_FILE.
+ * There is no keep flag: a downlink request never deletes the onboard file. */
 typedef struct
 {
     uint32 DestEntityId; /* ground CFDP entity to hand the file to   */
@@ -234,21 +201,15 @@ typedef struct
 } FcsCfdpDownCmd_t;
 
 /* ---- CFDP wire mirrors --------------------------------------
- * CF keeps its message structs in its private tree, and the mission does
- * not reach into another app's headers; what crosses between apps is the
- * published format, mirrored here the same rule as orrery_topicids.h
- * mirrors topic numbers. The mirrors are measured, not copied: the bench
- * flights decode every byte below off live frames. */
+ * Copies of CF's published message layouts, so mission code does not include CF's private headers. */
 
-/* CF accepts its TX_FILE command with the payload in TARGET-NATIVE order
- * (measured: a big-endian dest_id arrives byte-swapped and CF happily
- * "starts" a transfer to entity 385875968). */
+/* CF expects the TX_FILE payload in target-native byte order. */
 #define CF_TX_FILE_CC 2 /* pinned by cf.xml's TxFileCmd subtype (cFS/apps/cf/eds) */
 
 typedef struct
 {
     uint8  CfdpClass;   /* CF numbering: 0 = class 1, 1 = class 2      */
-    uint8  Keep;        /* 1 keeps the craft's own file; requests never delete */
+    uint8  Keep;        /* 1 keeps the onboard file; requests never delete */
     uint8  ChanNum;
     uint8  Priority;
     uint32 DestId;
@@ -262,15 +223,8 @@ typedef struct
     CfTxFile_Payload_t      Payload;
 } CfTxFileCmd_t;
 
-/* CF's end-of-transaction telemetry: nine native u32s, then the two
- * 64-byte names - CF_EotPacket_t's published shape. The mirror's total
- * (180 B) is compiler-verified against CF's own headers and measured true
- * off the beacon; a first capture once read its words byte-reversed
- * because the frame was sliced at a 13-byte header while the telemetry
- * header here is 16 (the compiler probe settled it: tlm header 16 B,
- * command header 8). CF fills these from its private transaction record;
- * only the wire values of Direction and TxnStat carry meaning for the
- * mission (1 = TX, 0 = NO_ERROR). */
+/* CF end-of-transaction telemetry (CF_EotPacket_t): nine native u32s, then two 64-byte names.
+ * The telemetry header is 16 bytes. */
 typedef struct
 {
     uint32 SeqNum;
@@ -300,9 +254,7 @@ typedef struct
     CFE_MSG_CommandHeader_t CommandHeader;
 } FcsSendHkCmd_t;
 
-/* FCS housekeeping. Field order and padding mirror FCS/HkTlm_Payload,
- * including the explicit alignment pad the EDS declares (the hk.xml idiom):
- * the wire is sequential, so the pad is a field, not a compiler decision. */
+/* FCS housekeeping. Field order and explicit pads mirror FCS/HkTlm_Payload. */
 typedef struct
 {
     uint8  CommandCounter;
@@ -320,10 +272,7 @@ typedef struct
     double WheelLimit;            /* supervisor trip threshold [rad/s]   */
     double WheelSpeeds[3];        /* latest wheel feedback [rad/s]       */
     double SunCosine;             /* max CSS cosine seen [-]             */
-    /* Burn claim ledger (Rung 1): fcs' own counters, never a measurement.
-     * The world's applied impulse lives truth-side; only the bench reads
-     * both ledgers, so no pad is needed after SunCosine (offset 120 is
-     * already 8-aligned for nothing here - the byte run continues). */
+    /* Burn counters as fcs commanded them; the applied impulse is simulation truth. */
     uint8  BurnState;             /* 0 idle, 1 burning                   */
     uint8  BurnPad[3];            /* explicit EDS pad before the counters */
     uint32 BurnCommandsAccepted;
@@ -341,10 +290,7 @@ typedef struct
     FcsHkTlm_Payload_t        Payload;
 } FcsHkTlm_t;
 
-/* CAM ground commands (cam_app). SET_CONFIG is its own packet on
- * the SetGain rule; RenderRateS arrives in the GROUND's seconds and must be
- * > 0 - the app refuses otherwise, because vizInterface's image-request
- * modulo divides by it (zero is a hardware fault, not a config). */
+/* CAM ground commands. RenderRateS must be > 0: vizInterface divides by it. */
 typedef struct
 {
     uint8  Shutter;    /* 1 open (request images), 0 closed       */
@@ -369,8 +315,7 @@ typedef struct
     CFE_MSG_CommandHeader_t CommandHeader;
 } CamSendHkCmd_t;
 
-/* CAM housekeeping: the COMMANDED view only - the sim's confirmed state
- * rides the CamState row, and the ground screens the pair. */
+/* CAM housekeeping: the commanded state; the simulation reports the applied state in CamState. */
 typedef struct
 {
     uint8  CommandCounter;
@@ -384,8 +329,7 @@ typedef struct
     uint32 FramesRecorded;      /* sim store outlet sent (CamState)     */
     uint32 FramesStored;        /* bsk_link completed /cf/img files     */
     uint32 FramesTransferred;   /* CF EOT count: files CF closed clean, TX */
-    uint32 SnapshotCmds;        /* SNAP pulses accepted: asks for the shutter
-                                 * pulse, paired against CamState.Snapshots */
+    uint32 SnapshotCmds;        /* SNAP commands accepted; compare CamState.Snapshots */
     uint8  TailPad[4];          /* explicit EDS pad keeps the payload 8-aligned */
 } __attribute__((packed)) CamHkTlm_Payload_t;
 
@@ -395,12 +339,8 @@ typedef struct
     CamHkTlm_Payload_t        Payload;
 } CamHkTlm_t;
 
-/* BSK_LINK/CamConfig: one accepted camera command, egressed by bsk_link to
- * the sim on the cmd channel under its own topic - never a barrier frame.
- * Pulse is the shutter-pulse edge (CAM_CMD FC 2): it rides ONE frame and
- * asks the sim to deliver the next capture to the store outside the record
- * cadence; steady config frames carry 0, so an old or re-sent frame can
- * never buy a second snapshot. */
+/* BSK_LINK/CamConfig: one accepted camera command, sent by bsk_link to the simulation.
+ * Pulse is 1 only on the frame carrying a snapshot trigger, so a resent frame never captures twice. */
 typedef struct
 {
     double   SimTimeS;   /* sim time at the command [s]       */
@@ -408,7 +348,7 @@ typedef struct
     uint64   CameraId;   /* the [[camera]] to configure        */
     uint64   Shutter;    /* 1 open, 0 closed                   */
     double   RenderRateS;/* image interval [s], ground unit    */
-    uint64   Pulse;      /* 1: shutter pulse rides THIS frame  */
+    uint64   Pulse;      /* 1: snapshot trigger on this frame  */
 } __attribute__((packed)) BskCamConfig_Payload_t;
 
 typedef struct
@@ -417,10 +357,7 @@ typedef struct
     BskCamConfig_Payload_t    Payload;
 } BskCamConfigTlm_t;
 
-/* BSK_LINK/BurnCommand: one tick of an accepted burn, egressed by bsk_link
- * to the sim on the cmd channel under its own topic - never a barrier
- * frame, and apply-ONCE: each frame buys exactly one tick of thrust, so a
- * silent craft never thrusts. See the container's EDS comment for the rule. */
+/* BSK_LINK/BurnCommand: one tick of an accepted burn; each frame applies exactly one tick of thrust. */
 typedef struct
 {
     double   SimTimeS;   /* sim time at the command [s]        */
@@ -436,17 +373,14 @@ typedef struct
     BskBurnCmd_Payload_t      Payload;
 } BskBurnCmdTlm_t;
 
-/* BSK_LINK/LawCommand: one plant law changing hands, egressed by bsk_link to
- * the sim on the cmd channel under its own topic. Never a barrier frame, and
- * apply-ONCE: a lost frame is a law that never moved, never one that flipped
- * twice. Owner says who commands the effector afterwards, because an effector
- * is never left uncommanded. */
+/* BSK_LINK/LawCommand: hand one simulation control mode's effector to the controller or the ground.
+ * Applied once per frame, so a lost frame leaves the mode unchanged. */
 typedef struct
 {
     double   SimTimeS;   /* sim time at the handover [s]   */
     uint64   Frame;      /* sim frame the handover rode     */
     uint64   Law;        /* 1 pointing, 2 station-keeping   */
-    uint64   Owner;      /* 1 law, 2 ground                 */
+    uint64   Owner;      /* 1 controller, 2 ground          */
 } __attribute__((packed)) BskLawCmd_Payload_t;
 
 typedef struct
@@ -455,13 +389,8 @@ typedef struct
     BskLawCmd_Payload_t       Payload;
 } BskLawCmdTlm_t;
 
-/* TIME AUTHORITY ground commands (bsk_link). The rule is written once, in
- * bsk_link.c: while FOLLOW the sensor frame re-slaves MET every tick, and
- * a TIME SET is REFUSED - one authority at a time, so a ground set never
- * quietly races the next frame. In FREEZE the frame stops touching the
- * clock and TIME SET is obeyed, forward-only and EVS-recorded against
- * the last frame time: the craft compares the ground's claim to physics
- * and says in the event line which one it just believed. */
+/* Time-sync ground commands (bsk_link). In FOLLOW each sensor frame sets MET and TIME SET is refused;
+ * in FREEZE the frame leaves the clock alone and TIME SET is accepted, forward only. */
 typedef struct
 {
     uint32 Seconds;      /* MET to set [s]                     */
@@ -478,7 +407,7 @@ _Static_assert(sizeof(BskTimeSet_Payload_t) == 8, "TimeSet payload drift vs bsk_
 
 typedef struct
 {
-    uint8 Mode;          /* 0 FOLLOW (frame re-slaves), 1 FREEZE (ground sets) */
+    uint8 Mode;          /* 0 FOLLOW (frame sets MET), 1 FREEZE (ground sets) */
 } __attribute__((packed)) BskTimeSync_Payload_t;
 
 typedef struct
@@ -489,23 +418,13 @@ typedef struct
 
 _Static_assert(sizeof(BskTimeSync_Payload_t) == 1, "TimeSync payload drift vs bsk_link.xml");
 
-/* SC sequencer wake (bsk_link -> sc, internal; the ground never sends it -
- * the wake rule test pins the seat and the sender). The wake IS the frame
- * edge, and since the frame-exact cure it carries the waking frame's
- * physics time: the same LastSimTimeS the sensor frame reports and the MET
- * was slaved to. sc's ATS decides on THAT, not on the free-running CFE
- * clock - between frames that clock runs on the wall, and at sub-second
- * frame rates the slop swamps the tag fraction (the sub-second bench
- * measured a 3-frame tag spacing stretched to 5 by exactly that). The wire
- * shape is sc's published SC_WakeupCmd_t: the 8-byte command header, then
- * the timecode as CFE_TIME_SysTime_t's pair - u32 seconds, u32 subseconds
- * at 2^-32 s - spelled out here so the mirror states its own wire rule.
- * sc's msgstruct pins sizeof(SC_WakeupCmd_t) == 16; this pin keeps the
- * mirror honest the same way the CF mirrors above are. */
+/* SC wakeup (bsk_link -> sc, internal): sent on each sensor frame with that frame's simulation time,
+ * so ATS timing follows the simulation rather than the wall clock between frames.
+ * Mirrors sc's SC_WakeupCmd_t: 8-byte command header, then CFE_TIME_SysTime_t. */
 typedef struct
 {
-    uint32 Seconds;    /* whole seconds of the waking frame's physics time   */
-    uint32 Subseconds; /* fractional part [2^-32 s] of the same physics time */
+    uint32 Seconds;    /* whole seconds of the frame's simulation time       */
+    uint32 Subseconds; /* fractional part [2^-32 s]                          */
 } __attribute__((packed)) ScWakeup_Payload_t;
 
 typedef struct
@@ -516,9 +435,7 @@ typedef struct
 
 _Static_assert(sizeof(ScWakeupCmd_t) == 16, "SC wake mirror drifted from sc's published 16-byte command");
 
-/* FCS/BurnPayload: the ground's burn ask. Units are the ground's (Newtons,
- * seconds); the firmware knows only the doors (finite, positive, capped
- * duration), never the plant's rating. Axis is normalized onboard. */
+/* FCS/BurnPayload: ground burn request in newtons and seconds; the axis is normalized onboard. */
 typedef struct
 {
     double ForceN;
@@ -532,17 +449,12 @@ typedef struct
     FcsBurn_Payload_t       Payload;
 } FcsBurnCmd_t;
 
-/* FCS/SetLawPayload: move one plant law's effector between the law and the
- * bus. Law 1 is pointing (its torque lands on the wheels), 2 is the
- * station-keeping hold (its force lands on the nozzles); Mode speaks the
- * FCS_CMD vocabulary so ground has ONE name for the state it commanded.
- * ApplyFrame names the frame the switch starts on - a rule that changes what a
- * tick's torque is says when it begins; 0 = on arrival. Packed with an explicit
- * pad: this struct, not compiler padding, defines the wire. */
+/* FCS/SetLawPayload: enable or disable one simulation control mode (1 pointing via wheels,
+ * 2 station-keeping via thrusters) from sensor frame ApplyFrame; 0 = on arrival. */
 typedef struct
 {
     uint8  Law;         /* 1 = pointing, 2 = station-keeping                */
-    uint8  Mode;        /* 1 = ENABLE the law, 2 = DISABLE it               */
+    uint8  Mode;        /* 1 = ENABLE the mode, 2 = DISABLE it              */
     uint8  Pad[6];      /* explicit filler, the EDS declares it too          */
     uint64 ApplyFrame;  /* apply from sensor frames >= this; 0 = on arrival  */
 } __attribute__((packed)) FcsSetLaw_Payload_t;
@@ -553,19 +465,9 @@ typedef struct
     FcsSetLaw_Payload_t     Payload;
 } FcsSetLawCmd_t;
 
-/* BSK_LINK/CamStorage: the onboard image ledger. bsk_link owns
- * this truth - it is the one that reassembles bytes into /cf/img files -
- * and cam app merely reports it. Divergence from CamState.FramesRecorded
- * (what the sim's outlet sent) is the airgap eating a frame.
- *
- * The recorder half (capacity down) is the flying scenario's [[store]] row
- * compiled in (codegen/emit_store): what the store holds now, what it may
- * hold, and what the vehicle has done about the difference - recycled
- * (FilesEvicted), refused (CapturesLost), proven received (TransfersAcked).
- * State: 0 nominal, 1 past the watermark, 2 at the bound, 3 no recorder
- * declared. Generation counts store mutations, so a reader can tell two
- * identical-looking snapshots apart. The Pad is a field, not a compiler
- * decision: the wire is sequential (the hk.xml idiom). */
+/* BSK_LINK/CamStorage: onboard image store status, owned by bsk_link, which writes /cf/img.
+ * The capacity fields come from the scenario's [[store]] row (codegen/emit_store).
+ * State: 0 nominal, 1 past the watermark, 2 full, 3 no recorder declared. */
 typedef struct
 {
     double  SimTimeS;        /* sim time of the newest sensor frame [s]  */
@@ -576,11 +478,10 @@ typedef struct
     uint32  CapacityFiles;   /* the recorder's file-count bound           */
     uint32  FilesNow;        /* files occupying the store right now       */
     uint64  UsedBytes;       /* bytes occupying the store right now       */
-    uint64  Generation;      /* store mutations: landed or recycled       */
-    uint64  FilesEvicted;    /* proven-received files recycled - at receipt
-                              * under the queue rule, at admission as fallback */
+    uint64  Generation;      /* store changes: files added or evicted     */
+    uint64  FilesEvicted;    /* acknowledged files deleted to free space  */
     uint64  CapturesLost;    /* captures refused at a full recorder       */
-    uint64  TransfersAcked;  /* files an acknowledged transfer proved     */
+    uint64  TransfersAcked;  /* files confirmed by an acknowledged transfer */
     uint8   State;           /* BSK_LINK_STORE_{NOMINAL,NEAR,FULL,UNCL}   */
     uint8   Pad[7];          /* explicit filler, the EDS declares it too  */
 } __attribute__((packed)) BskCamStorage_Payload_t;
@@ -591,10 +492,7 @@ typedef struct
     BskCamStorage_Payload_t    Payload;
 } BskCamStorageTlm_t;
 
-/* BSK_LINK/CamState as C reads it: the registry row is decoded by
- * EdsLib on the generic path, but cam app wants the store tally on the bus,
- * and a hand-written twin with a size pin beats linking the whole DB for
- * one field. Drift vs bsk_link.xml is a compile error, not a screen lie. */
+/* BSK_LINK/CamState for cam app, which reads it without linking the EDS database. */
 typedef struct
 {
     double  SimTimeS;
@@ -604,7 +502,7 @@ typedef struct
     double  RenderRateS;
     uint64  Captured;
     uint64  FramesRecorded; /* store outlet sends */
-    uint64  Snapshots;      /* shutter-pulse frames delivered (CAM_CMD FC 2) */
+    uint64  Snapshots;      /* snapshot captures delivered (CAM_CMD FC 2) */
 } __attribute__((packed)) BskCamState_Payload_t;
 
 typedef struct
@@ -613,11 +511,8 @@ typedef struct
     BskCamState_Payload_t     Payload;
 } BskCamStateTlm_t;
 
-/* IMG chunk header: orrery's OWN framing for the image byte
- * stream, deliberately outside the EDS telemetry model (the STEP_ACK
- * precedent for non-ground frames) - packed 24 B header, then the binary
- * slice. The sim's struct.pack("<QQII") mirror lives in sim/forge_scenario;
- * this assert is where the two agree or the build fails. */
+/* Image chunk header: orrery framing outside EDS, a packed 24-byte header then the data.
+ * Must match struct.pack("<QQII") in sim/forge_scenario. */
 typedef struct
 {
     uint64 CamId;    /* the [[camera]] that captured it          */
@@ -626,16 +521,14 @@ typedef struct
     uint32 Total;    /* parts in this capture                    */
 } __attribute__((packed)) BskImageChunkHeader_t;
 
-/* OBC housekeeping (hk_app). Field order mirrors OBC/HkTlm_Payload,
- * pads included: everything here is bus-observed counts and freshest bus
- * reports - the OBC's view of itself, never navigator truth. */
+/* OBC housekeeping (obc_hk). Field order and pads mirror OBC/HkTlm_Payload; all values come from the bus. */
 typedef struct
 {
     uint8  CommandCounter;
     uint8  CommandErrorCounter;
     uint8  FcsMode;           /* from the latest FCS_HK_TLM (0/1/2)          */
     uint8  Unused;
-    uint32 SensorFramesSeen;  /* frames hk_app itself watched on the bus    */
+    uint32 SensorFramesSeen;  /* sensor frames seen on the bus              */
     uint32 OnboardFramesSeen;
     uint32 TorquePacketsSeen;
     uint32 FcsTorquesIssued;  /* issued counter mirrored from fcs HK         */
@@ -645,25 +538,18 @@ typedef struct
     double WheelSpeeds[3];    /* latest wheel feedback [rad/s]               */
     double SunCosine;         /* max CSS cosine seen [-]                     */
     double MagFieldNormT;     /* |B| from the magnetometer [T]               */
-    double MissionClockS;     /* CFE_TIME read in a sensor frame's wake: the
-                               * wake-time skew a frame consumer inherits [s] */
-    /* Fit report: mirrored from BSK_LINK/FitState, never derived.
-     * The masks say which FRAMES the world declares and which the bus
-     * streamed; the Fitted* bytes say which HARDWARE the world declares -
-     * finer than the bundle bit, so "mag: unfitted" is a readable fact
-     * rather than a missing bundle nobody dares delete. UNKNOWN means the
-     * report has not been seen yet (absence declared, never guessed). */
+    double MissionClockS;     /* CFE_TIME when a sensor frame was handled [s] */
+    /* Installed-equipment report, mirrored from BSK_LINK/FitState. */
     uint8  FitVerdict;      /* 0 no-manifest, 1 matched, 2 silent, 3 denied, 4 stale */
     uint8  FitPad0[3];        /* explicit EDS pad before the masks          */
     uint32 FitDeclaredBits;   /* frame rows the world declares              */
     uint32 FitStreamedBits;   /* frame rows the bus streamed                */
-    uint32 FitSilentBits;     /* claimed and never streamed (absence, named)*/
-    uint32 FitDeniedBits;     /* streamed and denied (alarm)                */
+    uint32 FitSilentBits;     /* declared and never streamed                */
+    uint32 FitDeniedBits;     /* streamed but not declared (alarm)          */
     uint32 FitBuiltHash;      /* registry digest the firmware was built with*/
-    uint32 FitWorldHash;      /* registry digest the world runs             */
-    /* Presence bytes, in sim/parts.py fit_type_list order (sorted). The
-     * ORDER is the contract and the test gate pins these names against it;
-     * 0 UNFITTED, 1 FITTED, 255 UNKNOWN (no fit report heard yet). */
+    uint32 FitWorldHash;      /* registry digest the simulation runs        */
+    /* Presence bytes in sim/parts.py fit_type_list order: 0 not installed, 1 installed,
+     * 255 unknown (no report yet). */
     uint8  FittedCamera;
     uint8  FittedCoarseSunSensor;
     uint8  FittedFuelTank;
@@ -675,13 +561,8 @@ typedef struct
     uint8  FittedStarTracker;
     uint8  FittedThermal;     /* thermal gauge presence                     */
     uint8  FittedPad;         /* explicit EDS pad before the ages           */
-    /* Per-source staleness age, in whole world frames: newest known
-     * frame minus the source's own last frame, computed on the 1 Hz HK wake
-     * - a heartbeat independent of the sources it judges, because a silent
-     * feed cannot report its own silence. The whole set shares one clock
-     * (AgeMaxFrame): all ages frozen while HK keeps flowing means the WORLD
-     * is silent, not one instrument - the frozen-mirror diagnosis, now
-     * onboard. A source never seen ages as the sentinel 0xFFFFFFFF. */
+    /* Per-source age in frames (AgeMaxFrame minus the source's last frame), computed on the 1 Hz HK
+     * wakeup. All ages frozen while HK flows means the simulation stopped. Never seen = 0xFFFFFFFF. */
     uint32 AgeSensorTicks;
     uint32 AgeOnboardTicks;
     uint32 AgeFitTicks;
@@ -701,11 +582,8 @@ _Static_assert(sizeof(BskOnboardState_Payload_t) == 128, "OnboardState payload d
 _Static_assert(sizeof(BskNavState_Payload_t) == 64, "NavState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskFuelState_Payload_t) == 48, "FuelState payload drift vs bsk_link.xml");
 
-/* BSK_LINK/ContactState: the ground access verdict, sampled onto the bus by
- * the world (union across the stations this vehicle references). Infrastructure
- * on the wire: no onboard app reads it - a real radio in a real blackout knows
- * nothing either. Visible rides as uint64 so every field stays an 8-byte
- * scalar; the whole frame is LE doubles. */
+/* BSK_LINK/ContactState: ground-station access across this vehicle's stations, for the ground only.
+ * Every field is an 8-byte scalar. */
 typedef struct
 {
     double   SimTimeS;         /* sim time [s]                       */
@@ -726,12 +604,8 @@ typedef struct
     BskContactState_Payload_t    Payload;
 } BskContactStateTlm_t;
 
-/* BSK_LINK/PowerState: the electrical budget, sampled onto the bus by the
- * world from the plant's own module books (battery level and net, panel
- * watts, each load side). Basilisk sign rule rides unchanged: a LOAD is
- * negative, so array + housekeeping + wheels sums to the net. Read-only
- * aboard: no app reads it (subscribers = []); the craft flies on watts it
- * cannot see and the OPERATOR keeps the books. */
+/* BSK_LINK/PowerState: electrical budget from the simulation, for the ground only.
+ * Basilisk sign convention: loads are negative, so array + housekeeping + wheels = net. */
 typedef struct
 {
     double   SimTimeS;           /* sim time [s]                       */
@@ -755,8 +629,7 @@ _Static_assert(sizeof(BskTorqueCmd_Payload_t) == 40, "TorqueCommand payload drif
 _Static_assert(sizeof(BskStepAck_Payload_t) == 24, "StepAck payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskFitState_Payload_t) == 52, "FitState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(FcsSetGain_Payload_t) == 32, "SetGain payload drift vs fcs.xml");
-/* The 24-byte pre-stamp form stays legal on the wire (apply on arrival);
- * see FCS_HandleSetGain for the two accepted lengths. */
+/* SetGain without ApplyFrame, applied on arrival; see FCS_HandleSetGain. */
 #define FCS_SET_GAIN_LEGACY_LEN 24
 _Static_assert(sizeof(FcsSetWheelLimit_Payload_t) == 8, "SetWheelLimit payload drift vs fcs.xml");
 _Static_assert(sizeof(FcsSetAuthority_Payload_t) == 16, "SetAuthority payload drift vs fcs.xml");
@@ -773,11 +646,8 @@ _Static_assert(sizeof(BskCamStorage_Payload_t) == 96, "CamStorage payload drift 
 _Static_assert(sizeof(BskCamState_Payload_t) == 64, "CamState payload drift vs bsk_link.xml row");
 _Static_assert(sizeof(BskImageChunkHeader_t) == 24, "IMG chunk header drift vs sim framing");
 
-/* gs_tcp ground command count. The three command structs are
- * payloadless BY RULE (gs_tcp.xml): the resync baseline rides the frame's own
- * GCC tag, so the packet that re-baselines the window cannot contradict it.
- * The row is the bridge's first telemetry and the operator's only window into
- * the count: read Vcc here before resyncing, never from memory. */
+/* gs_tcp ground command counter. The commands carry no payload: RESYNC takes its baseline
+ * from the frame's own GCC tag. */
 typedef struct
 {
     CFE_MSG_CommandHeader_t CommandHeader;
@@ -798,9 +668,8 @@ typedef struct
     uint32 Vcc;            /* last ground count accepted (28 bits)         */
     uint32 Accepted;       /* stamped frames obeyed since boot             */
     uint32 RejectedTagged; /* stamped frames refused: count was not VCC+1  */
-    uint32 RejectedBare;   /* unnumbered frames refused (unnumbered sender) */
-    uint32 StationNext;    /* the station's count, MODELLED: what an orderly */
-                           /* station would be writing right now           */
+    uint32 RejectedBare;   /* unnumbered frames refused                    */
+    uint32 StationNext;    /* modelled next count of an in-sequence station */
     uint32 GccStation;     /* bare refusals the model calls in-sequence    */
     uint32 GccLost;        /* refusals a stamper would not have saved      */
     uint32 LastBadGcc;     /* offending count of the newest refusal        */

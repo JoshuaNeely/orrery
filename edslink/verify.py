@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Check a freshly built EdsLib database: link frames must be plain C struct bytes.
 
-This is the contract in ``cfs_mission/mission/orrery_defs/eds/bsk_link.xml``:
-what the Basilisk side writes with EdsLib has to be what an FSW C struct reads, with
-no per-field conversion at ``bsk_link``. Run it after ``edslink/build.sh``:
+Frames defined in ``cfs_mission/mission/orrery_defs/eds/bsk_link.xml`` are read by
+FSW C structs with no conversion in ``bsk_link``. Run after ``edslink/build.sh``:
 
     uv run python edslink/verify.py
 
-The binding loads the database with ``dlopen("<name>_eds_db.so")``, so the dist
-directory has to be on ``LD_LIBRARY_PATH`` (build.sh does this for you).
+The dist directory must be on ``LD_LIBRARY_PATH`` for ``dlopen("<name>_eds_db.so")``;
+build.sh sets it.
 """
 
 from __future__ import annotations
@@ -27,16 +26,12 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
         "<4dQ",
         {"SimTimeS": 2.25, "TorqueSumB": (0.001, -0.002, 0.003), "Frame": 7},
     ),
-    # The lockstep barrier ack: 8 pad bytes between Mode and the
-    # counter are the EDS PaddingEntry's zero bytes, explicitly in the format -
-    # the model packs sequentially, and this test is where that stays honest.
+    # Lockstep ack: the 3 pad bytes after Mode are the EDS PaddingEntry.
     "StepAck": (
         "<dQb3xI",
         {"SimTimeS": 4.5, "Frame": 9, "Mode": 1, "TorquesIssued": 7},
     ),
-    # The onboard observability companion: wheel feedback + instruments, all LE
-    # doubles around the frame counter. 128 B is also the C twin's contract
-    # (orrery_bus_msg.h) and the defs' item count (4 header + 16 payload).
+    # Wheel and instrument readings; 128 B, matching orrery_bus_msg.h.
     "OnboardState": (
         "<dQ14d",
         {
@@ -48,8 +43,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "MagB": (-2.6e-5, 5e-6, 1.1e-5),
         },
     ),
-    # The GNSS opinion. 64 B is the C twin's contract (orrery_bus_msg.h)
-    # and the defs' item count (4 header + 8 payload).
+    # GNSS position and velocity; 64 B, matching orrery_bus_msg.h.
     "NavState": (
         "<dQ6d",
         {
@@ -59,10 +53,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "VBnN": (-0.3, 7.1, 0.2),
         },
     ),
-    # The fuel ledger. 48 B is the C twin's contract
-    # (orrery_bus_msg.h) and the defs' item count (4 header + 6 payload).
-    # The tick counts are float64 on purpose: one LE-double layout, and a
-    # NaN stays a possible reading instead of a type accident.
+    # Fuel state; 48 B, matching orrery_bus_msg.h. Tick counts are float64 so NaN is representable.
     "FuelState": (
         "<dQ4d",
         {
@@ -74,10 +65,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "TicksThrottled": 2.0,
         },
     ),
-    # The ground access verdict (contact rung). 80 B is the C twin's contract
-    # (orrery_bus_msg.h). Visible rides as uint64 so every field stays an
-    # 8-byte scalar - one LE layout, and a negative elevation (out of contact,
-    # truth never blanks) stays a possible reading, not a type accident.
+    # Ground contact state; 80 B, matching orrery_bus_msg.h. Every field is 8 bytes.
     "ContactState": (
         "<dQQdd" + "ddddQ",
         {
@@ -93,10 +81,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "DarkCode": 0,
         },
     ),
-    # The electrical budget (power rung). 56 B is the C twin's contract
-    # (orrery_bus_msg.h): every field an 8-byte scalar, loads riding
-    # NEGATIVE per Basilisk's sign rule - the golden sample speaks a
-    # sunlit craft mid-charge, array positive against two load sides.
+    # Power state; 56 B, matching orrery_bus_msg.h. Loads are negative per Basilisk's convention.
     "PowerState": (
         "<dQ" + "ddddd",
         {
@@ -109,9 +94,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "WheelsW": -5.25,
         },
     ),
-    # The star tracker's own opinion, quaternion only. 48 B is
-    # what the registry row declares and what the generic consumer checks at
-    # boot; scalar-first is a convention pinned against the device elsewhere.
+    # Star tracker quaternion, scalar first; 48 B per the registry row.
     "AttitudeState": (
         "<dQ4d",
         {
@@ -120,12 +103,8 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "StqBn": (0.9998, 0.01, -0.02, 0.03),
         },
     ),
-    # Fit handshake: not a part and not telemetry - a declared fit in eight
-    # bytes plus the registry digest the world was started with, plus the
-    # instance attribution: four uint32 slots, bit n is id n+1, slot k is the
-    # k-th id-carrying frame row. The hash here is a dummy on purpose: this
-    # test pins the LAYOUT, identity is compared at boot between the baked-in
-    # digest and the world's own.
+    # Equipment manifest: installed-type mask, registry digest, and four uint32
+    # instance slots (bit n is id n+1). The digest value here is a placeholder.
     "FitManifest": (
         "<dQII4IQ",
         {
@@ -140,10 +119,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "DeclaredTypes": 0x2A,
         },
     ),
-    # The craft's standing fit report: bsk_link writes this with the
-    # hand-written C twin (BskFitState_Payload_t, 52 B), so the EDS layout
-    # needs its own record here - the u8 verdict + 3-byte pad is the same
-    # explicit-pad idiom as StepAck's.
+    # Equipment report written by bsk_link's BskFitState_Payload_t (52 B); u8 result + 3 pad bytes.
     "FitState": (
         "<dQB3x6IQ",
         {
@@ -159,9 +135,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "DeclaredTypes": 0x2A,
         },
     ),
-    # The camera's confirmed view is packed by the sim through
-    # this same DB and read by a hand-written C twin (cam app subscribes it),
-    # so the layout needs a pin on this side too - 64 B is parts.toml's row.
+    # Camera state written by the simulation and read by the cam app's C struct; 64 B.
     "CamState": (
         "<dQQQdQQQ",
         {
@@ -175,10 +149,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "Snapshots": 2,
         },
     ),
-    # The storage ledger: written by bsk_link's C struct, read on the ground via
-    # the generated defs. 96 B, the orrery_bus_msg.h assert's other half: the
-    # recorder half (capacity down) carries the scenario's [[store]] row and
-    # what the vehicle did about the difference.
+    # Camera storage written by bsk_link's C struct; 96 B, matching orrery_bus_msg.h.
     "CamStorage": (
         "<dQQQQIIQQQQQBBBBBBBB",
         {
@@ -216,8 +187,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "FuelTicksThrottled": 5,
         },
     ),
-    # The thermometer's own report: GaugeId picks the gauge, Temp_C is
-    # its reading, and the node's temperature never rides the frame.
+    # Thermometer reading for one gauge.
     "ThermalState": (
         "<dQQd",
         {
@@ -227,8 +197,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "Temp_C": 18.4,
         },
     ),
-    # The joint's own state: HingeId picks the joint, and the bus's counter-rate stays
-    # off this frame - it is the same physics on the truth channel.
+    # Hinge angle and rate for one joint.
     "HingeState": (
         "<dQQdd",
         {
@@ -239,9 +208,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "AngleRate_dps": -2.24,
         },
     ),
-    # The drain's own book, for one declared tie: RemovalPolicy travels with the two
-    # cumulative counters, because which ledger law applies is a declaration, not a fact
-    # a reader can infer from the numbers.
+    # Downlink buffer state; RemovalPolicy says how the cumulative counters are interpreted.
     "DownlinkState": (
         "<dQQQQddddd",
         {
@@ -257,8 +224,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "CumulativeRemovedBits": 2.0e3,
         },
     ),
-    # Who commands each effector and the books behind it: 0 is UNMOUNTED, so the
-    # frame carries a vehicle with nozzles and one without in one layout.
+    # Effector ownership and command counts; owner 0 means not installed.
     "AuthorityState": (
         "<d10Q",
         {
@@ -275,7 +241,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "RefusedNoEffector": 3,
         },
     ),
-    # One plant-law handover: the order the sim's authority door acts on.
+    # Control mode change applied by the simulation.
     "LawCommand": (
         "<dQQQ",
         {"SimTimeS": 12.5, "Frame": 41, "Law": 2, "Owner": 1},
@@ -295,7 +261,7 @@ def _fill(obj: Any, values: dict[str, Any]) -> None:  # noqa: ANN401 - C-extensi
 def main(dist: Path = DIST) -> int:
     """Encode and decode each link frame; compare with struct.pack. Returns 0 on success."""
     sys.path.insert(0, str(dist))
-    # EdsLib is the C extension produced by edslink/build.sh; no stub to resolve.
+    # EdsLib is the C extension built by edslink/build.sh.
     import EdsLib  # ty: ignore[import-not-found]
 
     db = EdsLib.Database("orrery")

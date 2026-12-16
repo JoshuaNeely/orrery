@@ -100,7 +100,7 @@ def main() -> int:
     print(f"targets installed: {len(targets)} (incl. SAT_CHIEF)")
 
     def sample() -> tuple[int, int]:
-        """(CommandCounter, CCSDS sequence) of the cached OBC_HK_TLM values."""
+        """Return (CommandCounter, CCSDS sequence) from the cached OBC_HK_TLM."""
         rows = cast("list", rpc(token, "get_tlm_packet", "SAT_CHIEF", "OBC_HK_TLM"))
         vals = {name: v for name, v, _ in rows}
         raw, seq = vals.get("COMMAND_COUNTER"), vals.get("SEQUENCE")
@@ -108,10 +108,8 @@ def main() -> int:
             raise ValueError("no OBC_HK_TLM packet received yet")
         return int(str(raw)), int(str(seq))
 
-    # The TLM server caches item values across mission restarts, so the first
-    # read after a restart can still hold a stale packet. The CCSDS sequence
-    # restarts at boot and strictly increases, so any CHANGE of the pair means
-    # a packet of THIS mission landed.
+    # COSMOS caches values across mission restarts; wait for the pair to change
+    # so the baseline comes from this mission.
     before: int | None = None
     prev: tuple[int, int] | None = None
     end = time.monotonic() + 30.0
@@ -129,7 +127,7 @@ def main() -> int:
     if before is None:
         print("never received a fresh OBC_HK_TLM packet via COSMOS")
         return 1
-    # the NOOP crosses the command path the operator flies
+    # Send the NOOP through COSMOS, as an operator would.
     rpc(token, "cmd", "SAT_CHIEF", "OBC_CMD", {})  # FC default 0 == NoopCmd
     print("sent SAT_CHIEF OBC_CMD NOOP via COSMOS cmd API")
 
@@ -140,7 +138,7 @@ def main() -> int:
         try:
             after = sample()[0]
         except (RuntimeError, ValueError):
-            pass  # HK arrives ~every second; no newer packet sampled yet
+            pass  # no newer HK yet
 
     print(f"CommandCounter via COSMOS: {before} -> {after}")
     ok = after > before

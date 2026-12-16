@@ -1,8 +1,7 @@
-"""Parts registry loader: the sensor circuit as data.
+"""Loader for registry/parts.toml, the table of parts and their wire identities.
 
-Pure ``tomllib``, so codegen, checks, and CI read it without Basilisk. The
-registry is authoritative for a part's wire meaning; the bskforge schema for
-its physics type, and a row may only name a type the catalog has.
+Uses only ``tomllib`` so codegen and tests run without Basilisk. The registry defines a
+part's wire meaning; bskforge's schema defines its physics type.
 """
 
 from __future__ import annotations
@@ -17,54 +16,44 @@ from typing import Any
 REPO = Path(__file__).resolve().parent.parent
 REGISTRY = REPO / "registry" / "parts.toml"
 
-# A fit mask is a uint32 on the wire and in the generated header: enough
-# for a decade of parts here, and a registry that outgrows it fails the loader
-# rather than silently aliasing two parts onto one bit.
+# The per-frame-row equipment mask is a uint32.
 FIT_BIT_CAPACITY = 32
 
-# The manifest carries this many declared-id slots (BSK_LINK/FitManifest):
-# each id-capable frame row takes one, in frame order, and an id mask is a
-# uint32 over ids 1..32. Rows outgrowing the slots fail the loader, never
-# the boot - the same rule as the fit bits, one tier down.
+# Declared-id slots in BSK_LINK/FitManifest, one per id row; each mask covers ids 1..32.
 FIT_ID_SLOT_CAPACITY = 4
 
-# Hardware presence rides a uint64 over ``fit_type_list`` order:
-# row-bit masks answer "which FRAMES does this bird claim", but a bundle
-# row answers it for four instruments at once - a deleted magnetometer
-# leaves the bundle bit set and every row verdict unchanged. Presence is
-# therefore declared per HARDWARE TYPE, at the granularity the TOML (and
-# the operator) actually speaks. Types outgrowing the mask fail the loader.
+# The per-hardware-type mask over ``fit_type_list`` is a uint64; it sees instruments
+# inside bundle rows that the row mask cannot.
 FIT_TYPE_CAPACITY = 64
 
 
 @dataclass(frozen=True)
 class Exhibit:
-    """The acceptance promise a part arrives with: flight opinion versus truth."""
+    """A part's truth-vs-flight acceptance check."""
 
-    kind: str  # "truth_pair" today; camera's truth-vs-image joins at CAM
+    kind: str  # "truth_pair"
     flight_packet: str
     truth_packet: str
     flight_pos: str
     truth_pos: str
-    floor: float  # multiplier on sigma: under floor*sigma the wire is an oracle
-    ceiling: str  # "3sqrt3" | "declared": over it the wires describe two worlds
-    epoch: str  # "strict": raw pairs may not cross any epoch skew
-    flight_vel: str = ""  # rate pair: empty when the part has no rate opinion
+    floor: float  # min error in sigmas; below it the flight value is a copy of truth
+    ceiling: str  # "3sqrt3" | "declared": the max error bound
+    epoch: str  # "strict": pairs must share an epoch
+    flight_vel: str = ""  # empty when the part reports no rate
     truth_vel: str = ""
-    # how the pair is compared: "vector3" = componentwise R/V-style vectors
-    # bounded by (pos_sigma, vel_sigma); "rotation_mrp" = flight quaternion
-    # (scalar-first) against truth MRP, one angle gap bounded by angle_sigma
+    # "vector3": position/velocity bounded by (pos_sigma, vel_sigma); "rotation_mrp":
+    # flight quaternion (scalar-first) vs truth MRP, angle bounded by angle_sigma
     compare: str = "vector3"
 
 
 @dataclass(frozen=True)
 class Part:
-    """One registry row: the part's physics type, wire identity, consumers."""
+    """One registry row: the part's physics type, wire identity and consumers."""
 
     name: str
     display: str
-    kind: str  # "opinion" (one part, one frame) | "bundle" (legacy multi-part frame)
-    landed: bool  # the circuit exists end to end; rows may register ahead of it
+    kind: str  # "opinion" (one part, one frame) | "bundle" (multi-part frame)
+    landed: bool  # implemented end to end; rows may be registered before that
     bskforge_types: tuple[str, ...]
     plant_output: str
     zmq_topic: str
@@ -80,39 +69,17 @@ class Part:
     subscribers: tuple[str, ...] = ()
     declared: dict[str, str] = field(default_factory=dict)
     exhibit: Exhibit | None = None
-    # payload apps this part brings onto a vehicle that mounts it; empty for
-    # pure-row parts, whose frames ride the generic consumer. The startup
-    # generator (codegen/emit_startup.py) turns these into wake-up lists.
+    # FSW apps started on a vehicle that mounts this part (codegen/emit_startup.py)
     fsw_apps: tuple[str, ...] = ()
-    # the mounts rule: how many mount blocks of a named hardware type ONE
-    # vehicle may carry (absent = single). A row may legislate only for the
-    # types it names; rows naming one type must agree. The forge enforces
-    # the rule at world build - silently ignoring a duplicate mount was the
-    # old silence, and silence is the one verdict this bench does not print.
+    # max mounts per vehicle for each named hardware type (absent = 1)
     instances: dict[str, int] = field(default_factory=dict)
-    # the instance id: the FIELD NAME in this row's container that says
-    # WHICH device the frame carries (empty = the frame is one opinion with
-    # no which). The boot handshake counts these per row, so a verdict can
-    # name the instance that stalled, not just the part. The name resolves
-    # against the EDS container at runtime: a typo streams no ids and the
-    # handshake's own SILENT verdict names the claim that never arrived.
+    # container field holding the device instance id; empty for single-instance frames
     instance_field: str = ""
-    # declared behavior: this part owns a recorder outlet, or it is None.
-    # The store generator iterates capabilities instead of naming parts,
-    # so "which organs keep files" is a registry fact (the behavior
-    # registry: a piece's consequences are written once, elsewhere).
+    # the part's data-store output, if it records files
     store: "StoreCapability | None" = None
-    # The stream rule: the world->wire table lives in the registry, not in the
-    # loop's control flow. A row that STREAMS its frame names its slot in the
-    # publish order (1..N unique, no gaps - the order is hashed into the digest
-    # ledger, so it is a wire contract, not a detail; the file order already
-    # disagrees with it: gnss is row one, the OBC's own view streams first),
-    # the FACT that says whether a plant can feed it, and the loop PROVIDER
-    # that packs the container. The firmware reads none of the three - the
-    # registry digest stays blind to them on purpose, world wiring is not
-    # firmware semantics - but the loader refuses half a wire, and the loop
-    # refuses at boot a row whose fact or provider has no home: a frame that
-    # silently never streams is the poisoning doctrine drawn at the wire layer.
+    # Streaming: 1-based publish slot (unique, no gaps), the presence fact that says
+    # whether the simulation can feed it, and the provider that packs the container.
+    # Not part of the registry digest.
     stream_slot: int = 0
     presence: str = ""
     provider: str = ""
@@ -120,14 +87,10 @@ class Part:
 
 @dataclass(frozen=True)
 class StoreCapability:
-    """A part's declared recorder outlet: what it writes, and where the world says so.
+    """A part's data-store output.
 
-    ``payload`` is the identity the store ledger knows the recorder by;
-    ``rate_block`` / ``rate_field`` name the scenario location where a
-    mount's write rate is declared. A rate above zero means an outlet is
-    writing bytes, and the store door requires a sized ``[[store]]`` row
-    for that vehicle and payload - a writer with no recorder is refused,
-    and a recorder no part declares is refused the other way.
+    ``payload`` keys the store index; ``rate_block`` / ``rate_field`` locate the write
+    rate in the scenario. A non-zero rate requires a matching ``[[store]]`` row.
     """
 
     payload: str
@@ -172,10 +135,7 @@ def _row_to_part(row: dict[str, Any]) -> Part:
 
 
 def load_registry(path: str | Path = REGISTRY) -> list[Part]:
-    """Every row, in file order, validated only for internal consistency.
-
-    (Cross-checks against the real surfaces live in the test check.)
-    """
+    """Every row in file order, validated for internal consistency only."""
     with Path(path).open("rb") as fh:
         doc = tomllib.load(fh)
     parts = [_row_to_part(row) for row in doc.get("part", [])]
@@ -205,15 +165,9 @@ def load_registry(path: str | Path = REGISTRY) -> list[Part]:
 
 
 def _validate_stream_law(parts: list[Part], path: str | Path) -> None:
-    """A stream is a wire, so its slot is a contract: unique, dense, complete.
+    """Stream slots are 1..N with no gaps or duplicates, and come with presence and provider.
 
-    The publish order is hashed into the digest ledger - the walk over these
-    rows must reproduce the order orrery has flown, and a gap or a
-    duplicate is a silent reshuffle of a published stream (the rule for
-    a new door: the order the ledger hashes is a wire contract, not file
-    trivia). A streamed row without fact or provider, and a fact or
-    provider on a row that streams nothing, are half a wire each - the
-    frame that silently never streams starts exactly this way.
+    The publish order is hashed into the digest log, so it is a wire contract.
     """
     streamed = [p for p in parts if p.stream_slot]
     if any(p.stream_slot < 0 for p in streamed):
@@ -239,14 +193,7 @@ def _validate_stream_law(parts: list[Part], path: str | Path) -> None:
 
 
 def _validate_instance_fields(parts: list[Part], path: str | Path) -> None:
-    """An id is only countable on a frame that reaches firmware, in a slot that exists.
-
-    Counting instances is the boot handshake's job, and the handshake only
-    sees landed ``bsk_link`` rows: an id field on any other row is a promise
-    no verdict can ever keep. And a fleet of id rows larger than the
-    manifest's slots fails here, at the catalog, rather than at a boot where
-    one row's ids would silently share another's mask.
-    """
+    """instance_field only on implemented ``bsk_link`` rows; id rows and types fit the manifest."""
     for p in parts:
         if p.instance_field and not (p.landed and p.consumer == "bsk_link"):
             raise ValueError(
@@ -264,14 +211,7 @@ def _validate_instance_fields(parts: list[Part], path: str | Path) -> None:
 
 
 def _validate_mounts_laws(parts: list[Part], path: str | Path) -> None:
-    """The mounts rule grammar: legislate only for hardware you name, and never twice.
-
-    A row fixes how many of a type one vehicle may carry only if the row
-    carries that type's readings - a typo must not install a rule for some
-    other part's hardware. And where several rows name one type, they are
-    several records to one fact: a disagreement is refused like a row that
-    lies about a topic, because the forge enforces whatever they agree on.
-    """
+    """``instances`` may only limit the row's own types, and rows sharing a type must agree."""
     for p in parts:
         for t, limit in p.instances.items():
             if t not in p.bskforge_types:
@@ -289,11 +229,7 @@ def _validate_mounts_laws(parts: list[Part], path: str | Path) -> None:
         for t, limit in p.instances.items():
             raised.setdefault(t, []).append((p.name, limit))
     for t, claims in raised.items():
-        # agreement is about the LIMIT, not the author: two rows capping the
-        # same hardware at four AGREE (the disagreement test predated multi-
-        # row types and compared name-annotated strings, which makes two
-        # agreeing rows a false refusal - first caught by sunaspect, which
-        # caps the same css hardware the onboard frame already counts)
+        # compare limits only, so rows with the same limit agree
         if len({limit for _, limit in claims}) > 1:
             raise ValueError(
                 f"{t}: rows disagree on its mounts law: "
@@ -302,13 +238,9 @@ def _validate_mounts_laws(parts: list[Part], path: str | Path) -> None:
 
 
 def vehicle_mounted_types(doc: Mapping[str, Any], vehicle: str) -> set[str]:
-    """Every bskforge type a vehicle's scenario sections mount.
+    """Every bskforge type a vehicle mounts: sensor and effector types, plus "camera".
 
-    The ONE mount grammar, shared by whoever asks (the startup door scopes
-    wake lists with it; the screens generator catalogs with it): sensors +
-    effectors blocks by their `type`, plus the synthesized "camera" for
-    every [[camera]] parented to the vehicle - the presence gate the
-    registry rows already ride.
+    "camera" is added for each [[camera]] whose parent is the vehicle.
     """
     mounted: set[str] = set()
     for craft in doc.get("spacecraft", []):
@@ -325,21 +257,14 @@ def vehicle_mounted_types(doc: Mapping[str, Any], vehicle: str) -> set[str]:
 
 
 def registered_bskforge_types() -> set[str]:
-    """Every physics type the registry claims.
-
-    Checked against bskforge's schema union by the test gate (catalog
-    before factory).
-    """
+    """Every bskforge type named in the registry."""
     return {t for part in load_registry() for t in part.bskforge_types}
 
 
 def mount_limits(parts: list[Part] | None = None) -> dict[str, int]:
-    """How many mounts of each registered type ONE vehicle may carry.
+    """Max mounts per vehicle for each registered type (1 unless ``instances`` says otherwise).
 
-    Every type a row names is under rule: single unless a naming row raises
-    the number. Types NO row names are absent - unlegislated physics the
-    wire does not carry (the plant IMU, the command-path effectors) is not
-    the registry's to count.
+    Types no row names are absent and unlimited.
     """
     rows = load_registry() if parts is None else parts
     limits = {t: 1 for p in rows for t in p.bskforge_types}
@@ -350,12 +275,9 @@ def mount_limits(parts: list[Part] | None = None) -> dict[str, int]:
 
 
 def mount_law_violations(mounts: Iterable[str], parts: list[Part] | None = None) -> list[str]:
-    """Sentences for every type mounted past its rule, in first-breach order.
+    """One message per type mounted more often than its limit.
 
-    ``mounts`` names every sensor/effector block the vehicle mounts, one
-    entry per block. The forge speaks these with the vehicle's name in
-    front; the arithmetic lives here, bare of Basilisk, so the rule is
-    unit-testable on a list like every other verdict.
+    ``mounts`` has one entry per sensor/effector block on the vehicle.
     """
     limits = mount_limits(parts)
     counts: dict[str, int] = {}
@@ -368,66 +290,40 @@ def mount_law_violations(mounts: Iterable[str], parts: list[Part] | None = None)
     ]
 
 
-# --- the fit vocabulary        -------------------------------------------
+# --- installed equipment   -------------------------------------------
 #
-# The boot handshake needs one agreed way to say WHICH parts a vehicle has,
-# small enough to cross the airgap in eight bytes and stable enough that a
-# flight binary and a running world can compare it without a human in the
-# middle. That way is a bitmask over ``frame_rows`` order plus a digest of the
-# rows' SEMANTICS: the binary bakes both in (codegen), the world recomputes
-# both at runtime, and a disagreement means one of them is stale - the class of
-# lie no size check can catch (a stale binary has a perfectly self-consistent
-# size).
+# The boot handshake compares a bitmask over ``frame_rows`` order and a digest of
+# the rows' semantics: codegen bakes both into the flight binary and the simulation
+# recomputes them, so a mismatch means one side is stale.
 
 
 def frame_rows(parts: list[Part]) -> list[Part]:
-    """The rows that exist in firmware: landed, consumed by ``bsk_link``.
+    """Implemented rows consumed by ``bsk_link``, in registry order.
 
-    Registry order, unsorted: the bit index of a part IS its index here, the
-    generated C table is rendered in the same order, and the test check pins
-    that both sides agree - so the same number means the same part in Python,
-    in the header, and in the operator's event log.
+    A part's index here is its mask bit and its row in the generated C table.
     """
     return [p for p in parts if p.landed and p.consumer == "bsk_link"]
 
 
 def id_rows(parts: list[Part]) -> list[Part]:
-    """The frame rows whose payloads carry an instance id, in slot order.
-
-    Slot k of the manifest's declared-id region belongs to the k-th row
-    here - the same order the generated frame table renders, so one number
-    means the same row in the manifest, the C table, and the verdict.
-    """
+    """Frame rows that carry an instance id; the k-th row owns manifest id slot k."""
     return [p for p in frame_rows(parts) if p.instance_field]
 
 
 def fit_type_list(parts: list[Part] | None = None) -> list[str]:
-    """The hardware types a presence mask can speak, in mask-bit order.
+    """Sorted union of all rows' ``bskforge_types``; index i is bit i of the type mask.
 
-    The union of every registry row's ``bskforge_types`` - the catalog's
-    own vocabulary, sorted so the order is a fact about the names, not an
-    accident of file order. A type no row names (the plant IMU whose
-    reading rides the barrier frame, command-path thrusters) has no bit:
-    the wire does not carry it, so presence is not the registry's to
-    count - the same scoping rule the mounts table keeps. Sorted order means
-    inserting a name shifts the bits of every type that sorts after it, and
-    that shift is why the digest covers the list: a stale binary decodes
-    the mask wrong, and the digest says so at boot instead of mislabelling
-    presence in silence.
+    Adding a type shifts later bits, so the list is part of the registry digest.
     """
     rows = load_registry() if parts is None else parts
     return sorted({t for row in rows for t in row.bskforge_types})
 
 
 def hk_fit_entry(type_name: str) -> str:
-    """The OBC HK entry naming one hardware type's fitted state.
+    """The OBC HK entry name for a type's installed state.
 
-    The name rule lives here, once: ``Fitted`` + the type re-cased at its
-    underscore boundaries with internal capitals kept (``fuel_tank`` ->
-    FittedFuelTank, ``gpsReceiver`` -> FittedGpsReceiver). ``obc.xml`` is hand-authored in
-    ``fit_type_list`` order like every other hand-written surface, and the
-    test gate pins this derivation against the EDS entry list - a type
-    landing without its HK row fails there, not on a screen six months on.
+    ``fuel_tank`` -> FittedFuelTank, ``gpsReceiver`` -> FittedGpsReceiver; ``obc.xml`` must
+    list them in ``fit_type_list`` order.
     """
     return "Fitted" + "".join(word[:1].upper() + word[1:] for word in type_name.split("_"))
 
@@ -436,23 +332,14 @@ def declared_types_mask(
     bskforge_types: Iterable[str],
     rows: list[Part] | None = None,
 ) -> int:
-    """What hardware a vehicle DECLARES, as a mask over ``fit_type_list``.
-
-    A declared type gets its bit; a type outside the catalog gets nothing
-    (physics the wire does not name has no presence row - and no row to
-    lie about). This is the world's honest statement of its own hardware,
-    one tier below the manifest's row-claims: the row mask answers "which
-    frames do I claim" and cannot see one instrument vanish inside a
-    bundle, the type mask answers "what is on this bird", which is what
-    the operator's screen was promised.
-    """
+    """Mask over ``fit_type_list`` of the declared types; types not in the registry are ignored."""
     order = fit_type_list(rows)
     declared = set(bskforge_types)
     return sum(1 << bit for bit, name in enumerate(order) if name in declared)
 
 
 def fit_bit(name: str) -> int:
-    """The single bit a part occupies in a fit mask (``frame_rows`` order)."""
+    """The part's bit in the equipment mask (``frame_rows`` order)."""
     names = [row.name for row in frame_rows(load_registry())]
     if len(names) > FIT_BIT_CAPACITY:
         raise ValueError(f"{len(names)} frame rows exceed the {FIT_BIT_CAPACITY}-bit fit mask")
@@ -462,7 +349,7 @@ def fit_bit(name: str) -> int:
 
 
 def fit_mask(names: Iterable[str]) -> int:
-    """A fit mask from part names - the eight bytes a vehicle's fit becomes."""
+    """The equipment mask for a set of part names."""
     mask = 0
     for name in names:
         mask |= fit_bit(name)
@@ -475,21 +362,11 @@ def declared_mask(
     rows: list[Part] | None = None,
     claims: Iterable[str] = (),
 ) -> int:
-    """What a vehicle's manifest CLAIMS, as a fit mask.
+    """The equipment mask a vehicle declares.
 
-    A row is claimed when the scenario declares ANY of the bskforge types that
-    row covers (the onboard bundle row covers four instruments, so one CSS is
-    enough to claim the frame). ``claims`` names rows a scenario declares
-    DIRECTLY - infrastructure rows carry no bskforge type, and a referencing
-    vehicle's bus really streams them; contact is the first such claim, and
-    claiming nothing while streaming something would be its own lie.
-    ``override`` injects a deliberate lie for acceptance - claim a part that is
-    not there, hide one that is - and the driver prints every override, because
-    no run may whisper one.
-
-    Kept free of Basilisk and of ``self`` so the acceptance logic is unit-testable
-    without a plant: the handshake's whole job is to catch two sources of truth
-    disagreeing, so its own arithmetic must be checkable on a bare list.
+    A row is declared when any of its bskforge types is mounted, or when ``claims``
+    names it directly (rows with no bskforge type, such as contact). ``override``
+    forces rows on or off to test mismatch detection.
     """
     declared_types = set(bskforge_types)
     direct_claims = set(claims)
@@ -508,14 +385,10 @@ def declared_id_masks(
     inject: Mapping[str, Iterable[int]] | None = None,
     rows: list[Part] | None = None,
 ) -> list[int]:
-    """One uint32 per id row: the instance ids this vehicle CLAIMS to carry.
+    """One uint32 per id row of the instance ids this vehicle declares.
 
-    ``claims`` maps a bskforge type to the ids its mounts carry; a row
-    claims the union over the hardware it names. ``inject`` is the
-    acceptance lie - ids this manifest claims that no device carries - and
-    the driver prints every injection, because no run may whisper one. An
-    id outside the 1..32 mask is refused by name: a claim that cannot be
-    counted is a claim no verdict could judge.
+    ``claims`` maps a bskforge type to its mounted ids; ``inject`` adds ids with no
+    device, to test mismatch detection. Raises ValueError for ids outside 1..32.
     """
     table = frame_rows(load_registry()) if rows is None else rows
     ids = [r for r in table if r.instance_field]
@@ -538,13 +411,10 @@ def declared_id_masks(
 
 
 def registry_digest(parts: list[Part]) -> str:
-    """8 hex chars over the rows' SEMANTICS - what a firmware is built from.
+    """8-hex-char digest of the frame rows' wire fields and the type list.
 
-    Deliberately blind to ``display`` text, comments and ordering-only edits of
-    unrelated fields: a reworded comment must never demand a mission rebuild,
-    while a new topic, container, size or EVS id must. The generator bakes this
-    into ``orrery_frames.h`` and the sim recomputes it, so a binary older than
-    the catalog says so at boot instead of mis-decoding the new frame.
+    Excludes ``display`` and other non-wire fields so cosmetic edits need no rebuild.
+    Baked into ``orrery_frames.h`` and recomputed by the simulation at boot.
     """
     payload = "\n".join(
         (
@@ -562,11 +432,7 @@ def registry_digest(parts: list[Part]) -> str:
                 )
                 for row in frame_rows(parts)
             ),
-            # The presence vocabulary: the type mask's bit order is a
-            # wire contract exactly like the frame rows' order, so a type
-            # landing (or a rename shifting the sort) must demand a rebuild
-            # like any container change - a stale binary would otherwise
-            # decode presence with yesterday's mask and say so with a lie.
+            # the type mask's bit order is part of the wire contract
             "types|" + ",".join(fit_type_list(parts)),
         )
     )

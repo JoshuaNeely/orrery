@@ -1,18 +1,10 @@
-# burn bench plant: the chief vehicle WITH a thruster set, as a bskforge
-# TOML. Pure plant on purpose - NO [spacecraft.fsw]: the flight software
-# lives in cFS and commands through the lockstep link, and the burn quota
-# rides it exactly like torque does (Rung 1: ground commands force along a
-# body axis for a duration; Basilisk's effector owns the pulse pattern).
+# Thruster test vehicle: chief's bus plus four 5 N thrusters. No
+# [spacecraft.fsw]: cFS commands burns over the lockstep link.
 #
 #   uv run python -m sim.forge_scenario --scenario sim/scenarios/burn.toml --duration 60
 #
-# The thruster lines differ from a flight cross-X in one deliberate way:
-# every device sits in the body's center-of-mass plane (position_B all
-# zeros), so a burn is PURE FORCE. Attitude interacts with thrust only when
-# the Rung-2 accelerometer rule starts caring about the difference; until
-# then, a torque-coupled bench would grade the reaction wheels, not the
-# burn. Ratings: four 5 N class devices on +/-X and +/-Y, so any in-plane
-# axis up to 5 N per component is inside the plant's feasible cone.
+# All thrusters sit at the centre of mass (position_B zero), so a burn is pure
+# force; any in-plane axis up to 5 N per component is achievable.
 
 [simulation]
 name = "burn bench plant"
@@ -20,9 +12,8 @@ duration = 120.0
 
 [simulation.dt]
 dynamics = 0.1
-# fsw is the FSW tick: the world check, sensor frames, beacon and every
-# anchored digest ride this rate. It must stay an integer multiple of
-# dynamics, and retuning it re-anchors every baseline - full ceremony.
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
 fsw = 1.0
 
 [world]
@@ -37,7 +28,7 @@ position = [1.496e11, 0.0, 0.0]
 type = "centered_dipole"
 
 [[spacecraft]]
-name = "burn"  # operational identity: the COSMOS target derives from it (SAT_BURN)
+name = "burn"  # COSMOS target SAT_BURN
 
 [spacecraft.hub]
 mass = 300.0
@@ -52,8 +43,7 @@ type = "rv"
 
 [spacecraft.orbit.rv]
 position = [7.0e6, 0.0, 0.0]
-# SI - metres per second (the chief's lesson: km/s here once free-fell the
-# fleet; see the comment in chief.toml).
+# m/s, not km/s.
 velocity = [0.0, 7546.1, 0.0]
 
 [spacecraft.attitude.initial]
@@ -61,8 +51,6 @@ sigma_BN = [0.05, -0.08, 0.11]
 omega_BN_B = [0.05, -0.04, 0.03]
 
 # --- actuators: three orthogonal reaction wheels -----------------------------
-# The burn is translation; the wheels keep owning attitude, undisturbed by a
-# line of thrust through the CoM.
 
 [[spacecraft.effectors]]
 type = "reactionWheels"
@@ -86,11 +74,9 @@ max_speed = 628.0
 max_torque = 2.0
 jitter_model = "none"
 
-# --- thrusters: four 5 N devices, cross-X directions, CoM-plane lines --------
-# Co-located at the hub origin on purpose: pure force, no moment (see the
-# header). max_thrust forwards as MaxThrust; the simIncludeThruster blank
-# preset takes its characteristics from these knobs. MinOnTime keeps its
-# 20 ms default - the effector's own pulse floor, inside one tick's quota.
+# --- thrusters: four 5 N devices along +/-X and +/-Y ---------------------------
+# At the hub origin so they produce force without torque. MinOnTime keeps its
+# 20 ms default.
 
 [[spacecraft.effectors]]
 type = "thrusters"
@@ -116,8 +102,8 @@ position_B = [0.0, 0.0, 0.0]
 max_thrust = 5.0
 
 # --- sensing: the suite the FSW gets to know the universe through -----------
-# Bias mirrors sim/detumble_scenario.GYRO_BIAS_RADS; noise seeds are derived
-# from the ModelTag by bskforge (deterministic per scenario, no Python RNG).
+# Gyro bias matches sim/detumble_scenario.GYRO_BIAS_RADS; bskforge seeds noise
+# from each ModelTag, so runs are deterministic.
 
 [[spacecraft.sensors]]
 type = "imuSensor"

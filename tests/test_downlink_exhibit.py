@@ -1,28 +1,11 @@
-"""``[[downlinks]]`` moves bytes only while the site can see the craft.
+"""``[[downlinks]]`` drains its queue only while the ground station has access.
 
-A downlink is finite traffic on a station tie — queued volume, requested rate, packet size,
-retry limit, losses drawn from a seed — and ``downlinkHandling`` turns the tie's
-carrier-to-noise ratio into packet error rate and drains the queue at the rate the path
-supports. The seats below hold that arithmetic on the door bench: one active rate, exactly the
-one declared; a queue that is a bound in seconds; what leaves storage equal to what landed
-plus what was given up on.
+bskforge holds ``bitRateRequest`` at zero while the station's access is false. The contact
+frame's CNR comes from ``LinkBudget``, which ignores occlusion, and ``droppedDataRate`` counts
+bytes under ``remove_on = "attempted"`` but retry attempts under ``"delivered"``.
 
-The horizon rules the traffic. ``min_elevation`` belongs to the site's ``GroundLocation``,
-which produces the access verdict, and bskforge holds the drain's ``bitRateRequest`` at zero
-while that verdict is false: on this bench the first byte leaves at step 199, the step the
-site clears its 75 deg door, and a site parked 177 deg away receives nothing and keeps every
-bit it was given. The plant and ``BSK_LINK/ContactState`` tell one story.
-
-Two readings a wire consumer needs, both seated here. The contact frame's RF tail samples the
-``LinkBudget``, which prices slant range and no occluder — 51.40 dB overhead, 24.76 dB with
-the site behind the planet — so it is a modelled free-space ratio and not an access
-prediction, and one frame can read ``Visible=0`` beside 24.74 dB. And ``droppedDataRate``
-changes unit with ``remove_on``: bytes under ``"attempted"``, attempts under ``"delivered"``,
-where the module reports 1.18e7 bits lost while nothing leaves the vehicle at all.
-
-The harness hand-steps with ``bskforge.step_processes``. Basilisk checks events only inside
-``ExecuteSimulation()``, and the horizon gate is one, so a plant scanned with
-``TotalSim.SingleStepProcesses()`` never opens its drain.
+Steps use ``bskforge.step_processes``: the access check is a Basilisk event, and
+``TotalSim.SingleStepProcesses()`` does not run events.
 """
 
 from __future__ import annotations
@@ -47,32 +30,26 @@ SCENARIO_DIR = fz.DEFAULT_SCENARIO.parent
 CRAFT = "chief"
 SITE = "bench_gate"
 
-# The declared ask and the declared queue, on the 120 s of world the bench flies at dt 0.1.
-# The queue is sized to empty well inside the site's pass so a finite volume is visible
-# rather than implied.
+# The queue empties well inside the station pass over the 120 s run at dt 0.1.
 QUEUE_BITS = 2.0e6
 RATE_BPS = 1.0e6
 LARGER_QUEUE_BITS = 2.0e7
 DT = 0.1
 STEPS = 1200
 
-# The site's declared horizon, and what the tie's budget charges for distance: 51.40 dB with
-# the craft overhead, 24.76 dB with the site behind the planet. The budget has no occluder in
-# it, so the second number is what a path through 6371 km of rock is worth to the model.
+# Station minimum elevation, and link-budget CNR overhead and with the station behind Earth.
 DOOR_ELEV_DEG = 75.0
 CNR_OVERHEAD_DB = 51.40
 CNR_ANTIPODAL_DB = 24.757
 
-# A transmitter at this power cannot close the link at all: packet error rate reaches 1,
-# nothing lands, and the retry limit decides what happens to the bytes. One at this power
-# still closes it, barely, and loses a handful of packets.
+# Transmit powers giving packet error rate 1 (no delivery) and a few lost packets.
 HOPELESS_TX_W = 1.0e-5
 MILD_TX_W = 1.0e-3
 
 
 @dataclass(frozen=True)
 class Ledger:
-    """What one flight of one declared downlink did, integrated over the horizon."""
+    """Downlink totals integrated over one run."""
 
     delivered: float
     dropped: float
@@ -98,11 +75,7 @@ def _variant(
     rate: float = RATE_BPS,
     remove_on: str = "attempted",
 ) -> Path:
-    """The door bench with one ``[[downlinks]]`` row, and optionally a moved site.
-
-    The bench is never edited on disk: it grades access-door crossing times that must not
-    move, so every variant here is a copy that adds traffic to the tie it already declares.
-    """
+    """Copy contact_door.toml with one ``[[downlinks]]`` entry and optional overrides."""
     text = DOOR_BENCH.read_text()
     if station_long is not None:
         text = text.replace("long = 2.5", f"long = {station_long}")
@@ -128,7 +101,7 @@ def _variant(
 def _context(
     path: Path,
 ) -> tuple[SimContext, Callable[[], Any], Callable[[], Any], Callable[[], Any]]:
-    """Build one variant and hand back its context plus the three views the seats read."""
+    """Build a variant; return its context and the downlink, storage and access readers."""
     context = fz.ScenarioRunner(load_scenario(path)).build().context
     drain = context.modules_by_tag[f"{CRAFT}_feed"]
     queue = context.modules_by_tag[f"{CRAFT}_feed_queue"]
@@ -141,7 +114,7 @@ def _context(
 
 
 def _fly(path: Path, steps: int = STEPS) -> Ledger:
-    """Fly a variant, keeping the drain's report, the queue, and the site's own verdict."""
+    """Fly a variant and integrate the downlink, storage and access messages."""
     context, report, level, access = _context(path)
     context.sim.InitializeSimulation()
     delivered = dropped = removed = 0.0
@@ -202,7 +175,7 @@ def test_the_channel_delivers_exactly_what_it_asked_for_and_no_more_than_it_hold
 
 
 def test_the_queue_is_a_bound_measured_in_seconds_not_in_wishes(tmp_path: Path) -> None:
-    """Ten times the bytes, ten times the time: the drain runs at the ask, not faster."""
+    """A larger queue drains at the declared rate."""
     ledger = _fly(_variant(tmp_path, "big", bits=LARGER_QUEUE_BITS), steps=int(60 / DT))
     assert ledger.delivered == pytest.approx(LARGER_QUEUE_BITS, rel=1.0e-9), (
         f"a {LARGER_QUEUE_BITS:.6g}-bit queue landed {ledger.delivered:.6g} bits in 60 s "
@@ -212,7 +185,7 @@ def test_the_queue_is_a_bound_measured_in_seconds_not_in_wishes(tmp_path: Path) 
 
 
 def test_bytes_are_neither_made_nor_lost_between_queue_and_channel(tmp_path: Path) -> None:
-    """What leaves storage is what landed plus what was given up on, over the horizon."""
+    """Bits removed from storage equal bits delivered plus bits dropped."""
     for label, tx_w in (("clean", None), ("mild", MILD_TX_W), ("hopeless", HOPELESS_TX_W)):
         ledger = _fly(_variant(tmp_path, f"books_{label}", bits=LARGER_QUEUE_BITS, tx_power_w=tx_w))
         assert ledger.removed == pytest.approx(
@@ -227,11 +200,9 @@ def test_bytes_are_neither_made_nor_lost_between_queue_and_channel(tmp_path: Pat
 def test_a_path_that_cannot_carry_the_request_lands_nothing_and_gives_the_queue_up(
     tmp_path: Path,
 ) -> None:
-    """With packet error rate 1 and a clear-it-to-make-room policy, nothing arrives.
+    """At packet error rate 1, nothing is delivered and the attempted queue is dropped.
 
-    The queue is sized to the pass on purpose: at the declared rate the site's 47 s of
-    visibility chews through about 1.18e7 bits, so a bigger queue would be bounded by the
-    horizon rather than by the retry limit. That bound is the block at the end of this seat.
+    A queue larger than the pass can attempt keeps the remainder on board.
     """
     ledger = _fly(_variant(tmp_path, "hopeless", tx_power_w=HOPELESS_TX_W))
     assert ledger.per_max >= 0.999, (
@@ -246,8 +217,7 @@ def test_a_path_that_cannot_carry_the_request_lands_nothing_and_gives_the_queue_
     )
     assert ledger.queue_left == 0.0, "the queue kept bytes the radio already stopped trying to send"
 
-    # The horizon bounds attempts as well as deliveries: a queue the pass cannot chew
-    # through is still aboard when the site sets, radio intact and bytes unspent.
+    # Attempts stop when the station sets, so the rest of a large queue stays on board.
     longer = _fly(
         _variant(tmp_path, "hopeless_long", bits=LARGER_QUEUE_BITS, tx_power_w=HOPELESS_TX_W)
     )
@@ -264,14 +234,7 @@ def test_a_path_that_cannot_carry_the_request_lands_nothing_and_gives_the_queue_
 def test_the_dropped_field_counts_attempts_when_the_radio_keeps_failed_packets(
     tmp_path: Path,
 ) -> None:
-    """The same field changes unit with ``remove_on``: bytes lost, or attempts spent.
-
-    Under ``remove_on = "delivered"`` nothing leaves the vehicle and the queue is whole at the
-    end, while the module reports MORE dropped bits than the queue ever held — it is counting
-    attempts at the retry limit. A frame field that means bytes under one declaration and
-    attempts under another cannot be published, because an operator has no way to know which
-    one they are reading.
-    """
+    """Under ``remove_on = "delivered"``, droppedDataRate counts attempts and exceeds the queue."""
     holds = _fly(
         _variant(
             tmp_path,
@@ -294,7 +257,7 @@ def test_the_dropped_field_counts_attempts_when_the_radio_keeps_failed_packets(
 
 
 def test_no_byte_leaves_before_the_site_clears_its_door(tmp_path: Path) -> None:
-    """The plant's traffic waits for the same horizon ``BSK_LINK/ContactState`` reports."""
+    """Delivery starts no earlier than the first step with station access."""
     ledger = _fly(_variant(tmp_path, "door"))
     assert ledger.first_access_step > 0, (
         f"the site was in view from step {ledger.first_access_step}: the bench no longer "
@@ -315,7 +278,7 @@ def test_no_byte_leaves_before_the_site_clears_its_door(tmp_path: Path) -> None:
 
 
 def test_a_site_that_never_rises_receives_nothing_and_keeps_every_bit(tmp_path: Path) -> None:
-    """The tie is still there and the queue is full: what is missing is the horizon."""
+    """A station that never has access receives nothing, and the queue stays full."""
     ledger = _fly(_variant(tmp_path, "occulted", station_long=180.0))
     assert ledger.access_steps == 0, (
         f"the site was in view for {ledger.access_steps} steps: the variant no longer "
@@ -339,14 +302,7 @@ def test_a_site_that_never_rises_receives_nothing_and_keeps_every_bit(tmp_path: 
 def test_the_contact_rf_tail_is_a_free_space_ratio_not_an_access_prediction(
     tmp_path: Path,
 ) -> None:
-    """What the frame's ``CnrDb`` means, pinned so no consumer reads it as an access verdict.
-
-    The tie's ``LinkBudget`` prices the slant range between two antennas and no occluder, and
-    the contact row samples it: 51.40 dB with the craft overhead against 24.76 dB with the
-    site behind the planet, which is the 26 dB difference in path length and nothing else.
-    So one 80-byte frame can say a site is below its horizon and carry carrier for it, and
-    the ICD has to say so out loud.
-    """
+    """CONTACTSTATE ``CnrDb`` is a free-space ratio, positive even with the station behind Earth."""
     far = _variant(tmp_path, "tail", station_long=180.0)
     config = load_scenario(far)
     sc_cfg = next(sc for sc in config.spacecraft if sc.name == CRAFT)
@@ -378,13 +334,9 @@ def test_the_contact_rf_tail_is_a_free_space_ratio_not_an_access_prediction(
 
 
 def test_only_the_probe_hands_the_gate_a_job() -> None:
-    """Every other bench scans with no event to check, so no shipped digest moves.
+    """Only downlink_probe.toml declares ``[[downlinks]]``; other scenarios have no Basilisk events.
 
-    The horizon gate is the only Basilisk event bskforge builds, and the plant now checks
-    events on every scan. A scenario that declares no ``[[downlinks]]`` carries no event, so
-    its scan is the arithmetic it always was — the committed trajectory digests stand.
-    ``downlink_probe.toml`` is the one bench that declares traffic, and it is new ground: no
-    digest was ever quoted from it.
+    Committed trajectory digests depend on that.
     """
     declaring = [
         path.name
@@ -404,11 +356,7 @@ def test_only_the_probe_hands_the_gate_a_job() -> None:
 
 
 def test_a_vehicle_that_never_speaks_of_bits_ships_no_ledger() -> None:
-    """Absence, not zeros: no drain is built, so the registry feeds no ``DOWNLINKSTATE``.
-
-    The fleet flies exactly this case - no operational vehicle declares a queue - so the
-    wire it sends carries no ledger row and the digests quoted from those flights stand.
-    """
+    """A vehicle with no ``[[downlinks]]`` publishes no ``DOWNLINKSTATE`` frame."""
     config = load_scenario(fz.DEFAULT_SCENARIO)
     (sc_cfg, *_) = config.spacecraft
     context = fz.ScenarioRunner(config).build().context

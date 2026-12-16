@@ -1,11 +1,8 @@
 /*
- * cam: camera payload command surface (see cam_app.h for the contract).
- * Validation lives here because refusal must be a flight-software decision
- * with an event line and a counter, not a sim-side shrug: the ground hears
- * "rejected, here is why" on EVS whether or not the frame would have made it
- * across the airgap. / */
+ * cam: camera payload commanding (see cam_app.h). Refusals are reported here on
+ * EVS and in CommandErrorCounter. */
 
-#include <math.h> /* isfinite, for the SET_CONFIG rate guard */
+#include <math.h>
 #include <string.h>
 
 #include "cfe.h"
@@ -21,12 +18,7 @@ CAM_AppData_t CAM_AppData;
 
 static void CAM_SendHk(void)
 {
-    /* The four-number report: the commanded pair this app
-     * earned, RECORDED from the sim's own CamState, STORED from bsk_link's
-     * ledger, and TRANSFERRED counted by CF's own end-of-transaction
-     * telemetry - a counter moves when its mechanism exists, never before.
-     * Truncation to the 32-bit HK fields is safe by arithmetic:
-     * one frame per render interval cannot reach 4 billion this century. */
+    /* Truncation to the 32-bit HK fields is safe at one image per render interval. */
     CAM_AppData.HkTlm.Payload.FramesRecorded = (uint32)CAM_AppData.FramesRecorded;
     CAM_AppData.HkTlm.Payload.FramesStored   = (uint32)CAM_AppData.FilesStored;
     CAM_AppData.HkTlm.Payload.FramesTransferred = (uint32)CAM_AppData.FilesTransferred;
@@ -37,8 +29,7 @@ static void CAM_SendHk(void)
 /* --------------------------------------------------------------------------
  */
 
-/**
- * Egress one accepted config to the sim (via bsk_link) and account for it. */
+/** Forward the commanded config to the simulation via bsk_link. */
 static void CAM_ForwardConfig(uint8 Pulse)
 {
     BskCamConfigTlm_t Config;
@@ -62,9 +53,7 @@ static void CAM_ForwardConfig(uint8 Pulse)
     }
     else if (CAM_AppData.ConfigFwdFailCount == 0)
     {
-        /* Say it once: the config is commanded but the sim will never see
-         * it, and HK-vs-CamState divergence will start accruing against a
-         * healthy-looking ground. This event names the real culprit. */
+        /* Report once: from here the simulation never sees the commanded config. */
         CFE_EVS_SendEvent(CAM_CONFIG_ERR_EID, CFE_EVS_EventType_ERROR, "cam config publish rejected: 0x%08X",
                           (unsigned int)Status);
         CAM_AppData.ConfigFwdFailCount++;
@@ -99,11 +88,8 @@ static void CAM_HandleSetConfig(const CFE_SB_Buffer_t *BufPtr)
     CameraId  = Cmd->Payload.CameraId;
     Rate      = Cmd->Payload.RenderRateS;
 
-    /* Three refusals, each its own failure mode:
-     * - shutter beyond on/off is a schema disagreement, not a value;
-     * - camera id 0 names no camera ([[camera]] ids start at 1);
-     * - rate <= 0 or non-finite is a divide-by-zero one layer before the
-     * hardware could take it. */
+    /* Shutter is 0|1, camera ids start at 1, and a zero rate divides by zero in
+     * vizInterface. */
     if (Shutter > 1 || CameraId == 0 || !isfinite(Rate) || Rate <= 0.0 || Rate > CAM_RENDER_RATE_MAX)
     {
         CAM_AppData.HkTlm.Payload.CommandErrorCounter++;
@@ -133,10 +119,7 @@ static void CAM_HandleSetConfig(const CFE_SB_Buffer_t *BufPtr)
 /* --------------------------------------------------------------------------
  */
 
-/**
- * FC 2 SNAP - the shutter pulse: "look now" with no argument. The camera is
- * the one this app already commands (CameraId), at the rate it already runs;
- * only the Pulse edge is new. */
+/** SNAP: trigger one capture on the configured camera at its current rate. */
 static void CAM_HandleSnap(void)
 {
     if (CAM_AppData.CameraId == 0)
@@ -170,9 +153,7 @@ static void CAM_HandleCmd(const CFE_SB_Buffer_t *BufPtr)
     CFE_MSG_GetFcnCode(&BufPtr->Msg, &FcnCode);
     CFE_MSG_GetSize(&BufPtr->Msg, &Size);
 
-    /* All CAM_CMD function codes are header-only by contract (cam.xml):
-     * a nonzero payload means the sender and this app disagree about the
-     * schema, which is a defect to report, not to interpret. */
+    /* All CAM_CMD function codes are header-only (cam.xml). */
     if (Size != sizeof(CamNoopCmd_t))
     {
         CAM_AppData.HkTlm.Payload.CommandErrorCounter++;
@@ -191,7 +172,7 @@ static void CAM_HandleCmd(const CFE_SB_Buffer_t *BufPtr)
                               (unsigned long)CAM_AppData.ConfigFramesForwarded);
             break;
 
-        case 2: /* SNAP - shutter pulse, forward one Pulse=1 config frame */
+        case 2: /* SNAP */
             CAM_HandleSnap();
             break;
 
@@ -278,7 +259,7 @@ void CAM_AppMain(void)
             Status = CFE_SB_ReceiveBuffer(&BufPtr, CAM_AppData.Pipe, CAM_SB_TIMEOUT);
             if (Status != CFE_SUCCESS)
             {
-                continue; /* timeout: the normal case between 1 Hz frames */
+                continue;
             }
 
             CFE_SB_MsgId_t       MsgId;
@@ -292,11 +273,7 @@ void CAM_AppMain(void)
             switch (MsgIdValue)
             {
                 case BSK_LINK_SENSOR_FRAME_TLM_MID:
-                    /* Stamping only: the newest sim instant this vehicle has
-                     * evidence for. A wrong length is a schema drift, not a
-                     * reason to stamp a config with a stale time - keep the
-                     * old stamp and count nothing: bsk_link already audits
-                     * malformed link frames. */
+                    /* Stamp only; a bad length keeps the previous stamp. */
                     if (Size == sizeof(BskSensorFrameTlm_t))
                     {
                         const BskSensorFrameTlm_t *Frame = (const BskSensorFrameTlm_t *)BufPtr;
@@ -318,9 +295,7 @@ void CAM_AppMain(void)
                     break;
 
                 case BSK_LINK_CAM_STATE_TLM_MID:
-                    /* RECORDED record: the sim's own tally of what its
-                     * store outlet sent. Wrong length is schema drift -
-                     * keep the last honest value, count nothing. */
+                    /* RECORDED; a bad length keeps the last value. */
                     if (Size == sizeof(BskCamStateTlm_t))
                     {
                         CAM_AppData.FramesRecorded =
@@ -329,13 +304,7 @@ void CAM_AppMain(void)
                     break;
 
                 case BSK_LINK_CAM_STORAGE_TLM_MID:
-                    /* STORED record only. The inventory rule moved: the
-                     * ground's manifest is now published by the store
-                     * itself - bsk_link writes it beside its catalog at
-                     * every mutation and at the boot census - because the
-                     * app that admits, lands, and recycles files is the one
-                     * author who can never be behind its own story. This
-                     * app reads the count, nothing more. */
+                    /* STORED. */
                     if (Size == sizeof(BskCamStorageTlm_t))
                     {
                         const BskCamStorageTlm_t *Storage = (const BskCamStorageTlm_t *)BufPtr;
@@ -344,14 +313,7 @@ void CAM_AppMain(void)
                     break;
 
                 case CF_EOT_TLM_MID:
-                    /* TRANSFERRED record: CF ends every closed file
-                     * transaction with one EOT packet - the only per-file
-                     * testimony CF gives. Count only what crossed: TX
-                     * direction, clean status (wire values documented on
-                     * the mirror struct); every failure stays visible as a
-                     * divergence against STORED instead of being laundered
-                     * into the counter. Wrong length is schema drift -
-                     * count nothing, keep the last honest value. */
+                    /* TRANSFERRED: count TX transactions that closed clean. */
                     if (Size == sizeof(CfEotTlm_t))
                     {
                         const CfEotTlm_t *Eot = (const CfEotTlm_t *)BufPtr;
@@ -363,9 +325,7 @@ void CAM_AppMain(void)
                     break;
 
                 default:
-                    /* Nothing else is subscribed on this pipe; a wrong MsgId
-                     * reaching here is a routing defect worth one counter,
-                     * not an event storm. */
+                    /* Unsubscribed MsgId: count it, no event. */
                     CAM_AppData.HkTlm.Payload.CommandErrorCounter++;
                     break;
             }

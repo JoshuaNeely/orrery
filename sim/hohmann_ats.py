@@ -1,30 +1,9 @@
-"""Rung B: a ground-computed Hohmann transfer flies as ONE stored ATS.
+"""Hohmann transfer acceptance: a ground-computed plan flies as one stored ATS.
 
-The closed-loop era caught apoapsis live and fired the second run by
-decision; the mission posture retires that: the burns are computed on the
-ground and all uploaded at once, to fire from an ATS aboard. So this client
-computes the whole mission BEFORE the first command - the three measured
-runs, the apoapsis the first run buys, the coast half an orbit long, and the
-whole-second tags each fire belongs to - and ships the plan as one table
-image: composed by ``sim.ats_compose`` against the mission's dictionary, PUT
-into /cf over CFDP (``sim.cf_put``), loaded over the bus, started once. The
-ground then WATCHES: the truth stream remains the verdict machine, every
-closed-loop acceptance still holds, and one is added - the MEASURED apoapsis
-must agree with the PREDICTED one, because a plan that cannot be checked
-against physics is a guess with a schedule.
-
-Why the stored form is the honest one: the ATS fires on the world's frame at
-absolute sim seconds, so a table on board before its first tag is immune to
-delivery phase - the slip that makes a fleet digest context-shaped cannot
-touch a command that left the ground thousands of frames early. Determinism
-moves from the clock into the table.
-
-The prediction is arithmetic, not folklore: rocket-equation delta-v from the
-plant's declared mass and the factory Isp, the transfer ellipse from
-vis-viva, the coast from half the transfer period, all over the constants
-the scenario declares. The numbers the closed-loop era MEASURED stay as the
-acceptance bands (the plan does not tune its own grades); prediction and
-measurement print side by side either way.
+Computes all three burns and their absolute sim-second tags before the first command,
+uploads them as one ATS image over CFDP (``sim.cf_put``), then watches the truth stream.
+The measured apoapsis must match the plan's prediction; the acceptance bands are fixed
+constants, not derived from the plan.
 """
 
 from __future__ import annotations
@@ -58,63 +37,50 @@ from sim.fleet import ports
 from sim.ground_probe import CFS, MISSION_DEFS, GroundClient, build_cmd
 from sim.scheduled_flight import sc_start_ats, tbl_abort, tbl_activate, tbl_load, tbl_validate
 
-MU = 398600.4415e9  # m^3/s^2 - Earth, the same constant Basilisk's Earth carries
-G0 = 9.80665  # m/s^2 - standard gravity, the Isp conversion the rocket equation uses
-ISP_S = 100.0  # s - the factory Isp the burn era measured the tank against
+MU = 398600.4415e9  # m^3/s^2 - Earth, matching Basilisk
+G0 = 9.80665  # m/s^2 - standard gravity
+ISP_S = 100.0  # s - thruster Isp
 BUS_KG = 150.0  # kg - sim/scenarios/hohmann.toml [spacecraft.hub]
 TANK_KG = 5.5  # kg - the same file's declared tank
-R_PARK = 7.0e6  # m - born at [7.0e6, 0, 0] ...
-V1 = 7546.1  # m/s ... with [0, 7546.1, 0]: circular to 0.05 m/s, asserted below
+R_PARK = 7.0e6  # m - initial position [7.0e6, 0, 0] ...
+V1 = 7546.1  # m/s ... and velocity [0, 7546.1, 0]: circular, asserted in main
 V_CIRC = math.sqrt(MU / R_PARK)  # m/s
 
-# the three runs, unchanged from the closed-loop era's MEASURED prices:
 BURN1_N, BURN1_S = 50.0, 36.0  # N, s - prograde: raises apoapsis ~42.7 km
-BURN2_N, BURN2_S = 50.0, 34.0  # N, s at apoapsis: circularizes (born-quiet => body -Y is prograde)
-BURN3_N, BURN3_S = 50.0, 240.0  # N, s: priced ~12.2 kg against ~1.9 kg of survivors - the dry door
+BURN2_N, BURN2_S = 50.0, 34.0  # N, s at apoapsis: circularizes (body -Y is prograde there)
+BURN3_N, BURN3_S = 50.0, 240.0  # N, s: needs ~12.2 kg with ~1.9 kg left, so the tank runs dry
 PROGRADE = (0.0, 1.0, 0.0)
 APOAPSIS_AXIS = (0.0, -1.0, 0.0)
 
-T1 = 60  # s - the first tag. The era's header is rule here: "+Y-body near t=0 is
-# inertial prograde" - a born-quiet body keeps inertial axes while the CRAFT
-# moves, so the impulse is off-prograde by the orbit angle n*T1. T1=480 (29.5
-# deg off) spent only 10.1 of 11.6 m/s along v, bought 37.4 km instead of 42.7,
-# and the 5.7 m/s radial turn rotated the apsis 223 s early (~39 s per m/s
-# radial). T1=60 holds the angle to 3.7 deg (~29 s of apsidal bias, inside
-# FLIP_TOLERANCE_S) and the ladder demonstrably completes by sim t~16 (three
-# flights, one send): 44 s of margin.
-CONFIRM_COAST_S = 240.0  # s of circular orbit a confirmation r must hold inside
-COAST_TO_ASK_S = 280  # s between the circularization tag and the over-priced ask
+# First ATS tag. Body +Y is inertial prograde only near t=0, so a later burn is
+# off-prograde by n*T1 (3.7 deg at 60 s) and rotates the apsis line.
+T1 = 60  # s
+CONFIRM_COAST_S = 240.0  # s the circular radius must hold after burn 2
+COAST_TO_ASK_S = 280  # s between burn 2 and burn 3
 
-# acceptance bands, all MEASURED in the closed-loop era (they grade the plan;
-# the plan does not tune them to whatever it flew):
-APOAPSIS_EXPECT_M = 7_042_659.0  # m - the measured price of run 1, now a cross-check
-E_CIRCULAR_MAX = 5.0e-4  # measured 1.43e-4; the transfer ellipse sat at 3.0e-3
-DR_CONFIRM_MAX_M = 500.0  # measured 58.5 m over 240 s; half-buys wander ~km
-FLIP_TOLERANCE_S = 60.0  # s: how near the plan's apoapsis second the flip may land
+# Fixed acceptance bands, independent of the plan.
+APOAPSIS_EXPECT_M = 7_042_659.0  # m - expected apoapsis after burn 1
+E_CIRCULAR_MAX = 5.0e-4  # the transfer ellipse is ~3.0e-3
+DR_CONFIRM_MAX_M = 500.0  # m - max radius drift over CONFIRM_COAST_S
+FLIP_TOLERANCE_S = 60.0  # s: allowed offset of detected apoapsis from the plan's time
 FALL_MARGIN_M = 10.0  # m: r must sink this far below r_max before a frame counts as falling
-FALL_FRAMES = 15  # frames: CONSECUTIVE falling frames that declare apoapsis (one lie-proof vote)
-SETTLE_S = 2.0  # s the era gave HK and truth to catch up with a door-close word
-FLIGHT_GRACE_S = 600.0  # s past the plan's LAST event before a missing run is named
+FALL_FRAMES = 15  # consecutive falling frames that confirm apoapsis
+SETTLE_S = 2.0  # s for HK and truth to catch up after the burn-done event
+FLIGHT_GRACE_S = 600.0  # s past the plan's last event before a missing burn fails the run
 
 ATS_NAME = "SC.ATS_TBL1"
-ATS_FILE = "sc_ats_hohmann.tbl"  # 18 chars: the craft keeps 19; the name rule says the rest
-GAP = 1.0  # s between rungs: one frame's worth of pipe drain, never a burst
-RUNG_WAIT = 25.0  # s for a rung's word (the table service breathes every 4.8 s)
+ATS_FILE = "sc_ats_hohmann.tbl"  # flight software limits the name to 19 chars
+GAP = 1.0  # s between commands, so the bus is not flooded
+RUNG_WAIT = 25.0  # s for a table step's event; the table service runs every 4.8 s
 
 
 def rv(frame: tuple[float, ...]) -> tuple[list[float], list[float]]:
-    """Position and velocity vectors out of the 22-double truth frame.
-
-    The layout (BSK_LINK/TruthState): time, pos(3), vel(3), then attitude and
-    the burn/fuel rows at 14+ (sim.burn_probe's constants). A flight proved
-    the wrong slice LOUDLY: [2:5] reads [y, z, quat0], whose maximum sits a
-    quarter-orbit from birth - apoapsis at t=1460 instead of 3408.
-    """
+    """Position and velocity from the 22-double truth frame (time, pos(3), vel(3), ...)."""
     return list(frame[1:4]), list(frame[4:7])
 
 
 def eccentricity(r: list[float], v: list[float]) -> float:
-    """Two-body eccentricity from state vectors - the orbit's own verdict."""
+    """Two-body eccentricity from state vectors."""
     rn = math.sqrt(sum(c * c for c in r))
     e_vec = [
         (sum(c * c for c in v) / MU - 1.0 / rn) * r[i]
@@ -130,30 +96,23 @@ def radius(r: list[float]) -> float:
 
 
 def radial_rate(r: list[float], v: list[float]) -> float:
-    """dr/dt in m/s: the sign that says which side of apoapsis the craft is on."""
+    """dr/dt in m/s."""
     return sum(a * b for a, b in zip(r, v, strict=True)) / radius(r)
 
 
 def plan() -> dict[str, float]:
-    """Compute the whole transfer from the plant's declared constants.
-
-    Rocket equation for each run's delta-v (mass before the run, Isp fixed),
-    vis-viva for the transfer ellipse the first run buys, and half the
-    transfer period for the coast. No truth data enters here: this IS the
-    ground's own plan, and the orbit later either agrees or the
-    bench says so.
-    """
+    """Compute the transfer from the declared constants alone, without truth data."""
     m0 = BUS_KG + TANK_KG
     burn1_kg = BURN1_N * BURN1_S / (ISP_S * G0)
     burn2_kg = BURN2_N * BURN2_S / (ISP_S * G0)
     dv1 = ISP_S * G0 * math.log(m0 / (m0 - burn1_kg))  # m/s
     m1 = m0 - burn1_kg
-    v_p = V_CIRC + dv1  # m/s at the periapsis the prograde run leaves the craft at
+    v_p = V_CIRC + dv1  # m/s at the transfer periapsis
     a_t = 1.0 / (2.0 / R_PARK - v_p * v_p / MU)  # m - transfer semi-major axis, vis-viva
     e_t = 1.0 - R_PARK / a_t  # the burn point is the new periapsis: r_p = a(1 - e)
     r_a = a_t * (1.0 + e_t)  # m - the apoapsis the plan predicts
     t_coast = math.pi * math.sqrt(a_t**3 / MU)  # s - periapsis to apoapsis, half a period
-    dv2 = ISP_S * G0 * math.log(m1 / (m1 - burn2_kg))  # m/s - printed for the arithmetic ledger
+    dv2 = ISP_S * G0 * math.log(m1 / (m1 - burn2_kg))  # m/s - printed only
     t2 = round(T1 + t_coast)
     return {"dv1": dv1, "dv2": dv2, "a_t": a_t, "r_a": r_a, "t_coast": t_coast, "t2": t2}
 
@@ -169,7 +128,7 @@ def said(log: BurnLog, phrase: str, mark: int) -> str | None:
 
 @dataclass
 class Watch:
-    """The flight's single mutable story: one stage, the measurements, the ledger."""
+    """Mutable run state: current stage and measurements."""
 
     stage: str = "sense"
     mark: int = 0
@@ -190,23 +149,22 @@ class Watch:
     starts: int = 0
     leg1_done: bool = False
     imp_before3: float = 0.0
-    # SIM seconds, not wall: the world's own clock is the only honest ruler for
-    # "this run is never coming". Set once the plan exists (see main).
+    # sim seconds, set in main from the plan
     flight_deadline_s: float = float("inf")
 
 
 @dataclass
 class Rung:
-    """One rung of the table ladder: its word, its entry command, its silence."""
+    """One table-load step: expected event text, entry command, failure text."""
 
     words: tuple[str, ...]
     refusal: str
-    enter: str = ""  # which command this rung sends when the bench arrives on it
-    stuck: str = ""  # a refusal that means "withdraw and offer again"
+    enter: str = ""  # command sent on entering this step
+    stuck: str = ""  # event text that means "abort and retry the load"
     deadline: float = 0.0
 
     def command(self, pkts: dict, client: GroundClient) -> None:
-        """Send what entering this rung sends. The craft's words decide the rest."""
+        """Send this step's entry command."""
         tbl = pkts["CFE_TBL_CMD"]
         if self.enter == "load":
             _send(client, tbl_load(tbl, f"/cf/{ATS_FILE}"))
@@ -221,7 +179,7 @@ class Rung:
 
 
 def _send(client: GroundClient, packet: bytes) -> None:
-    """Uplink one packet (HK is pulled by the main loop's own rule)."""
+    """Uplink one packet."""
     client.send_packet(packet)
 
 
@@ -283,9 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     client = GroundClient(tlm_port=block.beacon, cmd_port=block.uplink)
     log = BurnLog(pkts)
     truth = TruthWatcher(f"tcp://127.0.0.1:{block.truth}")
-    # the world's applied books, cut per run (see burn_probe.LegLedger); on
-    # this plant the THIRD ask is priced above the survivors, so its fuel
-    # column is the dry-tank story itself
+    # per-burn applied impulse and fuel from truth (see burn_probe.LegLedger)
     ledger = LegLedger(with_fuel=True)
     print(
         f"ground plan: dv1 {pl['dv1']:.3f} m/s buys apoapsis {pl['r_a']:.0f} m "
@@ -296,15 +252,11 @@ def main(argv: list[str] | None = None) -> int:
 
     fails: list[str] = []
     w = Watch()
-    # The third run opens at T3 and runs BURN3_S; anything the stage machine can
-    # still be waiting for lives inside that plus a grace of orbit. Past it, a
-    # wait is not patience: the flight sat in ask-done for an hour on
-    # a burn that had been refused at its tag, and the ladder recorded a TIMEOUT
-    # instead of the verdict the bench already had the evidence to write.
+    # Fail rather than wait once sim time passes burn 3's end plus a grace period.
     w.flight_deadline_s = float(int(pl["t2"]) + COAST_TO_ASK_S + BURN3_S + FLIGHT_GRACE_S)
 
     def require(cond: bool, verdict: str) -> None:
-        """Fail LOUD but keep flying: a half-run hides a ledger."""
+        """Print the result and record a failure without stopping the run."""
         if cond:
             print(verdict)
         else:
@@ -312,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"FAIL: {verdict}")
 
     def go(next_stage: str, wait: float = RUNG_WAIT) -> None:
-        """Arrive on a rung: new mark, its entry command, its deadline."""
+        """Enter a stage: reset the event mark, send its command and set its deadline."""
         w.stage = next_stage
         w.mark = len(log.events)
         w.due_at = time.monotonic() + GAP
@@ -323,11 +275,7 @@ def main(argv: list[str] | None = None) -> int:
             w.starts += 1
             _send(client, sc_start_ats(pkts["SC_CMD"]))
 
-    # Half an orbit will not hurry, but the HARNESS will: verify.sh kills a
-    # gate at GATE_TIMEOUT (3600 s) and a killed python loses whatever its
-    # stdout buffer had not carried, so a stall that runs past the gate is
-    # reported as a TIMEOUT with no testimony at all - which is exactly how the
-    # failure arrived.
+    # Stay under verify.sh's GATE_TIMEOUT (3600 s) so a stall reports before the kill.
     deadline = time.monotonic() + 2700.0
     try:
         while time.monotonic() < deadline and w.stage not in ("done", "stuck"):
@@ -445,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             if stage == "watch":
-                # The ground commands NOTHING from here: three tags, three fires.
+                # No ground commands from here; the ATS fires all three burns.
                 w.r_max = max(w.r_max, rn)
                 if sim_t < T1:
                     if latest[IMPULSE] != 0.0 or latest[TRUTH_BURN_ID] != 0.0:
@@ -460,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
                 if done >= 1 and hk_field(log, "last_id") == 1 and not w.leg1_done:
                     w.leg1_done = True
                     ledger.declare(1, BURN1_N * BURN1_S, BURN1_N * BURN1_S / (ISP_S * G0))
-                    ledger.close(1, latest)  # records a gap mid-era; burn 2 makes it final
+                    ledger.close(1, latest)  # provisional; closed again when burn 2 completes
                     require(
                         abs(latest[IMPULSE] - BURN1_N * BURN1_S) < 1.0
                         and latest[FUEL_STARVED] == 0.0
@@ -493,12 +441,8 @@ def main(argv: list[str] | None = None) -> int:
                         f"truth stream: SILENT {now - w.stalled_since:.0f} s wall - t "
                         "frozen; the coast verdicts wait for the stream to move again"
                     )
-                # The sign-flip rule fired once on a resumed stream handing
-                # over a single rdot~0 frame; fifteen consecutive frames of >=
-                # FALL_MARGIN_M fall is a fall the world has to mean. The
-                # detector lands margin-sag + FALL_FRAMES after true apoapsis
-                # (~30 s), which FLIP_TOLERANCE_S absorbs; the physics stays
-                # the rule.
+                # Apoapsis is confirmed by FALL_FRAMES consecutive falling frames, not one
+                # rdot sign change; the ~30 s detection lag is inside FLIP_TOLERANCE_S.
                 if w.flip_t is None:
                     if w.r_max - rn >= FALL_MARGIN_M:
                         w.fall_frames += 1
@@ -526,11 +470,11 @@ def main(argv: list[str] | None = None) -> int:
                         )
                 if done >= 2 and hk_field(log, "last_id") == 2:
                     w.settle_at = now + SETTLE_S
-                    ledger.close(1, latest)  # BurnId stepped: run 1's era is history now
+                    ledger.close(1, latest)  # BurnId advanced, so burn 1 is final
                     w.stage = "burn-2-read"
                 continue
 
-            if stage == "burn-2-read":  # the era's settle: HK and truth catch the door
+            if stage == "burn-2-read":
                 if now < w.settle_at:
                     continue
                 ledger.declare(2, BURN2_N * BURN2_S, BURN2_N * BURN2_S / (ISP_S * G0))
@@ -553,7 +497,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"legs, {latest[FUEL_REMAINING]:.3f} kg survive - books close",
                 )
                 w.r_after2, w.t_after2 = rn, sim_t
-                w.imp_before3 = latest[IMPULSE]  # taken now: the ask is minutes away
+                w.imp_before3 = latest[IMPULSE]
                 w.stage = "confirm"
                 continue
 
@@ -575,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
                 ):
                     continue
                 ledger.declare(3, BURN3_N * BURN3_S, BURN3_N * BURN3_S / (ISP_S * G0))
-                w.settle_at = now + SETTLE_S  # flight 2's race: HK still said BURNING
+                w.settle_at = now + SETTLE_S  # HK can lag the burn-done event
                 w.stage = "read-final"
                 continue
 
@@ -613,9 +557,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"BurnId={latest[TRUTH_BURN_ID]!r}, HK burn_state="
                     f"{hk_field(log, 'burn_state')!r})",
                 )
-                # burn 3 is the flight's last era: nothing steps BurnId past it,
-                # so the close rides the stage's own settle - read-final only
-                # runs past settle_at, armed at ask-done on the craft's DONE word.
+                # no later BurnId closes burn 3, so force it after the settle delay
                 ledger.close(3, latest, force=True)
                 print(ledger.report("2", 2))
                 print(ledger.report("3", 3))

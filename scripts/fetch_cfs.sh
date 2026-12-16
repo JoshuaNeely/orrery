@@ -6,31 +6,15 @@
 #   scripts/fetch_cfs.sh --force    discard the checkout and fetch it again
 #   scripts/fetch_cfs.sh --print    the pin, as key=value lines (for scripts)
 #
-# WHY THIS EXISTS. cFS is not part of this repository (cfs_mission/cfs.lock says
-# why), but the mission cannot build without it, and a flight binary's identity
-# includes the core underneath it. So the pin is committed and the source is
-# fetched — which means "is the core here, and is it the core we think it is?"
-# becomes a question with an answer instead of a ritual. Run this first, before
-# any build; it is idempotent and needs nothing but git and network the first time.
-#
-# WHY --VERIFY MATTERS MORE THAN THE CLONE. This project's rule is that the cFS
-# core is pristine: everything orrery adds lives in cfs_mission/mission/ and is
-# grafted on at configure time. That rule is only true while nobody edits the
-# core, and an edit to the core is easy to make by accident and nearly impossible
-# to notice later — the build still works, the binary still boots, and the
-# difference shows up as a mission that does not reproduce on someone else's
-# machine. --verify is the tool that means it, and the checks run it.
+# The core stays unmodified: orrery's additions live in cfs_mission/mission/.
+# --verify reports a wrong commit, local edits or missing files.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOCK="$REPO/cfs_mission/cfs.lock"
 JOBS="${JOBS:-8}"
 
-# One git invocation for the whole script. `safe.directory` because this runs
-# both on the host and inside the build container, where the tree arrives as a
-# bind mount: same paths, different owner, and git refuses to read a repository
-# it thinks someone else owns. Refusing is right in general and wrong here, and
-# "dubious ownership" is the least helpful way to fail a fetch check.
+# safe.directory: inside the build container the bind-mounted tree has another owner.
 GIT=("${GIT_BIN:-git}" -c safe.directory='*')
 
 die() {
@@ -42,11 +26,8 @@ die() {
 # the pin
 # --------------------------------------------------------------------------
 
-# The lock is TOML with five interesting keys; read with grep rather than with
-# Python, because this script runs before anything is installed. scripts/
-# firmware.sh reads `commit` the same way: two readers of a five-line format is
-# cheaper than a launch-time dependency between the fetcher and the guard, and
-# tests/test_firmware_guard.py fails if the two ever disagree.
+# Read lock keys with grep: this runs before Python is set up.
+# scripts/firmware.sh has its own reader; tests/test_firmware_guard.py checks they agree.
 lock_value() {
     local key=$1 line
     line=$(grep -m1 -E "^[[:space:]]*${key}[[:space:]]*=" "$LOCK" 2>/dev/null) || return 1
@@ -85,8 +66,7 @@ print_pin() {
         "$PIN_REPO" "$PIN_TAG" "$PIN_COMMIT" "$CHECKOUT"
 }
 
-# Every problem with the core, reported together: a half-listed diagnosis sends
-# someone off to fix one thing, come back, and find the second.
+# Report every difference between the checkout and the pin.
 verify() {
     local -a problems=()
 
@@ -142,8 +122,7 @@ $(printf '%s\n' "$dirty" | sed 's/^/             /')")
     echo "cFS core OK: $PIN_TAG @ $(short "$PIN_COMMIT") ($nested nested repositories, pristine)"
 }
 
-# "v7.0.1" is worth more to a reader than a bare SHA — when the checkout disagrees
-# with the pin, the question is usually "what did I check out instead?"
+# The nearest tag for a commit, for error messages.
 describe_state() {
     local at
     at=$("${GIT[@]}" -C "$CORE" describe --tags "$1" 2>/dev/null || echo "")
@@ -178,11 +157,7 @@ fetch() {
     echo "cloning $PIN_REPO"
     echo "         ~500 MB including every nested repository this pin resolves to:"
     echo "         minutes, not seconds."
-    # Capture the failure, because the loud one lies about its own cause:
-    # "server certificate verification failed. CAfile: none" inside the build
-    # container reads like a network or proxy fault, when what it means is that
-    # the image has no CA bundle. It happened exactly that way, to me, on the
-    # fresh-clone proof — the pruned image had lost ca-certificates.
+    # A TLS failure in the build container means the image lacks ca-certificates.
     local clone_out
     if ! clone_out=$("${GIT[@]}" clone --quiet "$PIN_REPO" "$CORE" 2>&1); then
         [ -n "$clone_out" ] && echo "$clone_out" >&2

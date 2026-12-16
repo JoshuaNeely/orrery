@@ -1,34 +1,16 @@
-"""The operator's station numbers its own commands.
+"""COSMOS write protocol that prefixes each command with the ground command count.
 
-The vehicle enforces the count (accept iff gcc == vcc + 1; no count, no obey),
-and until this file orrery's probe was the only
-ground that could satisfy the rule while the station wrote bare and was refused.
-That refusal was the ruling working, not a bug; this protocol is the cure.
+The vehicle accepts a command only if gcc == vcc + 1. The prefix format matches
+sim/gcc_link.py (checked in tests/test_gcc_stamp.py): four bytes, big-endian,
+leading nibble 0xA, 28-bit counter.
 
-The rule it implements is orrery's own, mirrored from sim/gcc_link.py (the
-golden vectors are pinned against it in tests/test_gcc_stamp.py, because a
-stamper and a record that disagree on endianness produce a bench that grades
-a fiction): four bytes, big-endian, leading nibble 0xA, 28-bit counter.
-
-ORDER IS LOAD-BEARING. This protocol runs AFTER length_protocol in the WRITE
-chain (the PROTOCOL lines declare length first, then this one, and the runtime
-applies WRITE protocols in declaration order). The length field is filled
-inside the packet before a single byte of the tag exists, so the tag rides
-OUTSIDE the counted frame - exactly what the vehicle's peel site expects:
-strip four bytes, then parse a packet whose length says nothing about them.
-Declared in the other order the length would count the tag, and every stamped
-frame would fail the craft's boundary rule: one line swapped, every command
-dead. The pin in tests/test_gcc_stamp.py reads plugin.txt and refuses that.
-
-The counter is per-interface (per vehicle): two satellites are two windows and
-must never share a number line. It is deliberately NOT persisted: a station
-restart resets the session's counter, the craft refuses the disagreement
-LOUD, and the operator heals it with one announced sync - the same story as a
-probe reconnect, with the same cure. Silent amnesia on restart is the accident
-this whole rung exists to refuse.
+This protocol must be declared after length_protocol in plugin.txt, so the
+length field does not count the prefix; tests/test_gcc_stamp.py checks the order.
+The counter is per interface (per vehicle) and not persisted: after a COSMOS
+restart, resync with GCC_SYNC.
 """
 
-try:  # the operator container has openc3; orrery's offline tests do not
+try:  # openc3 exists in the COSMOS container, not in offline tests
     from openc3.interfaces.protocols.protocol import Protocol
 except ImportError:  # pragma: no cover - test host fallback
     from typing import Any
@@ -41,39 +23,31 @@ GCC_MAX = 0x0FFFFFFF  # 28-bit window; mirrors GS_TCP_GCC_MAX in gs_tcp_app.h
 
 
 def stamp(counter: int) -> bytes:
-    """The four tag bytes for ``counter``: big-endian, tag in the leading nibble."""
+    """Return the 4-byte prefix for ``counter``: big-endian, tag in the leading nibble."""
     return ((TAG_NIBBLE << 28) | (counter & GCC_MAX)).to_bytes(PREFIX_BYTES, "big")
 
 
 class GccStampProtocol(Protocol):
     """Prepend the ground command count to every frame this interface writes.
 
-    The counter advances once per WRITE, whatever becomes of the frame: the
-    vehicle's own shadow rule (a refused command still costs its writer a
-    count). ``protocol_cmd("GCC_SYNC", count)`` sets it, and the operator's
-    cure is the two-step the vehicle's design names: sync to the VCC the row
-    reports, then let the next command carry count + 1. SYNC is state, not a
-    packet - GS_TCP_RESYNC itself is a command like any other and rides this
-    same path stamped, because for the exempt command the tag IS the argument.
-
-    There is no configuration that writes bare - an option to skip the stamp
-    is an option someone eventually enables, and a command written unnumbered
-    is a command no window can ever see.
+    The counter advances on every write, accepted or not. ``protocol_cmd("GCC_SYNC",
+    count)`` sets it to the vehicle's reported VCC so the next command carries
+    count + 1. There is no option to send without a count.
     """
 
     def __init__(self) -> None:
-        """Start at count 0: the session's first frame is 1, as at every boot."""
+        """Start at count 0 so the first frame carries 1."""
         super().__init__()
         self.counter = 0
         self.syncs = 0
 
     def write_data(self, data: bytes, extra: object = None) -> tuple[bytes, object]:
-        """Stamp, then hand the bytes on: the tag is written, never patched."""
+        """Prefix the next count to the frame."""
         self.counter = (self.counter + 1) & GCC_MAX
         return stamp(self.counter) + data, extra
 
     def protocol_cmd(self, cmd_name: str, *cmd_args: object) -> object:
-        """The operator's door into the counter: GCC_SYNC <count> | GCC_STATUS."""
+        """Handle GCC_SYNC <count> and GCC_STATUS."""
         if cmd_name == "GCC_SYNC":
             if len(cmd_args) != 1:
                 raise ValueError("GCC_SYNC takes exactly one count")
@@ -82,8 +56,8 @@ class GccStampProtocol(Protocol):
             return True
         if cmd_name == "GCC_STATUS":
             return str({"counter": self.counter, "syncs": self.syncs})
-        return False  # unknown commands stay nobody's business, unanswered
+        return False  # not handled by this protocol
 
     def write_details(self) -> dict[str, object]:
-        """The console's view: the counter the operator is betting each command on."""
+        """Return the current counter for the COSMOS interface details view."""
         return {"name": self.__class__.__name__, "counter": self.counter, "syncs": self.syncs}

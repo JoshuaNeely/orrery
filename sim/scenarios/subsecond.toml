@@ -1,26 +1,11 @@
-# sub-second fire capability plant: the chief operations plant with the FSW
-# tick dropped from 1.0 s to 0.1 s, as a bskforge TOML. Pure plant on purpose -
-# NO [spacecraft.fsw]: the flight software lives in cFS and commands through the
-# lockstep link. scripts/fleet.sh sends no commands, so this plant's tumble needs a
-# ground FCS ENABLE before fcs produces torque: tests/test_attitude_arming.py.
+# Sub-second ATS timing: the chief.toml spacecraft with the FSW tick at 0.1 s
+# instead of 1.0 s. No [spacecraft.fsw]: cFS flies it over the lockstep link,
+# and fcs produces torque only after a ground FCS ENABLE.
 #
 #   uv run python -m sim.forge_scenario --scenario sim/scenarios/subsecond.toml --duration 90
 #
-# WHY A SEPARATE SCENARIO AND NOT A KNOB. The scenario owns [simulation.dt] fsw
-# (forge_scenario refuses a --control-period that disagrees with it), and the
-# world check, sensor frames, beacon and every anchored digest ride that rate.
-# Retuning chief.toml's fsw would re-anchor every baseline that plant carries -
-# the parity record included. This file changes exactly one number that
-# matters for the capability bench (fsw 1.0 -> 0.1) and leaves the physics step
-# (dynamics = 0.1 s, the proven step) and the whole plant identical, so the only
-# thing different from chief.toml is the tick the sequencer fires on.
-#
-# fsw = 0.1 is an integer multiple of dynamics = 0.1 (k = 1): one physics step
-# per control frame. The 0.1 s frame grid is what makes a non-integer ATS tag
-# decidable - a tag of T+0.3 belongs to the frame whose timecode reads T+0.3,
-# and 0.3 s is exactly three frames here, so the sub-second fire is recorded as
-# a three-frame effect spacing rather than a sub-frame claim the grid cannot
-# resolve.
+# A separate file because changing chief.toml's fsw would change its digests.
+# At 0.1 s a T+0.3 ATS tag lands exactly three frames later.
 
 [simulation]
 name = "sub-second capability plant"
@@ -28,10 +13,7 @@ duration = 90.0
 
 [simulation.dt]
 dynamics = 0.1
-# fsw is the FSW tick: the world check, sensor frames, beacon and every
-# anchored digest ride this rate. At 0.1 s the beacon resolves a tenth of a
-# second, which is the resolution the sub-second tag rule needs. It must stay an
-# integer multiple of dynamics; retuning it re-anchors every baseline.
+# FSW tick; must be an integer multiple of dynamics. Changing it changes digests.
 fsw = 0.1
 
 [world]
@@ -46,7 +28,7 @@ position = [1.496e11, 0.0, 0.0]
 type = "centered_dipole"
 
 [[spacecraft]]
-name = "chief"  # operational identity: the COSMOS target derives from it (SAT_CHIEF)
+name = "chief"  # COSMOS target SAT_CHIEF
 
 [spacecraft.hub]
 mass = 300.0
@@ -69,8 +51,6 @@ sigma_BN = [0.05, -0.08, 0.11]
 omega_BN_B = [0.05, -0.04, 0.03]
 
 # --- actuators: three orthogonal reaction wheels -----------------------------
-# Identical to chief.toml: the capability bench records WHEN a command fires,
-# not a different actuator, so the actuator is the proven one.
 
 [[spacecraft.effectors]]
 type = "reactionWheels"
@@ -94,9 +74,8 @@ max_speed = 628.0
 max_torque = 2.0
 jitter_model = "none"
 
-# --- sensing: the suite the FSW gets to know the universe through -----------
-# Identical to chief.toml. The torque rule is -Kp . omega off the IMU gyro, so
-# the rate is load-bearing; the rest is the attitude knowledge the loop expects.
+# --- sensing ----------------------------------------------------------------
+# Same suite as chief.toml; fcs damps rate from the IMU gyro.
 
 [[spacecraft.sensors]]
 type = "imuSensor"
@@ -143,9 +122,7 @@ type = "magnetometer"
 name = "mag"
 noise_sigma = 1.0e-8
 
-# The vehicle's own GNSS opinion - the manifest picks the part,
-# the plant builds a SimpleNav receiver from it. Delete this block and the
-# NavState stream (0x08CF) goes silent: absence declared, not zero-filled.
+# GNSS receiver (SimpleNav). Without it the NavState stream is absent.
 [[spacecraft.sensors]]
 type = "gpsReceiver"
 name = "gnss"

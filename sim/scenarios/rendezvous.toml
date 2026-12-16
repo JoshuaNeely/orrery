@@ -1,28 +1,11 @@
-# RENDEZVOUS rung: the chaser transfers up to a 10 km stand-off and stares.
+# Rendezvous: chief starts 80 km below deputy, climbs with two ground-computed
+# burns stored in one ATS, then points its camera (body -Z) at deputy and holds
+# it from a 10 km stand-off. Pointing: sim/gaze.py; burn plan and phasing:
+# sim/rendezvous_ats.py. tests/test_rendezvous.py checks this file against the plan.
 #
-# One fleet, two vehicles, one truth: the CHIEF is born 80 km below its
-# deputy on the same circular-plane geometry, climbs on two ground-computed
-# burns stored in one ATS, and - from the second the plan says so, not before
-# - steers its camera boresight (body -Z) onto the deputy and holds it. The
-# transfer machinery is the Hohmann rung's; the one new rule is sim/gaze.py,
-# and the arithmetic that phases this file lives in sim/rendezvous_ats.py.
-#
-#
-# The numbers below are DERIVED, not folk-art: tests/test_rendezvous.py
-# re-computes every vector from sim.rendezvous_ats.plan() and refuses drift
-# between this file and the ground plan. The deputy's birth angle is the
-# phasing knob: a single Hohmann fixes arrival time and place together, so
-# the only way to arrive NEAR someone is to start with the geometry already
-# solved - the deputy rides 10 km ahead of the arrival point at the leg-2
-# second, and 220 km away at the first.
-#
-# Pure plants on purpose - NO [spacecraft.fsw]: the flight software lives
-# in cFS and commands through the lockstep link, exactly like the burn,
-# fuel, and Hohmann eras. Both vehicles are born-quiet (no attitude at
-# birth, no loop ENABLEd): the transfer legs fly along EXACT prograde body
-# axes that equal the inertial axes while the body stays quiet, and the
-# wheels only ever meet the stare - pointing and burning never share a
-# second, because the flight sequence sequences them.
+# No [spacecraft.fsw]: cFS commands both vehicles over the lockstep link. Both
+# start with zero attitude and rate, so burns fly along prograde body axes;
+# pointing and burning never overlap.
 
 [simulation]
 name = "rendezvous fleet: transfer up, then the stare"
@@ -30,9 +13,7 @@ duration = 3600.0
 
 [simulation.dt]
 dynamics = 0.1
-# fsw is the FSW tick: the world check, sensor frames, beacon and every
-# anchored digest ride this rate. It must stay an integer multiple of
-# dynamics - the burn allocator spends its quotas here, tick by tick.
+# FSW tick; must be an integer multiple of dynamics. Burn quotas are spent per tick.
 fsw = 1.0
 
 [world]
@@ -46,17 +27,12 @@ position = [1.496e11, 0.0, 0.0]
 [environment.magnetic_field]
 type = "centered_dipole"
 
-# --- vehicle 0: chief, the CHASER --------------------------------------------
-# The Hohmann plant's bones - 150 kg bus, along-track 50 N pair (two 30 N
-# devices per axis), CoM-plane thruster lines (pure force), born-quiet
-# attitude - with one deliberate change: an 8.0 kg tank, sized by the ground
-# plan (both burns spend 6.83 kg, 15% margin) instead of the Hohmann bench's
-# 5.5 kg, whose third over-priced run exists to meet the dry door. This
-# mission's verdict is the RENDEZVOUS, not the starvation: the tank must
-# carry the plan and stay honest in the books.
+# --- vehicle 0: chief, the chaser --------------------------------------------
+# hohmann.toml's 150 kg bus and 50 N along-track thrust, with an 8.0 kg tank:
+# the plan spends 6.83 kg, leaving 15% margin.
 
 [[spacecraft]]
-name = "chief"  # instance 0: the ATS rides its proven CF path (cf-put era)
+name = "chief"  # instance 0
 
 [spacecraft.hub]
 mass = 150.0
@@ -71,8 +47,7 @@ type = "rv"
 
 [spacecraft.orbit.rv]
 position = [6.92e6, 0.0, 0.0]
-# SI - metres per second (the chief.toml lesson). Circular at 6920 km:
-# sqrt(mu/r) = 7589.5467 m/s, the ground plan's own constant.
+# SI units. Circular at 6920 km: sqrt(mu/r) = 7589.5467 m/s, as in the plan.
 velocity = [0.0, 7589.546750, 0.0]
 
 [spacecraft.attitude.initial]
@@ -101,9 +76,8 @@ max_speed = 628.0
 max_torque = 2.0
 jitter_model = "none"
 
-# six devices, Co-located at the hub origin on purpose: pure force, no
-# moment; the along-track PAIRS give a 50 N burn honest authority (60 N of
-# room per in-plane axis), the same arrangement the Hohmann era measured.
+# Six thrusters at the hub origin: pure force, no torque. Along-track pairs
+# give 60 N of authority per in-plane axis for a 50 N burn.
 
 [[spacecraft.effectors]]
 type = "thrusters"
@@ -139,9 +113,9 @@ position_B = [0.0, 0.0, 0.0]
 max_thrust = 30.0
 
 [spacecraft.effectors.fuel_tank]
-fuel_mass = 8.0  # kg - plan price 6.832 kg (68 s + 66 s at 50 N, Isp 100 s)
+fuel_mass = 8.0  # kg; the plan uses 6.832 kg (68 s + 66 s at 50 N, Isp 100 s)
 
-# --- sensing: the suite the FSW gets to know the universe through -----------
+# --- sensing ----------------------------------------------------------------
 
 [[spacecraft.sensors]]
 type = "imuSensor"
@@ -181,19 +155,13 @@ name = "gnss"
 [spacecraft.logging.state]
 sample_time = 1.0
 
-# --- vehicle 1: deputy, the STATION -------------------------------------------
-# The vehicle that never moves: born on the 7000 km circular the chaser
-# climbs TO, at the phase the plan solved so it rides 10 km ahead of the
-# arrival point. Its birth vectors are DERIVED digits (target_birth());
-# tests/test_rendezvous.py refuses drift between this file and the plan.
-# No tank, no thrusters: the station's job is to be found and held in
-# frame, and the camera that finds it rides the CHIEF (see [[camera]] at
-# the foot of this file). The stare is still GRADED by exact geometry
-# - boresight against truth LOS - because pixels are never a record;
-# the hardware exists so the playback shows what the arithmetic means.
+# --- vehicle 1: deputy, the target ------------------------------------------
+# Never maneuvers: on the 7000 km circular orbit, phased to sit 10 km ahead of
+# chief's arrival point (rendezvous_ats.target_birth()). No thrusters or tank.
+# Pointing is checked geometrically (boresight vs. true line of sight).
 
 [[spacecraft]]
-name = "deputy"  # instance 1: the second block, the second port set
+name = "deputy"  # instance 1
 
 [spacecraft.hub]
 mass = 150.0
@@ -207,9 +175,8 @@ izz = 270.0
 type = "rv"
 
 [spacecraft.orbit.rv]
-# 7000 km circular, born 0.029577 rad (206 km along-track) ahead of the
-# chaser: at the leg-2 second that lead reads as the 10 km stand-off the
-# chaser arrives into.
+# 7000 km circular, 0.029577 rad (206 km) ahead of chief; at the second burn
+# this becomes the 10 km stand-off.
 position = [6996966.131097, 206070.279966, 0.0]
 velocity = [-222.145331, 7542.782753, 0.0]
 
@@ -258,20 +225,11 @@ name = "gnss"
 [spacecraft.logging.state]
 sample_time = 1.0
 
-# --- the staring camera, as hardware ---------------------------------------------
-# The rule (sim/gaze.py) steers -Z_B and the verdict band is 80% of THIS
-# lens's half-FOV: axis and hardware are one object, and
-# tests/test_rendezvous.py refuses drift between the two. A [[camera]]
-# entry is a real Basilisk device - the recorder's stream carries its
-# config, so the FOV cone rides the recording and the playback shows the camera
-# doing what the arithmetic says it did. The renderer feeds the device its
-# renders; snap mode is the ruling here: frames exist ONLY on
-# command: no cadence, no store, no airgap traffic. Optics, not paper.
-# This block needs a visualization to register with, so the section
-# below opens one: enabled WITHOUT live_stream or save_file never opens
-# a socket (the perpetual fleet's precedent) - a plain, unrecorded world
-# still boots with no renderer, and the bench's --viz-record is what
-# puts the camera into a recording.
+# --- chief's camera ---------------------------------------------------------------
+# The pointing check's band is 80% of this lens's half-FOV
+# (tests/test_rendezvous.py). Snap mode: frames only on command, so the store
+# stays empty unless a frame is requested. [visualization] without live_stream or
+# save_file opens no socket; the bench's --viz-record adds a recording.
 
 [visualization]
 enabled = true
@@ -281,26 +239,17 @@ broadcast_stream = false
 [[camera]]
 parent = "chief"
 camera_id = 1
-render_rate = 5.0           # s per render tick; each tick costs one renderer
-                            # latency - 58 min of physics still owns this flight
+render_rate = 5.0           # s per render tick
 resolution = [512, 512]
-field_of_view = 0.05        # rad, FULL: half is 0.025, and the verdict band
-                            # (POINTING_MAX_RAD = 0.020) is 80% of that half -
-                            # the graded camera IS this lens, pinned by test
-sigma_CB = [1.0, 0.0, 0.0]  # 180 deg about body +X: the camera's view axis
-                            # lands exactly on -Z_B, the line the rule steers
-camera_pos_B = [0.0, 0.0, 0.0]  # hub-mounted like the nozzles: an aim point,
-                                # not a parallax source at 4 km
+field_of_view = 0.05        # rad, full angle; POINTING_MAX_RAD = 0.020 is 80% of the half-angle
+sigma_CB = [1.0, 0.0, 0.0]  # 180 deg about body +X: camera axis along -Z_B
+camera_pos_B = [0.0, 0.0, 0.0]  # hub-mounted
 sky_box = "black"
-record_mode = "snap"        # commanded frames only; the vehicle stores nothing
+record_mode = "snap"        # frames only on command
 
-# The outlet still needs a sized recorder - bskforge's rule: a store with no
-# declared capacity cannot say when it is full. Snap mode keeps the promise
-# the other way: the door only opens on command, and no bench commands one,
-# so this volume ships EMPTY. Small on purpose: the camera exists to LOOK, and
-# a 256-frame pocket is what an operator's "hold that" deserves.
+# Onboard store for the camera (bskforge requires a capacity).
 [[store]]
 parent = "chief"
 payload = "cam"
-capacity_bytes = 4194304     # 4 MiB: ~250 frames of the deputy on black
+capacity_bytes = 4194304     # 4 MiB
 capacity_files = 256

@@ -1,9 +1,7 @@
 """Parse cFS EDS (CCSDS SOIS SEDS) XML into a flat model of packets.
 
-The mission's EDS XML trees (cFE modules, apps, mission defines) are the
-single source of truth for message layouts; this module resolves the
-``${NS/NAME}`` constants, follows ``baseType`` chains, and flattens
-container types into bit-level fields ready for code emission.
+Resolves ``${NS/NAME}`` constants, follows ``baseType`` chains and flattens
+container types into bit-level fields for code generation.
 """
 
 from __future__ import annotations
@@ -58,19 +56,10 @@ def _find_any(elem: ET.Element, *paths: str) -> ET.Element | None:
 
 
 def _parse_states(entry: ET.Element) -> dict[int, str]:
-    """Read ``<States><State name="LOCKED" value="2"/></States>`` off an entry.
+    """Return an entry's enumeration as ``{value: name}``, or an empty dict.
 
-    cFS's SEDS carries an entry's enumeration inline on the entry itself, and
-    the model keeps it as ``{value: name}`` so the generated ground defs print
-    STATE lines and an operator screen reads a WORD instead of a number. An
-    entry with no ``<States>`` is the ordinary case and returns nothing; a
-    value that is not an integer (decimal or ``0x``) is skipped rather than
-    guessed, because a mis-numbered state is worse than no state at all.
-
-    The standard SEDS shape - ``Constraints/EnumeratedValueConstraint/
-    EnumerationList/Enumeration`` (label + value), which the mission EDS uses
-    for its own enums - parses to the same map: one model truth, so the COSMOS
-    defs, the ICD workbook, and every screen read the SAME words.
+    Reads both cFS's inline ``<States>`` and the standard SEDS
+    ``EnumerationList/Enumeration`` form. Non-integer values are skipped.
     """
     out: dict[int, str] = {}
     box = _find_local(entry, "States")
@@ -106,7 +95,7 @@ class Constants:
         self._cache: dict[str, int] = {}
 
     def load_mission_file(self, path: Path) -> None:
-        """All ``<Define>``s in a file; package-scoped where enclosed."""
+        """Return all ``<Define>``s in a file, package-scoped where enclosed."""
         self._scan_defines(ET.parse(path).getroot())
 
     def _scan_defines(self, root: ET.Element) -> None:
@@ -132,7 +121,7 @@ class Constants:
             self._expr[f"{ns}/{name}"] = value
 
     def value_text(self, name: str, _seen: frozenset[str] = frozenset()) -> str:
-        """Fully ``${...}``-expanded text of a constant (may be non-numeric)."""
+        """Return the fully expanded text of a constant (may be non-numeric)."""
         if name in _seen:
             raise ValueError(f"cyclic EDS constant: {name}")
         try:
@@ -146,7 +135,7 @@ class Constants:
         return expanded
 
     def resolve(self, name: str) -> int:
-        """Numeric value of a constant."""
+        """Return the numeric value of a constant."""
         if name not in self._cache:
             self._cache[name] = _eval_int(self.value_text(name))
         return self._cache[name]
@@ -169,10 +158,8 @@ class Leaf:
     cbase: str  # uint | int | float | string | binary
     states: dict[int, str] = field(default_factory=dict)
     array_count: int = 1
-    big_endian: bool = False  # wire order; False = target-native (x86 = LE)
-    # the entry's own shortDescription: wire bytes have no prose, so this is
-    # the ONE human-facing sentence the schema carries (the ICD reads it; the
-    # COSMOS defs never had it and keep their generic text)
+    big_endian: bool = False  # False = little-endian
+    # EDS shortDescription, used by the ICD workbook and COSMOS defs.
     description: str = ""
 
 
@@ -202,7 +189,7 @@ class Packet:
     subtype_payloads: dict[str, list[Item]] = field(default_factory=dict)
 
     def byte_offset(self, leaf_suffix: str) -> int:
-        """Byte offset of the first item whose name ends with ``leaf_suffix``."""
+        """Return the byte offset of the first item whose name ends with ``leaf_suffix``."""
         bits = 0
         for item in self.items:
             if item.name.endswith(leaf_suffix):
@@ -213,18 +200,14 @@ class Packet:
         raise KeyError(f"{self.name}: no item ending with {leaf_suffix}")
 
     def total_bytes(self) -> int:
-        """Size of the packet per the EDS layout."""
+        """Return the packet size per the EDS layout."""
         bits = sum(i.bits for i in self.items)
         if bits % 8 != 0:
             raise ValueError(f"{self.name}: size not byte aligned")
         return bits // 8
 
     def wire_get(self, data: bytes, leaf_suffix: str) -> int:
-        """Decode an integer item from a captured packet, per model layout.
-
-        Width and wire order come from the EDS (headers big-endian, payload
-        target-native), so callers never hardcode offsets or byte order.
-        """
+        """Decode an integer item from a captured packet using the EDS width and byte order."""
         off = self.byte_offset(leaf_suffix)
         leaf = next(i for i in self.items if i.name.endswith(leaf_suffix))
         if not isinstance(leaf, Leaf):
@@ -257,11 +240,8 @@ class Eds:
 
     # ---- loading -------------------------------------------------------- #
 
-    # One typo in NASA's CF EDS, repaired at load time instead of in the core.
-    # The wire carries 180-byte EOTs either way; the ground just cannot read
-    # them. Drop an entry when the pin moves past the upstream fix: a repair
-    # that finds nothing to repair is reported as a warning below, so this
-    # table cannot quietly fossilize.
+    # Upstream EDS typos corrected in memory at load time. A repair whose target
+    # is absent produces a warning; delete the entry then.
     VENDOR_REPAIRS: ClassVar[dict[str, tuple[str, str]]] = {
         "apps/cf/eds/cf.xml": (
             "${CFE_MISSION/CF_EOT_TLM_TOPICID)}",
@@ -270,12 +250,7 @@ class Eds:
     }
 
     def _vendor_repaired(self, path: Path) -> str:
-        """File text with this mission's known upstream typos corrected.
-
-        The core file on disk is never touched: the repair lives in memory,
-        between the pristine checkout and the model, where it can be named,
-        counted and deleted.
-        """
+        """Return the file text with known upstream typos corrected; the file is not modified."""
         text = path.read_text()
         repair = next(
             (rule for name, rule in self.VENDOR_REPAIRS.items() if path.as_posix().endswith(name)),
@@ -293,12 +268,9 @@ class Eds:
         return text.replace(broken, fixed)
 
     def load_xml(self, path: Path, mission: bool = False) -> None:
-        """Load one XML file: mission defines and/or data-type packages.
+        """Load one XML file of mission defines and/or data-type packages.
 
-        A ``DesignParameters`` root is defines-only. The mission
-        directory also holds ``PackageFile`` roots (the custom app packages),
-        so being in the mission list does not by itself mean "defines only":
-        those parse as packages like any module EDS.
+        A ``DesignParameters`` root is defines-only; ``PackageFile`` roots parse as packages.
         """
         root = ET.fromstring(self._vendor_repaired(path))
         self.constants._scan_defines(root)
@@ -331,7 +303,7 @@ class Eds:
             raise UnknownType(ref) from exc
 
     def _bits_attr(self, enc: ET.Element | None, default: str) -> int:
-        """SizeInBits that may itself be a ``${...}`` reference."""
+        """Return SizeInBits, expanding a ``${...}`` reference."""
         if enc is None:
             return int(default)
         return self.constants.expand_to_int(enc.get("sizeInBits", default))
@@ -339,20 +311,13 @@ class Eds:
     def leaf(self, ref: str, name: str, depth: int = 0, ctx: str = "") -> list[Item]:
         """Resolve a type reference to flat leaf items (may be several)."""
         kind, elem, owner = self._lookup(ref, ctx)
-        # CCSDS/CFE_HDR go on the wire network-order (the message module
-        # encodes them), and explicit byteOrder="bigEndian" says the same;
-        # everything else is a C struct field: target-native order (x86 LE).
+        # CCSDS/CFE_HDR and byteOrder="bigEndian" are big-endian; all else is little-endian.
         enc = _find_any(elem, "IntegerDataEncoding", "RealDataEncoding", "FloatDataEncoding")
         be = owner in ("CCSDS", "CFE_HDR") or (
             enc is not None and enc.get("byteOrder") == "bigEndian"
         )
         items = self._leaf_impl(kind, elem, owner, name, depth)
-        # The TYPE's own sentence is prose the field inherits when nothing
-        # more specific said anything: cFE's SEDS put the real words on the
-        # types (ClockState is "Enumerated types identifying the quality of
-        # the current time"), and only a renderer that reads them spares the
-        # operator a shrug. A leaf that already has words keeps its own -
-        # deeper (more specific) prose always wins over this fallback.
+        # Leaves without a description inherit the type's shortDescription.
         prose = elem.get("shortDescription", "")
         if prose:
             for item in items:
@@ -383,8 +348,7 @@ class Eds:
         if kind == "BooleanDataType":
             return [Leaf(name, 1, "uint")]
         if kind == "StringDataType":
-            # strings carry an explicit `length` in characters, no encoding
-            # child; "string" (not "binary") so the ground defs stay text
+            # strings have a `length` in characters and no encoding child
             length = elem.get("length", "0")
             return [Leaf(name, 8 * self.constants.expand_to_int(length), "string")]
         if kind == "BinaryDataType":
@@ -410,7 +374,7 @@ class Eds:
             inner = self.leaf(ref_elem, name, depth + 1, owner)
             if len(inner) == 1 and count <= 64:
                 return [_index(inner[0], i) for i in range(count)]
-            # multi-field arrays or huge arrays: emit as opaque binary blob
+            # multi-field or large arrays become one binary blob
             return [Leaf(name, _bits(inner) * count, "binary")]
         if kind == "ContainerDataType":
             return self.container_items(elem, name, depth, owner)
@@ -436,11 +400,9 @@ class Eds:
                 try:
                     leaves = self.leaf(ref, f"{prefix}.{sub}", depth + 1, owner)
                 except UnknownType:
-                    # An entry we cannot size would misalign every later
-                    # field: keep the failure loud, the caller skips packet.
+                    # An unsized entry would misalign later fields; the caller skips the packet.
                     raise
-                # arraySize repeats the entry's type: ignoring it would
-                # silently shrink a packet, so the repeat happens here.
+                # arraySize repeats the entry's type.
                 count = self.constants.expand_to_int(entry.get("arraySize", "1"))
                 if count > 1:
                     if len(leaves) == 1 and count <= 64:
@@ -448,10 +410,7 @@ class Eds:
                     else:
                         leaves = [Leaf(f"{prefix}.{sub}", _bits(leaves) * count, "binary")]
                 elif len(leaves) == 1 and isinstance(leaves[0], Leaf):
-                    # an enumeration the ENTRY declares rides onto the one
-                    # scalar it became; an entry that declares nothing must
-                    # not silence what its type already carries (the TIME
-                    # SYNC wrapper squashed its payload's FOLLOW/FREEZE).
+                    # The entry's own enumeration overrides the type's, if it has one.
                     own = _parse_states(entry)
                     if own:
                         leaves[0].states = own
@@ -459,15 +418,11 @@ class Eds:
                 if prose:
                     own = [lf for lf in leaves if isinstance(lf, Leaf)]
                     if own and all(lf.description == own[0].description for lf in own):
-                        # scalar or array: the entry speaks for EVERYTHING
-                        # it became - every array element means the same,
-                        # and the entry's word on a scalar outranks the
-                        # generic sentence its type carries
+                        # scalar or array: the entry's description replaces the type's
                         for lf in own:
                             lf.description = prose
                     else:
-                        # struct: sub-entries keep their own sentences and
-                        # the group's words fill only the silent ones
+                        # struct: fill only sub-entries with no description
                         for lf in own:
                             lf.description = lf.description or prose
                 items.extend(leaves)
@@ -476,9 +431,7 @@ class Eds:
                     Padding("padding", self.constants.expand_to_int(entry.get("sizeInBits", "0")))
                 )
             elif tag == "ErrorControlEntry":
-                # e.g. the command checksum byte: model as an opaque uint8,
-                # carrying the schema's own words about it (cfe_hdr says
-                # "Checksum, calculated by ground system")
+                # e.g. the command checksum byte, modelled as a uint8
                 items.append(
                     Leaf(
                         f"{prefix}.{entry.get('name', 'ErrorControl')}",
@@ -490,7 +443,7 @@ class Eds:
         return items
 
     def bits_of_ref(self, ref: str) -> int:
-        """Total size of a type in bits (for PKT length sanity)."""
+        """Return the total size of a type in bits."""
         return _bits(self.leaf(ref, "x"))
 
     # ---- packets ---------------------------------------------------------- #
@@ -508,12 +461,9 @@ class Eds:
         return packets
 
     def topic_to_msgid(self, direction: str, topic: int, instance: int = 1) -> int:
-        """Map an EDS topic ID to a runtime MsgId (cpu ``instance``, default 1).
+        """Map an EDS topic ID to a runtime MsgId for CPU ``instance`` (default 1).
 
-        Exact replica of ``CFE_MissionLib_MapListener/PublisherComponent``
-        for V1 headers: region decides the type/global signature bits, the
-        topic contributes its offset within the region (8 bits), the CPU
-        instance goes into bits 8-9.
+        Replicates ``CFE_MissionLib_MapListener/PublisherComponent`` for V1 headers.
         """
         c = self.constants
         if direction == "cmd":
@@ -601,14 +551,10 @@ class Eds:
     def _function_codes(
         self, pkg_name: str, root_type: str, base_items: list[Item]
     ) -> tuple[dict[str, int], dict[str, list[Item]]]:
-        """Containers constrained on Sec.FunctionCode under this command type.
+        """Return the FC map of a command type and each subtype's payload leaves.
 
-        Returns the FC map and, for each constrained subtype that carries a
-        payload (EDS containers like SC's StartAtsCmd: base CMD plus a
-        payload EntryList), the payload leaves past the base command items.
-        Flight dispatches with exact struct sizes (classic sc_dispatch, not
-        the EDS dispatcher), so a flat ground view of these commands lies:
-        the dictionary and the ATS composer need the subtype's real length.
+        Flight checks exact struct sizes, so the dictionary and ATS composer need each
+        subtype's own payload.
         """
         chain: set[str] = set()
         frontier = [(pkg_name, root_type)]
@@ -641,7 +587,7 @@ class Eds:
 
 
 class UnknownType(Exception):
-    """A type reference could not be resolved (caller may skip packet)."""
+    """Raised when a type reference cannot be resolved; the caller may skip the packet."""
 
 
 def _index(item: Item, i: int) -> Item:
@@ -670,12 +616,8 @@ def load_eds(cfs_root: Path, mission_def_files: list[Path], extra_files: list[Pa
     The checkout file list comes from :func:`codegen.eds_sources.core_xml_files`,
     the same enumeration the EdsLib runtime-database build in ``edslink/`` uses.
 
-    A mission app package passed in ``extra_files`` SHADOWS the core file of
-    the same name (the rule :func:`codegen.eds_sources.all_xml_files` states):
-    the mission rewrites an app's wire rule together with its dictionary, and
-    this runtime model is what every ground decoder builds from - if it still
-    read the core's copy, the craft's widened SC_HK row would misparse two
-    fields deep while every pinned width still described the old wire.
+    A mission app package in ``extra_files`` replaces the core file of the same name
+    (see :func:`codegen.eds_sources.all_xml_files`).
     """
     eds = Eds()
     shadowed = {path.name for path in extra_files}
@@ -691,14 +633,7 @@ def load_eds(cfs_root: Path, mission_def_files: list[Path], extra_files: list[Pa
 
 
 def humanize_field(name: str) -> str:
-    """Last-resort prose: the field's own name, spoken as words.
-
-    Nothing in the schema is silent in a worse way than a shrug: when the
-    entry and the type carry no sentence (a bare CFE_TBL sub-field, a CF
-    spare byte), saying exactly what the name says - "subseconds", "num
-    val requests" - is still the truth, and beats "auto-generated from
-    EDS", which described the file's build system, not the field.
-    """
+    """Return a field name as lowercase words, used when the EDS has no description."""
     last = name.rsplit(".", 1)[-1]
     words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", last)
     words = re.sub(r"[_\s]+", " ", words)

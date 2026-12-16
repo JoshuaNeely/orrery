@@ -1,348 +1,241 @@
 # orrery
 
-orrery runs a complete mission loop on one workstation: Basilisk physics
-simulating the spacecraft, flight software built on NASA core Flight Software
-(cFS) running in real closed loop, OpenC3 COSMOS as the ground station, and
-scryer as the scene generator behind what the cameras see.
+orrery is a build-your-own-satellite simulator. You describe spacecraft in a
+TOML scenario file; orrery flies them with NASA cFS flight software in closed
+loop against a Basilisk physics simulation, with OpenC3 COSMOS as the ground
+station and scryer rendering what the cameras see.
 
-A scenario file defines the mission. Each spacecraft it declares runs as its
-own flight-software container with its own ground services, and the shared
-simulation advances only when every vehicle has acknowledged the control tick
-— one world, every vehicle on the same clock. Ports, ground-station targets,
-command and telemetry definitions, and the acceptance checks that prove them
-are all generated from the same definition, so the simulator, the flight
-software, and the ground station can never disagree about what was built.
+Each spacecraft runs its own flight-software container with its own ground
+link. One Basilisk process (the *world*) simulates every spacecraft and steps
+only when every flight computer has acknowledged the tick (lockstep). Ports,
+COSMOS targets, command and telemetry definitions, startup tables and
+acceptance checks are all generated from the scenario and the registries, so
+the simulation, the flight software and the ground station agree on what was
+built.
 
-## Getting started
+## Quick start
 
 Requirements: Linux or macOS with **Docker** and **[uv](https://docs.astral.sh/uv/)**.
-No cFS source, no COSMOS checkout, no Python setup, no Rust toolchain for the
-cameras and no Vulkan driver to install — the build fetches and pins those itself.
-Writing your own mission? Start at
-[docs/your_first_mission.md](docs/your_first_mission.md) — no prior knowledge
-of cFS or Basilisk assumed.
+The build fetches and pins cFS, COSMOS, Basilisk and scryer itself.
+New to scenarios? Start with [docs/your_first_mission.md](docs/your_first_mission.md).
 
 ```bash
 git clone https://github.com/stephen-ritter/orrery && cd orrery
 
-scripts/fleet.sh up sim/scenarios/twin_ops.toml # everything, then 2 vehicles, one world
-scripts/fleet.sh status                         # who is up, the world's latest line, the last receipt
-scripts/fleet.sh run sim/scenarios/twin_ops.toml # up, fly the duration, land the evidence, stop
-scripts/fleet.sh down                           # stop politely (the world prints its digest at its own end)
+scripts/fleet.sh up sim/scenarios/twin_ops.toml       # build if needed, launch 2 spacecraft
+scripts/fleet.sh status sim/scenarios/twin_ops.toml   # containers, world log, last flight record
+scripts/fleet.sh run sim/scenarios/twin_ops.toml      # launch, fly the duration, save results, stop
+scripts/fleet.sh down                                 # stop; the world prints its trajectory digest
 ```
 
-One command, cold. `compose.yml` carries the whole bootstrap as two init services
-the fleet waits on, so nothing flight-side boots before the flight binary this
-tree built has been compiled and stamped, and nothing Python-side boots before
-the Basilisk engine and the EDS binding exist:
+Optional ground station:
+
+```bash
+scripts/cosmos_stack.sh    # fetch COSMOS at the cosmos.lock pin, start it, load the
+                           # orrery plugin; then open http://localhost:2900
+```
+
+## How a launch works
+
+`scripts/fleet.sh` is the entry point. It derives ports from the scenario,
+writes each spacecraft's startup table and app list, starts `compose.yml`, and
+waits until each spacecraft logs that it booted its own startup table on its
+own ports. Two init services run first:
 
 1. **`mission`** builds `orrery-cfs:dev`, fetches the cFS core pinned by
-   `cfs_mission/cfs.lock`, builds each named vehicle's plane
-   (`cfs_mission/mission/build-<vehicle>`) from the app list that vehicle's
-   scenario implies, and stamps each binary with a content hash of the sources
-   it was built from. Incremental on a warm tree.
-2. **`sync`** builds the Basilisk engine image, resolves `uv.lock` into the
-   engine volume, and builds the EdsLib binding inside that same interpreter.
+   `cfs_mission/cfs.lock`, builds each spacecraft's firmware
+   (`cfs_mission/mission/build-<vehicle>`) from the app list its scenario
+   implies, and stamps it with a hash of its sources. Unchanged builds are
+   reused.
+2. **`sync`** builds the Basilisk image, installs `uv.lock` into the engine
+   volume, and builds the EdsLib Python binding.
 
-A finished flight leaves a record. `run` waits for the world, lands its log and
-camera frames under `state/flights/<stem>-<utc>/`, and only then takes the fleet
-down — the frame store lives inside the world container, so a teardown that came
-first would delete the run's only evidence. `fleet.sh wait` does that half alone,
-after an `up` from another shell, and `status` names a plant's newest receipt:
-verdict, exit code, frames, and where the log is.
+A scenario with `[[camera]]` also starts **`render`**: scryer, built into
+`orrery-render:dev` at the commit `scryer.lock` pins, and staged by
+`scripts/renderer.sh`. It renders headless with Mesa's software rasterizer, so
+no GPU is required. `RENDER_GPU=dri` or `RENDER_GPU=nvidia` passes a host GPU to
+the container, and `RENDERER=scryer-host` runs a local scryer build instead.
 
-A scenario carrying `[[camera]]` brings up one more service: **`render`** — scryer,
-built into `orrery-render:dev` at the commit `scryer.lock` pins. Not an init service:
-a world without a camera needs no generator, so `scripts/renderer.sh` stages it with
-the world and `scripts/fleet.sh down` clears it. Rendering is headless and the image
-carries Mesa's software rasterizer, so a machine with no GPU still draws;
-`RENDERER=scryer-host` runs a checkout's own build against this machine's GPU, and
-`RENDER_GPU=dri` or `nvidia` hands the container the card. Which device drew a
-flight's frames is in that flight's renderer record.
+`fleet.sh run` (or `fleet.sh wait` for a fleet started elsewhere) copies the
+world log, camera frames and a flight record to `state/flights/<stem>-<utc>/`
+before teardown, because the frames live inside the world container.
 
-`scripts/fleet.sh` is the documented door (bare `docker compose up` works once
-`ORRERY_UID`/`ORRERY_GID` are exported, but skips the checks `fleet.sh` performs
-— see [The fleet](#the-fleet)):
+Running `docker compose up` directly needs the host ids exported, and skips the
+checks `fleet.sh` performs:
 
 ```bash
 export ORRERY_UID="$(id -u)" ORRERY_GID="$(id -g)"
 ```
 
-Those two are required, not defaulted. Compose resolves them into every container's
-`user:`, and the init services build into this checkout: a build with no ids runs as
-root and leaves a tree its owner cannot rebuild. `scripts/mission_build.sh` is the
-standalone build for when you have edited flight software and want the receipt on its
-own.
+`scripts/mission_build.sh` builds the flight software on its own.
 
-Want ground control too (optional; the fleet runs without it):
+## Features
 
-```bash
-scripts/cosmos_stack.sh    # fetches COSMOS to the cosmos.lock pin, starts it,
-                           # installs the orrery plugin — then http://localhost:2900
-```
+Every feature below is covered by `bash scripts/verify.sh`: offline tests, the
+build, and an end-to-end mission (`scripts/mission.sh`, about five minutes).
 
-Adding a vehicle means editing two places — the scenario block and a service
-pair in `compose.yml`; `docs/adding_a_spacecraft.md` walks through it.
-
-## Capabilities
-
-Every capability below is proven by the acceptance ladder:
-`bash scripts/verify.sh` runs the offline checks, the build, and THE MISSION:
-one satellite, ten features, one report (about five minutes).
-
-**Vehicle fleet from one scenario.** Each `[[spacecraft]]` block gets its own
-container, lockstep gate, port block, and COSMOS targets — all derived from the
-block, never declared twice. A perpetual run (`DURATION=inf`) stops on request
-at a tick boundary and prints its trajectory digest.
-
-**Closed-loop flight software.** Attitude control with a supervisor that
-detects faults, refuses invalid commands, and recovers on a live bus. Burn
-requests are validated before execution — malformed asks and overlapping burns
-are rejected before anything reaches the simulation. Stored sequences (`sc`,
-pristine upstream) hold complete command images with whole-second execution
-tags and run them aboard on the simulation clock, with no further ground
-contact: the ground composes the table against the EDS dictionary, the craft
-refuses a malformed one before it can fly, and a tag already in the past is
-skipped rather than executed.
-
-**Fuel-limited thrust authority.** Thrusters allocate force per control tick,
-and a tick the hardware cannot fully deliver is counted and visible in truth.
-A declared fuel tank drains natively as the thrusters fire, and the simulation
-prices every tick before applying it — reducing asks the remaining stock
-cannot cover and withholding ticks entirely once the tank is empty, to exactly
-zero. The spacecraft itself carries no fuel sensor and makes no fuel claim;
-fuel is reported only on the simulation's truth stream.
-
-**Orbital transfers.** Hohmann transfers are flown ground-side as a sequence
-of the same burn commands an operator sends: an initial burn raises the
-apoapsis, the second burn fires at the apoapsis detected from the truth
-stream, and the result is verified from the orbit itself — eccentricity
-collapsing, radius holding steady on a confirmation coast. The deliberate
-absence of a dedicated transfer command is the design: flight software
-executes primitives, and the ground composes them into maneuvers.
-
-**Separate craft and world telemetry.** The spacecraft's telemetry reports
-what it commanded; the truth stream reports what the simulation applied. The
-two are distinct packets on distinct wires by construction, divergence between
-them is expected under fuel exhaustion or hardware saturation, and the sim is
-the only place both are visible.
-
-**Camera operations across the airgap.** scryer, orrery's own scene generator
-(headless Vulkan in its own container, built at the commit `scryer.lock` pins and
-staged by `scripts/renderer.sh` beside the world), generates each camera's view of
-the scene; limb and horizon estimators turn those pixels into planet vectors, so
-what the bus carries is knowledge, never image bytes. Pointing commands land on
-both the vehicle's view and the station's views; recorded image files cross to the
-ground byte-identical; the ground selects a file by name from the onboard
-store's manifest and receives it, recovering from link interruptions without
-restarting the transfer — with the trajectory digests unchanged throughout.
-
-**Onboard knowledge beside simulated truth.** A modelled receiver and a
-modelled star tracker publish independent estimates (`NavState`,
-`AttitudeState`) alongside the truth stream; the acceptance checks require
-them to differ from truth at sensor scale and to agree within the uncertainties
-the scenario declares — so onboard knowledge is exercised as knowledge, not
-as a copy of the truth.
-
-**Boot-time configuration handshake.** Each control tick, the vehicle compares
-its scenario's declared configuration, the firmware's build-time registry, and
-the data actually streaming on the bus, and reports any disagreement. A schema
-mismatch halts the mission rather than decoding bytes under the wrong layout.
-
-**Determinism, graded live.** Version pins are the cross-session contract;
-frame-stamped commands mean no command travels on its own arrival;
-and the benches compare worlds *within one session* — two anchored flights
-must be bit-identical, a contact world must match its plain twin, a scheduled
-world must repeat itself and must differ from the plain one, and camera
-traffic must leave the cadence untouched. What every flight prints as its
-"trajectory" digest is really an attitude-cadence fingerprint — `(tick,
-|omega|)`, hashed — which is exactly what those pairings grade; `sim/lockstep.py`
-is the one definition. Paired benches are where digests meet: no history file
-stands between the physics and its verdict, so each run carries its own anchor.
-The launch refuses to boot firmware its own build did not stamp, and each craft's
-stamp covers that craft's own app list — a heterogeneous fleet flies binaries as
-different as its parts.
+- **Fleets from one file.** Each `[[spacecraft]]` block gets its own container,
+  ports and COSMOS targets. Names not in `compose.yml` get generated services.
+  `DURATION=inf` runs until `down`, which stops at a tick boundary and prints
+  the digest.
+- **Closed-loop flight software.** Attitude control with a supervisor that
+  detects faults, rejects invalid commands and recovers. Burn requests are
+  validated before they reach the simulation. Stored command sequences (NASA's
+  unmodified `sc` app) run onboard on the simulation clock with whole-second
+  time tags; the ground builds the tables against the EDS dictionary, the
+  spacecraft rejects malformed ones, and entries already in the past are skipped.
+- **Fuel-limited thrust.** Thrusters are allocated per tick; a declared tank
+  drains as they fire, and the simulation reduces or withholds thrust the
+  remaining fuel cannot cover. The spacecraft has no fuel sensor; fuel is
+  reported on the truth stream.
+- **Orbital transfers.** Hohmann transfers are flown from the ground as the same
+  burn commands an operator sends, and verified from the resulting orbit. The
+  flight software executes primitives; the ground composes maneuvers.
+- **Separate flight and truth telemetry.** Flight telemetry reports what the
+  spacecraft commanded; the truth stream reports what the simulation applied.
+- **Cameras.** scryer renders each camera's view; limb and horizon estimators
+  turn pixels into planet vectors, so the bus carries knowledge, not images.
+  Recorded images are downlinked byte-identical by name from the onboard
+  store's manifest, and transfers resume after link interruptions.
+- **Onboard knowledge versus truth.** Modelled GNSS and star tracker publish
+  estimates (`NavState`, `AttitudeState`); checks require them to differ from
+  truth at sensor scale and agree within the declared uncertainties.
+- **Equipment handshake.** Every tick the flight software compares the
+  scenario's declared equipment, its build-time registry and the data on the
+  bus, and reports differences. A registry mismatch halts the mission.
+- **Determinism.** Version pins fix inputs across sessions; frame-stamped
+  commands remove arrival-time effects. Paired runs within a session must give
+  identical trajectory digests (a hash of `(tick, |omega|)`, defined in
+  `sim/lockstep.py`): two identical runs match, a contact run matches its plain
+  counterpart, a scheduled run repeats itself, and camera traffic leaves the
+  digest unchanged. Launches refuse firmware whose provenance stamp does not
+  match the tree.
 
 ## Data paths and ports
 
-**Truth never flows through cFS.** Sim truth reaches the ground over its own
-per-vehicle path — world → truth relay (`sim/truth_gateway.py`) → COSMOS
-target `TRUTH_<vehicle>`. The satellite's own knowledge — noisy sensors →
-`bsk_link` → cFS bus → flight software → telemetry → `gs_tcp` → COSMOS — is
-`SAT_<vehicle>`. Anyone reading the station can tell which side of the sensor
-model they are looking at, and the telemetry socket is outbound-only: inbound
-bytes are counted and refused over EVS, so a station wired to telemetry
-physically cannot inject. `docs/data_provenance.md` is the full account.
+**Truth never passes through cFS.** Simulation truth goes world → truth
+gateway (`sim/truth_gateway.py`) → COSMOS target `TRUTH_<vehicle>`. Spacecraft
+knowledge goes noisy sensors → `bsk_link` → cFS bus → flight software →
+`gs_tcp` → COSMOS target `SAT_<vehicle>`. The telemetry socket is outbound only:
+inbound bytes are counted, refused and logged. See
+[docs/data_provenance.md](docs/data_provenance.md).
 
-**And the wire is not always on.** A vehicle that references a
-`[[ground_station]]` also inherits its horizon *and its noise floor*: the
-world fits the horizon per site and, where a `[[spacecraft.link]]` tie
-declares one, measures the downlink with Basilisk's own `LinkBudget` — CNR,
-margin, Rx power, FSPL ride the verdict row beside the why-dark code.
-`gs_tcp` reads that row and enforces it — the beacon carries nothing and
-uplink frames are refused when the world says the link is unusable, whether
-that means below the horizon or below the declared margin, onboard-silent,
-exactly like a radio out of range — while the verdict rows keep telling the
-truth to anyone who can still hear them. The door decides on the world's
-verdict, never on arithmetic of its own: the threshold itself rides no wire.
-The craft's FSW never learns it is dark. The bench bypass is a plant
-file, never a command (during a blackout the uplink IS the refused thing):
-`scripts/fleet.sh link-gate <vehicle|all> <enforce|force-link>`, re-read ~1 Hz,
-torn down by `fleet.sh down`, and shown on the station as `GATE_STATE_TLM` on the
-truth target (`screens/link_gate.txt`). A vehicle that references no station is
-never armed and keeps the always-on wire, byte-for-byte what it always was.
-The horizon cycle (dark, AOS, LOS, bypass, release, and the margin's teeth — a
-pass the horizon opens while the door stays shut) is NOT covered by a live check:
-the mission commands the craft through the door and never asks the door to grade
-a horizon. The behavior is enforced by the code path and its offline pins only.
-Stated here rather than implied, because prose that claims coverage nobody runs
-is worse than a named gap.
+**Ground contact.** A spacecraft that references a `[[ground_station]]` has its
+link gated by that station's horizon, and, with a `[[spacecraft.link]]`, by
+Basilisk's `LinkBudget` margin. Out of contact, `gs_tcp` sends no telemetry and
+refuses uplink, and the flight software is not told. The truth stream keeps
+reporting contact state. `scripts/fleet.sh link-gate <vehicle|all>
+<enforce|force-link>` bypasses the gate with a flag file re-read about once a
+second; `fleet.sh down` removes it, and COSMOS shows it as `GATE_STATE_TLM` on
+the truth target. A spacecraft with no station is always in contact. The
+horizon cycle is not covered by a live check, only by offline tests.
 
-**The plant's own drain obeys the same verdict.** Finite traffic on a station tie
-(`[[downlinks]]`) gets a queue and a drain, and the drain asks for nothing while the site
-sits below its elevation floor. `BSK_LINK/DownlinkState` carries that book — the ask, the
-rate landing now, the bits still held, and the two cumulative counters, with the removal
-policy beside them so a reader knows whether removed equals delivered or merely exceeds it.
-The flight software is told neither about the queue nor about the door: a craft that cannot
-hear the station does not learn it either. `sim/scenarios/downlink_probe.toml` is the bench
-that grades the drain against its own horizon, offline. A plant that declares no traffic
-builds no drain and ships no ledger.
+**Downlink traffic.** `[[downlinks]]` queues data on a station link and drains
+it only while the station is in view. `BSK_LINK/DownlinkState` reports the
+request, delivered rate, queued bits and cumulative counters. The flight
+software sees neither the queue nor the contact state.
+`sim/scenarios/downlink_probe.toml` tests this offline.
 
-One box, one wire plan; port numbers are vehicle slot 0 (`chief`), each block
-derived from its scenario position.
+Ports for the first spacecraft (`chief`); block *N* adds `2N` to the ground
+ports and `20N` to the link ports (`sim/fleet.py`).
 
 | Port | Side | What |
 | --- | --- | --- |
-| `5050` | TCP (cFS → ground) | `gs_tcp` **telemetry**: CCSDS telemetry out only; inbound bytes are counted and refused via EVS; dark while a referenced station says out-of-contact |
-| `5051` | TCP (ground → cFS) | `gs_tcp` **command**: CCSDS commands in, never answered; refused while out of contact (loud on the mission console, silent onboard) |
-| `5580` | ZMQ PUB (sim → cFS) | Basilisk sensor frames (EDS-encoded, onboard view: biased + noisy) |
-| `5581` | ZMQ PULL (cFS → sim) | effector commands into the plant (`bsk_link`): wheel torques, burn quotas, and whatever the actuator registry gains next |
-| `5590` | ZMQ PUB (sim → ground) | truth state → truth relay → `TRUTH_<vehicle>`, never through cFS |
-| `5591` | ZMQ PUB (sim) | echo of the torque the effector actually applied, frame-matched (lockstep ground proof) |
-| `5150` | TCP (ground) | truth relay server: COSMOS's truth interface connects in; telemetry-only, inbound refused; carries the state frame, the access verdict, and the gateway's own gate state - and goes dark on the same verdict |
-| `5556` | TCP (sim ↔ renderer) | vizInterface scene socket: the renderer (scryer) binds it and the world connects out, sending scene state and receiving rendered camera views |
-| `2900` | HTTP | COSMOS CE web + JSON-RPC API |
+| `5050` | TCP (cFS → ground) | `gs_tcp` telemetry; inbound bytes refused; silent out of contact |
+| `5051` | TCP (ground → cFS) | `gs_tcp` commands; refused out of contact |
+| `5580` | ZMQ PUB (sim → cFS) | sensor frames (EDS-encoded, biased and noisy) |
+| `5581` | ZMQ PULL (cFS → sim) | effector commands into the simulation (`bsk_link`): wheel torques, burns |
+| `5590` | ZMQ PUB (sim → ground) | truth state → truth gateway → `TRUTH_<vehicle>` |
+| `5591` | ZMQ PUB (sim) | echo of the applied torque, frame-matched |
+| `5150` | TCP (ground) | truth gateway server: telemetry only, inbound refused; carries state, contact state and gate state; silent out of contact |
+| `5556` | TCP (sim ↔ renderer) | vizInterface scene socket: scryer binds, the world connects and receives rendered camera views |
+| `2900` | HTTP | COSMOS web UI and JSON-RPC API |
 
 ```mermaid
 flowchart LR
-  WORLD["world — one Basilisk process,<br/>all vehicles, one clock"]
-  VEH["vehicle — cFS flight software<br/>+ bsk_link decoder"]
-  REND["scryer<br/>scene generator, its own container"]
-  GW["truth relay"]
+  WORLD["world: one Basilisk process,<br/>all spacecraft, one clock"]
+  VEH["spacecraft: cFS flight software<br/>+ bsk_link"]
+  REND["scryer renderer"]
+  GW["truth gateway"]
   subgraph GS["COSMOS ground station"]
-    SAT["SAT_&lt;vehicle&gt;<br/>what the vehicle knows"]
-    TRT["TRUTH_&lt;vehicle&gt;<br/>sim truth"]
+    SAT["SAT_&lt;vehicle&gt;<br/>what the spacecraft knows"]
+    TRT["TRUTH_&lt;vehicle&gt;<br/>simulation truth"]
   end
-  WORLD -- "sensors :5580 — biased + noisy" --> VEH
+  WORLD -- "sensors :5580, biased + noisy" --> VEH
   WORLD -- "scene state :5556" --> REND
-  WORLD -- "truth :5590 — navigator state" --> GW -- ":5150 — COSMOS connects in" --> TRT
+  WORLD -- "truth :5590" --> GW -- ":5150, COSMOS connects" --> TRT
   VEH -- "telemetry :5050" --> SAT
   SAT -. "commands :5051" .-> VEH
-  VEH -- "commands :5581 — effectors into the plant" --> WORLD
+  VEH -- "effector commands :5581" --> WORLD
   REND -- "rendered camera views" --> WORLD
 ```
 
-Every world tick checks on an ack from every vehicle (lockstep), so the diagram
-is a loop the whole fleet turns together, not a pipeline. The tick's rate is the
-scenario's `[simulation.dt] fsw` — the same number that sets the Basilisk
-fswTask rate, read from the scenario file.
+The world waits for an ack from every spacecraft each tick, so the whole fleet
+advances together. The tick rate is the scenario's `[simulation.dt] fsw`, which
+also sets Basilisk's flight-software task rate.
 
-## The mission
+## The mission check
 
-One live check. `bash scripts/mission.sh` raises one satellite on the widest
-plant (`sim/scenarios/camera_downlink.toml`), flies it through the project's
-capabilities in a single timeline, and grades every claim from what the craft
-and the station actually said — then writes one report with one verdict and one
-wall time: **10 features, about 4.5 minutes, one plant, one evidence bundle**
-(`state/mission/bundle.json`).
+`bash scripts/mission.sh` flies one spacecraft on
+`sim/scenarios/camera_downlink.toml` through every feature in one run, checks
+each from what the spacecraft and ground actually reported, and writes one
+report (`state/mission/bundle.json`). It takes about 4.5 minutes.
 
-| Feature | What the verdict is made of |
+| Feature | Evidence |
 | --- | --- |
-| `boot identity` | the craft's own boot markers, sensor frames on the wire, camera housekeeping read |
-| `attitude control` | zero torque rows before authority, sixteen after; the loop's gains implied by 24 frames of data |
-| `command door` | counted accepts, both refusal modes, a resync, and a command obeyed after it |
-| `commanded imaging` | shutter pulses and frames recorded, both counters moved |
-| `store inventory` | the published manifest's file count reconciled against the craft's own counters |
-| `file downlink` | one frame pulled to the ground: size, `txn_stat=0`, and a hash taken from the craft **before** the request |
-| `scheduled actions` | an ATS image uploaded, loaded, validated, activated and started, its counter advanced, and a gain it applied that the ground never commanded |
-| `comms recovery` | the link re-dialled, the next request clean, the craft never restarted |
-| `scope` | what the plant declared against what the console names and the wire carries |
-| `reboot recovery` | back on a NEW boot stamp, counted commands, camera answering again |
+| `boot identity` | boot markers, sensor frames on the link, camera housekeeping |
+| `attitude control` | no torque before enable, torque after; gains inferred from 24 frames |
+| `command door` | accepted commands, both rejection modes, a resync, then an obeyed command |
+| `commanded imaging` | trigger pulses and recorded frames; both counters moved |
+| `store inventory` | the manifest's file count matches the spacecraft's counters |
+| `file downlink` | one frame downlinked: size, `txn_stat=0`, and a hash taken onboard before the request |
+| `scheduled actions` | an ATS uploaded, loaded, validated, activated and run, applying a gain the ground never commanded |
+| `comms recovery` | link cut and restored; the next request succeeds without a restart |
+| `scope` | declared equipment versus what the console names and the link carries |
+| `reboot recovery` | a new boot stamp, counted commands, camera answering again |
 
-Chapter order is part of the claim: attitude runs **before** the command door,
-because the door's `FCS_ENABLE` is what makes torque rows exist at all. The
-world runs unpaced (`ORRERY_PACE_ARG=`) — every criterion here is in sim
-seconds, so pacing only buys wall time. The mission always tears orrery down
-first: a claim about a fresh plant is not the same claim about an inherited one.
+Order matters: attitude runs before the command check because the command
+check's `FCS_ENABLE` is what produces torque. The world runs unpaced
+(`ORRERY_PACE_ARG=`) because every criterion is in simulation time. The check
+always tears down any running fleet first.
 
-Every check lives in a chapter rather than in a script of its own: one gate per
-claim, run by the runner that owns the world it grades. A check no chapter
-carries is named as uncovered in the docs rather than implied.
+## Fleet state
 
-## The fleet
+orrery keeps working files in `state/` (gitignored): pid files, logs,
+generated compose overlays, renderer records and the mission report. Containers
+see it as `/state`. `fleet.sh down` removes per-run files; `STATE_DIR=<path>`
+moves it.
 
-The scenario file defines the fleet: block index is the port slot (block 0 uses
-the legacy range), the block name is the COSMOS target (`SAT_<NAME>`,
-`TRUTH_<NAME>`), and one Basilisk world steps only when every container has
-acked.
+**Each spacecraft boots with an empty onboard store.** `/cf/img` and its
+manifest live in the host build tree and survive `down`, so
+`scripts/store_stage.sh` empties them before boot. Both `fleet.sh up` and each
+spacecraft's `container-start` call it, so containers started outside `up` are
+covered. To keep a seeded store, run `FRESH_STORE=0 fleet.sh up <scenario>`; this
+writes `cf/KEEP_STORE` for that scenario only, and `fleet.sh down` removes it.
+`scripts/store_stage.sh status` shows what a boot would find.
 
-```bash
-scripts/fleet.sh up sim/scenarios/twin_ops.toml    # 2 vehicles, one shared world
-DURATION=inf scripts/fleet.sh up sim/scenarios/twin_ops.toml  # runs until stopped
-scripts/fleet.sh status sim/scenarios/twin_ops.toml
-scripts/fleet.sh down
-```
+## Parts registry
 
-`fleet.sh up` performs checks a bare `compose up` skips: ports derived from the
-scenario, a boot-proof wait (each vehicle's own startup line naming its own
-telemetry and command ports, not a fixed sleep), a provenance check of the binary that
-flew, a pre-launch teardown of stale containers and evidence — and a stop
-delivered at a tick boundary so a perpetual run still prints its digest.
-
-The yard keeps its working files in `state/`: pid files, the sim and truth logs,
-the generated compose overlays, the renderer's record of what ran, and the
-mission's evidence bundle. The directory is gitignored, reaches the world and
-render containers as `/state`, and `fleet.sh down` sweeps the files that belonged
-to one flight — logs, pid files, contact-gate flags. `STATE_DIR=<path>` moves it
-for a run.
-
-**A fresh craft boots with an empty recorder's stage.** `/cf/img` and the store's
-inventory live in the host build tree and survive every `down`, so bytes from an
-earlier flight would be adopted by the next one: a census of files this craft can
-never have captured, and a queue spending receipts it never earned. The rule is one
-script — `scripts/store_stage.sh` — spoken by two doors: `fleet.sh up`, before any
-craft boots, and the craft's own `container-start`, immediately before the core
-starts. The second door exists because benches that launch their own container
-never pass through `up`; that gap was found when a boot check woke on frames a
-previous camera flight had recorded and failed its empty-store precondition
-while the claim it exists to grade (the camera stayed asleep) passed. To test inheritance deliberately, name it — `FRESH_STORE=0 fleet.sh up
-<scenario>` keeps the seeded stage and records that intent in `cf/KEEP_STORE`
-under the scenario's own name, so no other flight can borrow the exemption;
-`fleet.sh down` ends it. (`scripts/store_stage.sh status` shows what a boot would
-find.)
-
-## Component registry
-
-The scenario file is the **vehicle manifest**: a `[[spacecraft.sensors]]` block
-picks a component, and the component registry (`registry/parts.toml`) defines
-what that component means in flight software and on the ground — its airgap
-topic, EDS container, MsgId, its EVS events, and the acceptance check it must
-pass. Adding a registered component is therefore a manifest edit: the topicids
-header, the frame table, the telemetry table, the COSMOS defs, and the
-truth-vs-flight check all arrive by generation, with zero C edits (one superset
-firmware; presence is runtime data). `docs/adding_a_sensor.md` is the procedure
-and the honest account of what remains hand-authored and why.
+The scenario lists each spacecraft's hardware; `registry/parts.toml` defines
+what each part means in flight software and on the ground: link topic, EDS
+container, MsgId, events and acceptance check. Adding a registered part is a
+scenario edit; headers, frame tables, COSMOS definitions and checks are
+generated, and the flight software needs no C changes.
+[docs/adding_a_sensor.md](docs/adding_a_sensor.md) covers adding a new part
+type.
 
 ## Layout
 
-| Path | What |
+| Path | Contents |
 | --- | --- |
-| `sim/` | the Basilisk plants and the shared lockstep loop: `forge_scenario.py` builds plants from `scenarios/*.toml` (`twin_ops.toml` the fleet, `chief.toml` the operations plant, `burn.toml` / `fuel.toml` / `hohmann.toml` the authority benches), `lockstep.py` the barrier/clock/link gate, `truth_gateway.py` the per-vehicle truth server |
-| `cfs_mission/` | cFS mission layer — our apps (`fcs`, `bsk_link`, `gs_tcp`, …), the mission-defs, and the config seams that let pristine upstream apps (`sc`, `cf`, `sch_lab`) fly unpatched; grafted onto the core at configure time, which is fetched to `cfs_mission/cfs.lock`'s pin, never vendored |
-| `registry/` | `parts.toml` — the component registry: a part's byte contract, wire identity, the app its mount wakes, and the acceptance check it lands with |
-| `docs/` | `adding_a_scenario.md`, `adding_a_sensor.md`, `adding_a_spacecraft.md` — the three ways to extend; `data_provenance.md` — the truth/knowledge boundary; `ICD.xlsx` — the human-facing wire document (generated: commands, telemetry, enumerations, bit positions) |
-| `edslink/` + `codegen/` | the mission EDS compiled to a runtime schema, and the generators that derive COSMOS defs, the ICD workbook, bus tables, and every identity surface a registered part claims from it |
-| `cosmos_plugin/` | the OpenC3 plugin: `SAT_<vehicle>` and `TRUTH_<vehicle>` targets, screens, and interfaces |
-| `scripts/` | `fleet.sh` (the standard entry point), `cosmos_stack.sh`, `mission.sh` (the one live flight), `verify.sh` (the acceptance ladder) |
-| `tests/` | the offline half of the ladder: units, wire pins, codegen idempotence, pinned trajectory baselines |
-| `docker/` | the three image recipes, built by the init services or `scripts/image.sh`: the cFS build plane, the Basilisk engine, and the scene generator at `scryer.lock`'s pin |
+| `sim/` | Basilisk simulation and lockstep loop: `forge_scenario.py` builds the world from `scenarios/*.toml`, `lockstep.py` is the tick barrier and contact gate, `truth_gateway.py` serves truth per spacecraft |
+| `sim/scenarios/` | example scenarios: `twin_ops.toml` (two spacecraft), `chief.toml` (one), `burn.toml`, `fuel.toml`, `hohmann.toml` (thrust and fuel), and more |
+| `cfs_mission/` | cFS mission: orrery apps (`fcs`, `bsk_link`, `gs_tcp`, …), mission defs, and config for unmodified upstream apps (`sc`, `cf`, `sch_lab`); the cFS core is fetched to `cfs.lock`'s pin |
+| `registry/` | `parts.toml` (parts: byte layout, identity, required app, acceptance check) and `apps.toml` (apps cFE can start) |
+| `codegen/` | generators for COSMOS definitions, the ICD workbook, C tables, startup tables, app lists and compose overlays |
+| `edslink/` | the mission EDS compiled to an EdsLib runtime database and Python binding |
+| `cosmos_plugin/` | the COSMOS plugin: `SAT_<vehicle>` and `TRUTH_<vehicle>` targets, screens, interfaces |
+| `scripts/` | `fleet.sh` (entry point), `cosmos_stack.sh`, `mission.sh` (end-to-end check), `verify.sh` (all checks) |
+| `docs/` | [your first mission](docs/your_first_mission.md), [adding a scenario](docs/adding_a_scenario.md), [adding a sensor](docs/adding_a_sensor.md), [adding a spacecraft](docs/adding_a_spacecraft.md), [what the scenario decides](docs/what_the_scenario_rules.md), [data provenance](docs/data_provenance.md), and `ICD.xlsx` (generated interface control document) |
+| `tests/` | offline tests: units, wire formats, codegen idempotence, trajectory baselines |
+| `docker/` | image recipes for cFS, Basilisk and scryer, built by the init services or `scripts/image.sh` |

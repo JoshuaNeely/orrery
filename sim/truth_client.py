@@ -1,27 +1,10 @@
-"""Operator reader for the TRUTH wire: framing total, silence named.
+"""Operator reader for the truth TCP stream: whole frames only, with a named cause on failure.
 
-Why this exists: asked how close the twins were on a live flight, the instrument
-failed - the gateway's log said
-frames flowing while an ad-hoc host reader got a "10-byte handshake" and
-nothing else. Two causes, both fixed here and in ``sim/truth_gateway.py``:
-the gateway could hand a slow peer a MID-FRAME truncation (stream framing
-is now total: a peer whose buffer fills is dropped, not desynchronized),
-and no framing-correct reader existed IN THE TREE - a one-off script that
-read one segment and parsed it as a frame was never going to end well.
-
-The rules this module keeps:
-
-* Framing is total. ``[id][reserved][u16 BE length][payload]`` arrives
-  whole or the reader keeps waiting; a partial frame is never returned,
-  because a truncated header is exactly the bug this rung retired.
-* The two wires stay separate. This socket is the host's debug view of
-  truth - operators fly COSMOS telemetry; this tool exists because "how
-  close are they" deserves one honest command, and this file is where the
-  host's privilege is written down rather than smuggled in a heredoc.
-* Silence is information. Zero frames comes back NAMING a suspect - the
-  gate's own frame (id 3) says whether the contact door is shut, connect
-  refused says the world is down, and a timeout with nothing says which
-  port went quiet. Never a bare traceback.
+Frames are ``[id][reserved][u16 BE length][payload]`` and are returned only when
+complete. This is a host-side debug view of truth; operators use COSMOS telemetry.
+Receiving nothing raises an error that names the likely cause: the gateway's
+contact frame (id 3) shows whether contact is closed, a refused connect means the
+simulation is down, and a timeout names the silent port.
 """
 
 from __future__ import annotations
@@ -47,7 +30,7 @@ _HEADER = struct.Struct(">BBH")
 
 
 class TruthClientError(RuntimeError):
-    """Refusal that names its suspect: connect, silence, or bad framing."""
+    """Truth stream failure naming the cause: connect, silence, or bad framing."""
 
 
 @dataclass(frozen=True)
@@ -60,7 +43,7 @@ class Frame:
 
 @dataclass(frozen=True)
 class TruthRow:
-    """A decoded ``BSK_LINK/TruthState`` - the world's own books."""
+    """A decoded ``BSK_LINK/TruthState``."""
 
     sim_time_s: float
     r_bn_n: tuple[float, float, float]
@@ -70,14 +53,10 @@ class TruthRow:
 
 
 def read_frames(sock: socket.socket, want: int, timeout_s: float) -> list[Frame]:
-    """Frame-align ``want`` frames off a streaming socket, or raise.
+    """Read ``want`` whole frames from a stream socket.
 
-    TCP is a stream: one recv() can return half a frame or a frame and a
-    half. This loop is the cure the ad-hoc readers lacked - it buffers,
-    parses the u16 length, and releases a Frame ONLY once the whole
-    payload is in hand. Raises TruthClientError on timeout, naming the
-    count collected and whether a gate frame was seen (the door-shut
-    reading), so the operator learns something even from silence.
+    Raises TruthClientError on timeout, naming the frames collected and
+    whether a contact-state frame was seen.
     """
     frames: list[Frame] = []
     gate_seen: dict[str, object] | None = None
@@ -96,12 +75,12 @@ def read_frames(sock: socket.socket, want: int, timeout_s: float) -> list[Frame]
         while len(buf) >= _HEADER.size:
             packet_id, _reserved, length = _HEADER.unpack(buf[: _HEADER.size])
             if len(buf) < _HEADER.size + length:
-                break  # framing is total: the payload comes whole or not yet
+                break  # wait for the whole payload
             payload = bytes(buf[_HEADER.size : _HEADER.size + length])
             del buf[: _HEADER.size + length]
             if packet_id == TRUTH_GATE_PACKET_ID:
                 gate_seen = decode_gate(payload)
-                continue  # the gate speaks about the wire, not over it
+                continue  # contact-state frames are not truth rows
             frames.append(Frame(packet_id=packet_id, payload=payload))
             if packet_id == TRUTH_PACKET_ID and len(_truth(frames)) >= want:
                 break
@@ -138,7 +117,7 @@ def _silence_error(
 
 
 def connect(host: str, port: int, timeout_s: float) -> socket.socket:
-    """Open the truth TCP socket, or refuse naming what to check first."""
+    """Open the truth TCP socket, or raise naming what to check."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(timeout_s)
     try:
@@ -153,7 +132,7 @@ def connect(host: str, port: int, timeout_s: float) -> socket.socket:
 
 
 def decode_truth(payload: bytes) -> TruthRow:
-    """Decode a ``BSK_LINK/TruthState`` payload through the EDS, not by hand."""
+    """Decode a ``BSK_LINK/TruthState`` payload through the EDS model."""
     lib = _lib()
     obj = entry("BSK_LINK/TruthState")(lib.PackedObject(payload))
     return TruthRow(
@@ -166,7 +145,7 @@ def decode_truth(payload: bytes) -> TruthRow:
 
 
 def decode_gate(payload: bytes) -> dict[str, object]:
-    """Decode the gateway's own GateState frame (GATE_FMT, pinned by test)."""
+    """Decode the gateway's GateState frame (GATE_FMT)."""
     force, source, visible, verdict_t, rows, dropped = struct.unpack(GATE_FMT, payload)
     return {
         "force_linked": bool(force),
@@ -179,11 +158,9 @@ def decode_gate(payload: bytes) -> dict[str, object]:
 
 
 def separation(a: TruthRow, b: TruthRow) -> dict[str, float]:
-    """Range and range-rate between two rows at the SAME sim instant.
+    """Return range and range-rate between two truth rows at the same sim time.
 
-    Frame-matching is the whole rule: two truth rows from different ticks
-    are not a separation, they are a story about two moments (one frame
-    of skew at GEO rates is tens of kilometers of fiction).
+    Rows from different ticks are refused: one tick of skew at orbital speed is kilometers.
     """
     dr = tuple(b.r_bn_n[i] - a.r_bn_n[i] for i in range(3))
     dv = tuple(b.v_bn_n[i] - a.v_bn_n[i] for i in range(3))
@@ -219,7 +196,7 @@ def _print_row(name: str, row: TruthRow) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """One command for the recurring question: what does the world say now."""
+    """Print current truth for a vehicle, and its separation from a peer if given."""
     parser = argparse.ArgumentParser(
         prog="python -m sim.truth_client",
         description="read the TRUTH wire (host debug): rows, or paired separation",
@@ -239,15 +216,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         inst = _vehicle_instance(args.scenario, args.vehicle)
         sock = connect(args.host, ports(inst).truth_tcp, args.timeout)
-        # BOTH sessions open before either is drained. Kernel buffering holds
-        # the peer's stream while the chief drains, so both windows cover the
-        # same world.
+        # Open both sessions before draining either so both cover the same ticks.
         psock = None
         if args.peer is not None:
             peer_inst = _vehicle_instance(args.scenario, args.peer)
             psock = connect(args.host, ports(peer_inst).truth_tcp, args.timeout)
         try:
-            # drained while both are still open, so both windows are the same window
             frames = read_frames(sock, args.n, args.timeout)
             if psock is not None:
                 pframes = read_frames(psock, args.n, args.timeout)
@@ -273,10 +247,6 @@ def main(argv: list[str] | None = None) -> int:
         by_time = {row.sim_time_s: row for row in prows}
         paired = [(row, by_time[row.sim_time_s]) for row in rows if row.sim_time_s in by_time]
         if not paired:
-            # No widening advice here on purpose: with both windows open on the
-            # same live plant a shared tick either exists or the feeds are
-            # genuinely not the same world, and a bigger --n would only pair
-            # rows from different ticks - the fiction separation() refuses.
             print(
                 f"no identical sim instants between {args.vehicle} and {args.peer} "
                 "while both feeds were open on the same window"

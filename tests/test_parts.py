@@ -1,16 +1,7 @@
-"""Parts registry tests: the catalog answers for the circuit.
+"""Parts registry: types exist in bskforge and implemented rows match their surfaces.
 
-Two directions of trust:
-
-* the registry may not outrun the CATALOG - every bskforge_type it names
-  must exist in bskforge's sensor union (the [custom]-ban rule, one level up);
-* landed rows may not LIE - every surface the row claims (topicid XML,
-  mirror headers, EVS header, ZMQ topic, EDS container size, acceptance packets,
-  bus subscribers) must agree, so while a surface is still hand-maintained
-  the registry audits it, and once generators own it the same tests keep
-  the generators honest. The `landed` flag is the phase line: unregistered
-  reality never silently passes, and registered-but-unlanded rows
-  (attitude) are skipped until they arrive - then they flip.
+Surfaces checked: topic ids, MsgId headers, EVS ids, ZMQ topics, EDS container size, acceptance
+packets and bus subscribers. Rows not yet implemented (`landed = false`) are skipped.
 """
 
 from __future__ import annotations
@@ -42,35 +33,23 @@ LANDED = [p for p in PARTS if p.landed]
 
 
 def test_registry_loads_the_catalog() -> None:
-    """The rows load, and the check promise is present where it belongs."""
+    """The registry loads and the gnss row declares its truth-pair check."""
     names = {p.name for p in PARTS}
     assert {"gnss", "onboard", "attitude"} <= names
-    # every row carries its soul: opinion parts promise an check
     gnss = next(p for p in PARTS if p.name == "gnss")
     assert gnss.exhibit is not None and gnss.exhibit.kind == "truth_pair"
     assert gnss.declared["pos_sigma"] == "pos_sigma_m"
 
 
 def test_rig_topics_are_exactly_the_landed_rows() -> None:
-    """The sim loop and the spacecraft consumer agree through the registry alone.
-
-    lockstep imports the catalog itself: the sim refuses to wire an
-    observability provider on a topic no landed row owns, and this pins that
-    its notion of LANDED is the same set the spacecraft's generic table
-    drives - one file, both sides of the airgap.
-    """
+    """Lockstep observer topics equal the implemented bsk_link rows' topics."""
     from sim.lockstep import OBSERVER_TOPICS
 
     assert OBSERVER_TOPICS == {p.zmq_topic for p in LANDED if p.consumer == "bsk_link"}
 
 
 def test_every_landed_part_ships_its_exhibit() -> None:
-    """Every landed row that promises a check runs in the acceptance check.
-
-    The check's row list and its sigma map read the same registry and the
-    same manifest the plants are built from; a landed row the check would
-    silently skip fails HERE, long before a live run has to notice.
-    """
+    """Every implemented row with a check appears in the truth checks and the pair's sigma map."""
     from sim.fleet import scenario_vehicles
     from sim.truth_exhibits import SIGMAS, TRUTH_PAIR_ROWS
 
@@ -79,16 +58,13 @@ def test_every_landed_part_ships_its_exhibit() -> None:
     twin_fleet = scenario_vehicles(REPO / "sim/scenarios/twin_ops.toml")
     assert set(SIGMAS) == {v.name for v in twin_fleet}
     for per_part in SIGMAS.values():
-        assert per_part["gnss"] is not None  # the twin fleet fits receivers
+        assert per_part["gnss"] is not None
 
 
 def test_identity_surfaces_are_the_registry_rendered() -> None:
-    """The generated identity surfaces == what emit_frames.py renders.
+    """Generated identity headers and the topicids XML region match what `emit_frames` renders.
 
-    The golden pin other generated artifacts enjoy: the C world-frame table,
-    the part topic/MsgId mirrors, and the topicids XML region are only
-    trusted because they are the registry's own text - regenerate with
-    `uv run python -m codegen.emit_frames` when a row lands or moves.
+    Regenerate with `uv run python -m codegen.emit_frames`.
     """
     from codegen.emit_frames import (
         OUT,
@@ -110,18 +86,10 @@ def test_identity_surfaces_are_the_registry_rendered() -> None:
 
 
 def test_bskforge_types_exist_in_the_catalog() -> None:
-    """No phantom parts.
+    """Every `bskforge_type` exists in the schema.
 
-    A row naming a type bskforge does not have would be wiring dressed as
-    a part - the same rule that bans [custom].
-
-    The catalog is the schema's SENSOR union *and* its EFFECTOR union: a wheel
-    set is a part as much as a star tracker is (the onboard bundle's frame carries
-    wheel bytes), and a registry that could only name sensors would push
-    actuator meaning back into hand-written code. It is also the ROOT's module
-    sections (CAM): [[camera]] mounts instrument hardware on a craft exactly
-    as a union device does, without belonging to either union - the opnav row
-    claims it, so the catalog must see it.
+    The catalog is the sensor and effector unions, root list sections such as ``[[camera]]``,
+    and nested hardware blocks such as ``fuel_tank`` and ``power``.
     """
     from bskforge.schema.effectors import EffectorConfig
     from bskforge.schema.root import ScenarioConfig
@@ -135,19 +103,15 @@ def test_bskforge_types_exist_in_the_catalog() -> None:
                 catalog.add(default)
     for name, field in ScenarioConfig.model_fields.items():
         if name != "spacecraft" and get_origin(field.annotation) is list:
-            catalog.add(name)  # list-Sections are module sections; spacecraft is not hardware
-    # Nested hardware blocks ([spacecraft.effectors.fuel_tank]): the tank is
-    # hardware the forge builds inside a thruster set, and the catalog needs
-    # to say so - same reasoning as the CAM line above, read from the schema in
-    # sim/upstream_schema.py so the two readings cannot drift apart.
+            catalog.add(name)  # root list sections are modules; spacecraft is not hardware
     catalog |= schema_hardware_blocks()
-    catalog |= schema_craft_hardware_blocks()  # [spacecraft.power]: a row IS the decision
+    catalog |= schema_craft_hardware_blocks()
     claimed = {t for p in PARTS for t in p.bskforge_types}
     assert claimed <= catalog, f"registry names types the schema lacks: {claimed - catalog}"
 
 
 def test_topic_offsets_and_mids_are_unique_across_the_registry() -> None:
-    """Two parts may never share an offset, a MsgId name, a wire topic, an EVS voice."""
+    """No two parts share a topic offset, MsgId name, ZMQ topic or EVS id."""
     assert len({p.topic_offset for p in PARTS}) == len(PARTS), (
         "two rows at one topic_offset would render two names onto ONE TopicId: "
         "identical MsgIds on the bus, and nothing downstream would notice"
@@ -163,7 +127,7 @@ def test_topic_offsets_and_mids_are_unique_across_the_registry() -> None:
 
 @pytest.mark.parametrize("part", LANDED, ids=lambda p: p.name)
 def test_identity_surfaces_agree(part: Part) -> None:
-    """Topic id (XML), MsgId mirror (C), EVS event - all three agree or CI stops."""
+    """Each implemented part's topic id, MsgId and EVS id agree across XML and C headers."""
     topicids = (MISSION_DEFS / "eds" / "cfe-topicids.xml").read_text()
     m = re.search(rf'<Define name="{re.escape(part.topic_name)}"[^>]*value="([^"]+)"', topicids)
     assert m and m.group(1).endswith(f"+ {part.topic_offset}"), (
@@ -171,7 +135,7 @@ def test_identity_surfaces_agree(part: Part) -> None:
     )
 
     msgids = (MISSION_DEFS / "inc" / "orrery_msgids.h").read_text()
-    # part MIDs are generated: the compiler reads both files as one
+    # Part MIDs are generated into a second header.
     msgids += (MISSION_DEFS / "inc" / "orrery_part_msgids.h").read_text()
     assert f"#define {part.mid_name}_MID" in msgids
     assert f"CFE_MISSION_{part.topic_name}" in msgids, (
@@ -186,13 +150,7 @@ def test_identity_surfaces_agree(part: Part) -> None:
 
 @pytest.mark.parametrize("part", LANDED, ids=lambda p: p.name)
 def test_zmq_topic_lives_on_the_sensor_socket(part: Part) -> None:
-    """The wire topic exists on the sim's sensor socket.
-
-    This once meant a hand-written TOPIC_* constant in lockstep.py; now
-    the loop DERIVES its observer-topic set from this registry and refuses
-    to wire anything else (RigChannel.__post_init__), so the landed row IS
-    the declaration - the mirror check imports rather than greps.
-    """
+    """Each implemented part's ZMQ topic is a lockstep observer topic."""
     from sim.lockstep import OBSERVER_TOPICS
 
     assert part.zmq_topic in OBSERVER_TOPICS
@@ -200,11 +158,7 @@ def test_zmq_topic_lives_on_the_sensor_socket(part: Part) -> None:
 
 @pytest.mark.parametrize("part", LANDED, ids=lambda p: p.name)
 def test_container_exists_and_has_the_declared_size(part: Part) -> None:
-    """The container byte count is shared by three sources.
-
-    The EDS container the row names must be real and its payload exactly
-    container_bytes - defs, the C assert, and the registry read one number.
-    """
+    """Each implemented part's EDS container exists with exactly `container_bytes` of payload."""
     from codegen.eds2cosmos import build_eds
 
     core = REPO / "cfs_mission/cFS"
@@ -222,13 +176,7 @@ def test_container_exists_and_has_the_declared_size(part: Part) -> None:
 
 @pytest.mark.parametrize("part", [p for p in LANDED if p.exhibit], ids=lambda p: p.name)
 def test_exhibit_packets_are_what_the_ground_reads(part: Part) -> None:
-    """The check names packets that provably exist on the ground.
-
-    Generality made the check read whatever the row names - so the mirror
-    moved DOWN to the source of packets: the flight side must be a real
-    EDS SB interface (that is what generates the COSMOS def and the beacon
-    slot), and the truth side must be the truth stream the check samples directly.
-    """
+    """Each check's flight packet is an EDS interface and its truth packet is TRUTH_STATE_TLM."""
     assert part.exhibit is not None
     interfaces = (EDS_DIR / "bsk_link.xml").read_text()
     iface = part.exhibit.flight_packet.removeprefix("BSK_LINK_")
@@ -242,7 +190,7 @@ def test_exhibit_packets_are_what_the_ground_reads(part: Part) -> None:
 
 @pytest.mark.parametrize("part", [p for p in LANDED if p.subscribers], ids=lambda p: p.name)
 def test_bus_subscribers_actually_subscribe(part: Part) -> None:
-    """A row claiming a bus consumer is checked against the app's source."""
+    """Each declared bus subscriber's source references the part's MsgId."""
     for app in part.subscribers:
         src = APPS / app / "fsw" / "src"
         files = list(src.glob("*.c"))
@@ -252,7 +200,7 @@ def test_bus_subscribers_actually_subscribe(part: Part) -> None:
         )
 
 
-# --- the mounts rule ---------------------------------------------------------
+# --- mount limits -------------------------------------------------------------
 
 _MINIMAL_ROW = """\
 schema_version = 1
@@ -278,14 +226,14 @@ def _write_registry(tmp_path: Path, body: str) -> Path:
 
 
 def test_a_mounts_law_may_only_legislate_for_hardware_the_row_names(tmp_path: Path) -> None:
-    """A typo must not install a rule for some other part's hardware."""
+    """An instance limit for a type the row does not name is rejected."""
     path = _write_registry(tmp_path, _MINIMAL_ROW + "[part.instances]\nmagnetometer = 1\n")
     with pytest.raises(ValueError, match="does not name"):
         load_registry(path)
 
 
 def test_two_rows_naming_one_type_must_agree_on_its_law(tmp_path: Path) -> None:
-    """Several rows naming one type are several records to one fact."""
+    """Two rows that set different instance limits for one type are rejected."""
     path = _write_registry(
         tmp_path,
         _MINIMAL_ROW.replace("radarAltimeter", "coarseSunSensor")
@@ -299,16 +247,16 @@ def test_two_rows_naming_one_type_must_agree_on_its_law(tmp_path: Path) -> None:
 
 
 def test_the_law_defaults_to_single_and_the_registry_raises_it() -> None:
-    """Every registered type is under rule; the unlegislated stay absent."""
+    """Registered types default to one mount; registry rows can raise the limit."""
     limits = mount_limits()
-    assert limits["coarseSunSensor"] == 4  # raised by the onboard row's table
+    assert limits["coarseSunSensor"] == 4
     for t in ("starTracker", "magnetometer", "gpsReceiver", "reactionWheels", "camera"):
         assert limits[t] == 1, f"{t}: single is the law until a row says otherwise"
     assert "imuSensor" not in limits, "the barrier's IMU is physics, not a wire part"
 
 
 def test_mount_law_violations_name_the_type_the_count_and_the_law() -> None:
-    """Sentences the forge speaks with the vehicle's name in front."""
+    """Mount violations name the type, the count and the limit."""
     assert mount_law_violations(["starTracker", "starTracker"]) == [
         "2 starTracker mounts; the registry law is 1 per vehicle"
     ]
@@ -319,18 +267,18 @@ def test_mount_law_violations_name_the_type_the_count_and_the_law() -> None:
     assert mount_law_violations(["imuSensor", "imuSensor", "magnetometer"]) == []
 
 
-# --- the instance id ----------------------------------------------------------
+# --- instance ids -------------------------------------------------------------
 
 
 def test_instance_ids_are_counted_only_on_frames_that_reach_firmware(tmp_path: Path) -> None:
-    """An id no verdict can see is a promise no handshake can keep."""
+    """An `instance_field` on a row whose frame never reaches flight software is rejected."""
     path = _write_registry(tmp_path, _MINIMAL_ROW + 'instance_field = "CameraId"\n')
     with pytest.raises(ValueError, match="firmware never carries"):
         load_registry(path)
 
 
 def test_only_id_rows_are_aimable() -> None:
-    """The camera is plural at the byte level today; injection aims only where ids count."""
+    """Only rows with an instance id accept injected ids."""
     rows = load_registry()
     assert [row.name for row in id_rows(rows)] == ["camstate"]
     with pytest.raises(ValueError, match="no id row"):
@@ -338,7 +286,7 @@ def test_only_id_rows_are_aimable() -> None:
 
 
 def test_declared_id_masks_claim_the_mounted_ids_and_the_injected() -> None:
-    """A mount claims its id, an injection adds one, an oversized id is refused."""
+    """Id masks include mounted and injected ids and reject ids that do not fit."""
     rows = load_registry()
     assert declared_id_masks({"camera": [1]}, None, rows) == [0b1]
     assert declared_id_masks({"camera": [1, 2]}, None, rows) == [0b11]
@@ -350,12 +298,7 @@ def test_declared_id_masks_claim_the_mounted_ids_and_the_injected() -> None:
 
 @pytest.mark.parametrize("part", [p for p in LANDED if p.instance_field], ids=lambda p: p.name)
 def test_instance_field_is_a_real_container_entry(part: Part) -> None:
-    """The handshake resolves the id by NAME - the name must live in the bytes.
-
-    A drift here polices itself at boot (the id never counts and SILENT names
-    the claim), but the offline audit refuses to let a boot be the first
-    reader of a typo.
-    """
+    """Each `instance_field` is an entry in the part's EDS container."""
     from codegen.eds2cosmos import build_eds
 
     core = REPO / "cfs_mission/cFS"
@@ -370,19 +313,12 @@ def test_instance_field_is_a_real_container_entry(part: Part) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Hardware presence. The type mask's bit order is a wire contract
-# exactly like the frame table's row order: generated from the catalog,
-# baked into C by codegen, and pinned here against literal transcriptions.
-# Nobody hand-keeps an order anywhere - that is what makes "unfitted" a
-# fact the screens can print instead of a guess they would have to lie for.
+# Equipment presence. The type mask's bit order is a wire format generated from
+# the catalog; these tests pin it against literal transcriptions.
 
 
 def test_presence_type_order_is_the_pinned_vocabulary() -> None:
-    """The sorted catalog union, spelled out.
-
-    A rename or a new type shifts bits, the digest moves, and this literal
-    list fails first - before any stale binary mislabels presence afield.
-    """
+    """The equipment type order is the sorted catalog listed here."""
     from sim.parts import fit_type_list
 
     assert fit_type_list(PARTS) == [
@@ -400,11 +336,7 @@ def test_presence_type_order_is_the_pinned_vocabulary() -> None:
 
 
 def test_generated_presence_header_spells_every_type() -> None:
-    """orrery_fit_types.h must carry each type's bit.
-
-    The expectations are transcribed independently here, so generator and
-    test share only the registry.
-    """
+    """orrery_fit_types.h defines each type's bit as transcribed here."""
     header = (MISSION_DEFS / "inc" / "orrery_fit_types.h").read_text()
     expected = {
         "BSK_FIT_TYPE_CAMERA": 0,
@@ -424,11 +356,7 @@ def test_generated_presence_header_spells_every_type() -> None:
 
 
 def test_obc_hk_presence_entries_follow_the_type_list() -> None:
-    """Every catalog type owns exactly one OBC HK presence byte, in order.
-
-    In the EDS image AND in the C mirror: a type landing without its row (or
-    a hand-edit reordering them) fails here, not on a screen later.
-    """
+    """OBC HK has one presence byte per catalog type, in order, in both EDS and C."""
     from sim.parts import fit_type_list, hk_fit_entry
 
     expected = [hk_fit_entry(t) for t in fit_type_list()] + ["FittedPad"]
@@ -439,10 +367,7 @@ def test_obc_hk_presence_entries_follow_the_type_list() -> None:
 
 
 def test_declared_types_mask_is_catalog_order_and_blind_to_uncataloged_types() -> None:
-    """Declared presence is a mask over the generated order.
-
-    Physics the catalog does not name gets no bit (and no row to lie about).
-    """
+    """The declared-types mask uses catalog order and ignores uncatalogued types."""
     from sim.parts import declared_types_mask, fit_type_list
 
     order = fit_type_list(PARTS)
@@ -452,20 +377,13 @@ def test_declared_types_mask_is_catalog_order_and_blind_to_uncataloged_types() -
 
 
 def test_two_rows_may_legislate_the_same_cap(tmp_path: Path) -> None:
-    """Agreement is about the LIMIT, not the author.
-
-    The onboard row and the sunaspect row both cap coarseSunSensor at four
-    (the OnboardState CssCos vector and the SunAspect container describe the
-    same physical bank). The old check compared name-annotated strings and
-    made this a false refusal - the disagreement rule must refuse only a
-    genuine disagreement, or rows learn to avoid co-legislating truth.
-    """
+    """Two rows may set the same instance limit; only differing limits are rejected."""
     from sim.parts import _validate_mounts_laws
 
     parts = load_registry()
     css = [p for p in parts if "coarseSunSensor" in p.instances]
-    assert len(css) >= 2  # onboard and sunaspect co-legislate, agreeing
-    _validate_mounts_laws(parts, REPO / "registry/parts.toml")  # must NOT raise
+    assert len(css) >= 2
+    _validate_mounts_laws(parts, REPO / "registry/parts.toml")
 
     squatter = dataclasses.replace(css[0], name="squatter", instances={"coarseSunSensor": 3})
     others = [p for p in parts if p.name != css[0].name]

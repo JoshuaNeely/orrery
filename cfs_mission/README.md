@@ -1,38 +1,33 @@
-# cfs_mission — cFS mission layer
+# cfs_mission: the cFS mission
 
-The core is **fetched, not vendored**: `cfs.lock` pins it (tag `v7.0.1`, one
-commit) and `scripts/fetch_cfs.sh` fills in `cfs_mission/cFS/`, which git ignores.
-Nothing of orrery's lives inside that directory — the mission sits in `mission/`
-and is grafted onto the core at configure time, which is what keeps the rule
-"the core is pristine" checkable rather than aspirational:
+The NASA cFS core is fetched, not committed: `cfs.lock` pins it (tag `v7.0.1`)
+and `scripts/fetch_cfs.sh` fetches it into `cfs_mission/cFS/` (gitignored).
+The core stays unmodified; the mission lives in `mission/` and is added at
+configure time:
 
-- `-DMISSION_DEFS=<here>/mission/orrery_defs` (mission defs dir outside the cFS tree)
-- `CFS_APP_PATH=<here>/mission/apps` (extra module search path; **entries are
-  parents of module dirs**)
-
-Fetch and check:
+- `-DMISSION_DEFS=<here>/mission/orrery_defs` (mission defs outside the cFS tree)
+- `CFS_APP_PATH=<here>/mission/apps` (extra app search path; entries are the
+  **parents** of app directories)
 
 ```bash
-scripts/fetch_cfs.sh            # get the pinned core (idempotent)
-scripts/fetch_cfs.sh --verify   # is what is here the pinned one? (the build gate runs this)
+scripts/fetch_cfs.sh            # fetch the pinned core (idempotent)
+scripts/fetch_cfs.sh --verify   # check the checkout against the pin
 ```
 
-Build: `./build.sh [prep|build|install|all|run]` inside `orrery-cfs:dev`
-(repo mounted at `/work`; run the container as your host UID so artifacts are
-owned sanely) — or `scripts/mission_build.sh` from anywhere. Executable lands at
-`mission/build/exe/cpu1/core-cpu1` (`./container-start` launches it). App `.so`s
-+ tables stage to `exe/cpu1/cf/`.
+Build with `scripts/mission_build.sh`, or `./build.sh [prep|build|install|all|run]`
+inside `orrery-cfs:dev` with the repo at `/work`, running as your host user.
+`ORRERY_VEHICLE=<name>` builds into `mission/build-<name>/`; otherwise
+`mission/build/`. The executable is `exe/cpu1/core-cpu1`, started by
+`./container-start`; app modules and tables are installed to `exe/cpu1/cf/`.
 
-What is here:
-
-| Path | What |
+| Path | Contents |
 | --- | --- |
-| `mission/orrery_defs/` | mission `targets.cmake` (our apps in `APPLIST`) + startup-table hook |
-| `mission/orrery_defs/eds/` | the hand-authored link schema: topic defines + one package per mission app (`bsk_link.xml`, `fcs.xml`, `obc.xml`, `cam.xml`) — the source both the flight decode and the ground defs come from |
-| `mission/apps/bsk_link/` | in-mission C app: libzmq + the linked-in EdsLib database; decodes `BSK_LINK` frames by EDS name, moves them on/off the SB, and runs the boot handshake that names a fit the bus does not match |
-| `mission/apps/gs_tcp/` | the gateway: beacon `:5050` streams every MsgId in the generated table (telemetry out only), uplink `:5051` injects CCSDS commands |
-| `mission/apps/fcs/` | the control app: rate damping, wheels and modes; consumes the sensor MsgId, commands torque, ground owns ENABLE/DISABLE/gains |
-| `mission/apps/obc_hk/` | OBC health/attitude telemetry packet |
-| `cFS/apps/sc/` (upstream, unpatched) | the sequencer: ATS tables of whole-second-tagged command images executed aboard — the satellite carrying out the future without further contact. The mission reaches it through config seams only: the link strobes sc's own wakeup once per sensor frame, its sample ATS/RTS tables never install, and the ground composes every table (`sim/ats_compose.py`) |
+| `mission/orrery_defs/` | mission `targets.cmake` (app list) and startup-table hook |
+| `mission/orrery_defs/eds/` | the EDS message definitions: topic defines and one package per mission app (`bsk_link.xml`, `fcs.xml`, `obc.xml`, `cam.xml`), the source for both flight decoding and ground definitions |
+| `mission/apps/bsk_link/` | the Basilisk link: ZeroMQ plus the EdsLib database; decodes `BSK_LINK` frames by EDS name, moves them on and off the software bus, and runs the boot equipment handshake |
+| `mission/apps/gs_tcp/` | the ground link: telemetry on `:5050` (every MsgId in the generated table, outbound only), commands on `:5051` |
+| `mission/apps/fcs/` | flight control: rate damping, wheels and control modes; the ground commands ENABLE, DISABLE and gains |
+| `mission/apps/obc_hk/` | onboard computer health and attitude telemetry |
+| `mission/apps/sc/` | NASA's stored command app: ATS tables of time-tagged commands executed onboard. Its sample tables are removed at install, `bsk_link` sends its wakeup once per sensor frame, and the ground builds every table (`sim/ats_compose.py`) |
 
-Build happens inside `docker/cfs.Dockerfile` (Linux native PSP, EDS enabled).
+The build image is `docker/cfs.Dockerfile` (Linux native PSP).

@@ -1,8 +1,8 @@
 """Fleet addressing: port blocks and derived identity.
 
-Instance = ``[[spacecraft]]`` block index (block 0 = the legacy ports). Ground:
-beacon 5050+2N, uplink 5051+2N, truth TCP 5150+2N. Link: sensor 5580+20N, cmd
-5581+20N, truth 5590+20N, echo 5591+20N. Targets: SAT_<NAME>, TRUTH_<SUFFIX>.
+Instance N = ``[[spacecraft]]`` block index. Ground: telemetry 5050+2N, uplink
+5051+2N, truth TCP 5150+2N. Link: sensor 5580+20N, cmd 5581+20N, truth 5590+20N,
+echo 5591+20N. COSMOS targets: SAT_<NAME>, TRUTH_<SUFFIX>.
 """
 
 from __future__ import annotations
@@ -14,8 +14,7 @@ from pathlib import Path
 
 GROUND_BASE = 5050
 LINK_BASE = 5580
-# The truth ground block starts above anything the flight ground block can
-# reach: 5050 + 2*31 + 1 = 5113 for a 32-vehicle fleet.
+# Above the highest flight ground port (5113 for 32 vehicles).
 TRUTH_GROUND_BASE = 5150
 GROUND_STRIDE = 2
 LINK_STRIDE = 20
@@ -23,7 +22,7 @@ LINK_STRIDE = 20
 
 @dataclass(frozen=True)
 class Ports:
-    """One vehicle's address plan: ground pair, link pair, observability pair."""
+    """One vehicle's ports: ground, simulation link and truth."""
 
     beacon: int
     uplink: int
@@ -35,32 +34,32 @@ class Ports:
 
     @property
     def sensor_endpoint(self) -> str:
-        """Bind-side endpoint for the sensor PUB (the tick)."""
+        """Bind endpoint for the sensor PUB."""
         return f"tcp://*:{self.sensor}"
 
     @property
     def link_cmd_endpoint(self) -> str:
-        """Bind-side endpoint for the link PULL (torque + barrier acks)."""
+        """Bind endpoint for the link PULL (torque and lockstep acks)."""
         return f"tcp://*:{self.link_cmd}"
 
     @property
     def truth_endpoint(self) -> str:
-        """Bind-side endpoint for the truth PUB (ground only, never cFS)."""
+        """Bind endpoint for the truth PUB (ground tools only, never cFS)."""
         return f"tcp://*:{self.truth}"
 
     @property
     def echo_endpoint(self) -> str:
-        """Bind-side endpoint for the applied-torque echo PUB."""
+        """Bind endpoint for the applied-torque echo PUB."""
         return f"tcp://*:{self.echo}"
 
     @property
     def echo_dial(self) -> str:
-        """Client-side endpoint: the sim binds, the ground connects to localhost."""
+        """Return the localhost endpoint a ground client connects to."""
         return f"tcp://127.0.0.1:{self.echo}"
 
 
 def ports(instance: int) -> Ports:
-    """The port block for one instance. Instance 0 is THE legacy port set."""
+    """Return the port block for one instance."""
     if instance < 0:
         raise ValueError(f"instance must be >= 0, got {instance}")
     ground = GROUND_BASE + GROUND_STRIDE * instance
@@ -72,63 +71,47 @@ def ports(instance: int) -> Ports:
         link_cmd=link + 1,
         truth=link + 10,
         echo=link + 11,
-        # The truth relay's ground-side TCP (tlm-only, link-shaped): its own
-        # block so a truth link can never shadow a flight port.
+        # Separate block so a truth port never collides with a flight port.
         truth_tcp=TRUTH_GROUND_BASE + GROUND_STRIDE * instance,
     )
 
 
 def truth_target(cosmos_target: str) -> str:
-    """The truth-side COSMOS target for a flight target.
-
-    ``SAT_CHIEF -> TRUTH_CHIEF``: derived identity, always present, so a
-    vehicle cannot forget it or collide with its own flight side.
-    """
+    """Return the truth COSMOS target for a flight target (``SAT_CHIEF -> TRUTH_CHIEF``)."""
     return "TRUTH_" + cosmos_target.removeprefix("SAT_")
 
 
 def sat_target(spacecraft_name: str) -> str:
-    """The COSMOS flight target for a spacecraft name.
-
-    ``"chief" -> "SAT_CHIEF"``: bskforge rejects duplicate spacecraft names
-    inside a scenario, so distinct blocks cannot collide on a target.
-    """
+    """Return the COSMOS flight target for a spacecraft name (``"chief" -> "SAT_CHIEF"``)."""
     return "SAT_" + spacecraft_name.upper()
 
 
 @dataclass(frozen=True)
 class Vehicle:
-    """One ``[[spacecraft]]`` block, addressed: everything derived."""
+    """One ``[[spacecraft]]`` block with its derived ports and targets."""
 
     name: str
-    instance: int  # block index, 0-based - the port slot
+    instance: int  # 0-based block index
     cosmos_target: str
     truth_target: str
 
     @property
     def ports(self) -> Ports:
-        """The vehicle's address block."""
+        """Return the vehicle's port block."""
         return ports(self.instance)
 
 
 def scenario_spacecraft(path: str | Path) -> list[str]:
-    """Spacecraft names of a scenario file, in block order.
-
-    Reads raw TOML, not bskforge's loader, so launcher scripts and codegen
-    run without Basilisk installed.
-    """
+    """Return spacecraft names of a scenario file in block order, without importing Basilisk."""
     with Path(path).open("rb") as fh:
         raw = tomllib.load(fh)
     return [str(sc["name"]) for sc in raw.get("spacecraft", [])]
 
 
 def scenario_vehicles(path: str | Path, port_base: int = 0) -> list[Vehicle]:
-    """The full derived fleet of one scenario file.
+    """Return every vehicle of a scenario file with its ports.
 
-    Block order is the frequency plan: block 0 gets the legacy block, and a
-    reordered file reassigns ports on purpose. ``port_base`` shifts the whole
-    fleet's slot numbers so two scenario fleets can coexist on one box; the
-    operational ground is always base 0.
+    Ports follow block order. ``port_base`` offsets all instances so two fleets can share a host.
     """
     return [
         Vehicle(
@@ -142,25 +125,17 @@ def scenario_vehicles(path: str | Path, port_base: int = 0) -> list[Vehicle]:
 
 
 def flight_interface(vehicle: Vehicle) -> str:
-    """The COSMOS interface name serving a vehicle's flight stream.
-
-    The legacy block owns ``GS_TCP_INT``; later slots number from two
-    (``GS_TCP2_INT``).
-    """
+    """Return the COSMOS flight interface name: ``GS_TCP_INT``, then ``GS_TCP2_INT``, ..."""
     return "GS_TCP_INT" if vehicle.instance == 0 else f"GS_TCP{vehicle.instance + 1}_INT"
 
 
 def truth_interface(vehicle: Vehicle) -> str:
-    """The COSMOS interface name serving a vehicle's truth relay."""
+    """Return the COSMOS interface name for a vehicle's truth relay."""
     return f"{vehicle.truth_target}_INT"
 
 
 def add_link_args(parser: argparse.ArgumentParser) -> None:
-    """Endpoint args for any sim entry point.
-
-    ``--instance`` selects the port block; the individual endpoint flags
-    (diagnostics, mostly) still win when given.
-    """
+    """Add endpoint arguments; explicit endpoint flags override ``--instance``."""
     parser.add_argument(
         "--instance",
         type=int,
@@ -180,10 +155,7 @@ def add_link_args(parser: argparse.ArgumentParser) -> None:
 
 
 def resolve_endpoints(args: argparse.Namespace) -> Ports:
-    """Fill the endpoint fields from args.instance where unset.
-
-    Returns the block so callers can print/report it.
-    """
+    """Fill unset endpoint fields from args.instance and return the port block."""
     block = ports(args.instance)
     args.sensor_endpoint = args.sensor_endpoint or block.sensor_endpoint
     args.cmd_endpoint = args.cmd_endpoint or block.link_cmd_endpoint

@@ -1,21 +1,9 @@
-"""The recorder each vehicle ships is a scenario fact: land it for the build.
+"""Generate the recorder size header for the mission build from the scenario's ``[[store]]`` rows.
 
-``[[store]]`` sizes a vehicle's recorder, and a size the craft does not carry
-is a number nobody obeys. This module turns the flying scenario's store rows
-into a header the mission build compiles in, so "the binary that flew knew its
-recorder's size" is a provenance question rather than a hope: change the
-scenario's capacity, and the firmware stamp moves with it - exactly like the
-applist fragment and the per-vehicle startup table.
-
-The rule is checked here too, in orrery's own words: an outlet that writes
-bytes (``record_rate`` > 0) on a vehicle with no sized recorder is refused
-before anything compiles. bskforge's schema refuses the same document at load;
-this is the copy of the rule that lives on our side of the dependency, so a
-bump upstream cannot quietly soften it.
-
-With no scenario named (a hand-run build) the header carries no rows, which
-means no vehicle claims a recorder: the same all-parts default the applist
-fragment keeps, stated in the file rather than assumed.
+Changing a scenario's capacity changes the compiled firmware. A part that writes
+to the store (``record_rate`` > 0) on a vehicle with no sized recorder is refused
+before compiling; bskforge checks the same rule at load. With no scenario the
+header has no rows, so no vehicle has a recorder.
 """
 
 from __future__ import annotations
@@ -75,31 +63,24 @@ _ROW_NOTE = """ *
 
 
 class StoreDoorError(ValueError):
-    """The scenario cannot be built: its store rule does not hold."""
+    """Raised when a scenario's store configuration is invalid."""
 
 
-#: The file cap the flight ledger can actually index (bsk_link's
-#: BSK_LINK_STORE_LEDGER_MAX, and cam's manifest walk budget before it).
-#: A scenario may claim less; more would be a bound nothing enforces.
+#: Maximum file count the flight store index holds (BSK_LINK_STORE_LEDGER_MAX).
 LEDGER_REACH = 512
 
 
 def store_rows(
     scenario: Path, registry: list[Part] | None = None
 ) -> list[tuple[str, str, int, int]]:
-    """The scenario's ``[[store]]`` rows, with orrery's rule checked.
+    """Return the scenario's ``[[store]]`` rows after validating them.
 
-    Both directions of the recorder rule are capability-driven: writers are
-    found by iterating the parts that DECLARE a store outlet and reading
-    the scenario location that declaration names, and a payload no part
-    declares is refused. Before the behavior registry this check read
-    ``doc["camera"]`` by name, which made "a payload with a store" a fact
-    about one organ, written in Python.
+    Writers are the parts that declare a store output in the registry; a store
+    for a payload no part declares is refused.
 
     Raises:
-        StoreDoorError: an outlet writes without a sized recorder, a
-            recorder is claimed for a payload nobody declares, or the
-            sizing/duplication rule does not hold.
+        StoreDoorError: a writer has no sized recorder, a recorder names an
+            undeclared payload, or sizes or duplicates are invalid.
     """
     with scenario.open("rb") as fh:
         doc = tomllib.load(fh)
@@ -164,7 +145,7 @@ def store_rows(
 
 
 def render(rows: list[tuple[str, str, int, int]], scenario: str | None) -> str:
-    """The header text, with the union case stated rather than left blank."""
+    """Render the header; with no rows it says so explicitly."""
     body = _ROW_NOTE.format(scenario=scenario, count=len(rows)) if rows else _UNION_NOTE
     if rows:
         lines = ",\n".join(
@@ -177,7 +158,7 @@ def render(rows: list[tuple[str, str, int, int]], scenario: str | None) -> str:
 
 
 def write_header(scenario: Path | None, path: Path = OUT) -> Path:
-    """Land the header for one scenario, or the union default for none."""
+    """Write the header for one scenario, or the empty default for None."""
     rows = store_rows(scenario) if scenario is not None else []
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render(rows, scenario.name if scenario is not None else None), encoding="utf-8")
@@ -185,12 +166,12 @@ def write_header(scenario: Path | None, path: Path = OUT) -> Path:
 
 
 def sweep_header(path: Path = OUT) -> None:
-    """An orrery down leaves no scenario's recorder behind."""
+    """Delete the generated header."""
     path.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry: land one scenario's store header, or the union default."""
+    """CLI entry: write one scenario's store header, or the empty default."""
     ap = argparse.ArgumentParser(prog="emit_store", description=__doc__.splitlines()[0])
     ap.add_argument("--scenario", type=Path, help="scenario TOML to size recorders for")
     ap.add_argument(

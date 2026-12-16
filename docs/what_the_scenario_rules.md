@@ -1,201 +1,113 @@
-# What the scenario rules
+# What the scenario decides
 
-One scenario file is one world. This page draws the line precisely: what a
-scenario declaration decides, and what it takes to move the line. It is the
-companion to
-[adding_a_sensor.md](adding_a_sensor.md) (how to add a part) and
-[adding_a_spacecraft.md](adding_a_spacecraft.md) (how to add a vehicle); this
-page answers the deeper question of what "the TOML is the source of truth"
-actually promises, honestly, surface by surface.
+One scenario file defines one simulation. This page lists what a scenario
+decides and how each decision is enforced. For procedures, see
+[adding_a_sensor.md](adding_a_sensor.md) and
+[adding_a_spacecraft.md](adding_a_spacecraft.md).
 
-## The promise, surface by surface
+## What the scenario decides
 
-A scenario makes a vehicle — or takes one away. Every surface that truth
-touches:
-
-| Surface | What the scenario decides | How the promise is kept |
+| Area | What the scenario decides | How it is enforced |
 | --- | --- | --- |
-| The plant | Devices exist or they don't. Delete `[[camera]]` and the world has no camera: no renderer is asked for, the OPNAV provider never joins the observer set. | `sim/forge_scenario.py` builds the Basilisk world from the file alone. |
-| The wire | Which knowledge frames cross to flight software. | Rows in `registry/parts.toml` claim topics; `RigChannel` refuses to stream a frame whose part the scenario never mounted. Absence is declared, not zero-filled. |
-| The ground's horizon | Which places on the planet a vehicle speaks to — and therefore *when its wire exists at all*. | `[[ground_station]]` is a registry of sites, `ground_stations = [...]` a vehicle's reference to them; the world samples the horizon every tick and `gs_tcp` plus the truth relay enforce it. Reference no station and the wire stays the always-on wire: byte-identical, gate never armed. |
-| The link's noise floor | *When that wire is worth anything*: a tie can declare a CNR floor, and the electrical contact it defines is narrower than the horizon — it opens late and closes early, or not at all. | `[[spacecraft.link]]` declares the floor and the craft-end antenna; the world's `LinkBudget` measures, derives the why-dark code (LINK / BELOW HORIZON / BELOW MARGIN), and both doors obey that code alone — the threshold itself never crosses the wire. |
-| The message shapes | The byte contract of every packet, on flight and ground alike. | `codegen/eds2cosmos.py` generates the COSMOS definitions and the `gs_tcp` MsgId table from the cFS EDS; `edslink` builds the simulator side from the same XML list, so the two cannot drift. An entry's `<States>` ride the same route, so a screen reads `IN CONTACT` or `FORCE-LINK` instead of a bare 1. |
-| The spacecraft's wake-up | Which flight-software apps the core starts. | `codegen/emit_startup.py` derives the ES startup table from the scenario per vehicle; the fleet launcher lands it, and a craft boots its own table or refuses to boot. See below. |
-| The station's offering | Which commands and packets the operator is offered for a vehicle. | `codegen/eds2cosmos --scope-scenario` cuts the COSMOS dictionary to the same wake list: no button for an app the vehicle never wakes. |
-| The image's organs | Which flight-software apps exist as object files at all. | `codegen/emit_applist` lands the scenario's build fragment; `targets.cmake` compiles exactly that list, and the build's own wake-up table can name no organ the build never compiled. |
-| The proof | Which acceptance checks a part arrives with. | Every `[[part]]` row names its check; the checks read the row, so a part cannot be added without its verdict. |
+| Simulation | Which devices exist. Without `[[camera]]` there is no camera, no renderer and no OPNAV provider. | `sim/forge_scenario.py` builds the Basilisk simulation from the file alone. |
+| Sensor link | Which knowledge frames reach the flight software. | Rows in `registry/parts.toml` own topics; `RigChannel` refuses to stream a frame for a part the scenario did not mount. |
+| Ground contact | Which ground stations a spacecraft talks to, and so when its link is up. | `[[ground_station]]` defines sites and `ground_stations = [...]` references them. The world computes visibility every tick; `gs_tcp` and the truth gateway enforce it. With no station referenced, the link is always up. |
+| Link budget | Whether a visible pass is usable: a link can declare a CNR floor. | `[[spacecraft.link]]` declares the floor and the spacecraft antenna. Basilisk's `LinkBudget` measures the link and the world publishes the reason it is down (LINK, BELOW HORIZON, BELOW MARGIN); `gs_tcp` and the gateway act on that code only. |
+| Message formats | The byte layout of every packet, flight and ground. | `codegen/eds2cosmos.py` generates COSMOS definitions and the `gs_tcp` MsgId table from the cFS EDS; `edslink` builds the simulator side from the same XML. EDS `<States>` become COSMOS state names such as `IN CONTACT`. |
+| Startup | Which flight-software apps cFE starts. | `codegen/emit_startup.py` writes a startup table per spacecraft; `container-start` boots it and logs which table it used. |
+| Ground dictionary | Which commands and packets COSMOS offers per spacecraft. | `codegen/eds2cosmos --scope-scenario` limits the dictionary to the apps that spacecraft starts. |
+| Compiled apps | Which apps are compiled into each spacecraft's firmware. | `codegen/emit_applist` writes a build fragment per spacecraft; `targets.cmake` compiles exactly that list. |
+| Acceptance checks | Which checks each part must pass. | Every `[[part]]` row names its check, and the checks read the row. |
 
-The registry rule covers all of it: generators and checks read
-`registry/parts.toml`, and `tests/test_parts.py` pins that every row agrees
-with reality surface by surface — a row that lies about a topic, a MsgId or a
-container fails like a wrong C struct would.
+Generators and checks read `registry/parts.toml`; `tests/test_parts.py`
+checks every row against the topic tables, MsgIds, EVS ids and EDS containers.
 
-## Where the startup table's line sits
+## Startup tables
 
-The scenario rules the world and the spacecraft's wake-up list together:
-`codegen/emit_startup.py` derives `cfe_es_startup.scr` per vehicle from the
-scenario's part declarations, through the same audited generators everything
-else enters by.
+`codegen/emit_startup.py` derives `cfe_es_startup.<vehicle>.scr` from the
+scenario's parts. A spacecraft without a camera does not start the camera app,
+so a startup bug cannot hide behind an idle app with zero counters.
 
-The alternative is one table naming every app for every vehicle, where a
-scenario without a camera still boots the camera app. It sits silent with its
-counters at their honest zero, and silence is a weak record: a table bug that
-booted *nothing* looks exactly like a correct no-camera boot, and "present but
-dormant" is a promise the operator cannot see.
+Baseline apps (`bsk_link`, `gs_tcp`, `sch_lab`, the file transfer apps) start
+on every spacecraft; `registry/apps.toml` marks them `when = "baseline"`.
 
-The baseline apps - the vehicle's plumbing: `bsk_link`, `gs_tcp`, the labs, the
-file service - are fleet-invariant by declaration in `registry/apps.toml`,
-which keeps the rule in one visible place instead of in a comment.
+## When a part needs its own app
 
-What is deliberately *not* collapsed: the binaries still build as one image.
-The scenario decides what wakes, not what exists in the flash. A per-scenario
-binary is discussed below; the rule is one stamped image, many worlds, and the
-digest anchors prove the worlds never move physics.
+Most parts need no flight-software logic. The star tracker is a Basilisk
+device, a registry row, `bsk_link` as the generic consumer, generated formats
+on both ends and a truth-versus-knowledge check. A part needs its own app when
+something must be decided or owned onboard rather than carried:
 
-## Row or app: when a part needs flight software
+1. **Commands that must be validated.** `cam` rejects a render rate of zero
+   before the simulator divides by it. Commands with arguments need their own
+   packet and interface.
+2. **Commanded state the ground must be able to check.** `CAM_HK` (what the
+   spacecraft commanded) is compared with `CamState` (what the simulation
+   applied). A row-only part compares truth with knowledge instead.
+3. **Onboard files.** Products requested by name (the store and its manifest)
+   need an owner. This applies to any payload that produces files.
+4. **Onboard decisions.** Logic that turns knowledge into action without the
+   ground belongs in an app.
 
-Most parts never touch flight-software logic. The star tracker proves it: a
-plant device, a registry row, `bsk_link` as the generic consumer, generated
-shapes on both ends, a truth-pair check — the full circuit is data. A
-part needs an app of its own when something must be **decided, owned, or
-refuted onboard rather than merely carried**:
+A second camera is not a new app (`CAMERA_ID` already handles instances), and a
+payload that only needs downlink is not a new app (the store and file transfer
+are generic).
 
-1. **Command authority with a duty to refuse.** The ground ordering a part
-   around needs a receiver that validates before forwarding. `cam` refusing
-   a render rate of zero before the simulator divides by zero is the
-   canonical case; the transport app must stay a carrier and cannot own a
-   "no". This is also why argument-bearing commands get their own packet and
-   interface: codegen loses what no packet declares.
-2. **A standing claim the ground must be able to distrust.** The two-view
-   rule needs an onboard voice: `CAM_HK` (what the craft believes it
-   commanded) against `CamState` (what the world reports in use). The
-   divergence between the two *is* the defect class; one app holding both
-   opinions would grade its own homework. A pure-row part's pair is
-   truth-versus-knowledge instead, which needs no app.
-3. **The file plane.** Products that live onboard and get requested by name —
-   store bookkeeping, manifests — need a keeper: the transport bridges swear
-   they have no file knowledge. Any payload producing products, not just
-   imagers, inherits this; the file path stays the only data plane, and
-   inventory is a file too.
-4. **Onboard decision loops.** When knowledge becomes action without the
-   ground in the ring, the decision lives in flight software, and flight
-   software logic is an app.
+A part row that needs an app says so with `fsw_apps = ["cam"]`.
+`registry/apps.toml` lists every app cFE can start, with entry point, priority,
+stack and `requires`. The startup generator rejects a row naming an unknown app
+or an app whose `requires` are not met.
 
-Two boundary cases where teams write an app they do not need: a second
-camera is not a new app (`CAMERA_ID` already speaks instances — more rows
-point at the same authority), and a payload that only needs downlink is not
-a new app (the store, manifest and transfer rule are generic; only a
-payload-specific store *policy* would need a new keeper).
+## How far the scenario reaches
 
-The registry records the answer: a part row that brings an app says so with
-`fsw_apps = ["cam"]`, and `registry/apps.toml` inventories every app the core
-can start — baseline or declared — with its entry symbol, priority and stack.
-The startup generator reads both; a row naming an app the inventory lacks, or
-an app whose entailments (`requires`) are unmet, fails the door with a named
-sentence, not a silent table. The price cliff is real and now visible: a row
-costs an entry, an app costs authority — and authority earns its keep by
-being flunkable.
+1. **Startup**: each spacecraft boots its own generated startup table, and
+   `container-start` logs which one. Without a vehicle table it boots the
+   build's all-parts table, and `fleet.sh up` treats that as a failed boot. A
+   hand-run `cfs_mission/build.sh` with no vehicle compiles the all-parts list.
+2. **Ground dictionary**: `eds2cosmos --scope-scenario` drops commands for apps
+   a spacecraft does not start. `CFE_*` commands always stay, as do frames on
+   the generic consumer. The onboard schedule table
+   (`orrery_defs/tables/sch_lab_table.c`) addresses only core and baseline apps,
+   so leaving an app out never strands a scheduled message;
+   `tests/test_schedule_table.py` checks this. Payload housekeeping is polled
+   from the ground.
+3. **Firmware**: `fleet.sh up` writes one build fragment per spacecraft and the
+   mission init service builds one firmware per spacecraft. A spacecraft
+   without a camera has no `cam` object. The fragment and the store header are
+   provenance stamp inputs, so firmware built for one spacecraft fails
+   another's check, and `down` removes the fragments.
+   `scripts/planes_proof.sh` checks this from inside the running containers.
 
-## The ladder up to the full promise
+## Clocks for scheduled commands
 
-How far the source-of-truth line reaches, in the order the steps depend on
-each other:
+Three clocks disagree:
 
-1. **The spacecraft wakes up from the TOML** (`emit_startup` above): the startup table is a deploy-time artifact generated per
-   vehicle and landed by the fleet launcher; `container-start` boots a vehicle's
-   own table or refuses, and says on the record which table it booted. The
-   image's own build-time table stays as what a craft boots when no vehicle
-   table landed — a fleet boot refuses exactly that, and says which table it
-   woke. It is byte-identical to the all-parts list, which is what a hand-run
-   `cfs_mission/build.sh` compiles; a test pins the two sources of the grammar
-   to each other.
-2. **The ground is cut from the same TOML**: `eds2cosmos --scope-scenario`
-   cuts a vehicle's COSMOS dictionary to the apps its scenario wakes — no
-   command for an organ the vehicle never grew. The scope is a filter over the
-   same EDS pipeline, so a declared-camera vehicle's scoped definitions are
-   byte-identical to the catalog a test can pin; `CFE_*` commands are nobody's
-   to scope away (the core always boots), and frames riding the generic
-   consumer stay defined — they are shared vocabulary, scoped by row-landing
-    on the wire, not by the boot record. The station's own scope - a strict plugin
-    variant, versioned below the shipped one so a restart can only wake the
-    catalog - makes those buttons vanish for a cameraless vehicle while an
-    unscoped station keeps them.
-    The craft's own timer obeys the same list:
-   the schedule table (`orrery_defs/tables/sch_lab_table.c`) is compiled
-   into every image and fires onboard, so it may speak only to the core
-   and the baseline organs — `tests/test_schedule_table.py` pins the ledger
-   against the inventory, and against the built table where one exists.
-   A payload app's housekeeping is ground-polled through the scoped
-   dictionary, never timer-driven: the timer never fires toward an organ
-   a scenario might not have grown, which is exactly what lets a
-   per-scenario flight image leave a declared app out without stranding
-   a timer that talks to it.
-3. **The binary is cut from the TOML, one bird at a time**: the manifest feeds
-   each vehicle's app list. The launcher lands one build fragment per vehicle
-   naming the apps THAT bird wakes (`codegen/emit_applist` beside the startup
-   tables), the mission init builds one plane per named vehicle, and
-   `targets.cmake` compiles exactly that list — a bird that never grew the
-   camera carries no `cam` object file to boot, to link, or to lose. The
-   image's own wake-up table follows the same list, so a build-time fallback
-   can never promise an organ the build never compiled. A hand-run
-   `cfs_mission/build.sh` that names no vehicle reads no fragment and compiles
-   the all-parts list, which no fleet service mounts; a test pins that literal
-   to the inventory. The entailments are the build door for free — what the
-   manifest cannot serve, it must not compile. Provenance multiplies honestly:
-   the fragment and the recorder header both enter the stamp, so a plane built
-   for one bird's organs fails another's check, and `down` sweeps the cuts. The
-   cut shows in the world it builds: chief's plane carries `cam.so` and its
-   blind twin's does not, and `scripts/planes_proof.sh` reads both answers from
-   inside the containers that booted them.
+- **World frame**: the simulation tick count. The world runs unpaced, often
+  many times faster than real time.
+- **Spacecraft MET**: wall-clock time since the flight software booted.
+- **Wall time**: what a ground script waits on.
 
-## The three clocks a schedule rides
+No offset converts between them. The `Set MET` line the flight software prints
+at boot is not a usable timebase.
 
-A scheduled action names a time, and the yard holds three of them that do not
-agree. The **world's frame** counts its own ticks and runs unpaced: it reached
-frame 26,900 while the craft's MET read 18 s on one bench, and it covered 2,719
-frames in 230 s of wall — about 12× real time. The **craft's MET** is a wall
-clock that starts at its own boot. **Wall time** is what a ground wait counts.
+Schedule on world frames, which the ground and the ATS share. Uploading and
+activating an ATS table takes a variable number of frames, so stamp entries a
+few frames ahead of the current frame. Run the sequence twice: the first pass
+measures the upload delay (its entries are skipped with
+`All ATS commands were skipped, ATS stopped`), the second is scheduled past it.
+An entry that arrives late is applied anyway and logged as
+`gain applied on arrival`; treat both outcomes as answers.
 
-So no offset converts one clock into another. `Set MET`, printed by the craft as
-it sets its clock, is **not** a usable timebase: it stops being printed shortly
-after boot while the craft sails on — measured holding at 18 while the same
-craft reported `t=16,899`. Readings of it are a constant posing as a
-measurement, and a ladder scheduled from one fires or expires by luck, according
-to how far the world had travelled since boot.
+Measure against something that persists. A converged attitude loop drives the
+rate to zero, so a gain check reads `FCS_HK_TLM.Kp` rather than estimating it
+from torque over rate.
 
-Schedule on the frame axis, which the ground and the entries share, and let the
-upload decide when an entry can run: stamp a few frames out, not a lead in
-seconds. An entry cannot be due before the image carrying it arrives, and one
-CFDP put plus table load, validate and activate moves the world about 170 frames
-on this bench — a property of the chain, not a delay anyone can declare. So fly
-the ladder twice: the first pass carries no entry worth firing, and its skip —
-`All ATS commands were skipped, ATS stopped` — is the measurement; the second
-pass is scheduled past it. When a stamp is already past on arrival, the
-FCS applies the rule anyway and says so (`gain applied on arrival`), so listen
-for both answers: a rung that waits only for success reports a late explanation
-as silence.
+## Independent evidence
 
-A chapter's evidence has to survive the thing it tests. The attitude chapter
-graded a gain change as torque over rate, and a loop that has done its job
-drives the rate to zero — the measurable frames ran out just below the frame it
-was checking, so the chapter failed because the control law worked. The craft
-declares the gain it runs on `FCS_HK_TLM.Kp`, which needs no rate to read, and
-says the frame it took force: the ratio is reported when frames allow it and
-required never.
+At least one record per acceptance run must not come from the scenario file.
+A missing camera is shown by a port that receives no `CAM_HK`, by the boot log
+naming the startup table, and by unchanged trajectory digests, not by reading
+the TOML back.
 
-## The rule that keeps it honest
-
-Every step up spends a little of the same coin, so one rule pays it back:
-**at least one record per acceptance run must not be derived from the
-scenario file.** "The camera is absent" is never proven by reading back the
-TOML that said so; it is proven by a raw port that hears no `CAM_HK`, by the
-boot record naming the table that was booted, by a digest that refuses to
-move. Generated expectations checking generated reality is how a framework
-grades its own homework — the standing digest anchors, pinned from physics
-rather than from any declaration, are what keep this a factory instead of a
-hall of mirrors.
-
-`scripts/mission.sh` keeps the first half of that rule live: the same command
-sentence, read on a vehicle that declared a camera (`CAM_HK` arrives) while the
-beacon stays silent about organs it never declared. The station-side twin - the
-verdict read back from the station's own dictionary - is not checked today.
+`scripts/mission.sh` does this for the spacecraft side. Reading the result back
+from the COSMOS dictionary is not checked.

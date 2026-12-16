@@ -1,7 +1,6 @@
-"""The camera world: estimators, OPNAV and CAMSTATE providers, the CAM phase line.
+"""Camera scenarios: OPNAV estimators, OPNAV and CAMSTATE providers, and CAM config frames.
 
-Built without a renderer: construction stops before InitializeSimulation, which a
-viz scenario would block waiting for the renderer's handshake.
+Construction stops before InitializeSimulation, which would block on the renderer handshake.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ LUNAR_PAIR_SCENARIO = REPO / "sim" / "scenarios" / "lunar_pair.toml"
 
 
 def build_world(path: Path) -> tuple[Any, list[fz.ForgeBody]]:
-    """`build_bodies` with the build context, which names the mounted modules."""
+    """Build a scenario's bodies and return them with the build context."""
     config = load_scenario(path)
     built = fz.ScenarioRunner(config).build()
     ctx = built.context
@@ -41,11 +40,7 @@ def build_world(path: Path) -> tuple[Any, list[fz.ForgeBody]]:
 
 
 def build_bodies(path: Path) -> list[fz.ForgeBody]:
-    """Build every body of a scenario without initializing the sim.
-
-    The same construction path ForgeScenario and ForgeFleet take, truncated before
-    InitializeSimulation: the window where the estimators join the graph.
-    """
+    """Build every body of a scenario without initializing the sim."""
     return build_world(path)[1]
 
 
@@ -68,13 +63,9 @@ def test_the_camera_world_builds_its_estimators() -> None:
 
 
 def test_the_estimator_is_told_where_the_vehicle_is_pointing() -> None:
-    """The horizon's attitude input is the plant state, written before it reads.
+    """With no declared estimator, horizonOpNav reads attitude from a truth pass.
 
-    A NavAttMsg nobody writes reads back as a zero MRP - an identity attitude -
-    and horizonOpNav still sets valid=1. A silent attitude is therefore not a
-    crash: it is a line of sight rotated by nothing, riding the wire as
-    knowledge. This is the plain plant: no estimator declared, so the world
-    mounts the pass that turns its own state into that message.
+    An unwritten NavAttMsg reads as identity attitude and horizonOpNav reports it valid.
     """
     from Basilisk.architecture import messaging
     from Basilisk.utilities import macros
@@ -87,8 +78,7 @@ def test_the_estimator_is_told_where_the_vehicle_is_pointing() -> None:
     assert horizon.attInMsg.isSubscribedTo(att_src), "the eye carries another message"
     assert not horizon.attInMsg.headerPointer.isWritten, "nothing has ticked yet"
 
-    # SWIG ships this name as both module and class in the stub; the class is
-    # what calls at runtime.
+    # The SWIG stub declares this name as both module and class.
     state = messaging.SCStatesMsgPayload()  # ty: ignore[not-callable]
     state.r_BN_N = [7000e3, 0.0, 0.0]
     state.v_BN_N = [0.0, 7.5e3, 0.0]
@@ -104,12 +94,7 @@ def test_the_estimator_is_told_where_the_vehicle_is_pointing() -> None:
 
 
 def test_a_declared_estimator_replaces_the_truth_pass() -> None:
-    """A plant that declares an estimator feeds its camera from that filter.
-
-    lunar_pair's deputy is the craft carrying both a camera and a navigation
-    module: her horizon reads the filter's attitude and no truth pass is mounted
-    beside it, because two attitudes for one camera is one too many to trace.
-    """
+    """A declared estimator feeds the camera's horizon attitude, and no truth pass is mounted."""
     ctx, bodies = build_world(LUNAR_PAIR_SCENARIO)
     (deputy,) = [body for body in bodies if body._eyes]
     assert deputy.name == "deputy", "the camera of this scenario moved craft"
@@ -124,20 +109,18 @@ def test_the_camera_line_claims_the_part_in_the_fit() -> None:
     """A [[camera]] block adds the part to fitted_types, and only where the block exists."""
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
     assert "camera" in camera_body.fitted_types
-    # The claim holds on every craft that declares the block and only on
-    # those, so it is checked on the twin scenario too.
     for body in build_bodies(TWIN_SCENARIO):
         assert "camera" in body.fitted_types, "twin_ops mounted a rendered eye"
 
 
 def test_the_opnav_provider_joins_only_the_camera_world() -> None:
-    """OPNAV and CAMSTATE join the observer set only where a camera is fitted."""
+    """OPNAV and CAMSTATE join the observer set only where a camera is installed."""
     clock = lambda: (0.0, 0)  # noqa: E731 - the observers only need a clock shape
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
     observers = fz.plant_observers(camera_body, clock)
     assert "OPNAV" in observers, "the camera plant publishes no knowledge frame"
     assert "CAMSTATE" in observers, "the camera plant publishes no device-state frame"
-    # Both GEO twins mount cameras, so both must stream these frames.
+    # Both GEO spacecraft in twin_ops mount cameras.
     for body in build_bodies(TWIN_SCENARIO):
         twin = fz.plant_observers(body, clock)
         assert "OPNAV" in twin, "twin_ops mounted the eye but publishes no knowledge frame"
@@ -145,10 +128,7 @@ def test_the_opnav_provider_joins_only_the_camera_world() -> None:
 
 
 def test_the_frame_packs_and_reports_silence_before_the_first_render() -> None:
-    """Before any rendered frame the provider says so: valid=0 with a zero vector.
-
-    A knowledge channel shipping a plausible default estimate would be inventing a fix.
-    """
+    """Before the first render, OPNAV reports valid=0 with a zero vector."""
     from sim.eds_link import decode_opnav_state
 
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
@@ -163,11 +143,7 @@ def test_the_frame_packs_and_reports_silence_before_the_first_render() -> None:
 
 
 def test_the_camstate_frame_reports_the_device_as_built() -> None:
-    """The device frame packs the module's own fields, pre-run.
-
-    One payload per mounted camera: a single-camera craft streams exactly one frame
-    per tick, append-only, never zero-filled or doubled.
-    """
+    """CAMSTATE packs the camera module's fields, one payload per mounted camera."""
     from sim.eds_link import decode_cam_state
 
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
@@ -188,18 +164,16 @@ def test_the_camstate_frame_reports_the_device_as_built() -> None:
 
 
 def test_the_store_outlet_streams_every_nth_capture_and_only_once(tmp_path: Path) -> None:
-    """The store outlet sends every Nth capture's PNG, each exactly once.
+    """The store outlet sends every Nth capture's PNG exactly once, in ordered chunks.
 
-    The filename is the capture time at 6 decimals (camera.cpp's format); a file over
-    the chunk size arrives as ordered parts; the tally counts complete sends; a
-    capture whose file has not landed yet is retried, never skipped.
+    A capture whose file is not on disk yet is retried on the next publish.
     """
     import struct
 
     from sim.eds_link import decode_cam_state
 
     class FakeRecorder:
-        """A capture recorder the world can drain: tags in, emptied out."""
+        """Scripted capture recorder."""
 
         def __init__(self) -> None:
             self.timeTag: list[float] = []
@@ -220,8 +194,7 @@ def test_the_store_outlet_streams_every_nth_capture_and_only_once(tmp_path: Path
         "dir": store_dir,
         "sent": set(),
         "count": 0,
-        # Shutter-pulse state: this outlet runs cadence-only, but a store
-        # dict without the pulse keys is not well-formed
+        # Trigger keys are required even in cadence mode.
         "snap": [],
         "snaps": 0,
         "steady_shutter": 1,
@@ -232,9 +205,7 @@ def test_the_store_outlet_streams_every_nth_capture_and_only_once(tmp_path: Path
 
     big = bytes(range(256)) * 80  # 20480 B: exactly two IMG parts
     small = b"\x89PNG tiny"
-    # timeTags arrive in NANOSECONDS (a 2 s capture stamps 2e9); the file
-    # name is the seconds value at 6 decimals, what camera.cpp's
-    # std::to_string writes.
+    # timeTag is in nanoseconds; the file name is seconds at 6 decimals (camera.cpp).
     for t, data in ((1.0, small), (2.0, big), (3.0, small), (4.0, small)):
         fake.timeTag.append(t * 1e9)
         (store_dir / f"{t:.6f}.png").write_bytes(data)
@@ -268,13 +239,7 @@ def test_the_store_outlet_streams_every_nth_capture_and_only_once(tmp_path: Path
 
 
 def test_a_published_frame_costs_the_new_captures_only(tmp_path: Path) -> None:
-    """CamState reads what arrived since its last publish, not the whole flight.
-
-    The capture recorder holds one entry per estimator tick, so a provider that
-    rebuilds its capture list from that log prices every published frame by the
-    mission's length. The drain and the outlet's cursor are what hold the price
-    at the new captures: a flight 20,000 captures deep must look at four.
-    """
+    """CAMSTATE examines only captures that arrived since its last publish."""
     from sim.eds_link import decode_cam_state
 
     class DrainRecorder:
@@ -321,12 +286,12 @@ def test_a_published_frame_costs_the_new_captures_only(tmp_path: Path) -> None:
 
     camera_body._send_capture = counting
 
-    # A flight 20,000 captures deep, every one of them already out the door.
+    # 20,000 captures, all already sent.
     for t in range(1, 20_001):
         fake.timeTag.append(t * 1e9)
     decode_cam_state(camera_body.cam_state_bytes(598.0, 0)[0])
 
-    # Four captures arrive; two of them fall on the cadence door.
+    # Four new captures; two fall on the cadence.
     looked.clear()
     for t in (20_001.0, 20_002.0, 20_003.0, 20_004.0):
         fake.timeTag.append(t * 1e9)
@@ -357,11 +322,7 @@ def test_the_store_outlet_is_silent_when_the_scenario_said_no() -> None:
 
 
 def test_the_config_door_applies_refuses_and_stays_reversible() -> None:
-    """The sim's config door applies a write, refuses a zero rate, and reverses.
-
-    Writes take effect at the next update and a refused value never reaches the
-    module. The door sends no receipt: refusals are tallied, not acknowledged.
-    """
+    """Camera config applies a write, refuses a zero rate or unknown id, and is reversible."""
     from sim.eds_link import CamConfig
 
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
@@ -377,7 +338,7 @@ def test_the_config_door_applies_refuses_and_stays_reversible() -> None:
     assert module.renderRate == 4_000_000_000, "a refused rate reached the modulo"
     assert camera_body._cam_stats["refused_rate"] == 1
 
-    camera_body.apply_cam_config(CamConfig(3.0, 30, 7, 1, 1.0))  # camera 7 not fitted
+    camera_body.apply_cam_config(CamConfig(3.0, 30, 7, 1, 1.0))  # camera 7 not installed
     assert camera_body._cam_stats["refused_id"] == 1
     assert module.cameraIsOn == 0, "a command for another eye edited this one"
 
@@ -386,14 +347,9 @@ def test_the_config_door_applies_refuses_and_stays_reversible() -> None:
 
 
 def test_a_two_eyed_plant_streams_every_eye_in_order() -> None:
-    """The multi-instance device stream: two cameras, one tick, two frames.
+    """Two cameras stream one CAMSTATE each per tick, in ascending id, with independent config.
 
-    The provider answers once per camera in ascending id; each camera keeps its own
-    cadence; the config door writes only the named camera; the knowledge frame keeps
-    its scope to the lowest id until its own channel goes plural.
-
-    Camera 1's model tags stay as fitted: adding a camera must not relabel the first
-    one's models, because the frozen digests are named artifacts.
+    OPNAV covers the lowest id only. Camera 1 keeps its model tags so frozen digests hold.
     """
     from sim.eds_link import CamConfig, decode_cam_state, decode_opnav_state
 
@@ -419,7 +375,7 @@ def test_a_two_eyed_plant_streams_every_eye_in_order() -> None:
 
 
 def test_the_cam_config_frame_round_trips_through_the_schema() -> None:
-    """The egress frame the FSW builds is the frame the sim decodes."""
+    """A CamConfig frame round-trips at 48 B."""
     from sim.eds_link import decode_cam_config, encode_cam_config
 
     payload = bytes(encode_cam_config(3.5, 42, 1, 0, 4.25))
@@ -431,10 +387,7 @@ def test_the_cam_config_frame_round_trips_through_the_schema() -> None:
 
 
 def test_cam_frames_apply_between_ticks_and_never_open_the_barrier() -> None:
-    """Camera configs apply between ticks and never become a barrier receipt.
-
-    Camera traffic must not open the step check or hold the physics waiting.
-    """
+    """CAM frames apply on arrival and never satisfy the step barrier."""
     import zmq
 
     from sim.eds_link import encode_cam_config, encode_sensor_frame, encode_step_ack
@@ -445,8 +398,7 @@ def test_cam_frames_apply_between_ticks_and_never_open_the_barrier() -> None:
     cmd_port = pull.bind_to_random_port("tcp://127.0.0.1")
     push = ctx.socket(zmq.PUSH)
     push.connect(f"tcp://127.0.0.1:{cmd_port}")
-    # PUB like the real sensor feed: a PUSH with no peer would block the
-    # check on its own retransmits.
+    # PUB like the real sensor feed: a PUSH with no peer would block.
     sensor = ctx.socket(zmq.PUB)
     sensor.bind_to_random_port("tcp://127.0.0.1")
 
@@ -489,13 +441,7 @@ def test_cam_frames_apply_between_ticks_and_never_open_the_barrier() -> None:
 
 
 def test_the_rig_keeps_no_startup_window_for_the_renderer() -> None:
-    """The lockstep loop keeps no renderer startup window, port probe, or sentinel.
-
-    The renderer's REP socket answers the world's first message whenever it lands; a
-    timed retry window or a start-marker handoff can only delay or deadlock the
-    first frame. A SIM_UPDATE failure mid-flight means the renderer died and is
-    raised on the spot.
-    """
+    """The lockstep loop has no renderer startup window, port probe, or sentinel file."""
     import inspect
 
     import sim.lockstep as ls
@@ -511,11 +457,9 @@ def test_the_rig_keeps_no_startup_window_for_the_renderer() -> None:
 
 
 def test_the_rig_is_wired_before_the_player_clock_starts() -> None:
-    """The loop is wired before InitializeSimulation: its first tick is the first send.
+    """`LockstepRig` is built before InitializeSimulation, so nothing renders before the first scan.
 
-    No message or step may fire before the loop: Basilisk's render-cadence check is
-    a modulo by a renderRate that only the first scan copies in, so an early send
-    divides by zero.
+    Basilisk's render cadence divides by a renderRate the first scan sets.
     """
     import inspect
 
@@ -538,14 +482,9 @@ def test_the_rig_is_wired_before_the_player_clock_starts() -> None:
 
 
 def test_the_formation_eye_holds_its_sister_on_the_boresight() -> None:
-    """The formation scenario's pointing promise: deputy below chief, camera nadir.
+    """formation_eye puts the deputy 100 m below a nadir-pointing chief, both on circular orbits.
 
-    The deputy sits straight below the chief (radial, 100 m), each on the circular
-    orbit of its own radius, so the only relative motion is the along-track lead
-    |v_d| - |v_c|. The chief starts nadir-pointed (the camera_record MRP recipe) so
-    the camera looks at the deputy from tick zero; a 0.2 rad FOV puts the 100 m
-    frame 20 m wide, so 25 px per metre and a body's pixel size is its physical
-    size times that scale.
+    The only relative motion is the along-track drift |v_d| - |v_c|.
     """
     import math
     import tomllib
@@ -574,9 +513,7 @@ def test_the_formation_eye_holds_its_sister_on_the_boresight() -> None:
     assert cam["field_of_view"] <= 0.3 and cam["record_rate"] == 1
 
     px_per_m = cam["resolution"][0] / (2 * math.tan(cam["field_of_view"] / 2) * (rc - rd))
-    # Each craft carries its own circular speed; the lower one is faster, and
-    # the line of sight leads at their difference: |v_d| - |v_c| ~ (1/2)*n*dr =
-    # 0.008 m/s, reading as ~0.2 px/s across the 20 m frame.
+    # |v_d| - |v_c| ~ (1/2)*n*dr = 0.008 m/s, about 0.2 px/s across the 20 m frame.
     vc = math.dist(chief["orbit"]["rv"]["velocity"], [0.0, 0.0, 0.0])
     vd = math.dist(deputy["orbit"]["rv"]["velocity"], [0.0, 0.0, 0.0])
     crawl = (vd - vc) * px_per_m
@@ -584,12 +521,7 @@ def test_the_formation_eye_holds_its_sister_on_the_boresight() -> None:
 
 
 def test_every_recording_vehicle_declares_its_recorder() -> None:
-    """Every vehicle with a recording outlet declares a sized recorder.
-
-    The forge's door refuses an outlet that writes bytes without one; reading the
-    scenario files here pins the requirement on this side of the dependency too.
-    One row per vehicle: cameras sharing a store share its size.
-    """
+    """Every scenario vehicle with a recording camera declares a sized [[store]]."""
     import tomllib
 
     for path in sorted((REPO / "sim" / "scenarios").glob("*.toml")):

@@ -1,8 +1,4 @@
-"""Checks that the ATS composer refuses command sequences the craft would reject.
-
-Command images, arguments, and tags that the flight code would not honour fail on the
-ground, before anything ships.
-"""
+"""The ATS composer refuses commands, arguments and tags the flight software would reject."""
 
 from __future__ import annotations
 
@@ -34,8 +30,7 @@ def test_dictionary_covers_the_ladder(dictionary: tuple[dict, dict]) -> None:
     assert rows[(0x18C8, 1)] == ("FCS_CMD.EnableCmd", 0)
     assert rows[(0x18CA, 0)] == ("FCS_SET_GAIN", 32)  # Kp trio + frame stamp
     assert rows[(0x18D8, 0)] == ("FCS_SET_AUTHORITY", 16)  # mode + pad + frame stamp
-    # SC subcommands are judged at subtype length: sc_dispatch validates
-    # exact struct sizes, and the EDS subtype carries AtsNum + padding.
+    # SC subcommands use the subtype length: sc_dispatch validates exact struct sizes.
     assert rows[(0x18A9, 2)] == ("SC_CMD.StartAtsCmd", 4)
     assert rows[(0x18A9, 3)] == ("SC_CMD.StopAtsCmd", 0)
 
@@ -56,10 +51,7 @@ def test_start_ats_packs_its_number(dictionary: tuple[dict, dict]) -> None:
 
 
 def test_the_checksum_is_the_crafts_law(dictionary: tuple[dict, dict]) -> None:
-    """The stored image's checksum is the craft's fold: 0xFF XOR over the packet.
-
-    The load is accepted when the fold lands on 0.
-    """
+    """The image checksum is the cFE fold (0xFF XOR over the packet), which must equal 0."""
     upstream = bytes.fromhex("18a9c0000001008f")
     assert cfs_checksum(upstream[:7] + b"\x00" + upstream[8:]) == upstream[7] == 0x8F
     assert cfe_fold(upstream) == 0  # what CFE_MSG_ValidateChecksum asks for
@@ -150,11 +142,7 @@ def test_tag_law(dictionary: tuple[dict, dict]) -> None:
 
 
 def test_tag_encoding_is_floor_on_the_sixty_fifth_thousandth(dictionary: tuple[dict, dict]) -> None:
-    """Tags encode as (secs, frac) with the fraction floored to the 1/65536 s grid.
-
-    A floored tag fires on the first frame at or past its instant, never before;
-    whole-second tags keep a zero fraction.
-    """
+    """Tags encode as (secs, frac) with the fraction floored to the 1/65536 s grid."""
     rows, by_name = dictionary
     seq = AtsSequence()
     enable = build_command("FCS_CMD.EnableCmd", rows=rows, by_name=by_name)
@@ -181,8 +169,7 @@ def test_image_is_a_cfe_table_file() -> None:
     seq.add_command(70, "FCS_SET_GAIN", {"Kp_0": 2.0, "Kp_1": 0.5, "Kp_2": 30.0})
     img = seq.image()
 
-    # The registered buffer size: a LOAD's NumBytes must equal it exactly,
-    # so the number is pinned, not derived.
+    # A LOAD's NumBytes must equal the registered buffer size exactly.
     assert ATS_BUFF_BYTES == 16000
 
     assert len(img) == 116 + ATS_BUFF_BYTES

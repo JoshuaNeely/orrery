@@ -1,34 +1,13 @@
-# downlink_probe: two megabits, one pass, and a ledger that says what arrived.
+# Downlink queue test: 2 Mbit queued for one ground pass, reported in
+# `BSK_LINK/DownlinkState`. One spacecraft, one station, no actuators.
 #
-# The yard can now report finite traffic (`BSK_LINK/DownlinkState`); this is the smallest
-# world that earns one. One craft, one station, one declared queue, no camera, no
-# actuators, no thrusters: nothing in this file moves the vehicle except its own orbit, so
-# every number the ledger reports is attributable to the geometry and the clock.
+# Expected: the queue stays full while out of contact (`BitRateRequestBps = 0`),
+# then `CumulativeDeliveredBits` reaches the queued volume with `QueuedBits` at
+# zero before loss of signal.
 #
-# WHY THIS FILE EXISTS. `[[downlinks]]` is the only place in the yard where a mission can
-# run out of contact time, and the ledger is only worth a wire if a flight can be graded
-# against it. The three claims the row makes, all measurable here: a queue that is whole
-# while the site is below its door, a drain that asks for nothing in the dark (the horizon
-# gate's own output, visible as `BitRateRequestBps = 0`), and a book that closes inside the
-# pass — `CumulativeDeliveredBits` reaching the declared volume with `QueuedBits` at zero
-# while the site is still up, so a completed transfer is never confused with a short one.
-#
-# THE PASS, measured on this file (dt 0.1, logged each step):
-#   dark 0 -> 49.9 s | AOS 49.9 s | peak elevation 89.27 deg | up to 96.9 s | dark to 120 s
-#   47.1 s of contact, of which the queue needs 2.1 s
-# A 75 deg door on a 7000 km circle is geometry chosen for bench tempo, not a claimed
-# antenna pattern — the verdict is the bare horizon, the same rule `contact_door.toml`
-# grades, on the circle `hinge_probe.toml` and `thermal_probe.toml` fly so the three probes
-# share one sky. The queue is sized to land well inside the pass on purpose: the interesting
-# reading is the ledger's shape around AOS, not a transfer that runs out of horizon.
-#
-# FAST BY CONSTRUCTION: 120 s of world, flown in-process in about 0.2 s of wall with every
-# frame decoded through the linked schema.
-#
-# REAL GRAVITY BODIES, the yard's rule for new scenarios: name the gravitating bodies and
-# the epoch, and let the kernels place them. The Moon pulls at this instant and at no other,
-# and the site's longitude was picked against this epoch — the pass above is a fact about
-# the kernels' Earth, not about a hand-placed sun vector.
+# Pass: contact from 49.9 s to 96.9 s (peak elevation 89.27 deg); the queue needs
+# about 2.1 s. The 75 deg minimum elevation is chosen for test speed. Gravity
+# bodies and epoch come from SPICE kernels, shared with hinge_probe and thermal_probe.
 
 [simulation]
 name = "downlink queue plant"
@@ -36,13 +15,12 @@ duration = 120.0
 
 [simulation.dt]
 dynamics = 0.1
-# fsw is the FSW tick: sensor frames, the ledger frame and every anchored digest ride this
-# rate. An integer multiple of dynamics, or the ceremony re-anchors.
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
 fsw = 1.0
 
 [world]
 central_body = "earth"
-# The epoch thermal_probe and hinge_probe measured, so the three probes share one sky.
+# Same epoch as thermal_probe and hinge_probe.
 epoch = "2026-09-22 00:00:00.0 TDB"
 
 [world.spice]
@@ -58,8 +36,7 @@ name = "moon"
 [[world.gravities]]
 name = "sun"
 
-# Naming the Sun is the only way to have it come from the kernels: bskforge gives a
-# world a live SpicePlanetStateMsg for bodies this list names and for no others.
+# bskforge publishes SPICE states only for bodies listed here.
 [world.sun]
 position = [-1.501336e11, 3.251692e9, 1.410326e9]
 
@@ -68,10 +45,8 @@ position = [-1.501336e11, 3.251692e9, 1.410326e9]
 [environment.magnetic_field]
 type = "centered_dipole"
 
-# --- the ground segment: one site, one door ---------------------------------
-# The name is short on purpose: the craft's antenna tag is `<vehicle>_<station>_tx` and
-# Basilisk's SimpleAntenna carries it in a fixed char[20], which refuses at the loader
-# rather than overflowing.
+# --- ground station -----------------------------------------------------------
+# Keep the name short: the antenna tag `<vehicle>_<station>_tx` must fit Basilisk's char[20].
 [[ground_station]]
 name = "gate"
 lat = 0.0
@@ -79,15 +54,15 @@ long = -65.0
 elevation = 0.0
 min_elevation = 75.0
 
-[ground_station.antenna]     # the site's one RF end
+[ground_station.antenna]
 frequency = 8.4e9             # X-band
 directivity_db = 40.0
 tx_power = 20.0
 
-# --- the craft: an orbit and a queue, nothing else ---------------------------
+# --- spacecraft: an orbit and a queue -----------------------------------------
 [[spacecraft]]
-name = "purser"  # plant-only identity, like hinge_probe's halyard: no COSMOS target is minted
-ground_stations = ["gate"]    # the contact reference: the verdict rides this bus
+name = "purser"
+ground_stations = ["gate"]    # contact is computed against this station
 
 [spacecraft.hub]
 mass = 300.0
@@ -101,18 +76,16 @@ izz = 540.0
 type = "rv"
 
 [spacecraft.orbit.rv]
-# hinge_probe's state: a circle near 7000 km, metres per second and not km/s.
+# hinge_probe's orbit: circular near 7000 km, in m/s.
 position = [2.5e6, -6.5379e6, 0.0]
 velocity = [7047.9, 2693.9, 0.0]
 
 [spacecraft.attitude.initial]
-# Held, and not turning. No antenna pattern rides this attitude — the tie is free space
-# between two isotropic ends — so the ledger depends on neither the pointing nor anything
-# the flight software does, which is the point of the row.
+# Fixed attitude; both antennas are isotropic, so pointing does not affect the link.
 sigma_BN = [0.0, 0.0, 0.0]
 omega_BN_B = [0.0, 0.0, 0.0]
 
-# --- the tie: a radio path, and the floor its door obeys ---------------------
+# --- radio link and its minimum carrier-to-noise ratio -------------------------
 [[spacecraft.link]]
 station = "gate"
 min_cnr_db = 20.0
@@ -122,12 +95,9 @@ frequency = 8.4e9
 tx_power = 100.0
 directivity_db = 30.0
 
-# --- the traffic: two megabits waiting on one pass ---------------------------
-# `remove_on = "delivered"` keeps the ledger unambiguous: nothing leaves storage until it
-# lands, so `CumulativeRemovedBits == CumulativeDeliveredBits` on a path that loses nothing,
-# and a reader can tell that law from the frame's own `RemovalPolicy` field. The module's
-# `droppedDataRate` is not published at all, because under the other policy that same field
-# counts attempts instead of bytes.
+# --- traffic: 2 Mbit queued for one pass --------------------------------------
+# `remove_on = "delivered"`: data leaves storage only on delivery, so on a lossless path
+# `CumulativeRemovedBits == CumulativeDeliveredBits`; the frame reports `RemovalPolicy`.
 [[downlinks]]
 name = "hold"
 parent = "purser"

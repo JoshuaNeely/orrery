@@ -1,25 +1,7 @@
-"""The station's stamper applies orrery's byte rule inside the plugin.
+"""The COSMOS plugin's GCC stamper uses the same byte rule as `sim/gcc_link.py`.
 
-The vehicle enforces `gcc == vcc + 1` and refuses the unnumbered, so the
-operator's station must number its frames - with THE SAME rule orrery's probe
-uses, or the two grounds disagree on endianness and the whole bench grades a
-fiction. These pins are the four things that must never drift:
-
-  the vectors   - one golden vector, two implementations (sim/gcc_link.py and
-                  cosmos_plugin/lib/gcc_stamp_protocol.py);
-  the width     - the 28-bit window and the tag nibble are one constant in
-                  three languages (C, orrery python, plugin python);
-  the order     - PROTOCOL WRITE lines in plugin.txt put the stamp AFTER the
-                  length filler on both vehicle interfaces, nowhere else, and
-                  the craft's peel rule (strip the tag, then trust the length)
-                  is what makes that the ONLY order that can work;
-  the counter   - one increment per write, wrap by rule, and only GCC_SYNC
-                  moves it otherwise - the operator's cure, never an accident.
-
-What these offline pins deliberately do NOT prove: that the file loads inside
-the operator container (only a connected interface proves that, and it fails
-loud when the path does not resolve), and that the stamped station frame lands
-(that is the live gate's sentence, not this one's).
+Pins the golden vectors, the shared constants in C and both Python copies, that the
+stamper is the last WRITE protocol on both vehicle interfaces, and the counter rule.
 """
 
 from __future__ import annotations
@@ -39,14 +21,14 @@ APP_H = REPO / "cfs_mission" / "mission" / "apps" / "gs_tcp" / "fsw" / "src" / "
 
 
 class StampModule(Protocol):
-    """What the tests read off the plugin module: the rule's constants and its class."""
+    """The plugin module's constants and protocol class."""
 
     TAG_NIBBLE: int
     PREFIX_BYTES: int
     GCC_MAX: int
 
     def stamp(self, counter: int) -> bytes:
-        """The tag bytes for a count, as the station will write them."""
+        """Return the tag bytes for a count."""
         ...
 
     GccStampProtocol: type
@@ -62,7 +44,7 @@ def _plugin_module() -> StampModule:
 
 
 def _interface_block(text: str, name: str) -> str:
-    """The lines of one INTERFACE block (up to the next INTERFACE or blank-dash)."""
+    """Return the lines of one INTERFACE block up to the next INTERFACE or `# ---` line."""
     start = text.index(f"INTERFACE {name}")
     rest = text[start + len(f"INTERFACE {name}") :]
     end = len(rest)
@@ -74,7 +56,7 @@ def _interface_block(text: str, name: str) -> str:
 
 
 def test_the_stamp_is_the_yards_byte_law() -> None:
-    """One golden vector, two grounds: the station and the probe must agree byte for byte."""
+    """The plugin stamper and `gcc_link` produce identical bytes for the golden vectors."""
     mod = _plugin_module()
     assert mod.TAG_NIBBLE == gcc_link.TAG_NIBBLE
     assert mod.PREFIX_BYTES == gcc_link.PREFIX_BYTES
@@ -84,7 +66,7 @@ def test_the_stamp_is_the_yards_byte_law() -> None:
 
 
 def test_the_constants_are_one_law_in_three_languages() -> None:
-    """C, orrery python and plugin python share the window and the nibble."""
+    """C, orrery and plugin share the window width, tag and prefix size."""
 
     def _define(text: str, name: str) -> int:
         found = re.search(rf"#define {name}\s+(0x[0-9A-Fa-f]+|\d+)", text)
@@ -99,13 +81,10 @@ def test_the_constants_are_one_law_in_three_languages() -> None:
 
 
 def test_the_stamper_is_last_on_both_vehicles_and_absent_elsewhere() -> None:
-    """Order is rule: the tag rides OUTSIDE the length-counted frame.
+    """The stamper is the last WRITE protocol on both GS_TCP interfaces and absent on truth.
 
-    The plugin's WRITE chain fills the CCSDS length field inside the packet;
-    the craft strips four tag bytes and only THEN reads that length. So the
-    stamp must be the LAST WRITE protocol - declared after the length filler -
-    or every stamped frame fails the vehicle's boundary rule. The pin reads the
-    manifest, because a swapped line is invisible to every other check here.
+    The vehicle strips the tag before reading the CCSDS length, so the stamp must follow
+    the length filler.
     """
     text = PLUGIN_TXT.read_text(encoding="utf-8")
     for name in ("GS_TCP_INT", "GS_TCP2_INT"):
@@ -129,7 +108,7 @@ def test_the_stamper_is_last_on_both_vehicles_and_absent_elsewhere() -> None:
 
 
 def test_the_gem_ships_the_file_the_manifest_names() -> None:
-    """A PROTOCOL line naming an unshipped file is an interface that never connects."""
+    """The gemspec ships lib/, which holds the stamper plugin.txt names."""
     gemspec = (REPO / "cosmos_plugin" / "openc3-cosmos-orrery.gemspec").read_text(encoding="utf-8")
     assert "Dir.glob('lib/**/*')" in gemspec, (
         "the gem does not ship lib/: the operator would resolve PROTOCOL WRITE "
@@ -138,12 +117,7 @@ def test_the_gem_ships_the_file_the_manifest_names() -> None:
 
 
 def test_the_counter_moves_as_the_vehicle_models_it() -> None:
-    """One count per write, wrap by rule, and only an announced sync moves it otherwise.
-
-    This is the recurrence the vehicle mirrors in StationNext: a refused frame
-    still cost its writer a count, so the station's protocol advances on every
-    write and never on reads, timeouts, or anything else.
-    """
+    """The counter advances once per write, wraps to zero and is set only by GCC_SYNC."""
     mod = _plugin_module()
     p = mod.GccStampProtocol()
     first, _ = p.write_data(b"\x18\xc8\x00\x00")
@@ -151,7 +125,7 @@ def test_the_counter_moves_as_the_vehicle_models_it() -> None:
     assert first[:4] == gcc_link.stamp(1) and second[:4] == gcc_link.stamp(2)
     assert first[4:] == b"\x18\xc8\x00\x00", "the stamp prepends; it never rewrites the frame"
 
-    p.counter = mod.GCC_MAX  # the top of the window: wrap is defined, not silent
+    p.counter = mod.GCC_MAX
     again, _ = p.write_data(b"\x00")
     assert again[:4] == gcc_link.stamp(0), "wrap must land on 0, the law's own behaviour"
 

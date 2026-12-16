@@ -1,54 +1,30 @@
 #!/usr/bin/env bash
-# The recorder's stage belongs to the flight: a craft boots with nothing to sell.
+# Empty the onboard file store (cf/img and its manifest) before a vehicle boots.
 #
-# A frame in /cf/img is a claim that THIS craft's camera saw something, and the
-# store's inventory (/cf/manifest.txt) is the census that says so. Both live
-# in the HOST build tree, which survives every `down`, so a craft that boots
-# into a stage someone else filled adopts their frames: the census publishes
-# files this flight can never have made, the queue spends receipts never
-# earned here, and a check that asserts "an empty store lists no files" is
-# grading somebody else's flight.
+# The store lives in the host build tree and outlives `down`, so a new flight
+# would otherwise inherit old frames. Called by `scripts/fleet.sh up` and by
+# orrery_defs/cpu1/container-start just before the core starts.
+# FRESH_STORE=0 keeps the store: it writes cf/KEEP_STORE holding the scenario
+# stem, and only a boot of that scenario honours it.
 #
-# So the rule lives in this file and is spoken by BOTH doors:
-#
-#   * `cfs_mission/mission/orrery_defs/cpu1/container-start`, immediately
-#     before the core starts - the only moment early enough. The inventory is
-#     a census published at ES boot: clearing AFTER the craft is up deletes
-#     the proof the census is alive.
-#   * `scripts/fleet.sh up`, before any craft boots at all, which is also
-#     where the operator's named override is translated into something a
-#     container can see (below).
-#
-# THE OVERRIDE. Inheritance is a real thing to test - a bench seeds receipts
-# on purpose - so a fresh teardown must be escapable BY NAME, loudly, the
-# ORRERY_ALLOW_STALE way: an override nobody sees is a fence nobody trusts.
-# FRESH_STORE=0 cannot cross a `docker` boundary, so the door writes
-# cf/KEEP_STORE holding the SCENARIO STEM it was seeded for, and a craft
-# honors that marker only when it names the scenario it is booting for. A
-# marker naming something else is stale, and is torn down with the store it was
-# shielding. `fleet.sh down` clears whatever a crashed bench left behind.
-#
-# Hand-run:
-#   scripts/store_stage.sh teardown [--who NAME] [--scenario <path|stem>] [--stage <dir>]
+#   scripts/store_stage.sh sweep [--who NAME] [--scenario <path|stem>] [--stage <dir>]
 #   scripts/store_stage.sh status [--stage <dir>]
+#   scripts/store_stage.sh cam-temp sweep|status [...]
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE_DEFAULT="$REPO/cfs_mission/mission/build/exe/cpu1/cf"
-SWEPT=(img manifest.txt manifest.part)   # the frames and the census that lists them
-MARKER=KEEP_STORE                        # the travelling form of FRESH_STORE=0
+SWEPT=(img manifest.txt manifest.part)   # the frames and their manifest
+MARKER=KEEP_STORE                        # written for FRESH_STORE=0
 FRESH_ENV=FRESH_STORE
-
-# Everything else in /cf belongs to the BUILD - startup tables, linked apps,
-# tables - and is nobody to delete. A fence that clears those is worse than no
-# fence, which is why the teardown is a list of names rather than a directory wipe.
+# The rest of /cf (startup tables, apps, tables) belongs to the build and is kept.
 
 die() {
     echo "store_stage: $*" >&2
     exit 1
 }
 
-stem_of() { # a scenario path (host or /work) or a bare stem, reduced to the stem
+stem_of() { # scenario path or bare stem -> stem
     local raw="${1##*/}"
     printf '%s' "${raw%.toml}"
 }
@@ -69,12 +45,10 @@ sweep() {
         "" | 0 | 1) ;;
         *) die "$FRESH_ENV must be 1 (wipe, the default) or 0 (named override); got '$want'" ;;
     esac
-    [ -d "$stage" ] || return 0 # no build stage: no store anywhere near this boot
+    [ -d "$stage" ] || return 0 # no build, nothing to sweep
 
     if [ "$want" = "0" ]; then
-        # It holds the SCENARIO STEM and nothing else: the craft knows its own
-        # scenario as a path (/work/... in a container), and the whole point of
-        # the marker is that it can be matched across that boundary.
+        # The stem, not a path, so host and container paths match.
         local named
         named="$(stem_of "${scenario:-}")"
         [ -e "$stage/$MARKER" ] || printf '%s\n' "${named:-unscoped}" >"$stage/$MARKER"
@@ -87,8 +61,7 @@ sweep() {
         seeded_for="$(head -n1 "$stage/$MARKER" 2>/dev/null | tr -d '[:space:]')"
         seeded_for_show="${seeded_for:-unscoped}"
         if [ -n "${scenario:-}" ] && [ "$seeded_for" = "$(stem_of "$scenario")" ]; then
-            # Both craft of a fleet must see this, so the marker is NOT consumed
-            # here: `fleet.sh down` and the next mismatched boot are what end it.
+            # Not consumed here: every vehicle in the fleet must see it.
             echo "[$who] $MARKER names this scenario ($seeded_for_show): keeping the seeded store stage"
             return 0
         fi
@@ -107,7 +80,6 @@ sweep() {
         fi
     done
     if [ ${#removed[@]} -gt 0 ]; then
-        # the fence says so when it fires: silence here would read as "nothing to do"
         echo "[$who] store stage swept: a fresh craft boots with nothing to sell (${removed[*]})"
     fi
 }
@@ -134,9 +106,8 @@ status() {
         "$([ -e "$stage/$MARKER" ] && head -n1 "$stage/$MARKER" | tr -d '[:space:]' || echo none)"
 }
 
-#: Camera store outlets write a host temp dir per recording camera
-#: (sim/forge_scenario.py: `tempfile.mkdtemp(prefix="cam_store_<id>_")`). The receipt is
-#: the only pointer to it, so a world that dies without one leaks the directory for good.
+# Host temp dirs written per recording camera (sim/forge_scenario.py); a world that
+# dies before writing its flight record leaves them behind.
 CAM_TEMP_GLOB="cam_store_*"
 CAM_TEMP_GRACE_S=120
 
@@ -150,9 +121,8 @@ cam_temp_sweep() {
             *) die "unknown argument for 'cam-temp sweep': $1" ;;
         esac
     done
-    # The grace window is what makes this safe beside a live plant: a directory a
-    # world is still writing is refreshed by every PNG, so it is never the oldest.
-    # `--grace 0` is for a plant that is down, where nothing can be writing.
+    # A live world touches its dir with every frame, so the grace window spares it.
+    # Use `--grace 0` only when no world is running.
     local found=0 bytes=0 dir
     while IFS= read -r dir; do
         [ -n "$dir" ] || continue

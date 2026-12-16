@@ -1,33 +1,10 @@
-"""``lunar_pair.toml``: a bound relative orbit, and an ephemeris world that pulls.
+"""``lunar_pair.toml``: a bound relative orbit in an ephemeris world with Moon and Sun gravity.
 
-The plant makes two claims and they need different instruments, which is the
-whole point of writing them down together:
-
-* the pair is **bound** - deputy rides the same semi-major axis as chief with a
-  small eccentricity and plane tilt, so her path relative to chief is a closed
-  ellipse. Graded by propagating the plant's own declared states.
-* the **Moon and the Sun are in the world and they pull** - and what they pull
-  is the pair *through* inertial space, not the pair *apart*. Across a km-scale
-  formation a third body is a tidal term: metres over ten days where the same
-  world moves the whole pair hundreds of metres. A test that claimed the
-  formation drifts apart because of the third bodies would be false, and no
-  frame from one flight could show it either way. Which body moves which element
-  is the declared date's geometry - the Sun in the orbit plane, the Moon out of
-  it - so that geometry is asserted where the bodies' positions are.
-
-Every build strips ``[[camera]]``, ``[[store]]`` and ``[visualization]``: a
-rendered camera blocks ``InitializeSimulation`` until the scene generator
-greets it (``sim/viz_record.py``), refused or half-answered the world waits
-forever, and a unit test raises no renderer. What those optics resolve is
-graded where a renderer exists. ``[spacecraft.logging.state]`` goes too: that
-recorder stamps the yard's trajectory digest once per sim second, and a
-many-day propagation would do it millions of times.
-
-Day-scale propagations also coarsen ``[simulation.dt]`` (``variant(rate=...)``)
-- at the plant's 0.1 s a week is five million steps of a bench test that only
-asks where gravity took the bodies. The pointing tests run at 1.0 s, which is
-the rate the yard's FSW ticks at, so the stare is commanded as often in the
-test as it is in flight.
+At km-scale separation the third bodies move the pair together through inertial space; their
+effect on the separation is only tidal. Builds strip ``[[camera]]``, ``[[store]]``,
+``[visualization]`` and ``[spacecraft.logging.state]``: a rendered camera blocks initialization
+waiting for a renderer, and the state recorder logs every sim second. Long propagations use a
+coarse ``[simulation.dt]``; pointing tests run at the 1.0 s flight software rate.
 """
 
 from __future__ import annotations
@@ -57,27 +34,21 @@ from sim.gaze import (
 REPO = Path(__file__).resolve().parents[1]
 PLANT = REPO / "sim/scenarios" / "lunar_pair.toml"
 
-#: The declared geometry's own numbers, so a silent edit to the plant is a
-#: decision here too, not an accident the assertions absorb.
+#: Separation band and minimum swing declared by the scenario.
 BAND_LO_KM, BAND_HI_KM = 2.5, 6.0
-SWING_MIN_KM = 2.0  # a PASSAGE, not a hold: the flight opens 2.9 km out to 5.6 km
+SWING_MIN_KM = 2.0  # the separation opens from 2.9 km to 5.6 km
 
-#: What a body that does not turn can hold: half the declared field, in degrees.
-#: Read from the plant, so moving the optics moves the threshold the pointing
-#: tests grade against instead of leaving them grading a stale angle.
+#: Half the camera's declared field of view, in degrees, read from the scenario.
 HALF_FIELD_DEG = math.degrees(
     float(tomllib.loads(PLANT.read_text(encoding="utf-8"))["camera"][0]["field_of_view"]) / 2.0
 )
 
-#: The Moon's Earth range spans 363 300 km (perigee) to 405 500 km (apogee).
-#: Anything outside 350 000-410 000 km is not the Moon: a body left at the
-#: origin, or a fallback to a fixed vector, reads nothing like this.
+#: Bracket around the Moon's 363 300-405 500 km Earth range.
 MOON_RANGE_LO_M, MOON_RANGE_HI_M = 3.50e8, 4.10e8
 
 #: Integration rate for propagations that only ask where gravity pulled.
 COARSE_S = 10.0
-#: The rate the yard's flight software ticks at: a staring law commanded here
-#: is commanded as often as it is in flight.
+#: The flight software control rate.
 FSW_S = 1.0
 FIVE_DAYS_S = 5 * 86400.0
 TEN_DAYS_S = 10 * 86400.0
@@ -85,17 +56,12 @@ TWO_DAYS_S = 2 * 86400.0
 
 
 def norm(v: list[float]) -> float:
-    """Euclidean length of a three-vector."""
+    """Return the Euclidean length of a three-vector."""
     return math.sqrt(sum(float(c) ** 2 for c in v))
 
 
 def world_only(text: str) -> str:
-    """The plant with its flight instruments off.
-
-    No camera, no store, no scene stream, no per-second state recorder: a
-    rendered camera waits forever for a scene generator, and the recorder
-    stamps every sim second.
-    """
+    """Return the scenario text without camera, store, visualization or state logging sections."""
     return "".join(
         chunk
         for chunk in re.split(r"(?m)^(?=\[\[?)", text)
@@ -115,10 +81,10 @@ def variant(
     rate: float = 0.0,
     epoch: str = "",
 ) -> Path:
-    """Write a buildable variant of the plant and hand back its path.
+    """Write a buildable variant of the scenario and return its path.
 
-    ``rate`` replaces both integration rates; ``epoch`` replaces the declared
-    instant, which is what moves the ephemeris sun. See the module docstring.
+    ``rate`` replaces both integration rates; ``epoch`` replaces the declared epoch,
+    which moves the ephemeris Sun.
     """
     text = world_only(PLANT.read_text(encoding="utf-8"))
     if rate:
@@ -132,9 +98,7 @@ def variant(
     if epoch:
         text = re.sub(r'epoch = "[^"]+"', f'epoch = "{epoch}"', text)
     if geo:
-        # The same two birds lifted to the geostationary circle, where the
-        # lunisolar tide is the stationkeeping disturbance GEO exists to fight.
-        # Both move, in the same ratio, so the pair stays a pair.
+        # Both vehicles raised to GEO in the same ratio, so they stay a pair.
         text = text.replace("position = [0.0, 7.0e6, 0.0]", "position = [0.0, 4.21641696e7, 0.0]")
         text = text.replace(
             "velocity = [-7546.053290, 0.0, 0.0]", "velocity = [-3074.660, 0.0, 0.0]"
@@ -157,13 +121,13 @@ def variant(
 
 @dataclass
 class Bench:
-    """A built world plus the torque doors a bench harness writes through."""
+    """A built simulation plus the external torque message written for each vehicle."""
 
     ctx: Any
     doors: dict[str, Any]
 
     def state(self, name: str) -> dict[str, list[float]]:
-        """One body's hub state as plain lists."""
+        """Return one vehicle's hub state as plain lists."""
         msg = self.ctx.bundles[name].sc.scStateOutMsg.read()
         return {
             "r": [float(c) for c in msg.r_BN_N],
@@ -173,11 +137,11 @@ class Bench:
         }
 
     def pair(self) -> tuple[dict, dict]:
-        """The plant's two bodies, chief first."""
+        """Return the chief and deputy states."""
         return self.state("chief"), self.state("deputy")
 
     def inclination_deg(self, name: str) -> float:
-        """Orbital inclination of one body, from its own angular momentum."""
+        """Return one vehicle's orbital inclination from its angular momentum."""
         s = self.state(name)
         r, v = s["r"], s["v"]
         h = [r[1] * v[2] - r[2] * v[1], r[2] * v[0] - r[0] * v[2], r[0] * v[1] - r[1] * v[0]]
@@ -185,7 +149,7 @@ class Bench:
 
 
 def build(path: Path) -> Bench:
-    """Build a scenario, open a torque door on every body, initialize."""
+    """Build a scenario, attach a torque command message to every vehicle and initialize."""
     ctx = ScenarioRunner(load_scenario(path)).build().context
     doors: dict[str, Any] = {}
     for name in ctx.bundles:
@@ -204,10 +168,7 @@ def propagate(
     engage_s: float = 10.0,
     sample_every_s: float = 0.0,
 ) -> list[tuple[float, dict]]:
-    """Step the world to ``span_s``, optionally flying deputy's stare.
-
-    The world steps at the rate its plant declares (see :func:`variant`).
-    """
+    """Step the simulation by ``span_s``, optionally commanding deputy to point at chief."""
     total = bench.ctx.sim.TotalSim
     end_ns = total.CurrentNanos + int(span_s * 1e9)
     rows: list[tuple[float, dict]] = []
@@ -230,35 +191,28 @@ def propagate(
 
 
 def pointing_deg(chief: dict, deputy: dict) -> float:
-    """Angle between deputy's boresight and the line of sight to chief."""
+    """Return the angle between deputy's boresight and the line of sight to chief."""
     return math.degrees(pointing_angle_rad(deputy["sigma"], deputy["r"], chief["r"]))
 
 
 def separation_m(chief: dict, deputy: dict) -> float:
-    """Distance between the two bodies, metres."""
+    """Return the distance between the two vehicles in metres."""
     return norm([deputy["r"][i] - chief["r"][i] for i in range(3)])
 
 
 def rel(rows: list[tuple[float, dict]]) -> list[list[float]]:
-    """Each sampled row's deputy-relative-to-chief vector."""
+    """Return deputy's position relative to chief for each sampled row."""
     return [[s["deputy"]["r"][i] - s["chief"]["r"][i] for i in range(3)] for _, s in rows]
 
 
-# --- the plant's declarations ---------------------------------------------
+# --- scenario declarations ------------------------------------------------
 
 
 def test_the_world_names_three_bodies_and_a_written_sun_vector() -> None:
-    """Earth, the Moon and the Sun pull, and ``[world.sun]`` is spelled in kernels.
+    """The scenario declares Earth, Moon and Sun gravity and a `[world.sun]` matching the kernels.
 
-    An ephemeris sun has to be a gravity body: ``SimContext.ensure_sun_msg`` hands
-    a live ``SpicePlanetStateMsg`` to bodies ``[[world.gravities]]`` names and to
-    no others, so naming the Sun is a statement about orbital physics as much as
-    about the sensors' day, and the plant's third-body claims are graded as
-    differences between runs rather than as absolutes. The declared vector is what
-    every sun consumer reads with the Sun's row gone; it is spelled with the
-    kernels' answer at the declared epoch - 1.35 deg off inertial -X, which is where
-    the arrays' normal points - so dropping the row costs this plant its pull and
-    the sun in its rendered scene, and leaves the sensors' day untouched.
+    Only bodies in ``[[world.gravities]]`` get an ephemeris sun message. The fallback vector is the
+    kernel answer at the declared epoch, 1.35 deg off inertial -X, where the array normals point.
     """
     doc = tomllib.loads(PLANT.read_text(encoding="utf-8"))
     world = doc["world"]
@@ -284,14 +238,7 @@ def test_the_world_names_three_bodies_and_a_written_sun_vector() -> None:
 
 
 def test_the_sun_the_world_runs_on_is_the_kernels_one(tmp_path: Path) -> None:
-    """The live sun vector is the ephemeris answer, not the fallback's constant.
-
-    A declared ``[world.sun]`` alongside an ephemeris is the shape that hides a
-    stale sun: every consumer would read one fixed vector and the date in
-    ``[world]`` would be decoration. So this test asks the world itself - it reads
-    the message the sensors, the array and the shadow module read - and proves the
-    date moves the sun.
-    """
+    """The live sun vector comes from the ephemeris and moves with the epoch."""
     built = {
         tag: build(variant(tmp_path, epoch=f"{tag} 00:00:00.0 TDB"))
         for tag in ("2026-03-20", "2026-09-22")
@@ -302,14 +249,14 @@ def test_the_sun_the_world_runs_on_is_the_kernels_one(tmp_path: Path) -> None:
         pos = np.asarray(b.ctx.ensure_sun_msg().read().PositionVector[:3], dtype=float)
         r = float(np.linalg.norm(pos))
         dirs[tag] = pos / r
-        # 1 AU to within the orbit's eccentricity: this is the Sun, not a planet
+        # 1 AU within Earth's orbital eccentricity.
         assert r == pytest.approx(1.496e11, rel=0.034), f"{tag}: |sun| = {r:.4e} m"
     swept = math.degrees(math.acos(np.clip(float(dirs["2026-03-20"] @ dirs["2026-09-22"]), -1, 1)))
     assert swept > 150.0, (
         f"the sun moved only {swept:.1f} deg between epochs six months apart: a fixed vector "
         "would move none, and the plant would be running on the fallback"
     )
-    # and the fallback agrees with the world's own choice at the declared epoch
+    # The declared fallback agrees with the ephemeris at the declared epoch.
     declared = np.asarray(tomllib.loads(PLANT.read_text())["world"]["sun"]["position"], dtype=float)
     cos_agree = float(declared @ dirs["2026-09-22"] / np.linalg.norm(declared))
     agree = math.degrees(math.acos(np.clip(cos_agree, -1.0, 1.0)))
@@ -317,11 +264,9 @@ def test_the_sun_the_world_runs_on_is_the_kernels_one(tmp_path: Path) -> None:
 
 
 def test_a_body_without_ephemerides_is_refused(tmp_path: Path) -> None:
-    """The trap has a door: an ephemeris-placed body with SPICE off is refused.
+    """An ephemeris-placed gravity body with SPICE disabled raises `ConfigError`.
 
-    Pinned because the alternative is not an error but a body parked at the
-    origin - inside the planet, pulling the way Earth does, making the centre
-    silently heavier.
+    Otherwise the body would sit at the origin and add to the central body's pull.
     """
     with pytest.raises(ConfigError, match=r"ephemerides|SPICE"):
         load_scenario(variant(tmp_path, spice=False))
@@ -331,12 +276,7 @@ def test_a_body_without_ephemerides_is_refused(tmp_path: Path) -> None:
 
 
 def test_the_pair_is_bound_through_one_flight(tmp_path: Path) -> None:
-    """The plant's declared states trace a closed ellipse, not a departure.
-
-    Over 2700 s - 46% of the 5828 s orbit - chief and deputy open from ~2.9 km
-    to ~5.6 km and come back. The band is the ellipse; the swing is what tells
-    a bound pass apart from the station-kept twins.
-    """
+    """Separation stays in the declared band and swings at least 2 km over 2700 s."""
     bench = build(variant(tmp_path))
     rows = propagate(bench, 2700.0, sample_every_s=60.0)
     seps = [separation_m(s["chief"], s["deputy"]) / 1e3 for _, s in rows]
@@ -352,11 +292,7 @@ def test_the_pair_is_bound_through_one_flight(tmp_path: Path) -> None:
 
 
 def test_the_pair_is_still_bound_ten_days_later(tmp_path: Path) -> None:
-    """Nothing leaks: the same band ten days on, ~150 orbits at a time.
-
-    A mis-declared eccentricity or plane tilt would grow the ellipse or let the
-    two paths cross. Ten days is long enough for a secular mistake to show.
-    """
+    """Separation stays in the declared band over ten days."""
     bench = build(variant(tmp_path, rate=COARSE_S))
     rows = propagate(bench, TEN_DAYS_S, sample_every_s=600.0)
     seps = [separation_m(s["chief"], s["deputy"]) / 1e3 for _, s in rows]
@@ -369,14 +305,10 @@ def test_the_pair_is_still_bound_ten_days_later(tmp_path: Path) -> None:
 
 
 def test_a_fixed_attitude_loses_the_sister_in_seconds(tmp_path: Path) -> None:
-    """The bearing outruns these optics inside 5 s, so the stare is no refinement.
+    """With a fixed attitude, chief leaves deputy's half-field within 5 s.
 
-    At 2.8 km the line of sight turns about 0.06 deg/s while deputy holds the
-    declared frame, so chief leaves the half-field almost at once and the arc
-    ends 20 deg away. This is the number ``scripts/fleet.sh`` acts on by engaging
-    the law at 0: with a 10 s engage, the yard's own store recorded 17 frames of
-    empty sky while the law walked a 0.7 deg error back. Sampling at 1 s is part
-    of the claim - at 60 s the assertion only sees instants after recovery.
+    The line of sight turns about 0.06 deg/s at 2.8 km, so pointing must engage at t=0.
+    Sampling at 1 s is required to observe the early exit.
     """
     bench = build(variant(tmp_path, rate=FSW_S))
     rows = propagate(bench, 2700.0, sample_every_s=1.0)
@@ -394,15 +326,9 @@ def test_a_fixed_attitude_loses_the_sister_in_seconds(tmp_path: Path) -> None:
 
 
 def test_the_stare_holds_the_sister_once_her_rate_is_built(tmp_path: Path) -> None:
-    """The law holds the bearing to hundredths of a degree, and its build-up is bounded.
+    """Pointing control keeps chief within 0.05 deg after 60 s and bounds the initial transient.
 
-    From t=60 s on, no second of the 2700 s flight leaves the boresight further
-    than 0.021 deg of a 0.286 deg half-field - the target is nowhere near the edge
-    of the optics for the whole pass. The build-up is graded too, because it is
-    real: deputy is born at zero rate while the bearing runs 0.064 deg/s, so the
-    error peaks at 0.302 deg near t=12 s and is inside the field again by t=16 s.
-    ``TORQUE_MAX`` is the envelope the law may not ask past, and the plant's wheels
-    are declared at exactly that.
+    Deputy starts at zero rate, so the error peaks near 0.3 deg at t=12 s and recovers by t=16 s.
     """
     bench = build(variant(tmp_path, rate=FSW_S))
     rows = propagate(bench, 2700.0, gaze=True, engage_s=0.0, sample_every_s=1.0)
@@ -426,16 +352,9 @@ def test_the_stare_holds_the_sister_once_her_rate_is_built(tmp_path: Path) -> No
 
 
 def test_the_sun_fills_the_cell_the_attitude_points_at_it(tmp_path: Path) -> None:
-    """One cell reads the Sun; the three that face away read their noise floor.
+    """On deputy, only css2 (facing -X_B) reads the Sun; the other cells read their noise floor.
 
-    The cells ride the body axes, so which one is full is a statement about the
-    declared attitude against the kernels' sun, not about the module: css2 looks
-    down -X_B, and this epoch puts the Sun 1.35 deg off inertial -X. Read on
-    deputy, whose attitude the gaze law does move - it turns her about an axis
-    near the sun line, so her array and her css2 keep the sun they were born with.
-    A flipped boresight, a rolled attitude or a solstice date moves the full cell
-    onto another axis, and the plant's "both craft earn all flight" story would
-    then rest on nothing.
+    Pointing control rotates deputy about an axis near the sun line, so css2 stays lit.
     """
     bench = build(variant(tmp_path, rate=COARSE_S))
     propagate(bench, 600.0)
@@ -451,12 +370,7 @@ def test_the_sun_fills_the_cell_the_attitude_points_at_it(tmp_path: Path) -> Non
 
 
 def _flight_light(tmp_path: Path, epoch: str = "") -> tuple[float, float, float]:
-    """Fly 2700 s and report the worst shadow, the worst array power, and the dark share.
-
-    The world's own eclipse module and power node are the only witnesses: a plant
-    whose sun comes from the kernels can be eclipsed, and the answer is a number
-    measured from these messages rather than a claim about where the sun is.
-    """
+    """Run 2700 s and return the minimum shadow factor, minimum array power and dark fraction."""
     bench = build(variant(tmp_path, rate=COARSE_S, epoch=epoch))
     eclipse = bench.ctx.modules_by_tag["eclipse"]
     nodes = {n: bench.ctx.modules_by_tag[f"{n}_array"] for n in ("chief", "deputy")}
@@ -475,12 +389,9 @@ def _flight_light(tmp_path: Path, epoch: str = "") -> tuple[float, float, float]
 
 
 def test_the_declared_epoch_keeps_the_pair_in_sunlight_and_earning(tmp_path: Path) -> None:
-    """This date's ephemeris sun leaves the arc sunlit and the arrays earners.
+    """At the declared epoch both vehicles stay sunlit at about 756 W.
 
-    ``shadowFactor`` stays 1.00 for both craft and each node reports 756 W from
-    the first sample to the last. The comparison is the point: the same plant
-    declared six months earlier spends three quarters of the same arc in Earth's
-    shadow at 0 W, so the epoch is a power decision the kernels enforce.
+    The same scenario in March spends most of the arc in shadow at 0 W.
     """
     lit, watts, dark = _flight_light(tmp_path)
     assert lit == pytest.approx(1.0), f"the pair entered Earth's shadow: min shadow {lit}"
@@ -494,18 +405,13 @@ def test_the_declared_epoch_keeps_the_pair_in_sunlight_and_earning(tmp_path: Pat
     assert march_watts == pytest.approx(0.0), f"20 March's array still earned {march_watts:.0f} W"
 
 
-# --- the ephemeris world ---------------------------------------------------
+# --- camera and ephemerides ------------------------------------------------
 
 
 def test_the_lens_looks_where_the_rule_points() -> None:
-    """The camera mount and ``sim.gaze`` must share one axis, or the frames lie.
+    """The camera's ``sigma_CB`` aligns its +Z boresight with -Z_B, the axis `sim.gaze` points.
 
-    ``--gaze`` steers -Z_B at the sister; a rendered camera looks down its OWN
-    +Z, so ``sigma_CB`` has to carry the 180 deg about +X that puts the two on
-    the same line. The identity default is a legal declaration and an empty
-    store: the world flies a fine bound orbit, the optics film black sky 180 deg
-    away, and nothing downstream complains. Asserted on the axis, not the MRP
-    literal, so an equivalent roll is still accepted.
+    Checked on the axis rather than the MRP literal, so an equivalent rotation passes.
     """
     doc = tomllib.loads(PLANT.read_text(encoding="utf-8"))
     cams = doc["camera"]
@@ -519,14 +425,7 @@ def test_the_lens_looks_where_the_rule_points() -> None:
 
 
 def test_the_ephemeris_world_answers_the_same_twice(tmp_path: Path) -> None:
-    """Two builds of the same plant agree to the last byte.
-
-    The yard prints a trajectory digest per flight, and that number only means
-    anything if the world is repeatable. A gravity body placed by ephemerides is
-    where repeatability is genuinely in question: the answer comes from kernel
-    files, not from a closed-form propagator, and a read that drifted with the
-    wall clock would still look like a fine orbit.
-    """
+    """Two builds of the ephemeris scenario produce identical trajectories."""
     digests = []
     for _ in range(2):
         rows = propagate(build(variant(tmp_path, rate=FSW_S)), 2700.0, sample_every_s=300.0)
@@ -538,13 +437,9 @@ def test_the_ephemeris_world_answers_the_same_twice(tmp_path: Path) -> None:
 
 
 def test_the_moon_and_sun_are_where_the_ephemerides_put_them(tmp_path: Path) -> None:
-    """Real ranges at the declared epoch, both of them moving, one in each plane.
+    """The Moon and Sun are at realistic ranges, move over two days and have expected declinations.
 
-    The failure this exists for is a silent fallback: a body declared but never
-    placed would sit at the origin (0 km) or freeze at one vector. Perigee and
-    apogee bracket the Moon; 1 AU brackets the Sun, and the Sun is also what the
-    sensors, the array and the shadow module steer by, so this is the check that
-    the plant's light comes from the kernels and not from a vector.
+    Catches a body left at the origin or frozen at one vector.
     """
     bench = build(variant(tmp_path, rate=COARSE_S))
     start = {}
@@ -563,27 +458,20 @@ def test_the_moon_and_sun_are_where_the_ephemerides_put_them(tmp_path: Path) -> 
     for name, r0 in start.items():
         r1 = [float(c) for c in bench.ctx.planet_state_msgs[name].read().PositionVector[:3]]
         moved = norm([r1[i] - r0[i] for i in range(3)])
-        # The Moon travels ~1000 km/h; the Sun's geocentric vector turns ~1 deg/day.
+        # The Moon moves ~1000 km/h; the Sun's geocentric direction turns ~1 deg/day.
         assert moved > (1e6 if name == "moon" else 1e9), (
             f"{name} moved {moved:.1f} m in two days: it is placed once and then frozen"
         )
 
-    # Which body moves which element is this date's geometry, asserted so that a
-    # new epoch fails until the plant's ledger is re-measured: the Sun rides in
-    # the plane this pair flies, the Moon stands well out of it.
+    # At this epoch the Sun is in the pair's orbit plane and the Moon well out of it.
     assert abs(decs["sun"]) < 2.0, f"Sun at declination {decs['sun']:+.2f} deg: not in this plane"
     assert abs(decs["moon"]) > 10.0, f"Moon at declination {decs['moon']:+.2f} deg: too flat"
 
 
 def test_the_third_bodies_move_the_pair_and_barely_touch_it(tmp_path: Path) -> None:
-    """The distinction the plant rests on: common translation, not break-up.
+    """Over five days third bodies shift the pair's path by >100 m but the separation by <10 m.
 
-    Same declared states, the third-body rows present and absent, five days each.
-    The pair's path through inertial space differs by hundreds of metres; the
-    distance between the two birds differs by about one. A formation does not
-    feel a third body - the plant header says so, and this is where that sentence
-    is paid for. The baseline drops the Sun with the Moon: with two ephemeris
-    bodies in the world, "no third bodies" is a different edit from "no Moon".
+    The baseline removes both Moon and Sun.
     """
     on = propagate(build(variant(tmp_path, rate=COARSE_S)), FIVE_DAYS_S, sample_every_s=3600.0)
     off = propagate(
@@ -611,17 +499,9 @@ def test_the_third_bodies_move_the_pair_and_barely_touch_it(tmp_path: Path) -> N
 
 
 def test_a_lone_craft_drifts_in_the_lunisolar_field(tmp_path: Path) -> None:
-    """The stationkeeping number a km-scale pair is too tight to show.
+    """At GEO, Moon and Sun gravity grow inclination over ten days; without them it stays zero.
 
-    The same birds lifted to the geostationary circle for ten days: with the
-    third bodies declared, inclination grows where without them nothing moves.
-    This is the lunisolar tide that pumps GEO inclination and makes real birds
-    carry a stationkeeping budget; the fleet's other plants fly a point-mass
-    analytic world and never see it. The baseline drops the Sun with the Moon -
-    with an ephemeris sun in the world, "no Moon" is not "nothing pulls".
-
-    A 60 s step: a geostationary period is a day, and the tide is secular, so
-    the orbit is resolved far better than the drift needs.
+    A 60 s step resolves the one-day period well enough for this secular drift.
     """
     on = build(variant(tmp_path, geo=True, rate=60.0))
     propagate(on, TEN_DAYS_S)

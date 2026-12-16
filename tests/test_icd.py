@@ -1,13 +1,7 @@
-"""The ICD workbook (docs/ICD.xlsx) is graded where it is checkable: data.
+"""The ICD workbook (docs/ICD.xlsx) data covers every packet with contiguous bit ranges.
 
-The workbook is a RENDERING, so the tests grade the pure data behind it
-(`build_icd_data`) for the properties a reader silently trusts: every packet
-on the wire appears, every packet's bit ranges are contiguous with no gaps
-(a single miscounted field would send every later field to the wrong bits),
-every Enum cell resolves to a row on the Enumerations sheet, and the
-function-code tables match the dispatch names the COSMOS defs use. The
-committed binary is then fingerprinted against the live schema by digest -
-mtime proves nothing after a fresh clone, the digest proves everything.
+Tests check `build_icd_data` for packet coverage, gapless bit ranges, resolvable enums and
+function-code tables, then check the committed workbook's schema digest against the live EDS.
 """
 
 from __future__ import annotations
@@ -42,18 +36,18 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture(scope="module")
 def model() -> list[Packet]:
-    """The same scoped packet set the COSMOS defs are emitted from."""
+    """Return the scoped packet set the COSMOS definitions are emitted from."""
     return mission_packets(build_eds(CFS, MISSION_DEFS).packets())
 
 
 @pytest.fixture(scope="module")
 def icd(model: list[Packet]) -> Icd:
-    """The workbook's data view, built once for the module."""
+    """Return the workbook data, built once per module."""
     return build_icd_data(model)
 
 
 def test_every_wire_packet_has_a_block(model: list[Packet], icd: Icd) -> None:
-    """No packet on the wire goes undocumented; dispatched variants are extra."""
+    """Every packet has an ICD block; dispatched variants are extra."""
     commands, telemetry, _ = icd
     names = {b.command for b in commands} | {b.command for b in telemetry}
     for pkt in model:
@@ -64,7 +58,7 @@ def test_every_wire_packet_has_a_block(model: list[Packet], icd: Icd) -> None:
 
 
 def test_bit_ranges_are_gapless_and_complete(icd: Icd) -> None:
-    """Contiguous from bit 0, whole bytes - the reader's trust in every offset."""
+    """Each block's bit ranges start at 0, have no gaps and end on a byte boundary."""
     commands, telemetry, _ = icd
     for blk in (*commands, *telemetry):
         assert blk.rows, f"{blk.command}: empty block"
@@ -77,7 +71,7 @@ def test_bit_ranges_are_gapless_and_complete(icd: Icd) -> None:
 
 
 def test_dispatched_blocks_extend_their_parent(model: list[Packet], icd: Icd) -> None:
-    """A dispatched command = parent layout + the payload this FC carries."""
+    """A dispatched command block is its parent layout plus the payload for its function code."""
     commands, _, _ = icd
     base = {b.command: b for b in commands if b.fcn == ""}
     parent_of: dict[str, tuple[Packet, int]] = {}
@@ -100,7 +94,7 @@ def test_dispatched_blocks_extend_their_parent(model: list[Packet], icd: Icd) ->
 
 
 def test_enum_cells_resolve_to_the_enum_sheet(icd: Icd) -> None:
-    """An Enum cell is a reference, and every reference finds its family."""
+    """Every Enum cell names a family on the Enumerations sheet."""
     commands, telemetry, enums = icd
     families = {e.family for e in enums}
     for blk in (*commands, *telemetry):
@@ -111,7 +105,7 @@ def test_enum_cells_resolve_to_the_enum_sheet(icd: Icd) -> None:
 
 
 def test_time_authority_survives_to_the_reader(icd: Icd) -> None:
-    """The newest wire surface is the readable one: prose, bits, enums, all there."""
+    """BSK_LINK_TIME_SET and TIME_SYNC appear with their bits, descriptions and enums."""
     commands, _, enums = icd
     by_cmd: dict[str, PacketBlock] = {b.command: b for b in commands}
     t_set = by_cmd["BSK_LINK_TIME_SET"]
@@ -127,7 +121,7 @@ def test_time_authority_survives_to_the_reader(icd: Icd) -> None:
 
 
 def test_function_code_tables_match_the_defs(model: list[Packet], icd: Icd) -> None:
-    """The FC family of a dispatched interface maps code -> the dispatch names."""
+    """Each FunctionCode family maps codes to the dispatch names."""
     _, _, enums = icd
     for pkt in model:
         if pkt.direction != "cmd" or not pkt.function_codes:
@@ -137,12 +131,7 @@ def test_function_code_tables_match_the_defs(model: list[Packet], icd: Icd) -> N
 
 
 def test_committed_workbook_carries_the_live_schema_digest(model: list[Packet]) -> None:
-    """Staleness by fingerprint, not mtime.
-
-    A fresh clone rewrites every mtime, but the workbook's Read Me states the
-    schema digest it was rendered from - and that string must equal the digest
-    the defs carry today, or the document is describing yesterday's wire.
-    """
+    """The committed workbook's schema digest matches the live definitions."""
     expected = content_digest(_def_digest_view(p) for p in model)
     assert XLSX.is_file(), "docs/ICD.xlsx missing: regenerate (see codegen/icd_excel.py)"
     with zipfile.ZipFile(XLSX) as zf:

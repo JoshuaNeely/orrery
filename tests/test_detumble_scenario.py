@@ -1,13 +1,7 @@
-"""The detumble scenario closes its rate loop through the mission's EDS schema.
+"""The detumble scenario's rate loop, its link frames, and the lockstep barrier.
 
-Three things are pinned here, in order of how easily they break:
-
-1. The closed loop works: a tumbling body damps to its gyro noise floor using only
-   onboard knowledge (the sensor model, not truth).
-2. Onboard knowledge stays distinct from simulator truth. If someone "optimises" the
-   controller to read truth, the rates converge faster and this test notices.
-3. What leaves the process is a ``BSK_LINK`` frame that EdsLib decodes - the same
-   bytes ``bsk_link`` will ingest in P3d.
+The controller uses the gyro model, never truth, and every published frame is a
+``BSK_LINK`` container EdsLib decodes.
 """
 
 from __future__ import annotations
@@ -37,7 +31,7 @@ pytestmark = [
 
 @pytest.fixture()
 def link_ports() -> dict[str, str]:
-    """Loopback endpoints, away from the real link ports so a live mission can coexist."""
+    """Loopback endpoints that do not collide with a running mission's link ports."""
     return {
         "sensor": "tcp://127.0.0.1:17580",
         "cmd": "tcp://127.0.0.1:17581",
@@ -62,7 +56,7 @@ def _drain(sock: zmq.Socket, limit: int = 10_000) -> list[bytes]:
 
 
 def test_rate_loop_damps_the_tumble_using_only_onboard_knowledge() -> None:
-    """The acceptance bound: |omega| collapses from the initial tumble."""
+    """|omega| falls below the convergence ratio and settles near the gyro noise floor."""
     scenario = dz.DetumbleScenario(control_period_s=1.0)
     start = scenario.rate_norm()
     assert start == pytest.approx(np.linalg.norm(dz.INITIAL_RATE_RADS), rel=1e-9)
@@ -76,7 +70,7 @@ def test_rate_loop_damps_the_tumble_using_only_onboard_knowledge() -> None:
 
 
 def test_sensor_frame_reports_the_gyro_not_the_truth() -> None:
-    """The satellite's rate knowledge is biased and noisy; truth is not."""
+    """The gyro reading carries bias and noise, so the loop settles at the negated bias."""
     scenario = dz.DetumbleScenario(control_period_s=1.0)
     measured = scenario.gyro()
     truth = np.asarray(scenario.truth().omega_bn_b, dtype=float)
@@ -84,7 +78,7 @@ def test_sensor_frame_reports_the_gyro_not_the_truth() -> None:
     assert np.allclose(measured - truth, dz.GYRO_BIAS_RADS, atol=1e-3)
     assert not np.allclose(measured, truth)
 
-    # That residual is the honest signature of an onboard-knowledge-only loop.
+    # A loop using only the gyro settles at the negated bias.
     perfect = dz.DetumbleScenario(control_period_s=1.0, gyro_noise_sigma_rads=0.0)
     perfect.run_to(180.0)
     residual = np.asarray(perfect.truth().omega_bn_b, dtype=float)
@@ -151,13 +145,9 @@ def test_published_frames_are_eds_link_frames(tmp_path: object, link_ports: dict
 
 
 def test_lockstep_gate_aborts_loudly_without_acks(link_ports: dict[str, str]) -> None:
-    """No flight software -> no StepAck -> the sim STOPS (never coast).
+    """Without a StepAck the run raises within the ack timeout, retransmitting the sensor frame.
 
-    This is the failure mode the check exists for: a dead mission container.
-    The run must die inside the ack timeout, not fly on with stale knowledge.
-    The wait doubles as a SHOUT: while the check is shut the sensor frame is
-    retransmitted every ``ack_retry_s`` - that retransmission is what saves
-    frame 1 from ZMQ's eaten-first-frame handshake, so it gets pinned here.
+    Retransmission covers a first frame ZMQ drops before the subscriber connects.
     """
     scenario = dz.DetumbleScenario(
         control_period_s=1.0, lockstep=True, ack_timeout_s=0.45, ack_retry_s=0.1
@@ -182,16 +172,10 @@ def test_lockstep_gate_aborts_loudly_without_acks(link_ports: dict[str, str]) ->
 
 
 def test_fake_fsw_closes_the_gate_frame_exact(link_ports: dict[str, str]) -> None:
-    """The whole barrier contract, answered by a pre-pushed fake `fcs`.
+    """The lockstep barrier against a scripted fcs, frame by frame.
 
-    ZeroMQ PUSH queues survive until the check drains them, so the "flight
-    software" here is a script of multipart answers - in real runs bsk_link
-    pushes them mid-check, per ZMQ's per-pair ordering. Pins, frame by frame:
-    torque{N}+ack{N} -> applied; ack-only (disabled) -> bit-exact zero torque
-    applied; stale/future/undecodable answers -> tripwire counters, the run
-    keeps its answer for THIS frame; a future ack -> hard abort. ``flush_link``
-    starts the run, and the counters proving it clean come for free: a failed
-    flush would land as a tripwire here.
+    torque+ack applies the torque; ack alone applies zero; stale, foreign and undecodable
+    frames are counted and dropped; a future ack raises.
     """
     context = zmq.Context.instance()
     scenario = dz.DetumbleScenario(control_period_s=1.0, lockstep=True, ack_timeout_s=2.0)
@@ -202,9 +186,9 @@ def test_fake_fsw_closes_the_gate_frame_exact(link_ports: dict[str, str]) -> Non
     )
     push = context.socket(zmq.PUSH)
     push.connect(link_ports["cmd"])
-    time.sleep(0.5)  # PUSH handshake: connects are async, the queue is not shared yet
+    time.sleep(0.5)  # settle the PUSH handshake
 
-    scenario.flush_link()  # nothing queued: must not disturb the run
+    scenario.flush_link()  # nothing queued yet
     torque_1 = (-0.25, 0.5, -0.75)
     push.send_multipart([b"CMD", bytes(encode_torque_command(1.0, torque_1, 1))])
     push.send_multipart([b"ACK", bytes(encode_step_ack(1.0, 1, 1, 1))])
@@ -229,7 +213,7 @@ def test_fake_fsw_closes_the_gate_frame_exact(link_ports: dict[str, str]) -> Non
 
 
 def test_cli_reports_convergence(capsys: pytest.CaptureFixture[str]) -> None:
-    """The scenario is a human-facing script: its verdict line is the contract."""
+    """The CLI prints DETUMBLE OK and the initial and final rates."""
     assert dz.main(["--duration", "30", "--control-period", "1.0"]) == 0
     out = capsys.readouterr().out
     assert "DETUMBLE OK" in out

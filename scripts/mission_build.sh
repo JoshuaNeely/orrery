@@ -1,43 +1,13 @@
 #!/usr/bin/env bash
-# The mission build, in the only form that works: inside the cFS image, as
-# the host user, with the repo mounted at /work.
+# Build the cFS mission inside orrery-cfs:dev as the host user, with the repo at /work.
 #
 #   scripts/mission_build.sh [prep|build|install|all|run]   (default: all)
-#   ORRERY_VEHICLE=chief scripts/mission_build.sh all       (one bird's plane)
+#   ORRERY_VEHICLE=chief scripts/mission_build.sh all       (one vehicle's build)
 #
-# Three things happen here, in this order, each because it was once missing:
-#
-#   1. the IMAGE exists. On a fresh machine the tag does not, and a Docker
-#      Hub pull fails for an image defined by a file in this repository;
-#      building it once from that file beats being a registry nobody keeps
-#      current.
-#   2. the CORE exists. `scripts/fetch_cfs.sh` runs INSIDE the container,
-#      where git can write the tree and a fresh clone needs only network.
-#      Idempotent: on a normal machine it costs half a second and one log
-#      line naming the core that will be compiled against.
-#   3. the build itself, and its provenance stamp (`build.sh` ends by
-#      stamping a content hash of its inputs; every launcher demands it).
-#
-# WHY A FILE AND NOT A LINE IN verify.sh: checks run in a child shell
-# (`timeout … bash -c`), where a shell function is invisible - first rc=127
-# ("command not found"), then rc=125 when the function carried $REPO instead
-# of its value. A script is the same command a human types, and a script
-# cannot be invisible to anything.
-#
-# Container ONLY: cfs_mission/mission/build/CMakeCache.txt remembers /work,
-# so a host run fails cmake's source-directory check - harmlessly, and with
-# no binary at the end.
-#
-# --user is not cosmetic: launchers boot the mission as the host user, and a
-# root-owned build tree aborts PSP boot with 'open: Permission denied'.
-# --hostname and USER are pinned here for the opposite reason they are NOT
-# pinned in the launchers: cFE compiles BUILDUSER and BUILDHOST into
-# core-cpu1 and the GNU build-id hashes them, so unpinned builds differ in
-# about 30 bytes while the physics is identical, and "did my build change
-# anything?" stops being answerable by digest. Pinned, a build
-# differs from any other build of the same tree only in the build-minute
-# cFE stamps: two builds inside one minute are byte-identical, and a diff
-# larger than a minute's worth is a real change.
+# Builds the image if missing, fetches the cFS core (scripts/fetch_cfs.sh), then
+# runs cfs_mission/build.sh, which stamps firmware provenance. Container only:
+# the cmake cache records /work. --user keeps the tree writable by the host user;
+# fixed --hostname and USER keep cFE's compiled-in build identity reproducible.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -64,20 +34,11 @@ if ! "$RUNTIME" image inspect "$CFS_IMAGE" >/dev/null 2>&1; then
     CFS_IMAGE="$CFS_IMAGE" bash "$REPO/scripts/image.sh" cfs
 fi
 
-# The recorder sizes the flying scenario declared must be on disk before cmake
-# sees the app that includes them (codegen/emit_store). A scenario's own header
-# is left exactly as orrery door landed it; an absent one lands as the default
-# where no vehicle claims a recorder, because a build that names no vehicle
-# compiles no one's bytes, and a build that failed for a missing generated
-# file teaches nothing about the flight software it never reached.
+# bsk_link includes the generated store header; write the default one if absent.
 [ -f "$REPO/cfs_mission/mission/orrery_defs/inc/orrery_store.h" ] ||
     (cd "$REPO" && uv run python -m codegen.emit_store >/dev/null)
 
-# One plane per bird: `ORRERY_VEHICLE=chief` builds that
-# bird's plane (`mission/build-chief`); unset builds the all-parts plane, which
-# is what a hand-run build compiles and no fleet service mounts. The name is
-# checked here so the host refuses its own typos
-# before a container starts; build.sh re-checks in case it was run directly.
+# ORRERY_VEHICLE=chief builds mission/build-chief; unset builds the all-parts mission/build.
 RUN_ARGS=()
 if [ -n "${ORRERY_VEHICLE:-}" ]; then
     if ! [[ "$ORRERY_VEHICLE" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
@@ -95,10 +56,7 @@ exec "$RUNTIME" run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
     bash -c 'set -euo pipefail
         cd /work
         scripts/fetch_cfs.sh
-        # The container gets its OWN edslink cache (build-fsw). Static archives
-        # rebuilt here cost seconds and are byte-identical; edslink/build.sh
-        # now also refuses across worlds if anyone routes it back into the
-        # shared directory by hand.
+        # separate edslink build dir from the host one
         export EDSLINK_BUILD_DIR=/work/edslink/build-fsw
         cd cfs_mission
         exec ./build.sh "$1"' _ "$VERB"

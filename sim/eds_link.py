@@ -1,8 +1,6 @@
-"""EdsLib codecs for the Basilisk side of the link.
+"""EdsLib codecs for the Basilisk side of the Basilisk <-> cFS link.
 
-The mission's EDS XML is the only description of what crosses the Basilisk
-<-> cFS boundary; ``edslink/build.sh`` compiles it into a runtime database
-that this module loads, so no message layout is written down twice.
+Message layouts come only from the mission EDS XML, compiled by ``edslink/build.sh``.
 """
 
 from __future__ import annotations
@@ -16,8 +14,7 @@ from pathlib import Path
 from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
-# EDSLINK_DIST is how edslink/build.sh is told where artifacts go; the importer
-# honors the same knob so the binding always matches the importing interpreter.
+# Same variable edslink/build.sh writes to, so the binding matches this interpreter.
 DIST = Path(os.environ.get("EDSLINK_DIST") or REPO / "edslink" / "dist")
 DB_NAME = "orrery"
 
@@ -103,8 +100,7 @@ class TorqueCommand:
 class StepAck:
     """A decoded ``BSK_LINK/StepAck`` frame (the lockstep barrier).
 
-    ``mode`` is the fcs mode that answered the frame (0 disabled, 1 enabled,
-    2 safe); ``torques_issued`` is the issuing counter at ack time.
+    ``mode`` is the fcs mode (0 disabled, 1 enabled, 2 safe).
     """
 
     sim_time_s: float
@@ -115,11 +111,9 @@ class StepAck:
 
 @dataclass(frozen=True)
 class OnboardState:
-    """A decoded ``BSK_LINK/OnboardState`` frame (observability companion).
+    """A decoded ``BSK_LINK/OnboardState`` frame: onboard sensor readings, never truth.
 
-    Reports what the OBC's own instruments and actuators see: wheel feedback,
-    ST quaternion (scalar-first), CSS cosines in TOML order, measured magnetic
-    field. Navigator truth never rides this frame.
+    ``st_quat_bn`` is scalar-first; ``css_cos`` is in TOML order.
     """
 
     sim_time_s: float
@@ -145,23 +139,19 @@ def encode_sensor_frame(
 
 @dataclass(frozen=True)
 class FitManifest:
-    """A decoded ``BSK_LINK/FitManifest``: what the world claims is fitted.
+    """A decoded ``BSK_LINK/FitManifest``: the equipment the simulation declares installed.
 
-    ``declared_bits`` are the bits of ``frame_rows`` order (sim.parts) and
-    ``registry_hash`` is the registry's semantics digest.
+    ``declared_bits`` follows ``sim.parts.frame_rows`` order; ``registry_hash`` is the
+    registry's semantics digest.
     """
 
     sim_time_s: float
     frame: int
     declared_bits: int
     registry_hash: str
-    # one mask per manifest id slot (bit n is id n+1); slot order is
-    # sim.parts.id_rows, and an all-zero slot claims no instance
+    # one mask per slot in sim.parts.id_rows order; bit n is instance id n+1
     declared_ids: tuple[int, ...] = (0, 0, 0, 0)
-    # hardware presence: bit i is sim.parts.fit_type_list()[i]. The row mask
-    # above speaks for frames, and a bundle row claims one frame for four
-    # instruments, so only this mask can say an instrument vanished inside
-    # one. Declared, never compared to presence-by-stream.
+    # bit i is sim.parts.fit_type_list()[i]; covers instruments inside bundle rows
     declared_types: int = 0
 
 
@@ -175,10 +165,7 @@ def encode_fit_manifest(
 ) -> Any:  # noqa: ANN401 - stub-less C extension
     """Build a packed ``BSK_LINK/FitManifest`` (the boot handshake).
 
-    Hand-written like the barrier's own frames: ``encode_container`` refuses
-    containers that are not landed registry parts, and a control frame is not
-    a part. More than four ``declared_ids`` masks are refused here, not as a
-    decode error inside the spacecraft.
+    Raises ValueError for more than four ``declared_ids`` masks.
     """
     lib = _lib()
     ids = list(declared_ids)
@@ -196,7 +183,7 @@ def encode_fit_manifest(
 
 
 def decode_fit_manifest(payload: bytes) -> FitManifest:
-    """Decode a fit manifest (tests and the operator's audit tool read it back)."""
+    """Decode the body of a ``BSK_LINK/FitManifest`` frame."""
     lib = _lib()
     obj = entry("BSK_LINK/FitManifest")(lib.PackedObject(payload))
     return FitManifest(
@@ -225,10 +212,9 @@ def encode_truth_state(
     fuel_ticks_starved: float = 0.0,
     fuel_ticks_throttled: float = 0.0,
 ) -> Any:  # noqa: ANN401 - stub-less C extension
-    """Build a packed ``BSK_LINK/TruthState`` (ground truth stream, never on cFS).
+    """Build a packed ``BSK_LINK/TruthState`` (ground truth, never sent to cFS).
 
-    Burn rows default to zero; fuel rows default to NaN, which declares "no
-    tank" where zero would claim stock. The fuel event counts are true zeros.
+    Fuel mass fields default to NaN, meaning "no tank".
     """
     lib = _lib()
     obj = entry("BSK_LINK/TruthState")()
@@ -261,13 +247,9 @@ def _registry_sizes() -> dict[str, int]:
 
 
 def encode_container(type_name: str, values: dict[str, float | int | tuple[float, ...]]) -> bytes:
-    """Pack one observability container by EDS name (the sim's generic provider).
+    """Pack one registry part's EDS container from a dict of schema field names.
 
-    Field names come from the schema and arrive as dict keys; a registry row
-    plus its XML container is the whole codec. The packed length is checked
-    against the registry's declared bytes, so a provider whose shape
-    disagrees with the row fails on the SIM side, not as a decode error
-    inside the spacecraft.
+    Raises LinkUnavailable if the packed length differs from the registry's declared bytes.
     """
     sizes = _registry_sizes()
     if type_name not in sizes:
@@ -310,7 +292,7 @@ def decode_onboard_state(payload: bytes) -> OnboardState:
 
 @dataclass(frozen=True)
 class NavState:
-    """A decoded ``BSK_LINK/NavState`` frame (a GNSS opinion, never truth)."""
+    """A decoded ``BSK_LINK/NavState`` frame (a GNSS measurement, never truth)."""
 
     sim_time_s: float
     frame: int
@@ -332,7 +314,7 @@ def decode_nav_state(payload: bytes) -> NavState:
 
 @dataclass(frozen=True)
 class FuelState:
-    """A decoded ``BSK_LINK/FuelState`` frame (the world's tank books, sampled)."""
+    """A decoded ``BSK_LINK/FuelState`` frame (tank state)."""
 
     sim_time_s: float
     frame: int
@@ -358,7 +340,7 @@ def decode_fuel_state(payload: bytes) -> FuelState:
 
 @dataclass(frozen=True)
 class ContactState:
-    """A decoded ``BSK_LINK/ContactState`` frame (the access verdict, sampled)."""
+    """A decoded ``BSK_LINK/ContactState`` frame (ground-station access)."""
 
     sim_time_s: float
     frame: int
@@ -392,7 +374,7 @@ def decode_contact_state(payload: bytes) -> ContactState:
 
 @dataclass(frozen=True)
 class PowerState:
-    """A decoded ``BSK_LINK/PowerState`` frame (the electrical books, sampled)."""
+    """A decoded ``BSK_LINK/PowerState`` frame (electrical power state)."""
 
     sim_time_s: float
     frame: int
@@ -420,7 +402,7 @@ def decode_power_state(payload: bytes) -> PowerState:
 
 @dataclass(frozen=True)
 class ThermalState:
-    """A decoded ``BSK_LINK/ThermalState`` frame (one thermometer's own report)."""
+    """A decoded ``BSK_LINK/ThermalState`` frame (one temperature sensor)."""
 
     sim_time_s: float
     frame: int
@@ -442,11 +424,7 @@ def decode_thermal_state(payload: bytes) -> ThermalState:
 
 @dataclass(frozen=True)
 class HingeState:
-    """A decoded ``BSK_LINK/HingeState`` frame (one joint's own state).
-
-    Angle and rate only. The joint is a simulation state, not an instrument's
-    opinion, so a frame of this family ships truth and carries no verdict.
-    """
+    """A decoded ``BSK_LINK/HingeState`` frame: one joint's true angle and rate."""
 
     sim_time_s: float
     frame: int
@@ -457,13 +435,10 @@ class HingeState:
 
 @dataclass(frozen=True)
 class DownlinkState:
-    """A decoded ``BSK_LINK/DownlinkState`` frame (one tie's queue ledger).
+    """A decoded ``BSK_LINK/DownlinkState`` frame: one downlink's queue and rates.
 
-    Bytes and rate, no verdict: visibility is ``ContactState``'s, and the policy is
-    published precisely so the two cumulative counters can be read without the scenario.
-    Under ``REMOVAL_DELIVERED_ONLY`` (1) nothing leaves storage until it lands, so
-    ``removed`` equals ``delivered``; under ``REMOVAL_ATTEMPTED`` (0) a packet leaves as
-    soon as the radio spends a retry on it, so ``removed`` sits at or above ``delivered``.
+    ``removal_policy`` 1 (delivered only) keeps ``removed == delivered``; 0 (attempted)
+    allows ``removed >= delivered``.
     """
 
     sim_time_s: float
@@ -511,7 +486,7 @@ def decode_downlink_state(payload: bytes) -> DownlinkState:
 
 @dataclass(frozen=True)
 class OpNavState:
-    """A decoded ``BSK_LINK/OpNavState`` frame (CAM: planet knowledge from pixels)."""
+    """A decoded ``BSK_LINK/OpNavState`` frame (planet position from camera images)."""
 
     sim_time_s: float
     frame: int
@@ -539,13 +514,10 @@ def decode_opnav_state(payload: bytes) -> OpNavState:
 
 @dataclass(frozen=True)
 class CamState:
-    """A decoded ``BSK_LINK/CamState`` frame (confirmed device state).
+    """A decoded ``BSK_LINK/CamState`` frame (camera state).
 
-    ``captured`` counts image writes since boot at recorder granularity, the
-    boot stream included; ``frames_recorded`` counts frames the STORE OUTLET
-    sent (every ``record_rate``-th capture; zero means the camera is
-    nav-only); ``snapshots`` counts shutter-pulse deliveries outside the
-    record cadence.
+    ``captured`` counts image writes since boot; ``frames_recorded`` counts frames sent
+    to the store (zero means nav-only); ``snapshots`` counts triggered captures.
     """
 
     sim_time_s: float
@@ -559,7 +531,7 @@ class CamState:
 
 
 def decode_cam_state(payload: bytes) -> CamState:
-    """Decode the body of a ``BSK_LINK/CamState`` frame (audit tools, tests)."""
+    """Decode the body of a ``BSK_LINK/CamState`` frame."""
     lib = _lib()
     obj = entry("BSK_LINK/CamState")(lib.PackedObject(payload))
     return CamState(
@@ -576,16 +548,9 @@ def decode_cam_state(payload: bytes) -> CamState:
 
 @dataclass(frozen=True)
 class CamConfig:
-    """A decoded ``BSK_LINK/CamConfig`` frame (cFS -> sim).
+    """A decoded ``BSK_LINK/CamConfig`` frame (cFS -> sim, no ack).
 
-    One accepted ``CAM_SET_CONFIG`` leaving the bus. Fire-and-forget: a sim
-    that cannot honour it (no such camera, zero rate) refuses by counter,
-    never by an ack the physics would wait on.
-
-    ``pulse`` is the shutter-pulse edge (FC 2 SNAP sets it for one frame):
-    the sim opens the shutter if closed, delivers the NEXT capture to the
-    store outside the record cadence, and restores. It rides the same frame
-    as the steady config.
+    ``pulse`` is set for one frame by FC 2 SNAP and sends the next capture to the store.
     """
 
     sim_time_s: float
@@ -597,7 +562,7 @@ class CamConfig:
 
 
 def decode_cam_config(payload: bytes) -> CamConfig:
-    """Decode the body of a ``BSK_LINK/CamConfig`` frame (the sim's config door)."""
+    """Decode the body of a ``BSK_LINK/CamConfig`` frame."""
     lib = _lib()
     obj = entry("BSK_LINK/CamConfig")(lib.PackedObject(payload))
     return CamConfig(
@@ -618,11 +583,7 @@ def encode_cam_config(
     render_rate_s: float,
     pulse: int = 0,
 ) -> Any:  # noqa: ANN401 - stub-less C extension
-    """Build a packed ``BSK_LINK/CamConfig``.
-
-    Production frames are egressed by ``bsk_link`` from the bus; this encoder
-    exists for tests that drive the sim's config door without a container.
-    """
+    """Build a packed ``BSK_LINK/CamConfig`` (for tests; ``bsk_link`` sends the real ones)."""
     lib = _lib()
     obj = entry("BSK_LINK/CamConfig")()
     obj["SimTimeS"] = sim_time_s
@@ -638,9 +599,7 @@ def encode_cam_config(
 class BurnCommand:
     """A decoded ``BSK_LINK/BurnCommand`` frame: one tick of a commanded burn.
 
-    ``burn_id`` is the craft's burn ordinal, so the world's applied ledger and
-    the craft's forwarded ledger can be joined per burn; neither side reads
-    the other.
+    ``burn_id`` is the flight software's burn ordinal, used to join both sides' records.
     """
 
     sim_time_s: float
@@ -651,7 +610,7 @@ class BurnCommand:
 
 
 def decode_burn_command(payload: bytes) -> BurnCommand:
-    """Decode the body of a ``BSK_LINK/BurnCommand`` frame (the sim's burn door)."""
+    """Decode the body of a ``BSK_LINK/BurnCommand`` frame."""
     lib = _lib()
     obj = entry("BSK_LINK/BurnCommand")(lib.PackedObject(payload))
     return BurnCommand(
@@ -670,11 +629,7 @@ def encode_burn_command(
     frame: int,
     burn_id: int,
 ) -> Any:  # noqa: ANN401 - stub-less C extension
-    """Build a packed ``BSK_LINK/BurnCommand``.
-
-    Production frames are egressed by ``bsk_link`` from the bus; this encoder
-    exists for tests that drive the sim's burn door without a container.
-    """
+    """Build a packed ``BSK_LINK/BurnCommand`` (for tests; ``bsk_link`` sends the real ones)."""
     lib = _lib()
     obj = entry("BSK_LINK/BurnCommand")()
     obj["SimTimeS"] = sim_time_s
@@ -688,12 +643,10 @@ def encode_burn_command(
 
 @dataclass(frozen=True)
 class LawCommand:
-    """A decoded ``BSK_LINK/LawCommand`` frame: one plant law changing hands.
+    """A decoded ``BSK_LINK/LawCommand`` frame: a control-mode ownership change.
 
-    ``law`` is 1 pointing (its torque lands on the wheels) or 2 station-keeping
-    (its force lands on the nozzles); ``owner`` is 1 law or 2 ground. The frame
-    is the ORDER: the plant answers with a verdict on its own mode row, and a
-    grant it will not honour is refused and counted there.
+    ``law`` is 1 pointing (wheels) or 2 station-keeping (thrusters); ``owner`` is
+    1 onboard controller or 2 ground. The simulation reports refusals on its mode row.
     """
 
     sim_time_s: float
@@ -703,7 +656,7 @@ class LawCommand:
 
 
 def decode_law_command(payload: bytes) -> LawCommand:
-    """Decode the body of a ``BSK_LINK/LawCommand`` frame (the sim's authority door)."""
+    """Decode the body of a ``BSK_LINK/LawCommand`` frame."""
     lib = _lib()
     obj = entry("BSK_LINK/LawCommand")(lib.PackedObject(payload))
     return LawCommand(
@@ -715,11 +668,7 @@ def decode_law_command(payload: bytes) -> LawCommand:
 
 
 def encode_law_command(sim_time_s: float, frame: int, law: int, owner: int) -> Any:  # noqa: ANN401 - stub-less C extension
-    """Build a packed ``BSK_LINK/LawCommand``.
-
-    Production frames are egressed by ``bsk_link`` from the bus; this encoder
-    exists for tests that drive the sim's authority door without a container.
-    """
+    """Build a packed ``BSK_LINK/LawCommand`` (for tests; ``bsk_link`` sends the real ones)."""
     lib = _lib()
     obj = entry("BSK_LINK/LawCommand")()
     obj["SimTimeS"] = sim_time_s
@@ -766,12 +715,7 @@ def decode_step_ack(payload: bytes) -> StepAck:
 
 
 def encode_step_ack(sim_time_s: float, frame: int, mode: int, torques_issued: int) -> Any:  # noqa: ANN401 - stub-less C extension
-    """Build a packed ``BSK_LINK/StepAck``.
-
-    Production acks come from ``fcs`` over the bus; this encoder exists for
-    ground-side tests that answer the check without a container. The wire
-    bytes are ``<dQb3xI``.
-    """
+    """Build a packed ``BSK_LINK/StepAck`` (``<dQb3xI``; for tests, ``fcs`` sends the real ones)."""
     lib = _lib()
     obj = entry("BSK_LINK/StepAck")()
     obj["SimTimeS"] = sim_time_s

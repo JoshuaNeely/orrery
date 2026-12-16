@@ -1,8 +1,6 @@
-"""PUT transfers are refused before the link is used.
+"""CFDP PUT destinations the spacecraft cannot store are refused before the transfer starts.
 
-A name the craft's filesystem cannot hold, or a path outside its writable
-volumes, is rejected on receipt: a file that cannot be stored is deleted after
-the transfer completes, so the transfer is paid for and nothing is kept.
+The flight side discards an unstorable file only after the whole transfer completes.
 """
 
 from __future__ import annotations
@@ -23,15 +21,14 @@ from sim.cf_put import (
     shipped,
 )
 
-# The engine's event words for the three transaction endings, kept as data for
-# the assertions below.
+# CFDP Transaction-Finished indications.
 LANDED: dict[str, object] = {
     "indication_type": "Transaction-Finished",
     "condition_code": "NO_ERROR",
     "file_status": "FILESTORE_SUCCESS",
     "delivery_code": "DATA_COMPLETE",
 }
-STORE_REFUSED: dict[str, object] = {  # complete file, name the craft cannot keep (-104)
+STORE_REFUSED: dict[str, object] = {  # complete file, name the spacecraft cannot store (-104)
     "indication_type": "Transaction-Finished",
     "condition_code": "FILESTORE_REJECTION",
     "file_status": "FILESTORE_REJECTION",
@@ -43,7 +40,7 @@ STARVED: dict[str, object] = {  # the bearer overran CF and the temp file was di
     "file_status": "FILE_DISCARDED",
     "delivery_code": "DATA_INCOMPLETE",
 }
-ABANDONED_WITHOUT_ERROR: dict[str, object] = {  # an abandoned put still reports NO_ERROR
+ABANDONED_WITHOUT_ERROR: dict[str, object] = {  # an abandoned put reports NO_ERROR
     "indication_type": "Transaction-Finished",
     "condition_code": "NO_ERROR",
     "file_status": "FILE_DISCARDED",
@@ -52,7 +49,7 @@ ABANDONED_WITHOUT_ERROR: dict[str, object] = {  # an abandoned put still reports
 
 
 def test_the_laws_come_from_the_mission_config() -> None:
-    """The ground reads the name ceilings from the mission's EDS config, not constants."""
+    """Name length limits come from the mission's EDS config."""
     laws = name_laws()
     assert (laws.max_file_len, laws.max_path_len) == (20, 64)
     # OSAL counts the NUL: the check is a NUL within OS_MAX_FILE_NAME bytes.
@@ -62,33 +59,25 @@ def test_the_laws_come_from_the_mission_config() -> None:
 
 @pytest.mark.parametrize(("dest", "want"), REFUSAL_CASES)
 def test_every_measured_shape_refuses_as_measured(dest: str, want: str) -> None:
-    """Each destination shape in the refusal table gets its pinned verdict."""
+    """Each destination shape in the refusal table gets its expected result."""
     assert refusal_verdict(dest) == want
 
 
 def test_the_craft_keeps_exactly_nineteen_characters() -> None:
-    """At 19 characters the craft keeps the file; at 20 it discards it."""
+    """A 19-character file name is accepted and a 20-character one is refused."""
     assert check_destination("/cf/" + "x" * 15 + ".tbl")  # 19 characters
     with pytest.raises(CfPutError, match="OS_MAX_FILE_NAME"):
-        check_destination("/cf/" + "x" * 16 + ".tbl")  # 20: -104 on the craft
+        check_destination("/cf/" + "x" * 16 + ".tbl")  # 20: -104 on the spacecraft
 
 
 def test_the_path_law_is_checked_before_the_name_law() -> None:
-    """A long path is refused as a path error, before the file name is judged.
-
-    A 60-character name breaks both limits; the craft answers OS_FS_ERR_PATH_TOO_LONG,
-    so the ground message quotes that error, not -104.
-    """
+    """A name over both limits is refused as OS_FS_ERR_PATH_TOO_LONG, as OSAL reports it."""
     with pytest.raises(CfPutError, match="OS_FS_ERR_PATH_TOO_LONG"):
         check_destination("/cf/" + "y" * 60)
 
 
 def test_a_volume_the_mission_does_not_name_is_refused() -> None:
-    """A destination outside the sanctioned volumes is refused before transfer.
-
-    CF enforces no destination policy - /ram stores happily - so the volume list is
-    the mission's policy.
-    """
+    """A destination outside the mission's allowed volumes is refused; CF itself enforces none."""
     assert SANCTIONED_VOLUMES == ("/cf",)
     for volume in ("/ram", "/tmp", "/cfe"):
         with pytest.raises(CfPutError, match="anywhere OSAL mounts"):
@@ -111,7 +100,7 @@ def test_a_stage_key_is_exactly_one_name() -> None:
 
 
 def test_only_the_landing_combination_is_a_success() -> None:
-    """Success needs the three verdict fields together; each one alone can read as success."""
+    """Success requires all three result fields to indicate success."""
     assert is_good(LANDED)
     starved: tuple[dict[str, object], ...] = (STORE_REFUSED, STARVED, ABANDONED_WITHOUT_ERROR)
     for verdict in starved:
@@ -119,23 +108,13 @@ def test_only_the_landing_combination_is_a_success() -> None:
 
 
 def test_condition_code_alone_is_not_a_verdict() -> None:
-    """condition_code alone cannot decide a transaction.
-
-    An abandoned transfer still reports NO_ERROR, so a verdict on that field alone
-    would call a starved transaction a success.
-    """
+    """An abandoned transfer reports NO_ERROR, so condition_code alone is not success."""
     assert ABANDONED_WITHOUT_ERROR["condition_code"] == "NO_ERROR"
     assert not is_good(ABANDONED_WITHOUT_ERROR)
 
 
 def test_a_perfect_verdict_can_describe_an_empty_file() -> None:
-    """The byte count decides; the other three fields can all read success at once.
-
-    The engine resolves a PUT's source name inside its staging directory; a name
-    carrying a path reads nothing, yet the transaction can finish NO_ERROR /
-    FILESTORE_SUCCESS / DATA_COMPLETE and the craft keeps a zero-byte file. The
-    ledger's progress is the field that knows.
-    """
+    """`shipped` checks the byte count, since an empty transfer can report full success."""
     empty_transfer: dict[str, object] = {
         "id": "23__34",
         "state": "FINISHED",
@@ -148,17 +127,11 @@ def test_a_perfect_verdict_can_describe_an_empty_file() -> None:
     full_transfer: dict[str, object] = {**empty_transfer, "id": "23__33", "progress": 4096}
     assert shipped(full_transfer, 4096)
     assert not shipped(empty_transfer, 4096)
-    # the empty transfer's verdict fields read as a landing
     assert not shipped(None, 4096)  # a transaction the engine has already forgotten
 
 
 def test_the_station_pages_indications_by_continuation() -> None:
-    """Indication pages use `indications` plus a `continuation` cursor.
-
-    The ledger answers a bare list. The station answers 200 and the whole history
-    for a parameter it does not know, so a client inventing `updates`/`cursor` sees
-    an empty page and calls a live transaction dead.
-    """
+    """Indication pages use `indications` and a `continuation` cursor; transactions are a list."""
     page: dict[str, object] = {"continuation": "1795901149089-0", "indications": [LANDED]}
     assert page_records(page) == [LANDED]
     assert page_continuation(page, "0-0") == "1795901149089-0"

@@ -1,30 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-    orrery ground-station bridge (gs_tcp_app) - hand-authored, and this
-    package exists because of the ground command count. Until now gs_tcp had no command
-    channel and no telemetry: the bridge was a pure wire, deciding silently
-    whether frames crossed. A wire that enforces a law must declare it, so the
-    window the bridge owns gets the two things every law needs: a command to
-    re-baseline it (RESYNC) and a row that says what it currently believes
-    (VCC_TLM). The operator's sequence out of a divergence - wait for AOS,
-    READ VCC, resync, resend - is only possible because this packet exists.
+    orrery ground-station bridge (gs_tcp app): ground command counter commands and telemetry.
 
-    The ground count itself is NOT here: it is a link-layer prefix the ground
-    writes ahead of every frame and the bridge strips before the peel loop
-    (sim/gcc_link.py states the byte law; gs_tcp.c reads it). Nothing in this
-    package changes any command container's bytes - the count rides outside
-    the frame it labels.
-
-    RESYNC is deliberately payloadless. The new baseline IS the GCC tag the
-    frame itself carries: an argument written in two places is an argument
-    that can lie twice, and a resync whose packet and tag disagree would put
-    the disagreement inside the one command that exists to end disagreements.
-    It rides its own packet, not an FC of GS_TCP_CMD, per the house law that
-    an argument-bearing command is its own interface - here the argument is
-    the tag, so the payload stays empty.
-
-    Enforcement is strict (accept iff gcc == vcc + 1) and unconditional; the
-    row's Enforcement byte is a declaration for the console, not a knob.
+    The ground command count (GCC) is a link-layer prefix the ground writes before each frame
+    and gs_tcp strips (sim/gcc_link.py defines the bytes); it changes no command container.
+    RESYNC has no payload: the new baseline is the frame's own GCC tag.
+    Enforcement is strict (accept iff gcc == vcc + 1) and always on; the Enforcement byte only reports it.
 -->
 <PackageFile xmlns="http://www.ccsds.org/schema/sois/seds">
   <Package name="GS_TCP" shortDescription="Orrery ground-station bridge (command count)">
@@ -39,10 +20,7 @@
         </ConstraintSet>
       </ContainerDataType>
 
-      <!-- Ask for one fresh ledger row now. The periodic row keeps the screen
-           never more than a few seconds stale; this is the "read VCC" half of
-           the resync sequence, so the answer cannot be a packet from before
-           the ask. -->
+      <!-- Send one VCC_TLM row now, so the ground reads a current count before a resync. -->
       <ContainerDataType name="SendVccCmd" baseType="CommandBase">
         <ConstraintSet>
           <ValueConstraint entry="Sec.FunctionCode" value="1" />
@@ -58,16 +36,9 @@
           <Entry name="Accepted" type="BASE_TYPES/uint32" shortDescription="stamped frames obeyed since boot" />
           <Entry name="RejectedTagged" type="BASE_TYPES/uint32" shortDescription="stamped frames refused: count was not vcc + 1" />
           <Entry name="RejectedBare" type="BASE_TYPES/uint32" shortDescription="unnumbered frames refused (the station until C2 stamps it)" />
-          <!-- What the law COSTS, column by column. GccStation counts frames
-               refused for WANT of a number (today: every frame from a station
-               that does not stamp); GccLost counts frames refused for being
-               OUT OF WINDOW, a fault no stamper would ever save. A station that
-               stamps moves its refusals from the first column to the second;
-               StationNext is the modelled count behind the first (announced,
-               plus one per frame read), stated on the row because an
-               assumption a report relies on is an assumption a report shows.
-               The move on either is read-only first: SEND_VCC, read Vcc,
-               resync to it, resend. -->
+          <!-- Refusal breakdown. GccStation counts frames refused for lacking a count; GccLost counts
+               frames refused for being out of sequence. StationNext is the modelled next count of an
+               in-sequence station. -->
           <Entry name="StationNext" type="BASE_TYPES/uint32" shortDescription="the station's count, MODELLED: announced at the last resync, plus one per frame read since (a refusal still costs its writer a count)" />
           <Entry name="GccStation" type="BASE_TYPES/uint32" shortDescription="frames refused for WANT of a number: the station's bill to C2, zero when the station is numbered" />
           <Entry name="GccLost" type="BASE_TYPES/uint32" shortDescription="frames refused for being OUT OF WINDOW: a fault no stamper would ever save" />

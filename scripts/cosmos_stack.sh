@@ -11,9 +11,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COSMOS_HOME="${COSMOS_HOME:-$HOME/Projects/cosmos}"
 export OPENC3_API_PASSWORD="${OPENC3_API_PASSWORD:-orrery-dev}"
 
-# get_cosmos.sh enforces the checkout pinned in cosmos.lock and clones it if
-# absent: openc3.sh sources the checkout's .env, so a stale checkout drifts
-# silently from the images it runs against.
+# Clone or verify the checkout pinned in cosmos.lock.
 bash "$REPO/scripts/get_cosmos.sh" || exit 1
 
 run_cli() {
@@ -29,9 +27,7 @@ echo "--- waiting for bootstrap (init container) ---"
 # runs again on every call.
 booted=0
 for i in $(seq 1 90); do
-    # capture-then-grep: `docker logs | grep -q` under pipefail fails once the log
-    # exceeds grep's read buffer - grep -q exits at the match, docker logs takes
-    # SIGPIPE (141), and pipefail fails the pipeline.
+    # Capture first: grep -q on a pipe trips SIGPIPE under pipefail.
     ILOGS="$(docker logs cosmos-openc3-cosmos-init-1 2>&1 || true)"
     if grep -q "all done" <<<"$ILOGS"; then
         booted=1
@@ -51,22 +47,17 @@ echo "--- API password + plugin gem ---"
 # keeps its key until re-bootstrapped, so export OPENC3_API_PASSWORD to match.
 run_cli setpassword >/dev/null 2>&1 || true
 
-# Every load here is forced: unload first (a not-loaded plugin is not an
-# error), then load. Same-version `cli load` prints "No version change
-# detected" and skips plugin.txt reprocessing, so a gem rebuilt at the same
-# version would never be re-extracted. GEM_VERSION names what is installed:
-# bump it whenever plugin.txt or the generated defs change.
+# Always unload then load: a same-version load skips plugin.txt reprocessing.
+# Bump GEM_VERSION whenever plugin.txt or the generated defs change.
 GEM_VERSION=0.1.42
 rm -f "$REPO/cosmos_plugin"/openc3-cosmos-orrery-*.gem \
-      # a stale gem in here gets bundled as DATA and re-extracts as a nested plugin on load
+      # an old gem here would be bundled into the new one
 docker run --rm -v "$REPO/cosmos_plugin:/p" --user "$(id -u):$(id -g)" ruby:3.4-slim \
     sh -c "cd /p && VERSION=$GEM_VERSION gem build openc3-cosmos-orrery.gemspec \
            --output=/p/openc3-cosmos-orrery-$GEM_VERSION.gem" >/dev/null
 
-# cwd ($REPO) is mounted as /openc3/local by `openc3.sh cli` Unload by the
-# versioned name the registry carries (openc3-cosmos-orrery-<ver>.gem__<n>),
-# never the incoming version's name: an unload of a name the registry does not
-# carry is a silent no-op and the old entry survives the load beside it.
+# `openc3.sh cli` mounts cwd ($REPO) as /openc3/local. Unload by the names the
+# registry lists; unloading an unknown name is a silent no-op.
 for ENTRY in $(run_cli list DEFAULT 2>/dev/null \
         | grep -oE 'openc3-cosmos-orrery-[^ ]+\.gem__[0-9]+' || true); do
     echo "--- unloading $ENTRY ---"
@@ -89,12 +80,7 @@ if grep -qE "in '<main>'" <<<"$LOAD_OUT"; then
 fi
 
 echo "--- tripwire: the registry must SERVE the defs, not merely list them ---"
-# A green word from a wrapper is a claim; the registry is the proof.
-# It also covers the version-bump race: a half-installed entry LISTED
-# fine and SERVED nothing - targets exist only once the gem's microservices have
-# extracted the target files. So the acceptance question is not "did the load
-# print", it is "does get_target_names answer SAT_CHIEF", and it polls: target
-# extraction after a load is the station's own asynchronous work.
+# Poll until get_target_names includes SAT_CHIEF: target extraction is asynchronous.
 SERVED=0
 for i in $(seq 1 36); do
     if ( cd "$REPO" && uv run python -c \

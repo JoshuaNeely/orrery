@@ -1,6 +1,5 @@
-# orrery COSMOS plugin gemspec — packages plugin.txt + generated cmd/tlm.
-# Build inside the openc3 init container:
-#   gem build /plugins/DEFAULT/orrery/openc3-cosmos-orrery.gemspec
+# orrery COSMOS plugin gem: plugin.txt, generated cmd/tlm and lib/.
+# scripts/cosmos_stack.sh builds and loads it.
 Gem::Specification.new do |s|
   s.name = 'openc3-cosmos-orrery'
   s.summary = 'orrery satellite plugin (generated defs)'
@@ -15,10 +14,8 @@ Gem::Specification.new do |s|
   s.authors = ['Stephen Ritter']
   s.homepage = 'https://example.invalid/orrery'
   s.platform = Gem::Platform::RUBY
-  # VERSION=x.y.z to pin; default embeds a build timestamp so `cli load`
-  # always sees an upgrade and re-runs install phases
+  # VERSION=x.y.z to pin; the default timestamp makes every load an upgrade
   s.version = ENV['VERSION'] || ('0.1.0.' + Time.now.strftime('%Y%m%d%H%M%S'))
-  # lib/ carries the station's command-count stamper (C2): a PROTOCOL line that
-  # names a file the gem does not ship is an interface that never connects.
+  # lib/ holds the command-count protocol plugin.txt references
   s.files = Dir.glob('targets/**/*') + Dir.glob('lib/**/*') + %w(plugin.txt README.md pyproject.toml requirements.txt)
 end

@@ -1,28 +1,12 @@
-# orrery orrery - the fleet as compose services. This file is static and
-# hand-editable: to add a vehicle, copy the chief service pair below and
-# add a [[spacecraft]] block to your scenario (docs/adding_a_spacecraft.md).
+# orrery fleet services. To add a vehicle, copy the chief service pair and add a
+# [[spacecraft]] block to the scenario (docs/adding_a_spacecraft.md).
 #
-# This document contains the WHOLE cold start. The two images carry `build:`
-# (compose builds a tagged image when it is absent), and two init services
-# run before the fleet: `mission` fetches the pinned cFS core and builds the
-# flight binary (stamping it), `sync` resolves the Python world. `up -d` on a
-# bare clone boots a fleet; scripts/fleet.sh stays the documented door for
-# scenario ports, the boot-proof wait, and the clears.
-#
-# scripts/fleet.sh derives the real port numbers from the scenario
-# (sim/fleet.py is the single authority) and passes them through the
-# environment; the ${...:-defaults} below are the stock twin_ops values,
-# so `docker compose up` also works by hand after
-#   export ORRERY_UID="$(id -u)" ORRERY_GID="$(id -g)"
-# Those two are required rather than defaulted: an init service builds into
-# THIS checkout, and a build that runs as root leaves a tree its owner cannot
-# rebuild.
-# ORRERY_VEHICLE names each craft's startup table: orrery door lands one
-# per vehicle (codegen/emit_startup, docs/what_the_scenario_rules.md), and
-# container-start boots it - or says it is booting the image default.
-#
-# COSMOS is deliberately absent: the ground station is its own pinned world
-# (cosmos.lock, scripts/get_cosmos.sh).
+# Init services run first: `mission` fetches cFS and builds each vehicle's
+# firmware; `sync` installs the Python environment and the EDS binding.
+# scripts/fleet.sh is the normal entry point: it derives ports from the scenario
+# (sim/fleet.py); the defaults below are twin_ops's. A bare `docker compose up`
+# needs ORRERY_UID and ORRERY_GID exported, so builds do not run as root.
+# COSMOS runs separately (scripts/cosmos_stack.sh).
 
 volumes:
   orrery-bsk-venv:
@@ -35,27 +19,20 @@ x-engine-volumes: &engine-volumes
   - orrery-bsk-venv:/opt/engine
   - orrery-bsk-eds:/opt/edslink
 
-# Where the ephemeris kernels live: written by `sync`, read by every engine
-# service. One value, because a writer and a reader that disagree is a plant
-# that builds on one machine and not on the next.
+# Ephemeris kernel cache: written by `sync`, read by every engine service.
 x-kernel-cache: &kernel-cache /opt/engine/support_data
 
 x-engine-env: &engine-env
   HOME: /tmp
-  OMP_NUM_THREADS: "1" # BLAS threads change float summation; digests are float
-  EDSLINK_DIST: /opt/edslink/dist # the binding THIS interpreter built
-  PYTHONUNBUFFERED: "1" # an empty buffered log turns every failure into a bodyless autopsy
-  # Ephemeris kernels live in the venv volume, not in a container's /tmp: HOME is
-  # /tmp here, so pooch's default cache would be container-local and a plant with
-  # a second gravity body would re-download the ephemeris on every `up` - and fail
-  # outright with no network. `sync` warms it (sim/kernels.py); a world only reads.
+  OMP_NUM_THREADS: "1" # BLAS threading changes float summation and so the digests
+  EDSLINK_DIST: /opt/edslink/dist # the binding built for this interpreter
+  PYTHONUNBUFFERED: "1" # keep logs complete when a process is killed
+  # In the venv volume so kernels persist across runs and need no network.
   BSK_SUPPORT_DATA_CACHE: *kernel-cache
 
 services:
-  # the flight-side init: fetch the cFS core pinned in cfs_mission/cfs.lock,
-  # build the mission, stamp the binary (cfs_mission/build.sh). Incremental:
-  # a warm tree re-running this costs seconds. It runs as the host UID because
-  # its outputs are checked-in-adjacent build dirs in THIS checkout.
+  # Fetch the pinned cFS core and build and stamp each vehicle's firmware, as the
+  # host user because it writes into this checkout.
   mission:
     image: orrery-cfs:dev
     build:
@@ -68,31 +45,21 @@ services:
     volumes:
       - ${ORRERY_REPO:-.}:/work
     environment:
-      HOME: /tmp # the build clones and hashes as this user: it needs a writable HOME
-      # the container's OWN edslink cache: the host one carries the CPython
-      # binding, and a CMake cache refuses to be reinterpreted across worlds
+      HOME: /tmp # the build needs a writable HOME
+      # separate from the host edslink build: a CMake cache is tied to its path
       EDSLINK_BUILD_DIR: /work/edslink/build-fsw
-      # The planes to build, space-separated: one per [[spacecraft]] in the
-      # flying scenario. Empty is REFUSED, not read as "build the all-parts
-      # union" - a bring-up that skipped scripts/fleet.sh must build the right
-      # planes or fail, because a plane no vehicle asked for is a binary no
-      # stamp check will ever grade.
+      # Space-separated vehicles to build, set by scripts/fleet.sh; empty is an error.
       ORRERY_VEHICLES: "${ORRERY_VEHICLES:-}"
     command:
       [
         "bash",
         "-c",
-        # $$ escapes compose's config-time interpolation: the loop word and the
-        # vehicle name belong to bash INSIDE the container (the env map above
-        # hands the value across). A bare $ there is eaten by compose before
-        # bash wakes, and the loop silently builds nothing.
+        # $$ defers expansion to bash in the container instead of compose.
         "scripts/fetch_cfs.sh && cd cfs_mission && if [ -z \"$$ORRERY_VEHICLES\" ]; then echo \"[mission] ORRERY_VEHICLES names no vehicle: say which planes to build (scripts/fleet.sh up <scenario.toml>)\" >&2; exit 1; fi; for v in $$ORRERY_VEHICLES; do echo \"[plane] building $$v\" && ORRERY_VEHICLE=\"$$v\" ./build.sh all || exit 1; done",
       ]
 
-  # the engine-side init: the only ROOT service (named volumes are born
-  # root-owned, and only root can hand them to the host UID). Everything
-  # engine-side depends on it finishing; uv --frozen pins the world to
-  # this uv.lock.
+  # Install the Python environment (uv.lock), ephemeris kernels and EDS binding.
+  # Runs as root to chown the new named volumes to the host user.
   sync:
     image: orrery-bsk:dev
     build:
@@ -104,9 +71,7 @@ services:
     working_dir: /work
     volumes: *engine-volumes
     environment:
-      # The one engine-env member sync needs: it WRITES this cache into the
-      # venv volume. HOME is deliberately left alone here - uv's own cache
-      # belongs to the image, and a /tmp HOME re-downloads packages per run.
+      # HOME stays default so uv uses the image's package cache.
       BSK_SUPPORT_DATA_CACHE: *kernel-cache
     command:
       [
@@ -115,30 +80,21 @@ services:
         "uv sync --frozen -q && /opt/engine/venv/bin/python -m sim.kernels && EDSLINK_PYTHON=/opt/engine/venv/bin/python EDSLINK_BUILD_DIR=/opt/edslink/build EDSLINK_DIST=/opt/edslink/dist bash edslink/build.sh && chown -R ${ORRERY_UID:-0}:${ORRERY_GID:-0} /opt/engine /opt/edslink",
       ]
 
-  # the scene generator behind every camera in this world: scryer, built from
-  # the commit pinned in scryer.lock (docker/render.Dockerfile). Not an init
-  # service - the door starts it only when the scenario carries [[camera]].
-  # It OWNS the scene socket: it binds tcp/5556 and the world connects out, so
-  # readiness is read from our own bind and nothing ever probe-connects to it.
-  # The image renders on Mesa's software rasterizer, so a machine with no GPU
-  # still flies cameras; docker/render-gpu.yml hands it the host device instead.
+  # scryer renderer, pinned by scryer.lock; scripts/renderer.sh starts it for
+  # scenarios with [[camera]]. It binds tcp/5556 and the world connects to it.
+  # Renders in software by default; docker/render-{dri,nvidia}.yml pass a GPU.
   render:
     image: orrery-render:dev
     build:
       context: ${ORRERY_REPO:-.}/docker
       dockerfile: render.Dockerfile
     container_name: orrery-render
-    # scryer is this container's PID 1 and installs no SIGTERM handler, and the
-    # kernel applies no default signal action to PID 1: its stop ends in SIGKILL
-    # however long the grace. Two seconds is that wait, not a graceful window -
-    # the frames are written by the world's camera module, so nothing here is
-    # worth holding the teardown for.
+    # scryer as PID 1 ignores SIGTERM, so stop always ends in SIGKILL.
     stop_grace_period: 2s
     network_mode: host
     user: "${ORRERY_UID:?scripts/fleet.sh exports it; by hand export your uid}:${ORRERY_GID:?scripts/fleet.sh exports it; by hand export your gid}"
     volumes:
-      # a harness that asks for the frames it is served written to disk
-      # (SCRYER_ARGS --dump-images) writes them where the host can read them back
+      # where SCRYER_ARGS --dump-images writes frames
       - ${ORRERY_STATE:-./state}:/state
     command:
       [
@@ -157,34 +113,25 @@ services:
     working_dir: /work
     volumes:
       - ${ORRERY_REPO:-.}:/work
-      # This bird's own plane, stacked OVER the shared build path, so
-      # container-start and every /work-relative rule stay path-ignorant. The
-      # default is the plane for THIS service's vehicle: a bare
-      # `docker compose up` cannot hand a craft a binary another bird built.
+      # This vehicle's build, mounted over the shared build path.
       - ${ORRERY_PLANE_CHIEF:-./cfs_mission/mission/build-chief}:/work/cfs_mission/mission/build
     environment:
       HOME: /tmp
       ORRERY_VEHICLE: chief
-      # the craft's boot fence clears its recorder's stage unless the door kept
-      # it on purpose, and a keep is scoped to the SCENARIO it was seeded for -
-      # so the craft has to know what it is booting for, exactly as the world does
+      # container-start matches it against a FRESH_STORE=0 marker
       ORRERY_SCENARIO: "${ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}"
       ORRERY_TLM_PORT: "${CHIEF_BEACON:-5050}"
       ORRERY_CMD_PORT: "${CHIEF_UPLINK:-5051}"
       ORRERY_ZMQ_SENSOR_ENDPOINT: "tcp://127.0.0.1:${CHIEF_SENSOR:-5580}"
       ORRERY_ZMQ_CMD_ENDPOINT: "tcp://127.0.0.1:${CHIEF_CMD:-5581}"
-      # Contact gate: the flag file is plant equipment - the
-      # shell (fleet.sh link-gate) writes it, gs_tcp re-reads it ~1 Hz, and
-      # `down` clears it. The boot env is the blunt door for a whole run.
-      # fleet.sh exports these per scenario; unset means never armed.
+      # Contact gate: `fleet.sh link-gate` writes the flag file, gs_tcp re-reads
+      # it about once a second, and `down` removes it. Unset disables gating.
       ORRERY_LINK_GATE: "${ORRERY_LINK_GATE:-}"
       ORRERY_LINK_GATE_FILE: "${CHIEF_LINK_GATE_FILE:-}"
     depends_on:
       mission:
         condition: service_completed_successfully
-    # `exec` puts the core at PID 1: a plain `bash -c` stays resident between the
-    # container's signal and the flight software, and the stop then waits out the
-    # whole grace for SIGKILL. The core is the last line of container-start.
+    # exec so the container's SIGTERM reaches the core
     command: bash -c 'cd /work/cfs_mission/mission/build/exe/cpu1 && exec ./container-start'
 
   truth-chief:
@@ -196,8 +143,7 @@ services:
     volumes: *engine-volumes
     environment:
       <<: *engine-env
-      # the gateway is the other half of the door: same file rule, same env
-      # (fleet.sh link-gate writes one file; both readers re-read it live)
+      # the truth gateway reads the same contact-gate flag file
       ORRERY_LINK_GATE: "${ORRERY_LINK_GATE:-}"
       ORRERY_LINK_GATE_FILE: "${CHIEF_LINK_GATE_FILE:-}"
     depends_on:
@@ -213,13 +159,10 @@ services:
     working_dir: /work
     volumes:
       - ${ORRERY_REPO:-.}:/work
-      # its own plane, same rule as chief
       - ${ORRERY_PLANE_DEPUTY:-./cfs_mission/mission/build-deputy}:/work/cfs_mission/mission/build
     environment:
       HOME: /tmp
       ORRERY_VEHICLE: deputy
-      # scoped store-seed override, same reason as chief: the boot fence must be
-      # able to tell whose scenario it is keeping bytes for
       ORRERY_SCENARIO: "${ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}"
       ORRERY_TLM_PORT: "${DEPUTY_BEACON:-5052}"
       ORRERY_CMD_PORT: "${DEPUTY_UPLINK:-5053}"
@@ -230,7 +173,6 @@ services:
     depends_on:
       mission:
         condition: service_completed_successfully
-    # chief's command, exec included: the core must be the signalled process.
     command: bash -c 'cd /work/cfs_mission/mission/build/exe/cpu1 && exec ./container-start'
 
   truth-deputy:
@@ -249,7 +191,7 @@ services:
         condition: service_completed_successfully
     command: /opt/engine/venv/bin/python -m sim.truth_gateway --instance 1 --name deputy
 
-  # ---- the world: one Basilisk process gating every vehicle --------------
+  # ---- the world: one Basilisk process stepping every vehicle in lockstep ---
   world:
     image: orrery-bsk:dev
     container_name: orrery-world
@@ -263,9 +205,7 @@ services:
       - orrery-bsk-eds:/opt/edslink
     environment:
       <<: *engine-env
-      # Where orrery wrote what renders this world's cameras, when it staged
-      # one: the recorder stamps that into a flight's manifest instead of
-      # naming a renderer it cannot see. Empty means no renderer was staged.
+      # renderer record copied into the flight manifest; empty when none was started
       ORRERY_RENDERER_RECORD: "${ORRERY_RENDERER_RECORD:-}"
     depends_on:
       sync:

@@ -1,47 +1,10 @@
-"""Scheduled-execution acceptance: a command scheduled aboard fires on the world's frame.
+"""Scheduled-execution acceptance: ATS commands fire on the simulation's frame clock.
 
-Full loop, LOCKSTEP, same loop as the closed loop: the sim owns the clock, so
-"sim time T" is an observable the ground checks against the beacon itself. The
-sequencer is the pristine cFS SC, and the future rides up as ONE table image:
-composed against the EDS dictionary (sim/ats_compose), PUT into /cf over CFDP
-(sim/cf_put), loaded with CFE_TBL LOAD/VALIDATE/ACTIVATE, started with SC
-START_ATS. Proven, in order:
-
-1. the ground refuses FIRST - unknown names and argument lies never become
-   bytes (tests/test_ats_compose.py);
-2. form is judged at the craft's table: a malformed image LOADs cleanly (load
-   is a statement about bytes, not validity) and dies at VALIDATE; a pending
-   load must be ABORTed, or the table service answers every later LOAD "load
-   in progress";
-3. a stored image is a complete wire image, checksum included: SC folds every
-   entry with the core's 0xFF XOR rule before transmitting, and a failed fold
-   skips the command AND aborts the sequence. The composer computes the
-   identical rule (sim/ground_probe.cfs_checksum, pinned offline);
-4. the ATS never time-travels: an entry already in the past at START is
-   counted as a skip and never executed - the FCS command counter is the
-   wire proof;
-5. frame-exact firing off the beacon: no torque may exist at or before the
-   fire's frame. The effect is causal, not frame-exact (actuation starts on
-   the first frame delivered after the fire posts), but the SPACING of two
-   schedules is exact on every host - the quantization cancels;
-6. the gatekeeper at fire time: a well-formed but meaningless command fires
-   exactly as upstream wrote it must, and the owning app refuses it BY MEANING
-   (error counter, no torque). Form at upload, meaning at the fire, in the
-   app that owns it;
-7. a schedule re-tunes the loop live, after the ground has gone silent - the
-   satellite executing the future by itself.
-
-Times are absolute sim seconds: the clock rule slaves SCT to the frame feed, so
-an ATS tag of N belongs to the frame whose timecode reads N, and bsk_link
-strobes the sequencer's wake on that edge with the frame's physics time - a
-wake the app refuses is not a wake. Offsets and MsgIds read from the same EDS
-model as the flight dictionary.
-
-Every rung of the ladder waits for a line the craft was measured saying -
-LOAD speaks of the working buffer, the validator speaks at VALIDATE, and the
-image is not ATS until the table service says "Successfully Updated". A rung
-whose evidence never arrives names what that silence means instead of quietly
-climbing on.
+Composes an ATS image (sim/ats_compose), uploads it to /cf over CFDP (sim/cf_put),
+loads it with CFE_TBL LOAD/VALIDATE/ACTIVATE and starts it with SC START_ATS. Checks:
+a malformed image is refused at VALIDATE, a past entry is skipped, no torque precedes
+the ENABLE frame, the ENABLE-to-SET_GAIN effect spacing equals the schedule spacing,
+and FCS refuses an unknown function code at fire time. ATS tags are absolute sim seconds.
 """
 
 from __future__ import annotations
@@ -62,43 +25,32 @@ from sim.fcs_probe import FrameLog
 from sim.fleet import ports
 from sim.ground_probe import CFS, MISSION_DEFS, GroundClient, build_cmd
 
-T_NOOP = 1  # long past when the ATS starts: the SKIPPED entry
+T_NOOP = 1  # already past when the ATS starts, so SC skips it
 T_ENABLE = 60  # sim second the scheduled FCS ENABLE is due at
 T_GAIN = 95  # sim second the scheduled FCS SET_GAIN is due at
-T_BOGUS = 120  # well-formed, meaningless: refused by FCS at the fire
+T_BOGUS = 120  # well-formed command that FCS refuses at fire time
 BOGUS_FC = 200  # no such FCS function code exists
 NEW_KP = (25.0, 25.0, 25.0)
 DEFAULT_KP = (60.0, 50.0, 45.0)  # FCS_DEFAULT_KP in fcs_app.c
 
 ATS_NAME = "SC.ATS_TBL1"
-ATS_ENTRIES = 4  # composed entries: the past NOOP, ENABLE, SET_GAIN, the meaningless FC
-ATS_FIRES = ATS_ENTRIES - 1  # sc transmits three: the past entry is skipped, never sent
-# The ORRERY graft's voice for an overtaken row (sc_events.h: SC_ATS_SKIPPED_ROWS_INF_EID).
-# Pinned offline in tests/test_sc_skip_voice.py against the header; used live in _verify so
-# the bench's skipped NOOP is graded from BOTH sides: the counters and the craft's words.
+ATS_ENTRIES = 4  # past NOOP, ENABLE, SET_GAIN, unknown FC
+ATS_FIRES = ATS_ENTRIES - 1  # the past entry is skipped, never sent
+# SC_ATS_SKIPPED_ROWS_INF_EID from orrery's sc_events.h patch (tests/test_sc_skip_voice.py).
 EID_SC_ATS_SKIPPED = 140
-GAP = 1.0  # s between rungs: one frame's worth of pipe drain, never a burst
-RUNG_WAIT = 25.0  # s for a rung's word: the table service breathes every 4.8 s (sch table)
-START_WAIT = 15.0  # s for sc's answer to START_ATS, which needs no service cycle at all
-# The images cross an airgap, not a bind mount. CFDP-PUT (sim/cf_put) carries
-# each image INTO the craft's /cf and returns the craft's own verdict - engine
-# condition, file and delivery codes, and the byte count the engine says it
-# moved - before the table service is offered anything.
+GAP = 1.0  # s between commands, so the bus is not flooded
+RUNG_WAIT = 25.0  # s for a table step's event; the table service runs every 4.8 s
+START_WAIT = 15.0  # s for SC's response to START_ATS
 GOOD_FILE = "sc_ats_fly.tbl"
 BAD_FILE = "sc_ats_broken.tbl"
 
 
 def bad_ats_image() -> bytes:
-    """An ATS file whose single entry carries command number 7000.
+    """A valid CFE table file whose single ATS entry has out-of-range command number 7000.
 
-    SC_VerifyAtsEntry accepts command numbers 1..SC_MAX_ATS_CMDS (1000) and nothing else,
-    so this image arrives looking like a CFE table file (magic, name, size all true) and
-    dies in SC's validation callback - the refusal the bench demands from the craft's own
-    validator, not from the ground. The tag is an honest 10 s (secs=10, frac=0) under the
-    ORRERY tag rule; the one lie in the image is the command number, and only the command
-    number - nothing else about the bytes is ambiguous about what the craft should do.
+    SC_VerifyAtsEntry accepts only 1..SC_MAX_ATS_CMDS (1000), so SC fails it at VALIDATE.
     """
-    entry = struct.pack("<IHH", 10, 7000, 0) + build_cmd(0x18C8, 0)  # ORRERY rule v2 shape
+    entry = struct.pack("<IHH", 10, 7000, 0) + build_cmd(0x18C8, 0)  # orrery v2 entry layout
     body = entry + b"\x00" * (ATS_BUFF_BYTES - len(entry))
     head = struct.pack(">8I", 0x63464531, 8, 64, 66, 1, 0, 0, 0)
     head += b"bench malformed ATS".ljust(32, b"\x00")
@@ -107,7 +59,7 @@ def bad_ats_image() -> bytes:
 
 
 def tbl_load(tbl_cmd: Packet, filename: str) -> bytes:
-    """CFE_TBL LOAD: LoadFilename[64], the path as the craft's OSAL sees it."""
+    """CFE_TBL LOAD: LoadFilename[64], the path as the flight OSAL sees it."""
     return build_cmd(tbl_cmd.msgid, 2, filename.encode().ljust(64, b"\x00"))
 
 
@@ -122,28 +74,20 @@ def tbl_activate(tbl_cmd: Packet, name: str) -> bytes:
 
 
 def tbl_abort(tbl_cmd: Packet, name: str) -> bytes:
-    """CFE_TBL ABORT: withdraw a load that is still in progress (TableName[40]).
+    """CFE_TBL ABORT: withdraw a pending load (TableName[40]).
 
-    Measured rule, first flight: a LOAD whose validation FAILS leaves the table
-    waiting on that refused buffer, and the next LOAD is answered
-    "load in progress" - which is how a refused table turned into "Start ATS
-    Rejected: ATS A Not Loaded". The ground's own recovery is the operator's:
-    abort what the craft refused, then load what it should have.
+    A load that fails validation stays pending and blocks the next LOAD until aborted.
     """
     return build_cmd(tbl_cmd.msgid, 9, name.encode().ljust(40, b"\x00"))
 
 
 def sc_start_ats(sc_cmd: Packet, ats_num: int = 1) -> bytes:
-    """SC START_ATS for one ATS (1 = A, 2 = B).
-
-    AtsNum u16 LE + u16 pad, padded to the 12 B struct that sc_dispatch measures by (the
-    honest subtype length the defs carry).
-    """
+    """SC START_ATS for one ATS (1 = A, 2 = B): AtsNum u16 LE plus u16 pad."""
     return build_cmd(sc_cmd.msgid, 2, struct.pack("<HH", ats_num, 0))
 
 
 class FcsCounters:
-    """FCS_HK_TLM's command counters, read raw through the model (the wire ledger)."""
+    """FCS_HK_TLM command counters."""
 
     def __init__(self, pkt: bytes, model: Packet) -> None:
         """Read the two counters off one housekeeping packet."""
@@ -152,16 +96,12 @@ class FcsCounters:
 
 
 class ScHk:
-    """SC_HK_TLM counters: the sequencer's own receipt ledger and its ATS ledger."""
+    """SC_HK_TLM ground-command and ATS-command counters."""
 
     def __init__(self, pkt: bytes, model: Packet) -> None:
         """Read the counters off one housekeeping packet.
 
-        CmdCtr/CmdErrCtr judge what the GROUND asked for; AtsCmdCtr/AtsCmdErrCtr judge
-        what the SEQUENCER put on the bus on its own: sc_cmds.c increments AtsCmdCtr on
-        every successful CFE_SB_TransmitMsg of a stored entry, and never on a skipped
-        one. Only the change across a window says anything, and a row older than the
-        entry reads unchanged - the craft's narration is the primary record.
+        AtsCmdCtr counts stored entries SC sent; skipped entries are not counted.
         """
         self.cmd = model.wire_get(pkt, ".CmdCtr")
         self.err = model.wire_get(pkt, ".CmdErrCtr")
@@ -169,7 +109,7 @@ class ScHk:
         self.ats_err = model.wire_get(pkt, ".AtsCmdErrCtr")
 
     def __str__(self) -> str:
-        """One-line form for the bench's own report."""
+        """One-line summary for the report."""
         return (
             f"sc hk: CmdCtr={self.cmd} CmdErrCtr={self.err} "
             f"AtsCmdCtr={self.ats} AtsCmdErrCtr={self.ats_err}"
@@ -178,47 +118,35 @@ class ScHk:
 
 @dataclass
 class Ladder:
-    """The ground's place in the upload ladder, and what it is waiting to hear.
+    """Progress through the table-upload sequence.
 
-    Not a stopwatch: a ``stage`` names the rung, ``due_at`` is the earliest the next
-    command may leave (the services need a frame's worth of drain between rungs - the
-    14-packet lesson, where SB eats injections silently), ``deadline`` is when the
-    evidence for the last one expires, and ``mark`` is where in the event stream the
-    craft started speaking after that command, so a stale line from an earlier rung
-    can never satisfy a later one.
+    ``due_at`` is the earliest time the next command may be sent (SB drops bursts);
+    ``mark`` is the event index after the last command, so older events never match.
     """
 
     stage: str = "idle"  # see LADDER below; ends at "live" or "stuck"
     due_at: float = math.inf
     deadline: float = math.inf
     mark: int = 0
-    starts: int = 0  # START_ATS sent, refusals included: the ground's own retry ledger
-    refusals: int = 0  # STARTs the craft refused because the table had not reached it
-    reloads: int = 0  # honest LOADs refused by a buffer that never cleared
-    started_at: int = -1  # sim frame the craft said "Execution Started"
+    starts: int = 0  # START_ATS commands sent, including refused ones
+    refusals: int = 0  # STARTs refused because the table was not yet active
+    reloads: int = 0  # LOADs refused because a pending load had not cleared
+    started_at: int = -1  # sim frame of the "Execution Started" event
 
 
 @dataclass(frozen=True)
 class Rung:
-    """One command, the words that prove it landed, and the rung that follows.
+    """One table-upload step: its command, the events that complete it, and the next step.
 
-    Every ``words`` entry below is a line this mission's craft was MEASURED saying on
-    the bench console, not a guess from the source: LOAD answers "Successful load into
-    working buffer" and says nothing about validity - the app's validation callback runs
-    when VALIDATE is issued, which is where the malformed table's "Verify ATS Table
-    error" appears and where the honest one's command count is read back. A pending load
-    has to be withdrawn before the next image can land ("Table Load Aborted for"), and
-    ACTIVATE's "Successfully Updated" is the word that means the image is in sc's memory
-    - which is exactly why flight one, whose stopwatch ladder sent ACTIVATE and START in
-    the same breath, was answered "Start ATS Rejected: ATS A Not Loaded".
+    START_ATS must wait for ACTIVATE's "Successfully Updated", or SC rejects it as not loaded.
     """
 
     name: str
-    command: str  # which command entering this rung puts on the bus
-    words: tuple[str, ...]  # any one of these closes the rung, from any app
-    after: str  # the next rung
-    refusal: str  # what the silence means, in the failure report
-    stuck_word: str = ""  # a refusal that means "withdraw and offer again" (load in progress)
+    command: str  # command sent on entering this step
+    words: tuple[str, ...]  # any of these event texts completes the step
+    after: str  # the next step
+    refusal: str  # failure text if no completing event arrives
+    stuck_word: str = ""  # event text that means "abort and retry the load"
 
 
 LADDER: dict[str, Rung] = {
@@ -273,14 +201,7 @@ LADDER: dict[str, Rung] = {
 
 
 def said(log: FrameLog, needle: str, mark: int, app: str | None = None) -> str | None:
-    """Newest EVS line the craft sent since ``mark`` carrying ``needle``.
-
-    The default matches WORDS ONLY, whatever app spoke them, and flight three measured
-    why: the rung matcher inherited an app filter naming SC, the load evidence belongs to
-    CFE_TBL, and so a craft that said "Successful load into working buffer" out loud was
-    reported as silent. An app filter is only ever narrower than the words, and every
-    needle here is distinctive enough to name its owner on its own.
-    """
+    """Newest EVS text since ``mark`` containing ``needle``, from any app unless ``app`` is set."""
     for name, _eid, text in reversed(log.evs_events[mark:]):
         if needle in text and (app is None or name == app):
             return text
@@ -288,7 +209,7 @@ def said(log: FrameLog, needle: str, mark: int, app: str | None = None) -> str |
 
 
 def go(log: FrameLog, lad: Ladder, stage: str, now: float, gap: float, wait: float) -> None:
-    """Step to the next rung: send nothing before now+gap, expect evidence by +wait."""
+    """Move to ``stage``: send nothing before now+gap and expect its event by +wait."""
     lad.stage = stage
     lad.due_at = now + gap
     lad.deadline = now + gap + wait
@@ -296,17 +217,7 @@ def go(log: FrameLog, lad: Ladder, stage: str, now: float, gap: float, wait: flo
 
 
 def event_digest(log: FrameLog, limit: int = 24) -> list[str]:
-    """What the craft said, one line per event identity, repeats collapsed into a count.
-
-    Flight one drowned its evidence: the wake-length complaint arrived once per second and
-    pushed the interesting line off the end of the dump. Flight three lost it a second way -
-    the clock's "Set MET" heartbeat is a distinct string every second, so a dump that keys
-    on the text spends its whole budget on the clock and cuts the table service's verdict,
-    and a text cap that stops short of the message's end hides the very tail a ladder keys
-    on ("...tbl=SC.ATS_TBL1:" is a complete sentence only in the fragment the craft does
-    not send). So the identity is (app, event id), the newest text is quoted in full, and
-    the count is the pile.
-    """
+    """One line per (app, event id) with a repeat count and the newest full text."""
     counts: dict[tuple[str, int], int] = {}
     newest: dict[tuple[str, int], str] = {}
     order: list[tuple[str, int]] = []
@@ -315,7 +226,7 @@ def event_digest(log: FrameLog, limit: int = 24) -> list[str]:
         if key not in counts:
             order.append(key)
         counts[key] = counts.get(key, 0) + 1
-        newest[key] = text  # the newest instance carries the current numbers
+        newest[key] = text
     return [f"{app}/{eid}x{counts[(app, eid)]}: {newest[(app, eid)]}" for app, eid in order[:limit]]
 
 
@@ -350,8 +261,6 @@ def main(argv: list[str] | None = None) -> int:
         """Inject one command on the uplink."""
         client.send_packet(data)
 
-    # One packet per rung command. Built up front because LOAD only NAMES a file the craft
-    # reads when it gets there: composing the bytes early is not scheduling the future early.
     rungs = {
         "load-bad": tbl_load(tbl_cmd, f"/cf/{BAD_FILE}"),
         "validate": tbl_validate(tbl_cmd, ATS_NAME),
@@ -362,10 +271,9 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     def climb(stage: str) -> None:
-        """Step onto a rung: put its command on the bus, then wait for its words."""
+        """Send the command for ``stage`` and wait for its event."""
         if stage == "start":
-            # START is not in LADDER: it is not a table step, it is the last command this
-            # bench gets to send, and its retry rule lives in the "running" branch below.
+            # START is not a table step; its retries are handled in the "running" branch.
             lad.starts += 1
             send(rungs["start"])
             go(log, lad, "running", time.monotonic(), GAP, START_WAIT)
@@ -401,17 +309,13 @@ def main(argv: list[str] | None = None) -> int:
 
             now = time.monotonic()
             if lad.stage == "idle" and log.sensor_count >= 3:
-                # Compose the future, carry BOTH images into the craft over CFDP,
-                # then offer the malformed one first: the craft's validator, not the
-                # ground's, is the one this bench holds to account. Each PUT is a
-                # verdict before it is a fact - a rung that waits on the craft's
-                # words should not be built on a file write nobody confirmed.
+                # Upload both images over CFDP, then load the malformed one first.
                 seq = AtsSequence()
                 seq.add_command(T_NOOP, "FCS_CMD.NoopCmd")  # past at START: skipped
                 seq.add_command(T_ENABLE, "FCS_CMD.EnableCmd")
                 gains = {"Kp_0": NEW_KP[0], "Kp_1": NEW_KP[1], "Kp_2": NEW_KP[2]}
                 seq.add_command(T_GAIN, "FCS_SET_GAIN", gains)
-                seq.add(T_BOGUS, build_cmd(fcs_cmd.msgid, BOGUS_FC))  # raw: the deliberate lie
+                seq.add(T_BOGUS, build_cmd(fcs_cmd.msgid, BOGUS_FC))  # raw: unknown function code
 
                 images = (
                     (BAD_FILE, bad_ats_image()),
@@ -446,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
                 if words:
                     print(f"{lad.stage}: {said(log, words, lad.mark)!r}")
                     if lad.stage == "verdict":
-                        bad_refused = True  # the craft's own validator, on its own table
+                        bad_refused = True
                     climb(rung.after)
                 elif stuck and lad.reloads < 3:
                     lad.reloads += 1
@@ -471,8 +375,7 @@ def main(argv: list[str] | None = None) -> int:
                 words = said(log, "Execution Started", lad.mark)
                 refusal = said(log, "Not Loaded", lad.mark)
                 if words:
-                    # Terminal: the sequencer owns the schedule from here, and the
-                    # bench's remaining job is to watch the beacon, not to command.
+                    # No more ground commands; the ATS runs the rest.
                     lad.stage = "live"
                     lad.started_at = log.max_frame
                     print(f"{words!r} at sim t~{lad.started_at}, {lad.starts} START send(s)")
@@ -503,8 +406,6 @@ def main(argv: list[str] | None = None) -> int:
                 break
     finally:
         client.close()
-        # No host staging to teardown: the ground's copies lived in a tempdir and the
-        # craft's copies are where CFDP put them - the airgap keeps both ends honest.
 
     if not ok:
         print(
@@ -543,25 +444,16 @@ def _verify(
     bad_refused: bool,
     lad: Ladder,
 ) -> str | None:
-    """Full acceptance arithmetic over everything the beacon showed.
+    """Check the run's telemetry; returns None on success, else the first failure.
 
-    Returns None on success, else the first failed statement in prose.
-
-    The table's contract is frame-EXACT at the fire and CAUSAL at the effect: no torque
-    at or before T1, onset one or two frames later depending on the host's wake. What IS
-    exact on every host is the causality floor and the spacing - two schedules D apart
-    must move the vehicle exactly D frames apart, because whatever the host adds to one
-    effect it adds to the other.
+    Torque onset may lag the fire by one or two frames depending on the host, but the
+    spacing between two scheduled effects must equal the schedule spacing exactly.
     """
     if not bad_refused:
         return "the malformed ATS table was never refused by SC (no verify error event)"
 
-    # the sequencer ran: START_ATS is the one command SC counted since boot.
-    # RTS Disabled" at sim t~6, AFTER the first housekeeping packet, so it
-    # lands in this delta and cannot be assumed into the baseline. Every error
-    # is then either the craft's own boot refusal or a START the bench was
-    # refused; an error with neither record means sc was unhappy on its own,
-    # which is the thing this check exists to catch.
+    # SC's boot-time RTS autostart rejection can land after the first HK packet, so it
+    # is counted from EVS rather than assumed into the baseline.
     base = sc_base.cmd if sc_base else 0
     if sc_last.cmd - base != 1:
         return f"SC CmdCtr delta {sc_last.cmd - base}: expected 1 (START_ATS)"
@@ -577,12 +469,7 @@ def _verify(
             "was unhappy on its own"
         )
 
-    # The sequencer's own ledger, and the beacon's only record that the wake reached sc:
-    # sc_cmds.c increments AtsCmdCtr for every stored entry it puts on the bus and never for
-    # a skipped one. Four went up, three fired - the FC-200 entry among them, because sc's
-    # rule is form and meaning is FCS's refusal below. The link announces its wake on the
-    # first frame, before any ground client connects, so the console carries that word (the
-    # loop greps for it) and these counters are what the wire can prove.
+    # Three of four entries are sent; the FC-200 entry is sent by SC and refused by FCS.
     if sc_last.ats != ATS_FIRES:
         return (
             f"SC AtsCmdCtr {sc_last.ats}: expected {ATS_FIRES} ({ATS_ENTRIES} entries, 1 skipped)"
@@ -590,15 +477,8 @@ def _verify(
     if sc_last.ats_err:
         return f"SC AtsCmdErrCtr {sc_last.ats_err}: a stored entry failed to distribute"
 
-    # The ledger says one row was skipped; the craft must SAY so on the bus. Stock SC
-    # counts skips at DEBUG ("ATS started, skipped %d commands") - a level a console
-    # may not show, with a count and no names - so "the plan ran", "the plan was
-    # partly overtaken" and "nothing happened" all looked the same to the operator.
-    # Orrery's rule: a decision the craft made rides the bus at a delivered level.
-    # The ORRERY graft (SC_ATS_SKIPPED_ROWS_INF_EID, sc_events.h) speaks at
-    # INFORMATION and names the ATS and the tags. The count below is cross-checked
-    # against ATS_ENTRIES - ATS_FIRES: the voice and the ledger must agree, because a
-    # silent ledger and a chatty console are each half the truth.
+    # orrery's SC patch reports skipped entries at INFORMATION level (stock SC uses DEBUG);
+    # expect one such event per START.
     voices = [t for a, eid, t in log.evs_events if a == "SC" and eid == EID_SC_ATS_SKIPPED]
     if len(voices) != lad.starts:
         return (
@@ -608,7 +488,6 @@ def _verify(
     if voices and not ("overtaken by the clock" in voices[0] and "SKIPPED" in voices[0]):
         return f"the skip voice does not name what it skipped: {voices[0]!r}"
 
-    # Causality floor first: the fire cannot actuate before its own frame.
     if any(f <= T_ENABLE for f in log.torque_by_frame):
         return "torque before the scheduled ENABLE could have acted"
     frames = sorted(log.torque_by_frame)
@@ -624,10 +503,8 @@ def _verify(
     if missing:
         return f"frames without a torque answer: {missing[:5]}"
 
-    # Per-frame rule: exactly one gain set fits each torque; the frame where the NEW set
-    # starts fitting is the observed switch, which must sit exactly 35 frames behind the
-    # onset (T=95 minus T=60) - the host's quantization cancels, so the schedule's
-    # spacing cannot lie.
+    # Exactly one gain set must fit each frame's torque; the new gains must start
+    # T_GAIN - T_ENABLE frames after torque onset.
     def _fits(frame: int, kp: tuple[float, float, float]) -> bool:
         """True when that frame's torque is exactly -kp . omega for the given gains."""
         omega = log.sensor_omega.get(frame)
@@ -657,8 +534,7 @@ def _verify(
             "(fires are frame-exact; effects must keep the distance)"
         )
 
-    # The FCS ledger, count for count: the ATS delivered ENABLE and SET_GAIN (2), never
-    # the skipped NOOP, and FCS itself refused the meaningless FC-200 entry once (1).
+    # FCS accepted ENABLE and SET_GAIN and refused FC 200 once.
     counters = [
         (fcs_ctr.command, 2, "FCS CommandCounter (ENABLE + SET_GAIN; the NOOP was skipped)"),
         (fcs_ctr.error, 1, "FCS CommandErrorCounter (the FC-200 refusal at the fire)"),

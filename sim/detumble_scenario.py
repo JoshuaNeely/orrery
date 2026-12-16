@@ -1,8 +1,8 @@
 """Detumble scenario: a tumbling rigid body that damps its own rate.
 
-Standalone runs a rate-damping rule here; with ``--zmq`` the rule lives in
-``fcs`` and this file measures, publishes and actuates what flight software
-commanded. Truth rides its own channel, never the sensor feed.
+Standalone, rate damping runs here; with ``--zmq`` FCS computes the torque and
+this module publishes sensor frames and applies the commanded torque. Truth is
+published on its own channel, separate from the sensor feed.
 
     uv run python -m sim.detumble_scenario --duration 120 --zmq
 """
@@ -18,7 +18,7 @@ from Basilisk.utilities import SimulationBaseClass, macros, simHelpers
 
 from sim.fleet import add_link_args, resolve_endpoints
 
-# Link-side names re-exported; the contract itself lives in sim.lockstep.
+# Link names re-exported from sim.lockstep.
 from sim.lockstep import (
     ACK_TIMEOUT_S,
     CMD_ENDPOINT,  # noqa: F401 - re-export
@@ -43,14 +43,12 @@ MASS_KG = 300.0
 INITIAL_RATE_RADS = (0.05, -0.04, 0.03)
 INITIAL_MRP = (0.05, -0.08, 0.11)
 
-# Gyro error model. Truth stays in the dynamics; the controller only ever sees this.
+# Gyro error model; the controller sees only measured rates.
 GYRO_BIAS_RADS = np.array([2.0e-5, -1.5e-5, 1.0e-5])
 GYRO_NOISE_SIGMA_RADS = 1.0e-4
 
-# Standalone rate damping: torque = -Kp * omega_measured. The closed-loop time
-# constant is about I/Kp, so these gains put tau near 12 s: inside the
-# acceptance window and below the Kp = I limit where a 1 Hz command update
-# goes unstable. These match fcs_app's FCS_DEFAULT_KP, pinned by tests.
+# Standalone rate damping: torque = -Kp * omega_measured, tau about I/Kp = 12 s.
+# Kp must stay below I for a stable 1 Hz update. Matches fcs_app's FCS_DEFAULT_KP.
 KP_RADS = np.array([60.0, 50.0, 45.0])
 
 # Detumble acceptance: rate norm below this fraction of the initial tumble.
@@ -74,9 +72,7 @@ class DetumbleScenario:
     ) -> None:
         """Build the rigid body, the torque effector and the gyro error model.
 
-        ``lockstep`` moves the control law to flight software: each tick
-        publishes its sensor frame and holds the next Basilisk scan until
-        ``fcs`` answers that frame.
+        With ``lockstep``, each tick publishes a sensor frame and waits for FCS to answer it.
         """
         self.kp = np.asarray(kp_rads, dtype=float)
         self._bias = np.asarray(gyro_bias_rads, dtype=float)
@@ -101,12 +97,8 @@ class DetumbleScenario:
         self.effector.ModelTag = "torqueEffector"
         self.sc.addDynamicEffector(self.effector)
 
-        # Task order is a physics decision: models update in registration
-        # order, and ExtForceTorque converts its input message into effector
-        # force at its own update. Registered BEFORE the spacecraft, a scan
-        # reads the torque commanded for interval [k, k+1) and the
-        # spacecraft's update in that same scan integrates with it. Registered
-        # after, every actuation would lag one extra period.
+        # Register ExtForceTorque before the spacecraft so the torque commanded
+        # for [k, k+1) is integrated in the same scan, not one period late.
         self.sim.AddModelToTask(CONTROL_TASK, self.effector)
         self.sim.AddModelToTask(CONTROL_TASK, self.sc)
 
@@ -114,8 +106,7 @@ class DetumbleScenario:
         self._torque_msg = messaging.CmdTorqueBodyMsg()
         self.effector.cmdTorqueInMsg.subscribeTo(self._torque_msg)
 
-        # Onboard sensor: the scenario reads the state message and adds its
-        # error model.
+        # Onboard gyro: the state message plus the error model.
         self._state_sub = self.sc.scStateOutMsg.addSubscriber()
 
         self.sim.InitializeSimulation()
@@ -133,7 +124,7 @@ class DetumbleScenario:
             pace=pace,
         )
 
-    # ---- loop delegations ----------------------------------------------------
+    # ---- lockstep loop delegation ---------------------------------------------
 
     def attach_link(self, sockets: dict) -> None:
         """Publish every link frame (SENSOR/CMD/TRUTH) on the given bound sockets."""
@@ -148,7 +139,7 @@ class DetumbleScenario:
         self._rig.close()
 
     def control_tick(self) -> np.ndarray:
-        """One measure -> publish -> barrier -> torque step (see the loop)."""
+        """Run one measure, publish, wait, apply-torque step."""
         return self._rig.control_tick()
 
     def run_to(self, sim_time_s: float) -> None:
@@ -157,22 +148,22 @@ class DetumbleScenario:
 
     @property
     def rig(self) -> LockstepRig:
-        """The loop itself: stop wiring, counters, channels."""
+        """Return the underlying lockstep loop."""
         return self._rig
 
     @property
     def frame(self) -> int:
-        """Frame number of the most recent tick (the barrier's counter)."""
+        """Frame number of the most recent tick."""
         return self._rig.frame
 
     @property
     def sim_time_s(self) -> float:
-        """The sim instant this process is commanding at."""
+        """Current simulation time in seconds."""
         return self._rig.sim_time_s
 
     @property
     def rate_history(self) -> list[tuple[float, float]]:
-        """(sim_time_s, |omega_measured|) per tick - the determinism input."""
+        """(sim_time_s, |omega_measured|) per tick."""
         return self._rig.rate_history
 
     @property
@@ -187,34 +178,34 @@ class DetumbleScenario:
 
     @property
     def stale_torques(self) -> int:
-        """Tripwire: answers from frames the check already passed."""
+        """Count of answers for frames already passed."""
         return self._rig.stale_torques
 
     @property
     def sensor_retransmits(self) -> int:
-        """Sensor frames re-published while the check waited for an answer."""
+        """Sensor frames re-published while waiting for an answer."""
         return self._rig.sensor_retransmits
 
     @property
     def foreign_frames(self) -> int:
-        """Tripwire: answers from frames ahead of the check."""
+        """Count of answers for frames not yet published."""
         return self._rig.foreign_frames
 
     @property
     def bad_frames(self) -> int:
-        """Tripwire: undecodable or malformed multipart frames."""
+        """Count of malformed multipart frames."""
         return self._rig.bad_frames
 
-    # ---- spacecraft side: what the satellite measures, what the effector feels
+    # ---- sensing and actuation -----------------------------------------------
 
     def _write_torque(self, torque: np.ndarray) -> None:
-        """Write this tick's effector command (zero included: no latching)."""
+        """Write this tick's effector command, including zero, so nothing latches."""
         self._torque_msg.write(
             messaging.CmdTorqueBodyMsgPayload(torqueRequestBody=torque.astype(float).tolist())
         )
 
     def truth(self) -> Truth:
-        """The simulator's own solution: ideal, unbiased, never on the sensor feed."""
+        """Return the ideal truth state; never published on the sensor feed."""
         payload = self._state_sub()
         return Truth(
             sim_time_s=self.sim_time_s,
@@ -225,7 +216,7 @@ class DetumbleScenario:
         )
 
     def gyro(self) -> np.ndarray:
-        """What the satellite measures: truth rate + fixed bias + white noise."""
+        """Return the measured rate: truth + fixed bias + white noise."""
         truth = np.asarray(self.truth().omega_bn_b, dtype=float)
         return truth + self._bias + self._rng.normal(0.0, self._noise_sigma, 3)
 

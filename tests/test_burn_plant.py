@@ -1,7 +1,6 @@
-"""Declared thrusters plus a quota raise the orbit; silence ends the burn.
+"""Ground burn commands on declared thrusters raise the orbit; with no command, thrust stops.
 
-Runs the simulation without flight software or the lockstep loop; the quiet
-variant's body frame is inertial, so a +Y-body quota is a pure along-track burn.
+Runs Basilisk without flight software or the lockstep loop.
 """
 
 from __future__ import annotations
@@ -51,15 +50,11 @@ def apoapsis(truth: Truth) -> float:
     return semi_major * (1.0 + eccentricity)
 
 
-# ---- flying: a craft built without the lockstep loop, stepped one scan at a time ---
+# ---- helpers: a spacecraft built without the lockstep loop ----------------------
 
 
 def _quiet_scenario(tmp_path: Path) -> Path:
-    """The spacecraft born still: zero attitude, zero rate, body frame equal to inertial.
-
-    A tumbling body rotates its thrust axis, and the analytic comparison needs one
-    that is an inertial frame; otherwise the TOML is unchanged.
-    """
+    """Copy burn.toml with zero attitude and rate, so +Y body is a fixed inertial axis."""
     text = BURN_TOML.read_text().replace(
         "sigma_BN = [0.05, -0.08, 0.11]\nomega_BN_B = [0.05, -0.04, 0.03]",
         "sigma_BN = [0.0, 0.0, 0.0]\nomega_BN_B = [0.0, 0.0, 0.0]",
@@ -71,11 +66,7 @@ def _quiet_scenario(tmp_path: Path) -> Path:
 
 
 def _fly_body(path: Path) -> tuple[fz.ForgeBody, Any]:
-    """Build the spacecraft without the lockstep loop, initialize it, return body and sim.
-
-    The barrier, checks, and sockets the loop adds stay out of the physics path; the
-    scenario's fsw rate is the tick a quota covers, passed like any scenario would.
-    """
+    """Build and initialize the spacecraft without the lockstep loop; return body and sim."""
     config = load_scenario(path)
     (sc_cfg,) = config.spacecraft
     built = fz.ScenarioRunner(config).build()
@@ -86,7 +77,7 @@ def _fly_body(path: Path) -> tuple[fz.ForgeBody, Any]:
 
 
 def _advance(sim: Any, to_s: float) -> None:  # noqa: ANN401 - Basilisk SimBaseClass
-    """Step one scan at a time until the simulation reaches the boundary."""
+    """Single-step the simulation until it reaches ``to_s``."""
     from Basilisk.utilities import macros
 
     horizon = macros.sec2nano(to_s)
@@ -101,7 +92,7 @@ def _burn_for_ticks(
     ticks: int,
     force_n: float,
 ) -> None:
-    """Apply `ticks` one-second quotas, then stop sending: silence ends the burn."""
+    """Apply one burn command per one-second tick for ``ticks`` ticks."""
     for tick in range(ticks):
         body.apply_burn(
             BurnCommand(
@@ -115,16 +106,14 @@ def _burn_for_ticks(
         _advance(sim, first_tick + tick + 1.0)
 
 
-# ---- physics: the quota moves the orbit, and silence ends it -------------------
+# ---- physics ------------------------------------------------------------------
 
 
 def test_quota_raises_apoapsis_and_silence_freezes_the_orbit(tmp_path: Path) -> None:
-    """Ten ticks of 3 N along-track raise apoapsis by the two-body estimate, then hold.
+    """Ten ticks of 3 N along-track raise apoapsis by ~370 m, then the orbit holds.
 
-    Thirty newton-seconds on a 300 kg craft is 0.1 m/s; a tangential burn leaves the
-    burn point the periapsis, so the far side rises by d(ra) ~ 4 a^2 v dv / mu ~ 370 m.
-    The window is wide because a finite burn bends the path; apoapsis holding after
-    silence is the tight check - a latched effector would drift it.
+    Expected rise is d(ra) ~ 4 a^2 v dv / mu for 0.1 m/s on 300 kg; the window is wide for
+    finite-burn effects, and the coast check catches a latched effector.
     """
     body, sim = _fly_body(_quiet_scenario(tmp_path))
     assert body.has_thrusters
@@ -198,11 +187,11 @@ def test_a_vehicle_without_thrusters_refuses_out_loud() -> None:
     assert body.truth().burn_ticks_applied == 0.0
 
 
-# ---- the wire: the frame a container will send, and truth's reply --------------
+# ---- wire format ----------------------------------------------------------------
 
 
 def test_burn_frame_round_trips_at_its_pinned_length() -> None:
-    """56 B, matching the orrery_bus_msg.h assertion on the other side."""
+    """The burn frame round-trips at 56 B, the size orrery_bus_msg.h asserts."""
     payload = bytes(encode_burn_command(12.0, 3.0, (0.0, 1.0, 0.0), 41, 2))
     assert len(payload) == 56
     cmd = decode_burn_command(payload)
@@ -214,7 +203,7 @@ def test_burn_frame_round_trips_at_its_pinned_length() -> None:
 
 
 def test_truth_frame_carries_the_applied_ledger() -> None:
-    """176 B: 14 orbit doubles plus four-row burn and fuel ledgers, ground-only."""
+    """The 176 B truth frame carries the applied-burn counters."""
     frame = truth_bytes(
         Truth(
             sim_time_s=1.0,
@@ -237,11 +226,7 @@ def test_truth_frame_carries_the_applied_ledger() -> None:
 
 
 def test_burn_frame_rides_the_cmd_socket_and_never_gates() -> None:
-    """Over the ZMQ cmd socket, BURN applies once and never blocks the step.
-
-    Frame 1 rides a burn quota plus its ack; frame 2 answers bare. One frame buys
-    one tick, and the coast frame after it thrusts nobody.
-    """
+    """A BURN frame on the cmd socket applies for exactly one tick and does not block the step."""
     ports = {
         "sensor": "tcp://127.0.0.1:17640",
         "cmd": "tcp://127.0.0.1:17641",

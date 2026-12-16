@@ -1,12 +1,7 @@
-"""``sim.kernels``: the report a yard start depends on, without a network.
+"""``sim.kernels``: SPICE kernel report and fetch, tested without a network.
 
-A plant naming a second gravitating body cannot build without Basilisk's default
-kernel set, and the yard's engine containers run with ``HOME=/tmp``, so the
-cache they read is a volume path this module owns. What is graded here is the
-module's own contract - which kernels it asks for, how it speaks when one is
-missing, and that a kernel it wrote is readable by the UID a world runs as.
-Whether the kernels are ON DISK is a property of the machine, so ``--check`` is
-graded on its report, never on a return code.
+Whether kernels are on disk depends on the machine, so ``--check`` is tested on its output,
+never on its return code.
 """
 
 from __future__ import annotations
@@ -22,7 +17,7 @@ from sim import kernels
 
 
 def test_the_report_covers_basilisks_own_default_set() -> None:
-    """Every default kernel, in Basilisk's order, with a path and a name."""
+    """The report lists every Basilisk default kernel in order with a path."""
     rows = kernels.ensure(fetch=False)
     assert len(rows) == len(list(DEFAULT_KERNELS))
     for (name, path, fetched, error), member in zip(rows, DEFAULT_KERNELS, strict=True):
@@ -35,12 +30,7 @@ def test_the_report_covers_basilisks_own_default_set() -> None:
 def test_a_failed_fetch_is_a_line_not_a_traceback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One unreachable kernel is reported and the loop goes on.
-
-    ``sync`` runs this before every yard: a traceback on a machine that happens
-    to be offline would bury the reason under a stack, and the reason is the
-    thing the operator needs (network once, into the named cache).
-    """
+    """A failed fetch is reported per kernel without raising."""
 
     def boom(member: object) -> Path:
         raise FileNotFoundError("no route to NAIF")
@@ -56,12 +46,7 @@ def test_a_failed_fetch_is_a_line_not_a_traceback(
 def test_a_written_kernel_is_readable_by_every_uid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """0600 is pooch's default and it is wrong for a shared volume.
-
-    ``sync`` writes as root; a world reads as the host UID. The warm-up opens
-    the read bits so a second UID on a machine is not locked out of a plant it
-    did not fetch.
-    """
+    """A fetched kernel is made group- and world-readable."""
     f = tmp_path / "de430.bsp"
     f.write_bytes(b"x")
     f.chmod(0o600)
@@ -72,7 +57,7 @@ def test_a_written_kernel_is_readable_by_every_uid(
 
 
 def test_check_speaks_one_line_per_kernel(capsys: pytest.CaptureFixture[str]) -> None:
-    """The report is the interface: a header naming the cache, a line each."""
+    """``--check`` prints a header naming the cache and one line per kernel."""
     rc = kernels.main(["--check"])
     out = capsys.readouterr().out.splitlines()
     assert rc in (0, 1), "a check reports, it does not crash on a cold cache"

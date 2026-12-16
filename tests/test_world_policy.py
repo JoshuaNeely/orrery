@@ -1,18 +1,7 @@
-"""Where a world's bodies come from: the ephemeris, or a named exception.
+"""Every scenario either takes Sun and Moon positions from SPICE kernels or is a listed exception.
 
-A panel's degrees and a craft's orbit both depend on where the Sun and the Moon
-are, so a scenario that places them by hand is a scenario whose shadow, insolation
-and third-body pull are all the author's invention. The rule for new scenarios:
-declare ``[world.spice]``, declare an epoch, and name the gravitating bodies. The
-kernels answer for the rest.
-
-The exceptions are named one by one below, and a scenario is grandfathered by
-appearing here and by nothing else — so the list doubles as a census of how much of
-the fleet speaks from the kernels and how much does not.
-
-Kernels are not in the repository, so nothing here loads a world. The declarations
-are the half a machine without ``de430.bsp`` can still check, and which bodies a
-world names is a fact a reader should not have to dig out of twenty files.
+New scenarios declare ``[world.spice]``, an epoch and their gravity bodies. Kernels are not in
+the repository, so these tests read declarations only and never build a simulation.
 """
 
 from __future__ import annotations
@@ -25,8 +14,7 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 SCENARIOS = REPO / "sim" / "scenarios"
 
-# Every scenario that does not ask the kernels where its bodies are: a point-mass
-# central body, a spelled sun vector, and nothing else pulling.
+# Scenarios without SPICE: a point-mass central body, a fixed sun vector, no third bodies.
 GRANDFATHERED = frozenset(
     {
         "burn.toml",
@@ -48,8 +36,7 @@ GRANDFATHERED = frozenset(
     }
 )
 
-# What each kernels world asks the ephemeris for, so the reader who wonders what
-# pulls on a scenario has the answer without opening it.
+# Gravity bodies of each SPICE scenario.
 KERNELS_BODIES = {
     "hinge_probe.toml": ["earth", "moon", "sun"],
     "downlink_probe.toml": ["earth", "moon", "sun"],
@@ -62,11 +49,9 @@ KERNELS_BODIES = {
 
 @dataclass(frozen=True)
 class DeclaredWorld:
-    """One scenario's claim about where its bodies come from.
+    """One scenario's ``[world]`` declarations.
 
-    An epoch and a central body are part of the claim: bodies with no time to be
-    placed at, or a world with nothing central in it, is a scenario that will not
-    build rather than one that speaks from the kernels.
+    `asks_kernels` requires SPICE enabled, an epoch and a central gravity body.
     """
 
     name: str
@@ -77,7 +62,7 @@ class DeclaredWorld:
 
 
 def _declared_world(name: str) -> DeclaredWorld:
-    """Read one scenario's ``[world]`` table: raw TOML, no schema, no Basilisk."""
+    """Read one scenario's ``[world]`` table from raw TOML."""
     with (SCENARIOS / name).open("rb") as fh:
         loaded: dict[str, Any] = tomllib.load(fh)
     world: dict[str, Any] = loaded.get("world", {})
@@ -102,17 +87,17 @@ def _declared_world(name: str) -> DeclaredWorld:
 
 
 def _kernels_worlds() -> list[DeclaredWorld]:
-    """Every scenario on disk that asks the ephemeris, in file-name order."""
+    """Return every scenario that uses the ephemeris, in file-name order."""
     return [w for w in (_declared_world(n) for n in sorted(_on_disk())) if w.asks_kernels]
 
 
 def _on_disk() -> list[str]:
-    """Every scenario file, by name."""
+    """Return every scenario file name."""
     return sorted(p.name for p in SCENARIOS.glob("*.toml"))
 
 
 def test_every_scenario_is_a_kernels_world_or_a_named_exception() -> None:
-    """No scenario sits outside both lists, and no exception has been deleted."""
+    """Every scenario uses kernels or is in `GRANDFATHERED`, and every exception exists."""
     on_disk = set(_on_disk())
     kernels = {w.name for w in _kernels_worlds()}
     stray = on_disk - kernels - GRANDFATHERED
@@ -122,27 +107,20 @@ def test_every_scenario_is_a_kernels_world_or_a_named_exception() -> None:
 
 
 def test_an_exception_is_still_the_world_it_was_named_for() -> None:
-    """A grandfathered scenario that starts declaring bodies must leave the list.
-
-    The list's claim is that these files invent their world. Once one names an
-    epoch and gravitating bodies, keeping its name here makes the census wrong.
-    """
+    """No scenario in `GRANDFATHERED` uses the ephemeris."""
     drifted = sorted(n for n in GRANDFATHERED if _declared_world(n).asks_kernels)
     assert not drifted, f"declares an ephemeris world, still an exception: {drifted}"
 
 
 def test_the_kernels_worlds_and_the_bodies_they_name() -> None:
-    """The bodies each kernels world pulls on, and no kernels world unlisted."""
+    """Kernel scenarios and their gravity bodies match `KERNELS_BODIES`."""
     assert {w.name: w.bodies for w in _kernels_worlds()} == KERNELS_BODIES
 
 
 def test_kernels_worlds_that_share_an_epoch_share_their_spelled_sun() -> None:
-    """One epoch, one answer: worlds agreeing on time agree on the Sun's place.
+    """Kernel scenarios at the same epoch declare the same ``[world.sun]`` vector.
 
-    ``[world.sun]`` is the vector a world reads when the Sun is not a gravitating
-    body; a kernels world keeps the row to say what the kernels answer at its
-    epoch. Two kernels worlds at one epoch therefore cannot spell it differently,
-    and the day one moves its epoch alone, this fails and names which.
+    ``[world.sun]`` holds the kernel answer at the epoch, used when the Sun is not a gravity body.
     """
     by_epoch: dict[str, list[DeclaredWorld]] = {}
     for world in _kernels_worlds():

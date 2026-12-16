@@ -1,10 +1,7 @@
-"""The FLIGHT RECEIPT rules, offline: parse the closing lines, keep the loss honest.
+"""`sim/flight_receipt.py`: parsing the world's closing log lines and writing the run report.
 
-The canned logs here are the world's own words, line for line, as
-``sim.forge_scenario`` prints them (``sim/flight_receipt.py`` documents why the
-host, not the world, writes the receipt). Nothing needs a container: the copy
-step is tested through a runtime command that refuses, which is the path a
-receipt must survive.
+The canned log matches ``sim.forge_scenario`` output. The copy step uses ``false`` as the
+container runtime to exercise a failed copy.
 """
 
 from __future__ import annotations
@@ -41,7 +38,7 @@ FLEET RUN OK
 
 
 def test_the_closing_lines_become_facts() -> None:
-    """Every number the world prints on its way out reaches the receipt."""
+    """parse_closing extracts link counters, digests, markers, pace and MSG_ERROR count."""
     facts = parse_closing(FLEET_LOG)
     assert facts["link"] == {"stale": 0, "foreign": 0, "bad": 0, "retransmits": 4}
     assert facts["digests"] == {"chief": "1" * 64, "deputy": "2" * 64}
@@ -51,7 +48,7 @@ def test_the_closing_lines_become_facts() -> None:
 
 
 def test_an_unpaced_run_reports_no_pace() -> None:
-    """An unpaced flight has no promise to keep, so the receipt says nothing, not zero."""
+    """An unpaced run reports pace and sim time as None."""
     facts = parse_closing("link: stale=0 foreign=0 bad=0 retransmits=0\nFLEET RUN OK\n")
     assert facts["pace"] is None
     assert facts["sim_time_s"] is None
@@ -59,7 +56,7 @@ def test_an_unpaced_run_reports_no_pace() -> None:
 
 
 def test_the_store_path_keeps_the_letters_mkdtemp_chose() -> None:
-    """A frame store named with uppercase letters is still one directory, not a truncation."""
+    """Store paths keep mixed-case mkdtemp suffixes intact."""
     stores = parse_closing(FLEET_LOG)["stores"]
     assert [s["source"] for s in stores] == [
         "/tmp/cam_store_0_Zk9AbCdE",
@@ -69,13 +66,13 @@ def test_the_store_path_keeps_the_letters_mkdtemp_chose() -> None:
 
 
 def test_a_perpetual_stop_carries_the_sim_time_it_reached() -> None:
-    """The one closing line that states a sim time is the stop request's own."""
+    """A perpetual-run stop line provides the sim time reached."""
     facts = parse_closing("perpetual: stopped on request at sim time 604 s\n")
     assert facts["sim_time_s"] == 604
 
 
 def test_the_declared_duration_is_the_one_the_world_was_told() -> None:
-    """`--duration` reaches the world as an argument, not as an env var of its own."""
+    """facts_from_inspect reads the duration from the container args."""
     raw = {
         "Id": "ae3a335108fb" + "0" * 52,
         "Args": [
@@ -97,7 +94,7 @@ def test_the_declared_duration_is_the_one_the_world_was_told() -> None:
 
 
 def test_a_stale_frame_leaves_the_ledger_unhealthy_though_the_world_exited_clean() -> None:
-    """The world prints its ledger rule and exits 0 whatever the counters say."""
+    """A clean exit with nonzero stale or foreign counters is unhealthy."""
     clean = {"stale": 0, "foreign": 0, "bad": 0, "retransmits": 4}
     assert healthy_for("ok", clean) is True
     assert healthy_for("ok", {**clean, "stale": 1}) is False
@@ -107,7 +104,7 @@ def test_a_stale_frame_leaves_the_ledger_unhealthy_though_the_world_exited_clean
 
 
 def test_the_summary_refuses_to_call_a_stale_run_clean() -> None:
-    """A reader of one line should not have to add up the counters themselves."""
+    """The summary line says UNHEALTHY when the run is unhealthy."""
     payload = _payload()
     payload["flight"]["healthy"] = False
     assert "UNHEALTHY" in summary_line(payload)
@@ -116,7 +113,7 @@ def test_the_summary_refuses_to_call_a_stale_run_clean() -> None:
 
 
 def test_a_stall_is_never_called_a_finish() -> None:
-    """The exit code decides, and a named wedge outranks the bare number."""
+    """verdict_for maps exit code and markers to ok, stalled or failed."""
     assert verdict_for(0, ["FLEET RUN OK"]) == "ok"
     assert verdict_for(2, ["LOCKSTEP STALL"]) == "stalled"
     assert verdict_for(2, []) == "failed"
@@ -124,14 +121,14 @@ def test_a_stall_is_never_called_a_finish() -> None:
 
 
 def test_a_lost_frame_store_is_recorded_rather_than_hidden(tmp_path: Path) -> None:
-    """A runtime that refuses the copy leaves the loss in the receipt, in its own words."""
+    """A failed store copy is recorded with an error and no file count."""
     entry = copy_store("false", "orrery-world", "/tmp/cam_store_0_ABC", tmp_path / "store")
     assert entry["source"] == "/tmp/cam_store_0_ABC"
     assert "error" in entry and "files" not in entry
 
 
 def test_the_summary_says_frames_only_when_there_are_frames() -> None:
-    """A nav-only flight's line carries no frame count to be misread as a lost one."""
+    """The summary line omits the frame count when no store was copied."""
     payload = {
         "flight": {"exit_code": 0, "verdict": "ok", "sim_time_s": None},
         "world": {
@@ -146,7 +143,7 @@ def test_the_summary_says_frames_only_when_there_are_frames() -> None:
 
 
 def test_show_reads_a_landed_receipt_back(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-    """`fleet.sh status` needs only the file: same verdict, on one line."""
+    """`--show` prints the summary of a written report."""
     side = write_receipt(tmp_path, _payload())
     assert main(["--show", str(tmp_path)]) == 0
     out = capsys.readouterr().out
@@ -156,7 +153,7 @@ def test_show_reads_a_landed_receipt_back(tmp_path: Path, capsys: pytest.Capture
 def test_show_names_the_directory_when_the_receipt_is_missing(
     tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
-    """An empty flight directory is a refusal that says where it looked."""
+    """`--show` on a directory with no report exits 2 and names the missing file."""
     assert main(["--show", str(tmp_path)]) == 2
     assert "no receipt.json" in capsys.readouterr().err
 
@@ -164,7 +161,7 @@ def test_show_names_the_directory_when_the_receipt_is_missing(
 def test_a_receipt_survives_a_frame_store_that_cannot_be_copied(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Log first, copy second, receipt last - whatever the copy does with the frames."""
+    """Collect writes the log and report even when every store copy fails."""
     from sim import flight_receipt
 
     monkeypatch.setattr(flight_receipt, "read_log", lambda *a, **k: FLEET_LOG)

@@ -1,22 +1,8 @@
-"""A gyro wrong by a *factor*: the error a scenario can declare and no sigma describes.
+"""A gyro scale-factor error (`gyro_scale`) and why no stationary sigma bounds it.
 
-``type = "imuSensor"`` accepts ``gyro_scale``, a per-axis multiplier on the output
-(``1.0`` is nominal). Basilisk applies it to everything the instrument produces —
-rate **and** bias — so the report is ``scale ⊙ (rate + bias + walk)``. The factor
-therefore never vanishes: a vehicle that is not turning still reads its bias times
-the factor. What changes with the maneuver is its size, by orders of magnitude,
-and that is the property no stationary sigma can carry.
-
-Nothing in ``registry/parts.toml`` names a bound for a factor. The ``attitude``
-row's only declared term is the star tracker's ``white_noise``, and a bound built
-from it is the same size whether the craft holds or slews. So the factor is graded
-here, in the plant, against the field's own definition, and the seats below say what
-a bound would have to know to cover it: the declaration, the rate, the horizon, and
-the bias the factor rides on.
-
-The report is read in the platform frame, which is the body frame for these
-variants: ``sigma_PB`` is left at its zero default, so a comparison against
-``omega_BN_B`` is frame-for-frame and no rotation hides in the difference.
+Basilisk applies the factor to the whole output, so the report is
+`scale * (rate + bias + walk)`: the error is nonzero at rest and grows with rate.
+The report is in the platform frame, which equals the body frame here (`sigma_PB` is zero).
 """
 
 from __future__ import annotations
@@ -30,18 +16,16 @@ from sim import forge_scenario as fz
 
 BURN_TOML = fz.DEFAULT_SCENARIO.parent / "burn.toml"
 
-# The bench IMU's declared bias, and the walk that stays under every tolerance here.
+# The bench IMU's declared bias.
 BIAS = [2.0e-5, -1.5e-5, 1.0e-5]
 
-# A datasheet-realistic factor: one part in a thousand on one axis.
+# One part in a thousand on one axis.
 FACTOR = 1.0e-3
 
-# The mean report error settles on the declared error to this tolerance: the walk is
-# 1e-8 and 1200 samples of it cannot reach past it.
+# Tolerance on the mean report error; the 1e-8 walk stays well inside it over 1200 samples.
 MEAN_TOL = 1.0e-7
 
-# The registry's attitude bound, built from a stationary sigma: 3*sqrt(3) *
-# white_noise, at the bench tracker's white_noise = 1e-4 rad.
+# The registry's attitude bound: 3*sqrt(3) * white_noise, with white_noise = 1e-4 rad.
 REGISTRY_ANGLE_BOUND_RAD = 3.0**1.5 * 1.0e-4
 
 
@@ -51,13 +35,12 @@ def _variant(
     scale: list[float] | None = None,
     still: bool = False,
 ) -> Path:
-    """The bench plant with the gyro's factor declared, and optionally at rest.
+    """Write the bench scenario with `gyro_scale` declared and optionally the vehicle at rest.
 
     Args:
         tmp_path: Directory to write the variant scenario into.
         scale: ``gyro_scale`` to declare, or ``None`` to leave the field out.
-        still: Point the craft at its reference and stop it, so the rate is zero
-            by construction rather than by luck.
+        still: Zero the initial attitude and rate.
 
     Returns:
         The variant scenario's path.
@@ -84,12 +67,12 @@ def _fly_imu(
     still: bool = False,
     steps: int = 1200,
 ) -> tuple[list[float], list[float], list[list[float]], float]:
-    """Fly a variant and record the gyro's report against the vehicle's rate.
+    """Run a variant and record the gyro report against the true rate.
 
     Returns:
         ``(mean_error, mean_rate, errors, peak_rate)``: per-axis means of
-        (report - truth) and of the true rate over the settled half, every
-        per-sample error vector, and the largest |rate| any axis reached.
+        (report - truth) and of the true rate over the second half, every
+        per-sample error vector, and the largest |rate| on any axis.
     """
     config = load_scenario(_variant(tmp_path, scale=scale, still=still))
     (sc_cfg,) = config.spacecraft
@@ -114,7 +97,7 @@ def _fly_imu(
 
 
 def test_a_gyro_without_a_declared_factor_reports_at_its_bias(tmp_path: Path) -> None:
-    """No ``gyro_scale``, no factor: each axis sits on its declared bias."""
+    """Without `gyro_scale`, each axis reports its declared bias."""
     mean_error, _rate, _errors, _peak = _fly_imu(tmp_path)
     for axis in range(3):
         assert abs(mean_error[axis] - BIAS[axis]) <= MEAN_TOL, (
@@ -123,13 +106,7 @@ def test_a_gyro_without_a_declared_factor_reports_at_its_bias(tmp_path: Path) ->
 
 
 def test_a_stopped_vehicle_still_reports_the_factor_times_its_bias(tmp_path: Path) -> None:
-    """The factor is on the output, so it rides the bias: nothing cancels at rest.
-
-    Measured at ``scale = 1.02`` with the vehicle pointed at its reference and not
-    turning: each axis reads 1.02 times its declared bias, exactly. A scenario that
-    "does not rotate, so a factor cannot matter" is wrong: the factor is smaller
-    there, not absent.
-    """
+    """At rest, each axis reports the scale factor times its bias."""
     mean_error, _rate, _errors, peak = _fly_imu(tmp_path, scale=[1.02, 1.02, 1.02], still=True)
     assert peak == 0.0, "the stopped variant must not turn at all"
     for axis in range(3):
@@ -141,7 +118,7 @@ def test_a_stopped_vehicle_still_reports_the_factor_times_its_bias(tmp_path: Pat
 
 
 def test_the_factor_adds_its_fraction_of_the_rate_and_of_the_bias(tmp_path: Path) -> None:
-    """Turning, the added error is the factor times (rate + bias) on the named axis."""
+    """While turning, the added error is factor * (rate + bias) on the declared axis only."""
     plain, rate, _errors, _peak = _fly_imu(tmp_path)
     scaled, _rate_s, _errors_s, _peak_s = _fly_imu(tmp_path, scale=[1.0 + FACTOR, 1.0, 1.0])
     added = scaled[0] - plain[0]
@@ -156,7 +133,7 @@ def test_the_factor_adds_its_fraction_of_the_rate_and_of_the_bias(tmp_path: Path
 
 
 def test_the_error_doubles_when_the_declared_factor_doubles(tmp_path: Path) -> None:
-    """The field is not a threshold that trips: the plant scales with it."""
+    """The added error scales linearly with the declared factor."""
     plain, _rate, _errors, _peak = _fly_imu(tmp_path)
     once, _r1, _e1, _p1 = _fly_imu(tmp_path, scale=[1.0 + FACTOR, 1.0, 1.0])
     twice, _r2, _e2, _p2 = _fly_imu(tmp_path, scale=[1.0 + 2 * FACTOR, 1.0, 1.0])
@@ -167,14 +144,7 @@ def test_the_error_doubles_when_the_declared_factor_doubles(tmp_path: Path) -> N
 
 
 def test_one_declaration_means_two_different_errors_on_two_maneuvers(tmp_path: Path) -> None:
-    """Bias and factor are not two additive errors: the factor rides the bias.
-
-    The same ``gyro_scale`` adds (factor x bias) on a held vehicle and
-    (factor x (rate + bias)) on a turning one - here three orders of magnitude
-    apart. A bound that treats a factor and a bias as two sigmas to be added
-    states a worst case that is neither of these, and a bound calibrated on a
-    holding craft under-bounds a slewing one by that ratio.
-    """
+    """The same factor adds at least 1000x more error while turning than at rest."""
     held, _r0, _e0, _p0 = _fly_imu(tmp_path, scale=[1.02, 1.02, 1.02], still=True)
     plain, _r1, _e1, _p1 = _fly_imu(tmp_path)
     turned, rate, _e2, _p2 = _fly_imu(tmp_path, scale=[1.02, 1.02, 1.02])
@@ -190,13 +160,9 @@ def test_one_declaration_means_two_different_errors_on_two_maneuvers(tmp_path: P
 def test_integrating_the_report_navigates_far_outside_the_declared_bound(
     tmp_path: Path,
 ) -> None:
-    """A part in a thousand over the bench horizon is eleven times the sigma bound.
+    """Integrated factor error exceeds the registry's attitude bound by at least 5x.
 
-    What the flight software reports is the star tracker's business; what is seated
-    here is narrower and harsher. The comparison is per sample, so the bias that
-    rides every sample of both flights cancels and only the factor's own accumulation
-    is left: an error that grows with time x rate is not contained by a stationary
-    sigma, and ``attitude`` declares no other term.
+    The per-sample difference cancels the bias, leaving only the factor's accumulation.
     """
     _m0, _r0, plain, _p0 = _fly_imu(tmp_path)
     _m1, _r1, scaled, _p1 = _fly_imu(tmp_path, scale=[1.0 + FACTOR, 1.0, 1.0])

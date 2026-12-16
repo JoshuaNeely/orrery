@@ -1,5 +1,5 @@
 /*
- * gs_tcp application global data and constants. / */
+ * gs_tcp application global data and constants. */
 
 #ifndef GS_TCP_APP_H
 #define GS_TCP_APP_H
@@ -11,83 +11,44 @@
 #include "rs_mid_table.h"
 
 /**
- * \name Configuration \{ / */
+ * \name Configuration \{ */
 
-/** Downlink (telemetry beacon) TCP endpoint; app binds and accepts multiple */
+/** Downlink (telemetry) TCP port; accepts multiple clients */
 #define GS_TCP_TLM_PORT 5050
 
-/** Uplink (command receiver) TCP endpoint; commands are accepted ONLY here */
+/** Uplink TCP port; commands are accepted only here */
 #define GS_TCP_CMD_PORT 5051
 
 /** Max simultaneously served clients per direction */
 #define GS_TCP_MAX_CLIENTS 4
 
-/** SB receive timeout in ms, i.e. how long an idle bridge waits for a row
- * before it gives the sockets their turn. 250 ms was the original value, kept
- * as a named constant because it is the variable that decides which way
- * unexplained packet loss goes. */
+/** SB receive timeout in ms before the sockets are serviced. */
 #define GS_TCP_SB_TIMEOUT 50
 
-/** SB pipe depth for the beacon's input: 50, which IS the ceiling. */
+/** SB pipe depth for the telemetry input. */
 #define GS_TCP_PIPE_DEPTH 50
 
-/* The core's own ceiling, the number it prints when it refuses: CFE_SB's
- * CreatePipeErr reports maxdepth as OS_QUEUE_MAX_DEPTH. */
 _Static_assert(GS_TCP_PIPE_DEPTH <= OS_QUEUE_MAX_DEPTH,
                "the beacon's pipe cannot be deeper than OSAL's queue ceiling");
 
-/** Record, not verdict. Two very different explanations hide behind one dropped
- *  row - the app did not run for a while, or more rows arrived than the 50-slot
- *  queue could hold while it ran normally - and OSAL caps the depth, so telling
- *  them apart is the only way to fix the right one. The loop therefore records
- *  four numbers and prints them on its own exit line:
- *
- *    rows drained overall          -> the arrival rate the beacon really sees
- *    rows drained in the biggest wake (burst)
- *    longest span away from the pipe (between passes) -> time that belonged to
- *                                    bsk_link, ES, or the container's scheduler
- *    longest in-pass span and longest post-read work span -> broadcast plus
- *                                    socket service: what this app controls
- *
- *  The first measurement taught one lesson already: a 250 ms "span" is NOT the app
- *  being late, it is the app sitting in CFE_SB_ReceiveBuffer's idle timeout waiting
- *  for a row, which is what an idle bridge does. The span that matters is the one
- *  OUTSIDE the pass - from the moment this app finished its work to the moment it was
- *  back holding the pipe again - because that interval belongs to the rest of the cFS
- *  process (bsk_link's per-frame work, ES services) and to the container's scheduler.
- *  So the gap threshold now measures that, and away_peak_ms is what the exit line
- *  reports beside the in-pass span.
- *
- *  Both thresholds fire once per boot, so a healthy flight stays quiet and an
- *  overflowing one says which cause it was: a big burst with a small work span is an
- *  arrival flood, a big away span is this app losing the process to something else.
- */
+/** Once-per-boot warning thresholds for the loop's pacing record.
+ *  A large time away from the pipe means the app was starved; a large burst
+ *  with a short work span means an arrival flood. */
 #define GS_TCP_GAP_WRN_MS   1000
 #define GS_TCP_BURST_WRN    16
 
-/** Seconds between record lines. The exit report is unreachable in practice: the
- *  bench archives `docker logs` at cleanup, which is BEFORE the app runs its exit
- *  path, so a bridge that only testifies on the way out testifies to nobody. */
+/** Seconds between periodic pacing-record events. */
 #define GS_TCP_WITNESS_S 30
 
 /** Rows forwarded per loop pass before the sockets get the turn. */
 #define GS_TCP_DRAIN_MAX (GS_TCP_PIPE_DEPTH + 1)
 
-/** The two MsgIds that carry events. They are the bursty traffic on the bus -
- * every app in the craft writes to them, and an enable boundary or a table
- * load puts a dozen of them on the bus in the same microsecond - so they get
- * their own 50-slot queue instead of spending the telemetry queue's headroom.
- * OSAL pins any single queue at OS_QUEUE_MAX_DEPTH, so the only way to give
- * the bridge more room is to give it more queues. / */
+/** Event message MsgIds; they get their own pipe so event bursts do not
+ * consume the telemetry pipe, since OSAL caps each queue's depth. */
 #define GS_TCP_EVT_LONG_MID  0x0808
 #define GS_TCP_EVT_SHORT_MID 0x0809
 
-/** Messages of ONE MsgId this pipe may hold at once - a different ceiling than
- * the depth, and the one that was quietly failing. The core default
- * (CFE_PLATFORM_SB_DEFAULT_MSG_LIMIT) is 4, and it counts copies of a SINGLE
- * MsgId, not a share of the queue's 50 slots. This is how fleet-fly started
- * failing about one run in three while the craft testified to the opposite. 32
- * is one burst plus margin, inside the queue's own 50 slots. */
+/** Per-MsgId message limit on the pipe (the core default is 4). */
 #define GS_TCP_MSG_LIMIT_PER_ID 32
 
 /** Read chunk for one non-blocking recv() per client per cycle */
@@ -97,26 +58,20 @@ _Static_assert(GS_TCP_PIPE_DEPTH <= OS_QUEUE_MAX_DEPTH,
 #define GS_TCP_PRIMARY_HDR 6
 
 /**
- * The ground command count: four bytes the GROUND writes ahead of every uplink
- * frame, stripped here before the packet-boundary loop. The tag lives in the
- * LEADING nibble on purpose. ENFORCEMENT: accept iff gcc == (vcc + 1) mod
- * 2^28; a repeat or a gap is REFUSED with an ERROR quoting both numbers, and a
- * frame with NO count is REFUSED too - no count, no obey. TWO GROUNDS, TWO
- * BOOKS. */
+ * Ground command count (gcc): a 4-byte prefix on every uplink frame, tag in
+ * the leading nibble. A frame is accepted iff gcc == (vcc + 1) mod 2^28;
+ * frames with a wrong count or no count are refused. */
 #define GS_TCP_GCC_PREFIX_BYTES 4
 #define GS_TCP_GCC_TAG          0xA0u /* leading nibble, tested under GS_TCP_GCC_TAG_MASK */
 #define GS_TCP_GCC_TAG_MASK     0xF0u
-#define GS_TCP_GCC_MAX          0x0FFFFFFFu /* 28-bit window; wrap is modular, and
-                                             * everything beyond it is resync's job */
+#define GS_TCP_GCC_MAX          0x0FFFFFFFu /* 28-bit window, modular wrap */
 #define GS_TCP_GCC_MSGID_MASK   0x3FFFu     /* message id out of the first two bytes */
-#define GS_TCP_BARE_SEEN_MAX    8           /* msgids the bare-refusal event names once
-                                             * per boot: "who still writes bare" is a
-                                             * short list, not a heartbeat            */
-#define GS_TCP_VCC_ROW_SECS     5u          /* GS_TCP_VCC_TLM cadence; SEND_VCC and
-                                             * every resync add rows outside it       */
+#define GS_TCP_BARE_SEEN_MAX    8           /* msgids the no-count refusal event names
+                                             * once per boot                          */
+#define GS_TCP_VCC_ROW_SECS     5u          /* GS_TCP_VCC_TLM period; SEND_VCC and
+                                             * resync send extra rows                 */
 
-/** Max flag-file path length (env ORRERY_LINK_GATE_FILE; container-visible
- *  path, e.g. /work/state/plants/<scenario>/<vehicle>/link_gate) */
+/** Max flag-file path length (env ORRERY_LINK_GATE_FILE) */
 #define GS_TCP_FLAG_PATH_MAX 256
 
 /** \} */
@@ -125,7 +80,7 @@ _Static_assert(GS_TCP_PIPE_DEPTH <= OS_QUEUE_MAX_DEPTH,
  */
 
 /**
- * Downlink backlog: whole packets, bounded, FIFO, one ring per beacon client.
+ * Downlink backlog: bounded FIFO of whole packets, one ring per telemetry client.
  */
 #define GS_TCP_TX_SLOTS 8
 
@@ -142,8 +97,7 @@ typedef struct
     int  Backlog; /* bytes of a partially received packet (uplink only)    */
     uint8 Partial[CFE_MISSION_SB_MAX_SB_MSG_SIZE];
 
-    /* Beacon pool only: see GS_TCP_TX_SLOTS. Unused by the uplink pool, where
-     * a half-received frame is already handled by Partial/Backlog. */
+    /* Telemetry clients only. */
     GS_TCP_TxSlot_t TxQ[GS_TCP_TX_SLOTS];
     uint16          TxHead;       /* next slot to drain                      */
     uint16          TxTail;       /* next slot to fill                       */
@@ -158,15 +112,11 @@ typedef struct
 typedef struct
 {
     CFE_SB_PipeId_t TlmPipe;
-    CFE_SB_PipeId_t EvtPipe;  /* event messages ride here, not in TlmPipe   */
-    CFE_SB_PipeId_t HotPipe;  /* bsk_link's per-step rows ride here          */
-    CFE_SB_PipeId_t CmdPipe;  /* The bridge's own commands,
-                               * GS_TCP_CMD and GS_TCP_RESYNC, dispatched in
-                               * the pump. First command channel this app had. */
+    CFE_SB_PipeId_t EvtPipe;  /* event messages                             */
+    CFE_SB_PipeId_t HotPipe;  /* bsk_link's per-step rows                    */
+    CFE_SB_PipeId_t CmdPipe;  /* GS_TCP_CMD and GS_TCP_RESYNC                */
 
-    /* Fleet-resolved ports: compiled defaults unless the host env
-     * names another block; every print and bind uses THESE, not the
-     * defines, so the log always tells the truth about this instance. */
+    /* Resolved ports (env override or compiled default); all logs and binds use these. */
     uint16   TlmPort;     /* from ORRERY_TLM_PORT or default */
     uint16   CmdPort;     /* from ORRERY_CMD_PORT or default */
 
@@ -177,44 +127,40 @@ typedef struct
     uint32   ConnectCount;
     uint32   RxTotalCount;      /* commands injected onto the SB (all peers) */
     uint32   RxBadTotal;
-    uint32   StrayDownlinkRxBytes; /* bytes written to the beacon port: ignored */
+    uint32   StrayDownlinkRxBytes; /* bytes written to the telemetry port: ignored */
     uint32   DropNoClientCount;    /* telemetry dropped with no downlink peer  */
 
-    /* --- contact gate: the airgap becomes one only if the bus ever says so.
+    /* --- ground contact: enforced only after the first contact row arrives.
      */
-    bool     ContactSeen;    /* first verdict row armed the gate            */
-    bool     VerdictVisible; /* verdict of the latest row (meaningless pre-arm) */
-    uint64   VerdictDark;    /* latest row's why-dark (0 LINK / 1 horizon / 2 margin) */
-    bool     Bypass;         /* force-link: the debug door, see the flag rule */
+    bool     ContactSeen;    /* first contact row received                  */
+    bool     VerdictVisible; /* latest row: in contact (valid once ContactSeen) */
+    uint64   VerdictDark;    /* latest row's no-contact reason (0 LINK / 1 horizon / 2 margin) */
+    bool     Bypass;         /* force-link debug override                   */
     uint8    BypassSource;   /* 0=enforce default 1=boot env 2=flag file     */
     char     FlagPath[GS_TCP_FLAG_PATH_MAX]; /* env ORRERY_LINK_GATE_FILE    */
-    time_t   LastFlagCheck;  /* throttle: the flag re-read runs at ~1 Hz     */
-    time_t   LastBlackout;   /* for the refused-uplink beat (one per window) */
-    uint32   ContactRows;    /* verdict rows read off the bus                 */
-    uint32   GateDrops;      /* telemetry packets silenced out of contact     */
+    time_t   LastFlagCheck;  /* flag file is re-read at ~1 Hz                */
+    time_t   LastBlackout;   /* rate-limits the refused-uplink event         */
+    uint32   ContactRows;    /* contact rows read off the bus                 */
+    uint32   GateDrops;      /* telemetry packets dropped out of contact      */
     uint32   UplinkRefused;  /* command frames refused out of contact         */
-    uint32   BlackoutCount;  /* edges into silence, this boot                 */
+    uint32   BlackoutCount;  /* transitions to loss of signal, this boot      */
 
-    /* --- ground command-count rule (see the prefix rule above): accept iff
-     * gcc == (vcc + 1) mod 2^28, RESYNC exempt by msgid, no count no obey. */
-    uint32 Vcc;              /* last count accepted: the vehicle's memory    */
-    uint32 GccPrefixed;      /* stamped frames read, whatever they became    */
-    uint32 GccAccepted;      /* stamped frames obeyed                        */
-    uint32 GccRejected;      /* stamped frames refused: count was not vcc+1  */
+    /* --- ground command count; RESYNC is exempt by msgid. */
+    uint32 Vcc;              /* last count accepted                          */
+    uint32 GccPrefixed;      /* frames with a count read                     */
+    uint32 GccAccepted;      /* frames with a count accepted                 */
+    uint32 GccRejected;      /* frames refused: count was not vcc+1          */
     uint32 GccBare;          /* frames refused for carrying no count         */
-    uint32 StationNext;      /* the station's count, MODELLED: +1 for every   */
-                             /* frame it writes, whatever the door decides.   */
-    uint32 GccStation;       /* bare refusals: held for want of a number,     */
-                             /* owed by the station until it stamps           */
-    uint32 GccLost;          /* numbered frames refused: out of window, a     */
-                             /* fault no stamper would ever have saved        */
+    uint32 StationNext;      /* modelled station count: +1 per frame written */
+    uint32 GccStation;       /* no-count refusals                            */
+    uint32 GccLost;          /* counted frames refused: out of window        */
     uint32 GccLast;          /* newest count read, refused or not            */
-    uint32 GccLastBad;       /* offender of the newest refusal               */
+    uint32 GccLastBad;       /* count of the newest refusal                  */
     uint16 GccLastBadMsgId;  /* ... and its message id                       */
-    uint16 GccResyncs;       /* rebaselines granted                          */
+    uint16 GccResyncs;       /* resyncs granted                              */
     uint32 GccMetAtBoot;     /* MET when this boot opened the window         */
     uint32 GccRowSecs;       /* MET-seconds of the last VCC_TLM row          */
-    bool   GccStampBeat;     /* the "first stamped frame" event is spent     */
+    bool   GccStampBeat;     /* the "first counted frame" event was sent     */
     uint8  BareSeenCount;    /* how many msgids the refusal event named      */
     uint16 BareSeenMsgIds[GS_TCP_BARE_SEEN_MAX];
 
@@ -225,7 +171,7 @@ typedef struct
 extern GS_TCP_AppData_t GS_TCP_AppData;
 
 /**
- * \brief Application entry point (startup table: GS_TCP_AppMain). / */
+ * \brief Application entry point (startup table: GS_TCP_AppMain). */
 void GS_TCP_AppMain(void);
 
 #endif /* GS_TCP_APP_H */

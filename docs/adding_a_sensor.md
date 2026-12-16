@@ -1,218 +1,173 @@
-# Adding a part to the fleet
+# Adding a sensor
 
-A fleet file says what a vehicle is built from. When you add a device to it, the
-physics, the flight software and the ground should all follow — no hunt through
-five places, no C, no hand-edited definitions. Most of that is already true, and
-this file is about the part that is not: **teaching the system a part it has
-never carried.**
+Adding a device type that is already registered is a scenario edit. This page
+covers adding a device type the project has never carried.
 
-**The model, in one paragraph.** Two documents own different halves of a part's
-meaning. The fleet file (`sim/scenarios/*.toml`) is authoritative for *hardware*:
-which devices a vehicle carries and what their physical parameters are. The parts
-registry (`registry/parts.toml`) is authoritative for what a part *means*: its
-airgap topic, its byte container, its bus identity, the flight-software app that
-consumes it, and the acceptance check that must arrive with it. Everything else —
-frame tables, headers, topic defines, ground definitions, operator screens, the
-wire audit — is generated from those two files. Adding a part that is already
-registered means editing the fleet file. Adding a part the project has never
-carried means writing the row and its byte contract, and letting the generators
-do the rest.
+Two files define a part. The scenario (`sim/scenarios/*.toml`) owns the
+**hardware**: which devices a spacecraft carries and their parameters. The parts
+registry (`registry/parts.toml`) owns what a part **means**: its link topic,
+byte layout, bus identity, the app that consumes it, and its acceptance check.
+Frame tables, headers, topic defines, COSMOS definitions, screens and the wire
+audit are generated from those two files.
 
-Where a sentence here disagrees with what the tooling does, **the tooling is
-right and this file is a bug.**
+If this page disagrees with the tooling, the tooling is right and this page
+needs fixing.
 
-## Start here: which kind of thing are you adding?
+## Is this the right page?
 
-| What you are adding | Is this the right document? | Where it goes instead |
+| You are adding | This page? | Instead |
 | --- | --- | --- |
-| a sensor or modelled instrument whose reading the flight software should see | **yes** | — |
-| an actuator — wheels, a torque rod, thrusters | no: that is a *command* path | the control law in flight software and its command definitions; the device itself is declared in the vehicle's `[[effector]]` block |
-| a new flight-software application | no | it is compiled in: the app list in `targets.cmake` plus the ES startup table |
-| the simulation's own timing — rate knowledge, the lockstep handshake, the torque frame | no, deliberately | those frames are hardcoded on purpose: a control law is only worth writing if the tick it is frame-exact against is not a configuration option |
-| data that exists only on the ground, such as the navigator's truth | no, and it must never | the truth relay. Its container carries no topic, so it has no MsgId, so no flight-software packet for it can exist |
+| a sensor whose reading the flight software should see | **yes** | |
+| an actuator (wheels, torque rods, thrusters) | no, that is a command path | the control mode in flight software and its command definitions; the device itself goes in the spacecraft's `[[spacecraft.effectors]]` block |
+| a new flight-software app | no | add it to `targets.cmake` and `registry/apps.toml` |
+| simulation timing frames (rates, the lockstep handshake, the torque frame) | no | these frames are fixed in code |
+| data only the ground may see, such as navigation truth | no | the truth gateway; its container has no topic, so no flight packet can carry it |
 
-Two rules hold that table together, and a third governs how many:
+Rules:
 
-- **Knowledge flows one way.** If the world measures it, it becomes a registry
-  row. If the ground commands it, it becomes a command definition. A device that
-  does both — an actuator that reports its own state — is two entries: the
-  actuator on the command path, and a row for whatever the flight software is
-  allowed to see.
-- **A registered part is not a software change.** Adding or removing a
-  registered part costs the fleet file and a world restart; the boot handshake
-  then reports the vehicle's new fit. Only a wire that does not exist yet costs
-  the procedure below.
-- **Mounting counts are rule.** A part's row says how many mounts of its
-  hardware one vehicle may carry — one, unless the row fixes more (the
-  housekeeping bundle fixes four sun sensors because its container fixes four
-  cosines). A fleet file that mounts past the rule is refused at world build,
-  naming the part and the count: silently wiring the first mount and ignoring
-  the rest was the old silence. A row may legislate only for hardware it
-  names, and rows naming one type must agree — the loader refuses the
-  disagreement like a wrong topic.
+- **Data flows one way.** What the simulation measures becomes a registry row.
+  What the ground commands becomes a command definition. A device that does both
+  is two entries.
+- **A registered part is not a software change.** Adding or removing one costs a
+  scenario edit and a restart; the boot handshake reports the new equipment.
+- **Mount counts are fixed by the registry.** A part allows one mount per
+  spacecraft unless its row raises the limit (four sun sensors, because the
+  housekeeping container has four slots). Exceeding it is an error at
+  simulation build. A row may set limits only for hardware it names, and rows
+  naming the same type must agree.
 
-## Five rules you cannot work around
+## Five constraints
 
-1. **The hardware has to be a named type in bskforge's schema.** A fleet file names
-   hardware; it does not build it. Hardware that no schema type names is invisible
-   to the registry row, to the fit manifest the boot handshake compares, and to
-   the acceptance check — its readings would be a wire nothing grades. So a
-   device bskforge cannot model yet is upstream work first,
-   with its own tests, and a registry row here afterwards. Every fleet in this
-   repository is read through bskforge's audited profile — `sim/fleet_policy.py`
-   asks for it — so such a file is refused at load, before anything is built, and
-   the message names the fix.
-2. **Sizes are computed, never asserted.** `container_bytes` must equal what the
-   EDS database computes from the XML. `bash edslink/build.sh all` prints the real
-   number and refuses a row that guessed. If it disagrees with you, the XML is
-   what you change.
-3. **Identity is data; belief is code.** A row can install a part; it cannot make
-   the flight software believe anything. Decoding, sanity checks and mode logic
-   stay in C, compiled once, driven by the row. That split is what keeps the
-   project's central audit possible: what the flight software believes and what
-   the world did must stay independently checkable.
-4. **Acceptance carries no numbers of its own.** A row stores zero sigmas. It
-   names the *field* in the vehicle's device block that carries the sigma, and the
-   acceptance check reads the value out of the fleet file that built the device.
-   Change the sigma and the bound moves with it, and a fitted device with a
-   missing or zero sigma stops the check by name — a bound of nothing grades a
-   tautology.
-5. **A row is landed by a scenario, not by a registry edit.** Nothing else calls
-   the provider or raises the presence bit: a part no fleet file declares has never
-   had its bytes packed, its ingest path entered, or its byte read back as FITTED.
-   So a row lands with a flight that names the hardware — even a small one — and
-   the offline seats that prove absence prove it by building the *declared* world
-   next to the undeclared one.
+1. **The hardware must be a named type in bskforge's schema.** Hardware bskforge
+   cannot model needs an upstream bskforge change first. `sim/fleet_policy.py`
+   loads every scenario through bskforge's audited profile and rejects unknown
+   types with the fix.
+2. **Sizes are computed.** `container_bytes` must equal what the EDS database
+   computes; `bash edslink/build.sh all` prints the real size and rejects a
+   mismatch. Fix the XML, not the number.
+3. **Identity is data; logic is code.** A row installs a part. Decoding, sanity
+   checks and mode logic stay in C, so flight-software belief and simulation
+   truth remain independently checkable.
+4. **Acceptance bounds come from the scenario.** A row names the *field* in the
+   device block that holds the sigma, and the check reads that value. A missing
+   or zero sigma stops the check.
+5. **A row is proven by a scenario that uses it.** A part no scenario declares
+   has never been packed, ingested or reported installed, so add the row together
+   with a scenario that mounts the hardware.
 
-## Before you write anything
-
-Two checks, both cheap, and one question you must be able to answer.
+## Before you start
 
 ```bash
-# 1. Does bskforge already expose this hardware as a named type?
+# 1. Does bskforge expose this hardware as a named type?
 uv run python -c "
 from typing import get_args
 from bskforge.schema.sensors import SensorConfig
 print(sorted(v.model_fields['type'].default for v in get_args(get_args(SensorConfig)[0])))"
 
-# 2. Has this project already registered it? registry/parts.toml is the list.
+# 2. Is it already registered?
 grep -n 'bskforge_type.*altimeter' registry/parts.toml
 ```
 
-**The question: how would you know the part is lying?** That answer becomes the
-row's check — the comparison the acceptance check runs against the truth wire. If
-you cannot answer it, register the part as *unlanded* and stop there; landing a
-part nobody can judge buys you a wire and no evidence.
+Then answer: **how would you detect that the part is wrong?** That comparison
+becomes the row's acceptance check. If you have no answer, register the part with
+`landed = false` and stop.
 
-## The procedure
+## Procedure
 
-The order is not a preference: each step's output is the next step's input. The
-example part below, `altimeter`, is invented for this walkthrough — it is not in
-the catalog, and `registry/parts.toml` is the catalog.
+Each step's output feeds the next. The example part, `altimeter`, is invented.
 
-### 1. Write the row — unlanded
+### 1. Write the row with `landed = false`
 
-`registry/parts.toml`. About twenty lines, and the only hand-written place where
-the part means anything.
+In `registry/parts.toml`:
 
 ```toml
 [[part]]
 name = "altimeter"
-display = "radar altimeter (altitude opinion)"
-kind = "opinion"
-landed = false                     # register early; land when the circuit flies
-bskforge_type = "radarAltimeter"   # must be a real type in bskforge's schema
-plant_output = "altimeter"         # which device output this row speaks
-zmq_topic = "ALTSTATE"             # the airgap channel name
+display = "radar altimeter (altitude)"
+landed = false                     # set true once the full path works
+bskforge_type = "radarAltimeter"   # a type in bskforge's schema
+plant_output = "altimeter"         # which device output message this row reads
+zmq_topic = "ALTSTATE"             # link channel name
 eds_container = "BSK_LINK/AltitudeState"
-container_bytes = 32               # whatever step 4 prints; you do not decide this
-topic_offset = 209                 # next free offset; a collision fails the loader
+container_bytes = 32               # the size step 4 prints
+topic_offset = 227                 # next free offset; collisions fail the loader
 topic_name = "BSK_LINK_ALTITUDE_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_ALTITUDE_STATE_TLM"
 evs_info = "BSK_LINK_ALTSTATE_INF_EID"
-evs_info_id = 20                   # next free event id in bsk_link_events.h
+evs_info_id = 44                   # next free event id in bsk_link_events.h
 evs_label = "altimeter altitude"
-consumer = "bsk_link"              # the generic consumer: no C per part
-subscribers = []                   # only if another app reads it: audited against source
+consumer = "bsk_link"              # the generic consumer: no per-part C
+subscribers = []                   # other apps that read it; checked against their source
 
 [part.declared]
-range_sigma = "range_noise"        # a FIELD NAME in the vehicle's device block, not a number
+range_sigma = "range_noise"        # a field name in the device block, not a number
 
 [part.exhibit]
 kind = "truth_pair"
-compare = "vector3"                # the check executes vector3, rotation_mrp and los_angle
+compare = "vector3"                # one of vector3, rotation_mrp, los_angle
 flight_packet = "BSK_LINK_ALTITUDE_STATE_TLM"
 truth_packet = "TRUTH_STATE_TLM"
-floor = 0.5                        # under floor x sigma the wire is an oracle, not a sensor
-ceiling = "3sqrt3"                 # over it, two worlds share one bus
+floor = 0.5                        # below floor x sigma the reading is suspiciously exact
+ceiling = "3sqrt3"                 # above ceiling x sigma the reading is wrong
 epoch = "strict"
 ```
 
-A part whose reading is one number has no comparison the check executes, and a row
-may not promise a verdict it cannot deliver. Either the check grows first, or the
-pair is graded where both numbers already exist: the thermal gauge is graded in the
-plant, by `tests/test_thermal_exhibit.py`, because no truth packet carries degrees.
+A scalar reading has no supported comparison. Either add one to the check first,
+or check it where both values exist: the thermal sensor is checked against the
+simulation in `tests/test_thermal_exhibit.py`, because no truth packet carries
+temperatures.
 
-`bskforge_type` (or `bskforge_types` for a bundle) answers one precise question:
-**would a vehicle carrying these devices stream this container?** List the
-hardware whose *readings* are in the bytes — not the hardware that happens to sit
-nearby. A missing name there produces a boot verdict against a part that is
-perfectly healthy.
+`bskforge_type` (or `bskforge_types` for a bundle) lists the hardware whose
+**readings are in the bytes**. A missing type causes a boot mismatch for a
+healthy part.
 
-### 2. Write the byte contract
+### 2. Write the byte layout
 
-`cfs_mission/mission/orrery_defs/eds/bsk_link.xml`: the payload container, and the
-telemetry wrapper that carries it. The rules that bite:
+In `cfs_mission/mission/orrery_defs/eds/bsk_link.xml`, add the payload container
+and its telemetry wrapper:
 
 - the cFS telemetry header is 16 bytes and the payload is `littleEndian`;
-- alignment is explicit — use `<PaddingEntry>`, the model packs sequentially;
-- floats go in `FloatingPoint` entries, never in integer entries with a trick;
-- a byte segment is a `uint8` array, and EDS arrays flatten to `_0 … _n` items, so
-  a ground `ARRAY` item must have integer elements;
-- never write `--` inside an XML comment: it core-dumps the EDS tool.
+- add padding explicitly with `<PaddingEntry>`; entries pack sequentially;
+- floats use `FloatingPoint` entries;
+- byte arrays are `uint8` arrays; EDS arrays flatten to `_0 … _n`, so a ground
+  `ARRAY` item needs integer elements;
+- never write `--` inside an XML comment: the EDS tool crashes.
 
-### 3. Give the consumer a voice
+### 3. Add the event id
 
-`cfs_mission/mission/apps/bsk_link/fsw/src/bsk_link_events.h`: one `#define` with
-the next free event id, matching `evs_info` / `evs_info_id` in the row. This is the
-whole per-part cost on the flight-software side — the decode-and-republish
-consumer is generic and already compiled.
+In `cfs_mission/mission/apps/bsk_link/fsw/src/bsk_link_events.h`, add one
+`#define` matching `evs_info` and `evs_info_id`. That is the only per-part
+flight-software change; the consumer is generic.
 
-### 4. Render identity, then measure
+### 4. Generate, then measure
 
 ```bash
-uv run python -m codegen.emit_frames     # frame table, mirror headers, topic defines, digest
-bash edslink/build.sh all                # computes the REAL container size and checks it
+uv run python -m codegen.emit_frames     # frame table, headers, topic defines, registry digest
+bash edslink/build.sh all                # computes real container sizes and checks them
 ```
 
-`emit_frames` writes the row onto four generated surfaces and re-renders the
-registry digest that the firmware bakes in. `edslink/build.sh` prints each
-container's true size and refuses any whose packed length disagrees with its row —
-put that number in `container_bytes`.
+Put the size `edslink/build.sh` prints into `container_bytes`.
 
-**Skip `emit_frames` after editing a row and you get the one failure that survives
-the offline mirrors on a dirty tree: the mission aborts at boot** (`FIT ABORT`,
-below) because the binary was built from a different catalog than the world runs.
+If you edit a row and skip `emit_frames`, the flight software aborts at boot
+with `FIT ABORT` (below): the firmware and the simulation were built from
+different registries.
 
-### 5. Make the world produce it
+### 5. Produce the data in the simulation
 
-`sim/forge_scenario.py`, in two places: a property that asks whether this plant
-carries the device, and a provider that reads the *device's own* output message.
-`plant_observers` walks the registry — a row's `presence` names a fact in
-`STREAM_FACTS`, its `provider` names a method in `STREAM_PROVIDERS` — so landing a
-mechanical frame row costs those two entries and nothing else. The module refuses
-to import on a row that names a fact the rig does not know, which is what keeps the
-table from drifting behind `registry/parts.toml`.
+In `sim/forge_scenario.py`, add a property that reports whether the spacecraft
+has the device and a provider that packs the device's own output message. A
+row's `presence` names an entry in `STREAM_FACTS` and its `provider` names one in
+`STREAM_PROVIDERS`; the module refuses to import if either is missing.
 
 ```python
 @property
 def has_plant_altimeter(self) -> bool:
-    """Whether the plant fitted the device that feeds ALTSTATE."""
+    """Whether the spacecraft has the device that feeds ALTSTATE."""
     return self._altimeter_sub is not None
 
 
 def altimeter_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
-    """Pack one ``AltitudeState``: this vehicle's own device message, not the harness's numbers."""
+    """Pack one ``AltitudeState`` from this spacecraft's device message."""
     return encode_container(
         "BSK_LINK/AltitudeState",
         {
@@ -228,200 +183,153 @@ STREAM_FACTS = {..., "plant_altimeter": lambda b: b.has_plant_altimeter}
 STREAM_PROVIDERS = {..., "altimeter_state": "altimeter_state_bytes"}
 ```
 
-The subscriber is the callable: `self._altimeter_sub()` returns the last written
-payload, while `read()` belongs to the message and not to the subscriber. The first
-call is where a provider's wrong shape shows, which is rule five's whole point.
+Call the subscriber (`self._altimeter_sub()`) to get the last payload.
 
-Hardware declared as a craft-level section (`[spacecraft.power]`,
-`[spacecraft.thermal]`) has no `[[spacecraft.sensors]]` block, so nothing hands its
-`bskforge_type` to the presence mask: it joins `ForgeBody.fitted_types` where power
-joins it, or the operator's screen reads a part the craft carries as `UNFITTED`.
-The same shape is why such a type's `instances` cap has to be counted in the mount
-law walk by hand — the walk reads sensor and effector blocks. A craft-level *list*
-(`[[spacecraft.hinge]]`) is the same problem with its own twist: its entries carry no
-`type` field, so the list being non-empty is the whole declaration, and both the mask
-and the cap read `len(...)` of it.
+Hardware declared as a spacecraft-level section (`[spacecraft.power]`,
+`[spacecraft.thermal]`) has no `[[spacecraft.sensors]]` block, so add its type to
+`ForgeBody.fitted_types` (as power does) or it reports `UNFITTED`, and count its
+`instances` limit by hand. Spacecraft-level lists (`[[spacecraft.hinge]]`) have
+no `type` field; a non-empty list is the declaration.
 
-Two properties come with that shape. `encode_container` looks its container up in
-the *landed* rows and raises if the name is not there, so a provider cannot invent
-a wire the firmware does not carry; and it checks the packed length against the
-row, so a provider packing the wrong shape fails at the edge of the world instead
-of as a decode error inside the spacecraft. Publish order is insertion order —
-the world never shuffles its own publishes, because the trajectory digest hashes
-the stream.
+`encode_container` only accepts containers of implemented (`landed`) rows and
+checks the packed length against the row. Publish order is insertion order,
+because the trajectory digest hashes the stream.
 
-A row with several instances on one vehicle (an camera per `[[camera]]` block, say)
-needs no new seam either: the provider returns a LIST of payloads and the loop
-rides them on the same topic in the provider's order — one frame per instance
-per tick, append-only. Each frame names its own instance (the row's
-`instance_field`), so the spacecraft tallies the streamed ids per row from the
-frames' own words, and the boot handshake's id slots compare what the world
-declared against what the wire carried.
+A part with several instances per spacecraft (one per `[[camera]]` block, for
+example) returns a list of payloads, published in order on the same topic. Each
+frame carries its instance id in the row's `instance_field`, and the boot
+handshake compares declared ids with streamed ids.
 
-Absence is free here, and is the point: the `if` means a vehicle without the
-device streams nothing, says so in the check's own text, and reports a clean boot
-with that part's bit clear. Nothing is zero-filled anywhere on this path. Note
-what the property asks: whether the plant wired us a message outlet for the
-device, not whether somebody remembered to set a flag — the second kind of fact
-goes stale on the day it matters.
+A spacecraft without the device streams nothing and reports the part's bit
+clear; nothing is zero-filled. The property checks that a message subscriber
+exists, not a flag.
 
-### 6. Teach the acceptance check, if it cannot judge you yet
+### 6. Extend the acceptance check if needed
 
-`compare` names a comparison the check knows how to execute. A landed row whose
-`compare` the check cannot honestly run **stops the run and names the row** — the
-check is a capability, so a new one is implemented in `sim/truth_exhibits.py`
-alongside the guard that decides what is executable, in the same round the part
-lands. Landing before the comparison exists turns the offline check red on purpose.
+`compare` must name a comparison the check can execute. A landed row whose
+`compare` is unsupported stops the run and names the row; add the comparison to
+`sim/truth_exhibits.py` in the same change.
 
-### 7. Build, then give the ground its copy
+### 7. Build and regenerate ground definitions
 
 ```bash
-bash scripts/mission_build.sh                              # the flight binary, and its provenance stamp
-bash scripts/regen_defs.sh sim/scenarios/twin_ops.toml     # ground defs, per vehicle
+bash scripts/mission_build.sh                              # firmware and its provenance stamp
+bash scripts/regen_defs.sh sim/scenarios/twin_ops.toml     # COSMOS definitions per spacecraft
 ```
 
-The mission build ends by stamping the binary with a content hash of its inputs;
-every launcher refuses to boot an unstamped or mismatched one, so a stale build
-directory cannot impersonate your tree.
+If the plugin's set of files changed (a new packet or screen), bump
+`GEM_VERSION` in `scripts/cosmos_stack.sh` and reload; a same-version load
+changes nothing.
 
-Ground definitions regenerate on the spot. **Only when the plugin's file *set*
-changes** — a new packet, a new screen — bump `GEM_VERSION` in
-`scripts/cosmos_stack.sh` and reload the stack. A same-version load is a silent
-no-op and will cost you an afternoon.
+### 8. Set `landed = true` and verify
 
-### 8. Land it, and prove the flight did not move
-
-Set `landed = true`. The registry is read against bskforge's schema in both
-directions — a row naming a type upstream does not have fails the offline check
-by name, and so does a landed row whose exhibit the acceptance check would
-silently skip. Then:
+The registry is checked against bskforge's schema in both directions: a row
+naming an unknown type fails, and so does a landed row whose check cannot run.
 
 ```bash
-bash scripts/verify.sh                  # the whole ladder: mirrors, build, and the live fleet
+bash scripts/verify.sh                  # offline, build and live checks
 ```
 
-Individual commands, when you want one of them:
+Or individually:
 
 ```bash
 uv run pytest -q && uv run ruff check && uv run ruff format --check && uv run ty check
 ORRERY_SCENARIO=sim/scenarios/twin_ops.toml uv run python -m sim.truth_exhibits
-bash scripts/fleet.sh up sim/scenarios/twin_ops.toml   # one world, two vehicles
+bash scripts/fleet.sh up sim/scenarios/twin_ops.toml
 ```
 
-A new wire is allowed to change **nothing in the attitude cadence** (the
-"trajectory" digest is a hash of `(tick, |omega|)`, not of position — see
-`sim/lockstep.py`): the paired
-benches compare worlds within one session bit-exactly rather than within a
-tolerance - plain vs contact runs must match, camera traffic must leave the
-digest untouched, the scheduled world must repeat itself and differ from the
-plain one. If a baseline moves anyway across a rebuild or a pin bump, that is
-a decision - re-baseline deliberately, name what moved and why in the
-commit (owner policy 2026-12-01: version pins are the cross-session contract;
-no history file gates flights). The
-exception is an actuator: closing a loop is *supposed* to move the cadence, and
-the digest moving on purpose is the evidence that it closed.
+A new sensor must not change the trajectory digest, a hash of `(tick, |omega|)`
+(`sim/lockstep.py`). The paired checks compare runs within one session exactly:
+plain and contact runs match, camera traffic leaves the digest unchanged, and a
+scheduled run repeats itself and differs from the plain one. If a baseline moves
+after a rebuild or a version bump, re-baseline and say what moved in the commit
+message. An actuator is the exception: closing a loop is supposed to move the
+digest.
 
-## The row, field by field
+## Row fields
 
-| Field | Meaning | Who checks it |
+| Field | Meaning | Checked by |
 | --- | --- | --- |
-| `name` / `display` / `evs_label` | identity in logs, screens and boot verdicts | operators |
-| `landed` | the phase line: `false` registers a part, `true` enrolls it in every audit at once | the registry audit |
-| `bskforge_type` / `bskforge_types` | which devices' readings are in these bytes | bskforge's live schema union |
-| `plant_output` | which output of the plant device this row speaks | the provider |
-| `zmq_topic` | the airgap channel name | the loop's topic set |
-| `eds_container` / `container_bytes` | the byte contract, and its true length | `edslink` computes; the audit refuses a guess |
-| `topic_offset` / `topic_name` / `mid_name` | bus identity, rendered onto the generated surfaces | mirror tests, collision-checked at load |
-| `evs_info` / `evs_info_id` | the consumer's own voice on the event bus | the event-id audit |
-| `consumer` / `subscribers` | which flight-software app reads the frame | audited against the app's source |
-| `instances` | how many mounts of the type one vehicle may carry (single unless the row raises it, and only for hardware it names) | the loader (agreement) and the world-build door (count) |
-| `instance_field` | the container entry naming WHICH device a frame carries; the handshake counts ids so a verdict names the instance that stalled | the loader (landed frame rows, four slots) and the boot handshake (per-id masks) |
-| `[part.declared]` | field *names* whose values are the acceptance bounds | read out of the fleet file at run time |
-| `[part.exhibit]` | the promise the part arrives with: what is compared, against what, within what | the acceptance check refuses what it cannot execute |
+| `name` / `display` / `evs_label` | names in logs, screens and boot reports | operators |
+| `landed` | `false` registers the part; `true` enrolls it in every audit | the registry audit |
+| `bskforge_type` / `bskforge_types` | which devices' readings are in these bytes | bskforge's schema |
+| `plant_output` | which output message of the device this row reads | the provider |
+| `zmq_topic` | link channel name | the lockstep loop's topic set |
+| `eds_container` / `container_bytes` | byte layout and its size | `edslink` computes it; the audit rejects a mismatch |
+| `topic_offset` / `topic_name` / `mid_name` | bus identity on the generated files | mirror tests; collisions fail at load |
+| `evs_info` / `evs_info_id` | the consumer's event id | the event-id audit |
+| `consumer` / `subscribers` | which apps read the frame | checked against app source |
+| `instances` | per-spacecraft mount limit for the named hardware | the loader and simulation build |
+| `instance_field` | the container entry holding the instance id | the loader and the boot handshake |
+| `[part.declared]` | names of device-block fields that hold acceptance bounds | read from the scenario at run time |
+| `[part.exhibit]` | the acceptance check: what is compared, with what, within what bounds | the check rejects what it cannot run |
 
-## What the part arrives with, for free
+## What a landed part gets
 
-Once a row is landed and the part is fitted to a vehicle: a flight-software
-telemetry packet, ground definitions for every vehicle in the fleet, and a
-place on each vehicle's `carries` screen — the operator's catalog line your
-row earns just by existing (`cosmos_plugin/.../screens/carries.txt` is
-generated from mounts x rows at `regen_defs.sh`; hand-written screens judge,
-this one lists). A slot in the beacon audit that fails if the wire and the
-definition disagree byte-for-byte, the acceptance check bounded by the
-vehicle's own sigma, and a presence verdict at boot. None of that is authored
-per part.
+A flight telemetry packet, COSMOS definitions for every spacecraft, a line on
+each spacecraft's equipment screen (`screens/carries.txt`, generated by
+`regen_defs.sh`), a slot in the byte-level telemetry audit, an acceptance check
+bounded by the device's own sigma, and a presence report at boot. None of it is
+written per part.
 
-## At boot: how a missing or lying part announces itself
+## Boot equipment reports
 
-Every tick the world sends a short manifest: which parts its fleet file claims,
-which frames it actually streamed, and the digest of the registry it was built
-against. The flight software compares that with what its own binary contains and
-what the bus delivers, and reports a verdict on every change. Masks are hex; each
-bit is one row.
+Every tick the simulation sends a manifest: the parts the scenario declares,
+the frames it streamed, and the digest of the registry it was built with. The
+flight software compares this with its own build and the bus, and reports each
+change. Masks are hex, one bit per row.
 
-| Console line | What it means | Check first |
+| Console line | Meaning | Check first |
 | --- | --- | --- |
-| `FIT MATCHED: declared=… streamed=… registry=…` | all views agree | nothing — though a vehicle legitimately carrying nothing reports `declared=00000000` |
-| `FIT SILENT: manifest claims <part> … bus never streamed it` | the fleet file declares the device, the world published no frame | did the provider's `if` fire? is the device's message ever written (a `BSK_WARNING … not properly initialized` in the world log is the plant telling you)? is the row landed but disabled at boot by a size disagreement, which is reported by row name? |
-| `FIT DENIED: bus streams <part> … the manifest denies` | the world streams a frame its own manifest does not claim | almost always `bskforge_types`: the list must name the hardware whose readings are in the container. A deliberate injection produces this too — the world log prints the injection, so read that before believing the alarm |
-| `FIT SILENT: manifest claims <row> id <n> but no frame carried it` | the manifest claims an instance id that never appeared in any frame of that row | the device exists? its render loop runs? every frame carries the id (`instance_field`) in 1..32? A row-level SILENT outranks an id-level one — if the part also shows silent, fix that first |
-| `FIT DENIED: bus streams <row> id <n> that the manifest denies` | a frame carries an id the fleet file never mounted | a duplicate mount whose id no block declared, or a hand-injected manifest id; the world log prints injections loudly |
-| `FIT ABORT: firmware built from registry A, world runs B` | the mission is **refusing to fly**: bytes decoded under the wrong layout are not knowledge. The world stalls shortly after | you edited a row without running `emit_frames`, or ran it without rebuilding the mission, or you are booting a container from an older tree. Fix: `emit_frames` → `edslink/build.sh` → `mission_build.sh`. The offline mirrors fail in the same situation, before a fleet ever does |
-| no `FIT …` line at all | the link never heard a manifest | read the world's log: it died before the first tick |
-| `FIT MATCHED` once, then silence | correct | verdicts fire on transitions. A verdict repeating at 1 Hz would drown the console it reports to |
+| `FIT MATCHED: declared=… streamed=… registry=…` | all views agree | nothing; a spacecraft with no parts reports `declared=00000000` |
+| `FIT SILENT: manifest claims <part> … bus never streamed it` | the scenario declares the device but no frame arrived | does the property return true? is the device message ever written (look for `BSK_WARNING … not properly initialized` in the world log)? was the row disabled at boot by a size mismatch? |
+| `FIT DENIED: bus streams <part> … the manifest denies` | a frame arrived for an undeclared part | usually `bskforge_types` is missing a type; an injected fault also causes this and is printed in the world log |
+| `FIT SILENT: manifest claims <row> id <n> but no frame carried it` | a declared instance id never appeared | does the device exist and run? does every frame carry its id (`instance_field`, 1..32)? fix a row-level SILENT first |
+| `FIT DENIED: bus streams <row> id <n> that the manifest denies` | a frame carries an undeclared id | a duplicate mount or an injected id |
+| `FIT ABORT: firmware built from registry A, world runs B` | the flight software refuses to run with a different registry; the world then stalls | run `emit_frames`, `edslink/build.sh` and `mission_build.sh`, or you are booting old firmware. Offline tests fail first in this case |
+| no `FIT …` line | no manifest arrived | the world died before the first tick; read its log |
+| `FIT MATCHED` once, then nothing | correct | reports are printed on change only |
 
-Two behaviours that look like bugs and are not. The handshake frame leads the tick,
-but the barrier re-sends its rate frame every half second while a manifest arrives
-once a second, so a mission may decode a tick or two before its first manifest
-lands and an abort engages. And no verdict is issued during the first few
-manifests: agreement measured over an empty bus is not agreement.
+The first tick or two may decode before the first manifest arrives, and no
+report is issued for the first few manifests.
 
-To reproduce a verdict deliberately — every run announces that it is injecting, so
-a planted lie can never be mistaken for a broken spacecraft:
+Fault injection, always announced in the world log:
 
 ```bash
-# A claim only produces a verdict if it DISAGREES with the fleet file, so for
-# FIT SILENT copy the scenario and delete the device's [[spacecraft.sensors]]
-# block first; concealment is the mirror image; a false digest needs no edit.
+# A report appears only when the injection disagrees with the scenario. For
+# FIT SILENT, copy the scenario and delete the device's block first.
 FIT_HIDE=gnss       bash scripts/fleet.sh up sim/scenarios/twin_ops.toml   # streams, manifest denies
-FIT_DIGEST=deadbeef bash scripts/fleet.sh up sim/scenarios/twin_ops.toml   # stale firmware: FIT ABORT
+FIT_DIGEST=deadbeef bash scripts/fleet.sh up sim/scenarios/twin_ops.toml   # wrong registry digest: FIT ABORT
 ```
 
-## When it goes wrong
+## Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `firmware: THE MISSION ON DISK WAS NOT BUILT FROM THIS TREE` | the provenance stamp on the binary disagrees with the sources it hashed | rebuild (`bash scripts/mission_build.sh`). `ORRERY_ALLOW_STALE=1` flies the old binary anyway and says so on every launch — for reproducing a bug against a binary you already have |
-| the mission build fails with a CMake source-directory error | `cfs_mission/build.sh` was run on the host; the cache remembers the container path | `bash scripts/mission_build.sh`, which is the container form |
-| a packet decodes as garbage, or the size audit fails | `container_bytes` disagrees with the XML, or the container has no explicit padding | run `bash edslink/build.sh all`, take its number, add `<PaddingEntry>` |
-| the EDS tool dies while parsing your XML | `--` inside an XML comment | remove it; there is no escape from this one |
-| a ground screen shows an array as nonsense | EDS arrays flatten to `_0 … _n`, and ground `ARRAY` items must be integer elements | expose the array as integer elements, or decode it as separate entries |
-| a quaternion comparison is wrong by a sign or a conjugate | Basilisk's `qInrtl2Case` is **scalar-first**; the truth wire's attitude is an MRP | compare representations as a representation-free angle, never componentwise |
-| a load into the ground system appears to succeed and changes nothing | loading a plugin version that is already loaded is a no-op | bump `GEM_VERSION` and reload |
-| the world stops advancing and prints `LOCKSTEP STALL` | a container refused the tick — usually after `FIT ABORT` | fix the mismatch; the stall is the correct behavior, not the bug |
-| telemetry is missing a packet that the flight software is sending | the host's message-queue depth truncates the bus pipes | a host precondition, printed by the fleet scripts; it costs observability, never physics |
+| `firmware: THE MISSION ON DISK WAS NOT BUILT FROM THIS TREE` | the firmware's provenance stamp does not match the sources | `bash scripts/mission_build.sh`; `ORRERY_ALLOW_STALE=1` runs the old firmware anyway and says so |
+| CMake source-directory error | `cfs_mission/build.sh` was run on the host | use `bash scripts/mission_build.sh` |
+| a packet decodes as garbage, or the size audit fails | `container_bytes` is wrong or padding is missing | run `bash edslink/build.sh all`, use its size, add `<PaddingEntry>` |
+| the EDS tool crashes on your XML | `--` in an XML comment | remove it |
+| a ground array shows nonsense | EDS arrays flatten to `_0 … _n`; ground `ARRAY` items need integer elements | use integer elements or separate entries |
+| a quaternion comparison is off by a sign or conjugate | Basilisk's `qInrtl2Case` is scalar-first; truth attitude is an MRP | compare by rotation angle, not by component |
+| a plugin load succeeds and changes nothing | same-version loads are ignored | bump `GEM_VERSION` and reload |
+| the world stops with `LOCKSTEP STALL` | a container refused a tick, usually after `FIT ABORT` | fix the mismatch |
+| telemetry is missing a packet the flight software sends | the host message-queue limit truncates bus pipes | raise `fs.mqueue.msg_max` to at least 32 |
 
-## What the registry cannot hold
+## What the registry does not hold
 
-Three facts a fleet file is structurally unable to carry:
+- **Message ids are per firmware; hardware is per scenario.** A MsgId is a
+  compile-time constant, so a scenario cannot set it.
+- **One device can feed several frames.** A star tracker fills both the
+  housekeeping bundle and the attitude frame; a manifest cannot express that
+  mapping without duplicating the wire schema.
+- **Acceptance bounds are not simulation parameters.** Keeping them out of the
+  scenario stops a scenario edit from loosening its own check; the row names
+  the field that holds the sigma instead.
+- **Device numbers.** Rows hold no sigmas, so they do not go stale when hardware
+  improves.
 
-- **Wire identity is per-firmware; hardware presence is per-fleet.** A MsgId is a
-  compile-time constant in the ground database and the beacon table. If the fleet
-  file declared it, two fleets could disagree about one binary.
-- **One device can feed several frames.** A single star tracker line can fill a
-  bundled housekeeping frame *and* a dedicated attitude frame. A manifest can say
-  "there is a star tracker"; it cannot say which containers that means without
-  becoming a second copy of the wire schema.
-- **The grading rubric is not a plant fact.** Putting acceptance bounds in the
-  world file means a plant edit can loosen its own test. Bounds live with the
-  registry, which is why a row names the field that carries a sigma rather than
-  storing the sigma.
+## Related
 
-And one thing the registry deliberately refuses to hold: **device numbers.** Rows
-carry no sigmas, so a row cannot go stale when a vehicle's hardware gets better.
-
-## Related documents
-
-- [data_provenance.md](data_provenance.md) — how the telemetry wire, the truth
-  wire and the command path are kept apart, and why truth never enters the
-  flight software.
+- [data_provenance.md](data_provenance.md): how telemetry, truth and commands are
+  kept apart.

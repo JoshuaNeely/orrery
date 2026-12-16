@@ -1,20 +1,8 @@
-"""The scene generator's pin: scryer.lock holds the version, and this module enforces it.
+"""scryer.lock is the only record of the renderer version, as a full 40-hex commit.
 
-A frame from a camera is evidence about the program that drew it, so the generator
-is a versioned part of a flight, not a tool a seat happens to have. scryer publishes
-no tags, which makes the commit the only version fact available and the reason the
-pin must be a full 40-hex commit: a branch name would move under a rebuild and
-silently change what every camera draws.
-
-The rules tested here are the ones that keep the lock the only copy of that fact:
-
-* the lock parses, names a 40-hex commit, and the home is an https clone URL;
-* neither the Dockerfile nor the build script carries a copy of the commit, so an
-  edited pin cannot be ignored by a build that reused a cached ARG line;
-* the build takes the pin as build args and checks the checkout against it, and the
-  paths the lock calls required are the paths the build actually checks;
-* the door stages the image by default, so a machine with no Rust toolchain and no
-  scryer checkout still flies cameras.
+scryer publishes no tags, so a commit is the only stable version. Checks: the lock is valid,
+no build file copies the commit, the image build takes the pin as build args and verifies the
+checkout, and the renderer defaults to the container image.
 """
 
 from __future__ import annotations
@@ -47,7 +35,7 @@ def _required_paths() -> list[str]:
 
 
 def test_the_lock_names_a_full_commit_at_an_https_home() -> None:
-    """No tags upstream means the commit is the only version fact, so it is full."""
+    """The lock names a full 40-hex commit and an https GitHub repository."""
     assert re.fullmatch(r"[0-9a-f]{40}", _lock_field("commit")), "a short pin is a moving pin"
     assert _lock_field("repository").startswith("https://github.com/"), (
         "a pin a fresh machine cannot clone unattended is not a pin"
@@ -55,25 +43,25 @@ def test_the_lock_names_a_full_commit_at_an_https_home() -> None:
 
 
 def test_the_required_paths_are_a_generator_and_its_assets() -> None:
-    """The check proves the clone holds something buildable and drawable."""
+    """The lock's [verify] paths include Cargo.lock, the binary source and the asset manifest."""
     paths = _required_paths()
     assert "Cargo.lock" in paths, "an unlocked build resolves dependencies the yard never ran"
     assert "crates/scryer/src/main.rs" in paths, "the lock's binary must be in the tree"
     assert "assets/MANIFEST" in paths, "a generator with no bodies draws a blank sky"
 
 
-# --- the pin stays in one file ------------------------------------------------
+# --- the pin lives only in scryer.lock -----------------------------------------
 
 
 def test_neither_build_file_copies_the_commit() -> None:
-    """A second copy of the pin is a second thing to forget to edit."""
+    """Neither the Dockerfile nor image.sh hard-codes a commit."""
     for path in (DOCKERFILE, IMAGE_SH):
         cited = re.findall(r"\b[0-9a-f]{40}\b", path.read_text(encoding="utf-8"))
         assert not cited, f"{path.name} hard-codes {cited[0]}: scryer.lock is the version"
 
 
 def test_the_build_takes_the_pin_as_args_and_checks_the_checkout() -> None:
-    """The lock is read by the script and passed in; the clone proves it landed."""
+    """image.sh passes the pin as a build arg; the Dockerfile verifies the checkout and paths."""
     image = IMAGE_SH.read_text(encoding="utf-8")
     assert "scryer_pin commit" in image, "the build reads the commit from scryer.lock"
     assert '--build-arg "SCRYER_REV=$scryer_rev"' in image, "the lock reaches the build"
@@ -86,11 +74,11 @@ def test_the_build_takes_the_pin_as_args_and_checks_the_checkout() -> None:
         assert path in dockerfile, f"scryer.lock requires {path}; the build never looks for it"
 
 
-# --- the door's default is the image -----------------------------------------
+# --- default renderer backend ------------------------------------------------
 
 
 def test_the_image_is_the_default_generator_and_the_host_build_is_named() -> None:
-    """A cold machine renders because the default needs nothing but docker."""
+    """renderer.sh defaults to the container backend; fleet.sh selects the host build explicitly."""
     renderer = RENDERER_SH.read_text(encoding="utf-8")
     assert 'BACKEND="${RENDERER_BACKEND:-container}"' in renderer, (
         "the default backend must be the one the image carries"

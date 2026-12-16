@@ -1,7 +1,7 @@
 """eds2cosmos: generate COSMOS cmd/tlm definitions and the gs_tcp MsgId table.
 
-Input  : the EDS XML of the pinned cFS checkout (the EDS is the single
-         source of truth) plus the mission define files (topic IDs).
+Input  : the EDS XML of the pinned cFS checkout plus the mission define files
+         (topic IDs).
 Output : OpenC3 ``.txt`` command/telemetry definitions for the SAT_CHIEF target
          and a C header (MsgId subscription table) for the generic ``gs_tcp``
          gateway app. Regenerate after any cFS bump; never hand-edit output.
@@ -34,19 +34,10 @@ TARGET = "SAT_CHIEF"
 
 
 def content_digest(nodes: Iterable[Any]) -> str:
-    """A fingerprint of WHAT a generated file was built from, not when.
+    """Return a digest of the inputs a generated file was built from.
 
-    This replaced a wall-clock stamp, and the clock cost more than it was worth:
-    regenerating unchanged defs rewrote six tracked files whose only difference
-    was the second they were written, so "did the wire schema move?" could not be
-    read off a diff, and a test comparing two emissions failed whenever the two
-    calls happened to straddle a second boundary. A digest of the schema is
-    byte-stable and strictly more informative: an unchanged digest means the
-    inputs did not move, and a changed one means a decoder somewhere needs to be
-    rebuilt - which is the sentence the header exists to support.
-
-    Pinned by ``tests/test_codegen_idempotence.py``, which demands that
-    regeneration reproduce the committed bytes exactly.
+    Byte-stable across runs, so regeneration reproduces committed output exactly;
+    a changed digest means the wire schema changed.
     """
     digest = hashlib.sha256()
     for node in nodes:
@@ -81,10 +72,8 @@ def _emit_item(item: Item, seen: set[str], is_cmd: bool) -> list[str]:
         name = f"{base}_{suffix}"
         suffix += 1
     seen.add(name)
-    # description rule: the EDS prose the model resolved (entry > type >
-    # nothing), else the field's own name spoken as words - never a string
-    # about how the file was built. Defs quote descriptions in double
-    # quotes, so any quote inside becomes a typographic one.
+    # EDS description (entry, then type), else the humanized field name.
+    # Descriptions are double-quoted in defs, so inner quotes become single.
     desc = (
         "alignment padding"
         if isinstance(item, Padding)
@@ -103,9 +92,8 @@ def _emit_item(item: Item, seen: set[str], is_cmd: bool) -> list[str]:
             "binary": "BLOCK",
         }[item.cbase]
         cbase = item.cbase
-    # non-header items are C struct fields: target-native (little) order;
-    # padding/string/binary have no meaningful endianness (and sub-byte LE
-    # is invalid)
+    # Non-header items are little-endian C struct fields; padding, strings,
+    # binary and sub-byte fields carry no endianness.
     le = (
         not isinstance(item, Padding)
         and cbase not in ("binary", "string")
@@ -141,12 +129,10 @@ def _emit_item(item: Item, seen: set[str], is_cmd: bool) -> list[str]:
 
 
 def _emit_packet_lines(pkt: Packet, target: str = TARGET) -> list[str]:
-    """OpenC3 def lines straight off the model item chain.
+    """Return OpenC3 def lines for a packet's flattened EDS items.
 
-    The flattened EDS items already include the full CCSDS primary and cFS
-    secondary headers, so no layout is hardcoded here; the first 16 bits
-    (VersionId/SecHdrFlags/AppId) become the identifying PKTID field and
-    FunctionCode becomes the dispatch ID parameter for commands.
+    The first 16 header bits become the PKTID id field; FunctionCode becomes
+    the command ID parameter.
     """
     is_cmd = pkt.direction == "cmd"
     if len(pkt.items) < 3 or sum(i.bits for i in pkt.items[:3]) != 16:
@@ -178,24 +164,16 @@ def _emit_packet_lines(pkt: Packet, target: str = TARGET) -> list[str]:
 
 
 def _def_digest_view(pkt: Packet) -> str:
-    """The packet facts the COSMOS defs are built from - and only those.
+    """Return the packet fields the COSMOS defs encode, for the digest.
 
-    A digest must answer "does a decoder need rebuilding?", so the defs'
-    digest covers what the def text encodes. It deliberately excludes
-    subtype_payloads: model knowledge for the flight command dictionary and
-    the ground ATS composer, invisible in the flat cmd defs - including it
-    would claim a schema move on every change that cannot move a byte.
-
+    Excludes subtype_payloads, which the flat command defs do not contain.
     """
     view = {k: v for k, v in asdict(pkt).items() if k != "subtype_payloads"}
     return json.dumps(view, sort_keys=True, default=str)
 
 
 def _fc_packet_name(pkt_name: str, fc_name: str) -> str:
-    """Dispatch commands get dictionary names of their own.
-
-    SC_CMD.StartAtsCmd is SC_START_ATS, CFE_TBL_CMD.LoadCmd is CFE_TBL_LOAD.
-    """
+    """Return the dictionary name of a dispatched command (SC_CMD.StartAtsCmd -> SC_START_ATS)."""
     base = pkt_name[:-4] if pkt_name.endswith("_CMD") else pkt_name
     snake = (
         re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", fc_name)
@@ -208,11 +186,7 @@ def _fc_packet_name(pkt_name: str, fc_name: str) -> str:
 def _emit_subtype_lines(pkt: Packet, fc_name: str, target: str = TARGET) -> list[str]:
     """Emit one COMMAND packet per dispatched function code.
 
-    The parent's header, FUNCCODE pinned to this code as both STATE and
-    default, and the union payload this code actually carries. cFS hides those
-    payloads behind a union the flat def cannot hold - which is a reason to
-    give each FC its own packet, never a reason to make operators hand-pack
-    bytes.
+    Each has the parent's header, FUNCCODE fixed to that code, and that code's payload.
     """
     leaves = pkt.subtype_payloads[fc_name]
     fc = pkt.function_codes[fc_name]
@@ -242,8 +216,7 @@ def _emit_subtype_lines(pkt: Packet, fc_name: str, target: str = TARGET) -> list
 def emit_cosmos(packets: list[Packet], target: str = TARGET) -> tuple[str, str]:
     """Return (cmd_defs_text, tlm_defs_text); target is the COSMOS target name.
 
-    Every vehicle's defs are generated the same way (heterogeneity is an
-    input, not a fork): only the target column and file names move.
+    Only the target name and file names differ between vehicles.
     """
     header = (
         f"# AUTO-GENERATED by codegen/eds2cosmos from cFS EDS "
@@ -260,25 +233,16 @@ def emit_cosmos(packets: list[Packet], target: str = TARGET) -> tuple[str, str]:
     return "\n\n".join(cmd_chunks) + "\n", "\n\n".join(tlm_chunks) + "\n"
 
 
-# Packets whose shipped cFS EDS XML does NOT describe the runtime
-# (CFE_EDS_ENABLED=false) message. Excluded from BOTH the ground defs and the
-# beacon subscription: a wrong def misidentifies live traffic, and a
-# subscription without a def is an UNKNOWN-packet storm on the ground.
-# An entry is honored in both directions, offline: the packet appears in
-# neither the ground defs nor the beacon subscription. Drop an entry when
-# the XML (or cFS) is fixed upstream.
+# Packets whose cFS EDS XML does not match the runtime (CFE_EDS_ENABLED=false)
+# layout. Excluded from both the ground defs and the downlink subscription.
+# Remove an entry once upstream fixes the XML.
 MODEL_DRIFT_EXCLUSIONS = {
     "CF_HK_TLM": "CF EDS XML does not match the default (non-EDS) CF_HkPacket "
     "layout: modeled 94 B vs 184 B observed on the wire (QueueIdx/counter drift)",
 }
 
-# Packets that are legitimate on the bus but must never reach the ground feed
-# by design: the lockstep barrier ack is link protocol - fcs answers
-# every processed sensor frame, which is exactly the chatter an operator must
-# not see. Excluded from the defs as well, on purpose: if it ever leaked onto
-# the beacon, COSMOS stamps it UNKNOWN, so the absence of a def is the
-# tripwire, not an oversight. This is drift's mirror image - not "the def is
-# wrong" but "there must be no def".
+# Bus-internal packets that never go to the ground. They have no defs either,
+# so a leak onto the downlink shows up in COSMOS as UNKNOWN.
 BEACON_EXCLUSIONS = {
     "BSK_LINK_STEP_ACK_TLM": "lockstep barrier ack (fcs -> bsk_link -> sim): bus-internal",
     "BSK_LINK_FIT_STATE_TLM": (
@@ -288,13 +252,13 @@ BEACON_EXCLUSIONS = {
 
 
 def mission_packets(packets: Iterable[Packet]) -> list[Packet]:
-    """All packets minus drift exclusions and bus-internal exclusions."""
+    """Return all packets minus the drift and bus-internal exclusions."""
     drop = MODEL_DRIFT_EXCLUSIONS.keys() | BEACON_EXCLUSIONS.keys()
     return [p for p in packets if p.name not in drop]
 
 
 def woken_app_names(scenario: Path, vehicle: str) -> set[str]:
-    """The vehicle's wake list, straight from the door's own generator."""
+    """Return the vehicle's app list from the startup-script generator."""
     from codegen.emit_startup import load_apps, select_apps
     from sim.parts import load_registry
 
@@ -303,15 +267,9 @@ def woken_app_names(scenario: Path, vehicle: str) -> set[str]:
 
 
 def scope_packets(packets: Iterable[Packet], woken: set[str]) -> list[Packet]:
-    """The dictionary a vehicle earns: every packet its wake list can answer.
+    """Return the packets of apps this vehicle boots, plus all CFE_* core packets.
 
-    The ground-scope seam of the wake list (docs/what_the_scenario_rules.md):
-    a command stays in the dictionary only while its owning app is on the
-    boot record, so the station never offers a button for an organ the
-    scenario never grew. CFE_* packages belong to the core - the core always
-    boots, so nobody can scope them away. A package no app claims is the
-    lying-registry shape this bench refuses everywhere else: the door names
-    it instead of letting a packet scope itself into (or out of) existence.
+    A package that no app claims is an error (docs/what_the_scenario_rules.md).
     """
     from codegen.emit_startup import StartupDoorError, load_apps
 
@@ -339,12 +297,9 @@ def scope_packets(packets: Iterable[Packet], woken: set[str]) -> list[Packet]:
 
 
 def emit_c_table(packets: list[Packet], cfs_sha: str) -> str:
-    """C header: the gs_tcp MsgId subscription table (downlink telemetry only).
+    """Return the gs_tcp MsgId subscription table header (telemetry only).
 
-    Commands are deliberately NOT subscribed: they are consumed by their apps,
-    but the ones scheduled onto the bus (sch_lab wake-ups) would otherwise be
-    forwarded on the beacon, where the ground can only reject them as UNKNOWN
-    packets. Command traffic belongs on the uplink, not on the beacon.
+    Commands are not subscribed, so scheduler wake-ups never reach the downlink.
     """
     tlms = [pkt for pkt in packets if pkt.direction == "tlm"]
     lines = [
@@ -379,32 +334,17 @@ def emit_c_table(packets: list[Packet], cfs_sha: str) -> str:
 
 
 def command_dictionary(packets: list[Packet]) -> dict[tuple[int, int], tuple[str, int]]:
-    """(MsgId, Fc) -> (name, payload bytes): what the spacecraft can judge.
+    """Return the command dictionary: (MsgId, Fc) -> (name, payload bytes).
 
-    The one source of the schedulable-command rule. Since sps retired
-     the only consumer is the ground: sim/ats_compose refuses an
-    ATS entry against these rows before any byte ships. Rows come from the
-    same EDS model that emits the COSMOS cmd defs, so a command the operator
-    can send is by construction a command the ground can name and pack -
-    unknown MsgId/Fc and wrong payload length are refusals with a name
-    attached, never silently executed garbage. Flight still judges what
-    arrives, in its own two ways: exact struct size at dispatch, meaning in
-    the target app.
-
-    One row per (MsgId, function code): FC-dispatched packets contribute a
-    row per declared subtype, at that subtype's own payload length when the
-    EDS gives it a payload (flight dispatches exact struct sizes, so SC's
-    StartAtsCmd is packed at 4 bytes - AtsNum plus pad - not the parent
-    CMD's 0); plain and payload-bearing packets carry FC 0 (the house
-    convention the COSMOS defs already use).
+    sim/ats_compose validates ATS entries against it. FC-dispatched packets have
+    one row per subtype at that subtype's payload length (SC StartAtsCmd is 4
+    bytes); other packets have one row at FC 0.
     """
     cmds = [pkt for pkt in packets if pkt.direction == "cmd"]
     rows: dict[tuple[int, int], tuple[str, int]] = {}
     for pkt in cmds:
         base_payload = pkt.total_bytes() - 8  # primary(6) + FC + checksum
-        # FC-dispatch packets get packet-qualified subtype names (a bare
-        # "NoopCmd" is meaningless across 59 packets); plain/payload packets
-        # are single-row at FC 0 and carry their own name.
+        # FC-dispatched subtypes are named PKT.Subtype; other packets use their own name.
         codes = (
             {f"{pkt.name}.{name}": fc for name, fc in pkt.function_codes.items()}
             if pkt.function_codes
@@ -446,35 +386,28 @@ def build_eds(cfs: Path, mission_defs: Path) -> Eds:
     mission_files = sorted(mission_defs.glob("*.xml"))
     if not mission_files:
         raise SystemExit(f"no mission define XMLs under {mission_defs}")
-    # mission/apps/<APP>/eds packages shadow their core namesakes INSIDE load_eds;
-    # passing them here is how the ground's runtime model speaks the graft's wire
+    # mission/apps/<APP>/eds packages override core packages of the same name.
     return load_eds(cfs, mission_files, extra_files=mission_app_xml_files())
 
 
 # ---------------------------------------------------------------------------
-# The truth stream: BSK_LINK/TruthState is a bare EDS container - no TopicId
-# by design (the tripwire test guarantees no TRUTH packet can exist in cFS),
-# so it never appears in packets(). The truth target's defs are generated
-# from the bare containers directly, behind a tiny GROUND-owned header. The
-# no-forging rule guards the FLIGHT hop; this frame never crosses the
-# satellite boundary, so the ground may define its own protocol - and it must,
-# because COSMOS needs an id item to identify a headerless stream. Two packets
-# ride the stream now (state, contact): the gateway stamps the id from the
-# ZMQ topic it arrived on, and COSMOS routes by the id item.
+# Truth stream: the BSK_LINK truth containers have no TopicId, so they never
+# exist in cFS. Their COSMOS defs use a 4-byte ground header whose id the
+# truth gateway sets from the ZMQ topic.
 TRUTH_CONTAINER = "BSK_LINK/TruthState"
 TRUTH_CONTACT_CONTAINER = "BSK_LINK/ContactState"
 TRUTH_GATE_CONTAINER = "BSK_LINK/GateState"
 TRUTH_PKG = "BSK_LINK"
-TRUTH_PACKET_ID = 1  # the state frame: the stream's first packet type
-TRUTH_CONTACT_PACKET_ID = 2  # the access verdict (contact rung), same framing
-TRUTH_GATE_PACKET_ID = 3  # the gateway's OWN state: who is gating, at what verdict
+TRUTH_PACKET_ID = 1  # truth state
+TRUTH_CONTACT_PACKET_ID = 2  # ground contact state
+TRUTH_GATE_PACKET_ID = 3  # gateway contact-gating state
 TRUTH_HEADER_BYTES = 4
 
 
 def _emit_truth_packet(
     items: list[Item], target: str, packet: str, packet_id: int, blurb: str
 ) -> list[str]:
-    """One TRUTH-target TELEMETRY block: ground header + opaque EDS payload."""
+    """Return one TRUTH-target TELEMETRY block: ground header plus EDS payload."""
     lines = [
         f'TELEMETRY {target} {packet} BIG_ENDIAN "{blurb}"',
         f"  APPEND_ID_ITEM PACKET_ID 8 UINT {packet_id} "
@@ -493,10 +426,7 @@ def emit_cosmos_truth(
 ) -> str:
     """Return the tlm defs text for a vehicle's TRUTH target (no cmd defs).
 
-    Absence-of-cmd-def is a tripwire, like STEP_ACK's beacon exclusion:
-    the truth side has no actuators, so the truth target has no commands,
-    and a command attempt fails in the ground system before it can reach
-    any wire.
+    The truth target has no commands, so COSMOS rejects any command attempt.
     """
     lines = [
         f"# AUTO-GENERATED by codegen/eds2cosmos from cFS EDS "

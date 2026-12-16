@@ -1,15 +1,9 @@
 #!/bin/bash
-# orrery_defs/cpu1/container-start: boot this craft on ITS startup table.
+# Boot this vehicle's cFS core on its own startup table.
 #
-# The yard door (scripts/fleet.sh) lands one ES startup table per vehicle
-# beside the core (cf/cfe_es_startup.<vehicle>.scr, derived by
-# codegen/emit_startup from the scenario + registry). With ORRERY_VEHICLE
-# set - compose.yml sets it per craft service - this script lands that
-# table and SAYS so on the record; the fleet boot wait reads the sentence,
-# so a vehicle silently booting the image fallback is a refused boot, not a
-# quiet coincidence. Without it (a hand-run `docker compose up`) the image's
-# own build-time table boots, which is the all-parts union: every app, the
-# way the yard booted before the table became a deploy-time artifact.
+# With ORRERY_VEHICLE set (compose.yml sets it), copy cf/cfe_es_startup.<vehicle>.scr
+# over the default table and log "scenario door", which scripts/fleet.sh waits for.
+# Otherwise boot the build's all-parts table.
 
 TABLE="cf/cfe_es_startup.scr"
 if [ -n "${ORRERY_VEHICLE:-}" ] && [ -f "cf/cfe_es_startup.${ORRERY_VEHICLE}.scr" ]; then
@@ -22,19 +16,8 @@ else
     echo "container-start: startup table: build default"
 fi
 
-# A fresh craft boots with an EMPTY recorder's stage. The store's inventory is a
-# census published at ES boot, so this is the only moment the sweep can run from
-# here: sweep after the core starts and you delete the proof the census is alive
-# (learned at rc=1, when a sweep placed at world boot broke
-# startup-table's "the store signed no inventory"). The law - what is swept, the
-# loud sentence, and how FRESH_STORE=0 travels as cf/KEEP_STORE scoped to the
-# scenario it was seeded for - lives in scripts/store_stage.sh, which
-# scripts/fleet.sh up also speaks. This door exists because the yard has a second
-# road into a flight: a bench that `docker run`s its own craft never passes
-# through `up`, and the first full ladder inherited 132 frames that way.
-# The fence is found by walking up from the craft's own directory rather than by
-# counting levels: the build tree sits at different depths on the host, in a
-# container mounted at /work, and behind whatever symlinks an operator keeps.
+# Empty the onboard store before the core starts (scripts/store_stage.sh): the
+# store publishes its manifest at boot. Find the script by walking up from $PWD.
 SWEEP=""
 probe="$PWD"
 while [ -n "$probe" ] && [ "$probe" != "/" ]; do
@@ -55,7 +38,5 @@ bash "$SWEEP" sweep --who "container-start (${ORRERY_VEHICLE:-craft})" \
     exit 1
 }
 
-# exec, so the core is the process the container signals: a plain call leaves a
-# bash between the stop and the flight software, and the grace expires into a
-# SIGKILL that the core never sees.
+# exec so the container's SIGTERM reaches the core.
 exec ./core-cpu1

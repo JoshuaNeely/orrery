@@ -1,4 +1,4 @@
-"""Burn acceptance client: quota door, per-tick stream, both ledgers.
+"""Burn acceptance client: burn commands, refusals, BURNSTOP and truth-vs-HK impulse.
 
 Requires the mission running (gs_tcp :5050/:5051) with the burn scenario in
 lockstep (``forge_scenario --zmq --pace --scenario sim/scenarios/burn.toml``).
@@ -39,10 +39,7 @@ TICK_S = 1.0  # control tick period of the simulation
 
 
 class TruthWatcher:
-    """The sim's truth PUB, ground-side: the applied ledger.
-
-    Raw 176 B frames (22 LE f64) on topic TRUTH, one per lockstep tick.
-    """
+    """Subscriber to the simulation truth PUB: 22 little-endian f64 per lockstep tick."""
 
     def __init__(self, truth_dial: str) -> None:
         """Subscribe to the sim's truth PUB for this instance's port block."""
@@ -67,10 +64,10 @@ class TruthWatcher:
 
 
 class BurnLog:
-    """Beacon-side record: HK claims, the burn-frame stream, events."""
+    """Telemetry-side record of FCS HK, burn frames and events."""
 
     def __init__(self, pkts: dict) -> None:
-        """Cache the EDS packet models; decode happens once per field, not per frame."""
+        """Cache the EDS packet models and event field offsets."""
         self.sensor = pkts["BSK_LINK_SENSOR_FRAME_TLM"]
         self.torque = pkts["BSK_LINK_TORQUE_COMMAND_TLM"]
         self.hk = pkts["FCS_HK_TLM"]
@@ -87,7 +84,7 @@ class BurnLog:
         self.texts: dict[tuple[str, int], str] = {}
 
     def feed(self, msgid: int, pkt: bytes) -> None:
-        """Decode one beacon packet into the claim-side record."""
+        """Decode one telemetry packet into the record."""
         if msgid == self.sensor.msgid:
             self.sensor_frames.add(
                 int(struct.unpack_from("<Q", pkt, self.sensor.byte_offset(".Frame"))[0])
@@ -148,17 +145,14 @@ def hk_field(log: BurnLog, key: str) -> float:
 
 
 class LegLedger:
-    """The world's applied books, split per burn.
+    """Per-burn impulse and fuel deltas from the cumulative truth rows.
 
-    BurnImpulseAppliedNs and FuelSpentKg are cumulative since boot, so each
-    burn's delta needs a boundary: truth row BurnId (17), the craft ordinal of
-    the last APPLIED tick, never a wall clock. An era's delta is final at the
-    frame before BurnId steps, because the world applies nothing outside a
-    burn.
+    Burns are delimited by truth row BurnId; a burn's delta is final at the
+    frame before BurnId steps.
     """
 
     def __init__(self, *, with_fuel: bool = True) -> None:
-        """Open the books. `with_fuel` is False where the spacecraft has no tank."""
+        """Set `with_fuel` False when the spacecraft has no tank."""
         self.with_fuel = with_fuel
         self.expected: dict[int, tuple[float, float | None]] = {}
         self.records: dict[int, dict[str, float]] = {}
@@ -166,8 +160,7 @@ class LegLedger:
         self._base: tuple[float, ...] | None = None
         self._prev: tuple[float, ...] | None = None
         self._last_id: float | None = None
-        # the highest ordinal whose era is booked (or gapped): the cursor that
-        # decides whether a frame opens a NEW era, not the last frame seen
+        # Highest burn id already recorded; a frame with a higher id opens a new burn.
         self._closed_through: int = 0
 
     def declare(self, burn_id: int, claimed_ns: float, claimed_kg: float | None = None) -> None:
@@ -175,7 +168,7 @@ class LegLedger:
         self.expected[int(burn_id)] = (float(claimed_ns), claimed_kg)
 
     def observe(self, latest: Sequence[float]) -> None:
-        """Feed one decoded truth frame; close eras the frame proves ended."""
+        """Feed one decoded truth frame and close any burn it shows has ended."""
         burn_id = latest[TRUTH_BURN_ID]
         row = (
             latest[IMPULSE],
@@ -184,40 +177,29 @@ class LegLedger:
             latest[FUEL_STARVED] + latest[FUEL_THROTTLED] if self.with_fuel else 0.0,
         )
         if self._last_id is not None and burn_id != self._last_id and self._open is not None:
-            # The era ended. The frame BEFORE this one is the era's last word:
-            # this frame's cumulative rows already carry the new era's first
-            # tick.
+            # This frame already carries the next burn's first tick; close on the previous one.
             assert self._prev is not None and self._base is not None, (
                 "an open era always has a previous frame to read its delta from"
             )
             self._close(self._open, self._prev, self._base)
             self._open = None
         if self._open is None and burn_id > self._closed_through:
-            # A new era begins at the frame that first carries it; its cost in
-            # the cumulative rows starts at the previous frame.
+            # A new burn's baseline is the previous frame's cumulative rows.
             self._open = int(burn_id)
             self._base = self._prev if burn_id > 1 else (0.0, 0.0, 0.0, 0.0)
         self._prev = row
         self._last_id = burn_id
 
     def settled(self, latest: Sequence[float], burn_id: int) -> bool:
-        """True only once this burn's era has ended on the wire.
-
-        BurnId ahead of the burn, or no open era with BurnId equal: either way
-        the rows can no longer move. BurnId equal with an open era is mid-burn:
-        the world's last tick may still be in flight.
-        """
+        """True once this burn has ended in the truth stream and its rows can no longer move."""
         burn_now = int(latest[TRUTH_BURN_ID])
         return burn_now > int(burn_id) or (self._open is None and burn_now == int(burn_id))
 
     def close(self, burn_id: int, latest: Sequence[float], *, force: bool = False) -> None:
-        """Record a burn's final numbers, if the wire says the era ended.
+        """Record a burn's final numbers, or a gap if it has not settled.
 
-        A close attempted before settled() is recorded as a gap, not a number.
-        force=True is for a run's last burn: with no next era there is no
-        ordinal step to prove the end, so the caller owes the settle - its own
-        stage discipline must have proven the craft closed the door and given
-        the world's last tick time to reach the wire.
+        force=True closes the last burn of a run, which has no following BurnId
+        step; the caller must already know the burn ended.
         """
         burn_id = int(burn_id)
         if burn_id in self.records or self._prev is None:
@@ -230,7 +212,7 @@ class LegLedger:
         self._close(burn_id, self._prev, base)
 
     def expected_base(self, burn_id: int) -> tuple[float, ...]:
-        """The cumulative reading the era began from (burn 1 starts at zero)."""
+        """Return the cumulative rows the burn started from (burn 1 starts at zero)."""
         if burn_id <= 1:
             return (0.0, 0.0, 0.0, 0.0)
         prev = self.records.get(burn_id - 1)
@@ -265,13 +247,13 @@ class LegLedger:
         self.records[burn_id] = rec
 
     def report(self, name: str, burn_id: int) -> str:
-        """One burn's line: what the world delivered against what the plan priced."""
+        """Format one burn's applied impulse and fuel against the expected values."""
         rec = self.records.get(burn_id)
         if rec is None or not rec.get("settled", 0.0):
             return f"leg {name} (burn {burn_id}): NOT BOOKED - era never closed on the wire"
         d_ns = rec["impulse"]
         d_kg = rec["fuel"]
-        has_kg = d_kg == d_kg  # NaN: a spacecraft with no tank books no fuel, no rate, no flags
+        has_kg = d_kg == d_kg  # NaN when the spacecraft has no tank
         head = f"world applied {d_ns:.2f} N s"
         if rec["claimed_ns"] == rec["claimed_ns"]:
             head += f" of {rec['claimed_ns']:.1f} N s"
@@ -288,7 +270,7 @@ class LegLedger:
 def burn_packet(
     pkts: dict, force_n: float, duration_s: float, axis: tuple[float, float, float]
 ) -> bytes:
-    """One FCS_BURN ask: five doubles in EDS field order (Force, Duration, Axis)."""
+    """Build one FCS_BURN command: Force, Duration, Axis as five doubles."""
     burn = pkts["FCS_BURN"]
     return build_cmd(burn.msgid, 0, struct.pack("<5d", force_n, duration_s, *axis))
 
@@ -322,11 +304,9 @@ def main(argv: list[str] | None = None) -> int:
     last_pull = 0.0
 
     def pull_hk(force: bool = False) -> None:
-        """Pull HK on demand: HK rides a slow scheduler tick.
+        """Request FCS HK, at most once per second unless forced.
 
-        An HK published in reply to this command cannot predate any ground act
-        already uplinked, so each stage gets a fresh read without a cadence
-        race. Between beats: one pull per second.
+        A requested HK always postdates every command already sent.
         """
         nonlocal last_pull
         now = time.monotonic()
@@ -335,12 +315,12 @@ def main(argv: list[str] | None = None) -> int:
             last_pull = now
 
     def uplink(data: bytes) -> None:
-        """One ground act, then immediately demand the HK that proves it."""
+        """Send a command, then request HK."""
         client.send_packet(data)
         pull_hk(force=True)
 
     def require(cond: bool, verdict: str) -> None:
-        """Record a failure and keep flying: a half-run hides the second ledger."""
+        """Print a passed check, or record a failure and continue the run."""
         if cond:
             print(verdict)
         else:
@@ -371,8 +351,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             if stage == "refuse-nonsense":
-                # Wait for the HK that shows the refusal; the EVS event alone
-                # does not prove the ledger moved.
+                # Wait for HK to show the refusal count, not only the event.
                 if log.saw(FCS_APP, EVS_FCS_BURN_REJ_EID) and hk_field(log, "refused") >= 1:
                     refused = hk_field(log, "refused")
                     require(
@@ -442,8 +421,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             if stage == "stop":
-                # forwarded>=3 means this HK is from burn 1's era or later, so
-                # state==0 on it records the STOP, not a pre-open echo.
+                # forwarded>=3 places this HK after burn 1 opened, so state 0 is the stop.
                 if (
                     log.saw(FCS_APP, EVS_FCS_BURNSTOP_EID)
                     and hk_field(log, "burn_state") == 0
@@ -474,10 +452,8 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             if stage == "clock":
-                # last_id==2 places this HK in burn 2's era, so state==0 on it
-                # is the close. An HK from the idle gap after burn 1's stop
-                # (state 0, last_id 1) must not pass: freshness is proven by
-                # content, not by arrival order.
+                # last_id==2 places this HK in burn 2, so an idle HK left over
+                # from burn 1 (state 0, last_id 1) cannot pass.
                 if (
                     log.count(FCS_APP, EVS_FCS_BURN_DONE_EID) >= 1
                     and hk_field(log, "last_id") == 2

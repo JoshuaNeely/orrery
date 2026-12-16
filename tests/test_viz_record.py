@@ -1,10 +1,7 @@
-"""The VIZ FLIGHT RECORDER rules, offline: parse, grade, apply, and certify.
+"""`sim.viz_record` recording tools, offline: parse, grade, apply, manifest and repair.
 
-The parser reads the layout measured from real orrery recordings (module
-docstring of ``sim.viz_record``), so these tests build frames in that exact
-shape and demand the verdicts the bytes deserve. The full record run - a
-real world, a real renderer - was a live seat's and is retired; nothing here needs
-Basilisk's simulation, a socket, or a scene generator installed.
+Tests build frames in the layout documented in ``sim.viz_record``; no Basilisk simulation,
+socket or renderer is needed.
 """
 
 from __future__ import annotations
@@ -42,7 +39,7 @@ def _varint(n: int) -> bytes:
 
 
 def _field(field: int, wt: int, payload: bytes) -> bytes:
-    if wt == 2:  # length-delimited fields carry their size; the others don't
+    if wt == 2:  # length-delimited
         return _varint(field << 3 | wt) + _varint(len(payload)) + payload
     return _varint(field << 3 | wt) + payload
 
@@ -63,7 +60,7 @@ def _good_frames(n: int = 12, drift: float = 2000.0) -> list[bytes]:
 
 
 def test_read_frames_walks_the_measured_layout(tmp_path: Path) -> None:
-    """The parser's contract: sequence, nanosecond time, craft name, position."""
+    """`read_frames` returns sequence, nanosecond time, spacecraft name and position."""
     path = tmp_path / "flight.bin"
     path.write_bytes(_recording(_good_frames()))
     frames = read_frames(path)
@@ -73,7 +70,7 @@ def test_read_frames_walks_the_measured_layout(tmp_path: Path) -> None:
 
 
 def test_grading_passes_a_flying_world(tmp_path: Path) -> None:
-    """Rising times, a real span, a moved craft: the verdict says OK."""
+    """A recording with rising times, enough span and a moving spacecraft grades OK."""
     path = tmp_path / "flight.bin"
     path.write_bytes(_recording(_good_frames()))
     verdict = grade_recording(path, duration_s=6.0)
@@ -81,7 +78,7 @@ def test_grading_passes_a_flying_world(tmp_path: Path) -> None:
 
 
 def test_grading_refuses_a_frozen_world(tmp_path: Path) -> None:
-    """A world that never moved is a broken recorder, not a still frame."""
+    """A recording where nothing moves fails as frozen."""
     path = tmp_path / "frozen.bin"
     path.write_bytes(_recording(_good_frames(drift=0.0)))
     with pytest.raises(AssertionError, match="frozen"):
@@ -89,9 +86,9 @@ def test_grading_refuses_a_frozen_world(tmp_path: Path) -> None:
 
 
 def test_grading_refuses_time_that_runs_backwards(tmp_path: Path) -> None:
-    """Order is rule: a rewound stream is not a recording."""
+    """A recording whose times are not strictly rising fails."""
     frames = _good_frames()
-    frames[3], frames[7] = frames[7], frames[3]  # a swap is a rewind either way
+    frames[3], frames[7] = frames[7], frames[3]
     path = tmp_path / "rewind.bin"
     path.write_bytes(_recording(frames))
     with pytest.raises(AssertionError, match="not strictly rising"):
@@ -99,7 +96,7 @@ def test_grading_refuses_time_that_runs_backwards(tmp_path: Path) -> None:
 
 
 def test_grading_refuses_a_window_that_was_never_run(tmp_path: Path) -> None:
-    """The span must cover the ordered window, or the grade says so."""
+    """A recording shorter than the requested duration fails."""
     path = tmp_path / "short.bin"
     path.write_bytes(_recording(_good_frames()))
     with pytest.raises(AssertionError, match="spans"):
@@ -107,7 +104,7 @@ def test_grading_refuses_a_window_that_was_never_run(tmp_path: Path) -> None:
 
 
 def test_a_truncated_recording_says_so(tmp_path: Path) -> None:
-    """A half-written trailer raises; it never grades as a short flight."""
+    """A truncated final frame raises ValueError rather than grading as short."""
     path = tmp_path / "half.bin"
     whole = _recording(_good_frames())
     path.write_bytes(whole[:-30])
@@ -116,11 +113,11 @@ def test_a_truncated_recording_says_so(tmp_path: Path) -> None:
 
 
 def test_apply_recording_orders_the_world_to_write(tmp_path: Path) -> None:
-    """The knob lands on the loaded config before the builder reads it."""
+    """`apply_recording` enables headless visualization with the save file set."""
     from bskforge.loader import load_scenario
 
     config = load_scenario(SCENARIO)
-    # the committed face records nothing: recording is ordered at the door
+    # The committed scenario does not record.
     assert config.visualization.save_file is None
     out = apply_recording(config, tmp_path / "deep" / "run.bin")
     assert out.is_relative_to(tmp_path)
@@ -130,7 +127,7 @@ def test_apply_recording_orders_the_world_to_write(tmp_path: Path) -> None:
 
 
 def test_apply_recording_refuses_a_name_the_player_would_not_open() -> None:
-    """Only .bin joins the pairing rule between file and decoder."""
+    """`apply_recording` rejects file names that are not .bin."""
     from bskforge.loader import load_scenario
 
     config = load_scenario(SCENARIO)
@@ -141,18 +138,15 @@ def test_apply_recording_refuses_a_name_the_player_would_not_open() -> None:
 def test_manifest_certifies_the_decoder_generations(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The sidecar names scenario, world, orrery, and the generator it ages with.
+    """The manifest records scenario, simulation, run state and renderer identity.
 
-    The world cannot see the renderer - it connects a socket - so orrery leaves a
-    record where the world can read it, and the manifest copies what the record
-    says. With no record the sidecar says `unknown` rather than naming a renderer
-    nobody staged: a birth record with a guessed name on it is worse than
-    one with a blank.
+    Renderer identity comes from the file in ORRERY_RENDERER_RECORD; when it is unset or
+    unreadable the manifest says ``unknown``.
     """
     bin_path = tmp_path / "flight.bin"
     bin_path.write_bytes(_recording(_good_frames()))
 
-    # no record in the environment: admitted blank, never a guess
+    # No renderer record: identity is unknown.
     monkeypatch.delenv("ORRERY_RENDERER_RECORD", raising=False)
     side = write_manifest(bin_path, SCENARIO, 20.0, completed=True)
     assert side == manifest_path(bin_path) == tmp_path / "flight.manifest.json"
@@ -165,7 +159,7 @@ def test_manifest_certifies_the_decoder_generations(
     assert m["recording"]["completed"] is True
     assert m["recording"]["bytes"] == bin_path.stat().st_size
 
-    # orrery's record, read back verbatim
+    # A renderer record is copied into the manifest.
     record = tmp_path / "fleet_chief_renderer.json"
     record.write_text(
         '{"name":"scryer","version":"0.1.0","sha256":"f493094a3cb61e4c",'
@@ -182,8 +176,7 @@ def test_manifest_certifies_the_decoder_generations(
         "note": "the .bin ages with this generator",
     }
 
-    # a record that cannot be read is the same admitted blank: the recorder
-    # does not fall back to a version it happens to remember
+    # An unreadable record also gives unknown.
     monkeypatch.setenv("ORRERY_RENDERER_RECORD", str(tmp_path / "gone.json"))
     write_manifest(bin_path, SCENARIO, 20.0, completed=True)
     assert read_manifest(bin_path)["renderer"]["name"] == "unknown"
@@ -192,10 +185,10 @@ def test_manifest_certifies_the_decoder_generations(
 def test_grade_voice_demands_the_manifest(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The CLI refuses an unverified file until its birth record arrives."""
+    """The `grade` CLI fails without a manifest and passes with one."""
     bin_path = tmp_path / "flight.bin"
     bin_path.write_bytes(_recording(_good_frames()))
-    assert main(["grade", str(bin_path)]) == 1  # no sidecar: an artifact is not complete
+    assert main(["grade", str(bin_path)]) == 1
     assert "manifest" in capsys.readouterr().err
     write_manifest(bin_path, SCENARIO, None, completed=True)
     assert main(["grade", str(bin_path)]) == 0
@@ -205,7 +198,7 @@ def test_grade_voice_demands_the_manifest(
 def test_grade_voice_refuses_a_manifest_saying_incomplete(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A manifest admitting an unfinished run fails the grade at duration."""
+    """The `grade` CLI fails when the manifest says the run did not complete."""
     bin_path = tmp_path / "flight.bin"
     bin_path.write_bytes(_recording(_good_frames()))
     write_manifest(bin_path, SCENARIO, 6.0, completed=False)
@@ -217,20 +210,16 @@ def test_grade_voice_refuses_a_manifest_saying_incomplete(
 
 
 def _writer_holes(frames: list[bytes], every: int) -> tuple[bytes, list[bytes]]:
-    """Punch the writer's hole into a recording: announce a message, never write it.
+    """Drop every ``every``-th frame body but keep its length prefix.
 
-    This is the fault measured on the rendezvous recording, where
-    Basilisk's headless-camera path returns between the length prefix
-    (``vizInterface.cpp:1295``) and the body write (``:1398``): the file
-    keeps a prefix for every skipped frame and loses the payload - holes at
-    the render rate plus the run's opening messages, and the player calls
-    the result "parsing failed on message".
+    This reproduces Basilisk's headless-camera path, which returns between writing the length
+    prefix (``vizInterface.cpp:1295``) and the body (``:1398``).
     """
     out = bytearray()
     survivors: list[bytes] = []
     for idx, frame in enumerate(frames, start=1):
         if idx % every == 0:
-            out += _varint(len(frame))  # the prefix survives; the body does not
+            out += _varint(len(frame))
             continue
         out += frame
         survivors.append(frame)
@@ -238,11 +227,7 @@ def _writer_holes(frames: list[bytes], every: int) -> tuple[bytes, list[bytes]]:
 
 
 def test_the_writer_hole_breaks_the_classic_walk(tmp_path: Path) -> None:
-    """A body dropped behind its own length prefix desynchronises the stream.
-
-    The record for the repair: the holed recording must NOT teardown clean, or the
-    repair below would be curing a symptom nobody has.
-    """
+    """A dropped body behind its length prefix breaks the varint-framed reader."""
     path = tmp_path / "holed.bin"
     holed, _ = _writer_holes(_good_frames(12), every=4)
     path.write_bytes(holed)
@@ -252,7 +237,7 @@ def test_the_writer_hole_breaks_the_classic_walk(tmp_path: Path) -> None:
 
 
 def test_repair_restores_a_tape_whose_bodies_the_writer_dropped(tmp_path: Path) -> None:
-    """The payloads are intact; only the index lies. Repair is the index fix."""
+    """`repair_recording` drops orphan prefixes and keeps every intact frame byte for byte."""
     frames = _good_frames(12)
     holed, survivors = _writer_holes(frames, every=4)
     src = tmp_path / "holed.bin"
@@ -262,17 +247,17 @@ def test_repair_restores_a_tape_whose_bodies_the_writer_dropped(tmp_path: Path) 
     assert report["orphan_prefixes_dropped"] == 3
     assert report["frames"] == 9
     assert report["changed"] is True
-    assert (tmp_path / "fixed.bin").read_bytes() == b"".join(survivors)  # byte for byte
+    assert (tmp_path / "fixed.bin").read_bytes() == b"".join(survivors)
 
     fixed = read_frames(tmp_path / "fixed.bin")
     assert [f.seq for f in fixed] == [s for i, s in enumerate(range(1, 13), start=1) if i % 4]
     assert all(b > a for a, b in pairwise(f.time_ns for f in fixed))
-    assert fixed[-1].seq == 11  # frame 12 was the last hole
-    assert fixed[-1].states["chief"][1] == pytest.approx(20_000.0)  # the flight survived
+    assert fixed[-1].seq == 11  # frame 12 was dropped
+    assert fixed[-1].states["chief"][1] == pytest.approx(20_000.0)
 
 
 def test_repair_of_a_conforming_tape_changes_nothing(tmp_path: Path) -> None:
-    """Healthy in, identical out: the repair is safe to run on anything."""
+    """Repairing a valid recording returns identical bytes."""
     src = tmp_path / "healthy.bin"
     src.write_bytes(_recording(_good_frames()))
     report = repair_recording(src, tmp_path / "same.bin")
@@ -284,7 +269,7 @@ def test_repair_of_a_conforming_tape_changes_nothing(tmp_path: Path) -> None:
 def test_repair_voice_reports_the_holes_it_closed(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The CLI names the count: a silent rewrite is not a record."""
+    """The `repair` CLI reports how many orphan prefixes it dropped."""
     holed, _ = _writer_holes(_good_frames(10), every=5)
     src = tmp_path / "holed.bin"
     src.write_bytes(holed)

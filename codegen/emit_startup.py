@@ -1,30 +1,21 @@
-"""emit_startup: the scenario decides which apps the core wakes.
+"""emit_startup: generate each vehicle's cFE ES startup table from its scenario.
 
-One ES startup table per vehicle, derived - never hand-written:
+Inputs:
 
-    registry/apps.toml         the inventory: every app, its boot fields,
-                               and whether it is plumbing (baseline) or
-                               payload authority (declared)
-    registry/parts.toml        a part that brings an app says so (fsw_apps)
-    the scenario file          what the vehicle actually mounts
+    registry/apps.toml         every app, its boot fields, and whether it is
+                               baseline or enabled by a part
+    registry/parts.toml        the apps each part needs (fsw_apps)
+    the scenario file          what the vehicle mounts
 
-The grammar rule (measured, from the pinned core's ES parser): records are
-eight comma-separated fields terminated by ';', and '!' ends the file -
-there are NO comments. So the generated table is pure records, and this
-module's docstrings are where the prose lives. A wake list must also be
-*coherent*: an app's entailments (``requires``) have to wake on the same
-bus, or the door refuses with a named sentence - "you asked for the
-manifest but no file-transfer engine" is caught here, not at request time.
+ES records are eight comma-separated fields ending in ';', and '!' ends the file;
+the format has no comments. An app's ``requires`` must also be selected or the
+table is refused. ``generate_startup.cmake``'s default table must equal this
+generator's all-apps list (tests/test_startup_table.py).
 
-The build-time default table (``generate_startup.cmake``, what a craft boots
-when no vehicle table landed) is pinned equal to this generator's all-parts
-list by tests/test_startup_table.py: two sources of one grammar, checked against
-each other, like every other surface here.
-
-    uv run python -m codegen.emit_startup                       # the all-parts table
+    uv run python -m codegen.emit_startup                       # the all-apps table
     uv run python -m codegen.emit_startup --scenario s.toml --vehicle chief
     uv run python -m codegen.emit_startup --scenario s.toml --vehicle chief \
-        --write cfs_mission/mission/build-chief/exe/cpu1/cf   # orrery door's step
+        --write cfs_mission/mission/build-chief/exe/cpu1/cf   # as fleet.sh runs it
 """
 
 from __future__ import annotations
@@ -41,19 +32,18 @@ from sim.parts import REPO, Part, load_registry, vehicle_mounted_types
 
 APPS_REGISTRY = REPO / "registry" / "apps.toml"
 
-# characters the ES startup grammar reserves: field, record, and file end.
-# A field containing one would silently rewrite the table's meaning.
+# ES startup format delimiters: field, record and file end; refused inside fields.
 _ES_RESERVED = (",", ";", "!")
 _ES_CLASSES = ("CFE_APP", "CFE_TASK", "CFE_LIB", "CFE_DRIVER")
 
 
 class StartupDoorError(ValueError):
-    """The wake list cannot be built; the sentence is the product."""
+    """Raised when a startup table cannot be built."""
 
 
 @dataclass(frozen=True)
 class AppRow:
-    """One inventory row: an app the core may wake, with its boot fields."""
+    """One app registry row with its ES boot fields."""
 
     name: str
     class_name: str
@@ -65,12 +55,9 @@ class AppRow:
     load: int
     baseline: bool
     requires: tuple[str, ...] = ()
-    # EDS packages whose ground definitions ride this app's wake-up (the
-    # ground-scope seam, codegen/eds2cosmos --scope-scenario).
+    # EDS packages included in ground defs when this app is selected (eds2cosmos --scope-scenario).
     eds_packages: tuple[str, ...] = ()
-    # Core-shipped apps are built by the core or the per-CPU lists, never by
-    # the scenario's build fragment (codegen/emit_applist): they answer for
-    # themselves on every image.
+    # Built by the core or per-CPU lists, never by the build fragment (codegen/emit_applist).
     core_shipped: bool = False
 
 
@@ -85,10 +72,9 @@ def _checked_field(name: str, field_name: str, value: str) -> str:
 
 
 def load_apps(path: Path = APPS_REGISTRY, parts: list[Part] | None = None) -> list[AppRow]:
-    """Every inventory row, in file order (the file order IS the boot order).
+    """Return every app registry row in file order, which is boot order.
 
-    ``parts`` is the parts registry for the cross-checks; the real one loads
-    by default, and tests may hand in a synthetic one.
+    ``parts`` is the parts registry for cross-checks; None loads the real one.
     """
     with path.open("rb") as fh:
         doc = tomllib.load(fh)
@@ -149,23 +135,19 @@ def load_apps(path: Path = APPS_REGISTRY, parts: list[Part] | None = None) -> li
 
 
 def _vehicle_mounted_types(doc: dict[str, Any], vehicle: str) -> set[str]:
-    """Every bskforge type this vehicle's scenario sections mount.
-
-    Lives in sim.parts (the ONE mount grammar: the screens generator
-    catalogs with the same words the wake door scopes with).
-    """
+    """Return every bskforge type this vehicle's scenario sections mount (see sim.parts)."""
     return vehicle_mounted_types(doc, vehicle)
 
 
 def declared_apps(parts: list[Part], mounted: set[str]) -> set[str]:
-    """The payload authorities a mounting vehicle wakes, via its rows."""
+    """Return the apps (fsw_apps) brought by the vehicle's mounted parts."""
     return {app for part in parts for app in part.fsw_apps if set(part.bskforge_types) & mounted}
 
 
 def select_apps(
     apps: list[AppRow], parts: list[Part], scenario: Path | None, vehicle: str | None
 ) -> list[AppRow]:
-    """The coherent wake list, in boot order. ``scenario=None`` is the union."""
+    """Return the selected apps in boot order; ``scenario=None`` selects all."""
     if scenario is None:
         selected = list(apps)
     else:
@@ -190,7 +172,7 @@ def select_apps(
 
 
 def render_rows(selected: list[AppRow]) -> list[str]:
-    """ES records: eight fields, ';' ends each; whitespace is the parser's to skip."""
+    """Render ES records: eight fields each, terminated by ';'."""
     return [
         f"{row.class_name}, {row.name}, {row.entry}, {row.short}, "
         f"{row.priority}, {row.stack}, {row.flags}, {row.load};"
@@ -201,27 +183,20 @@ def render_rows(selected: list[AppRow]) -> list[str]:
 def startup_table(
     apps: list[AppRow], parts: list[Part], scenario: Path | None, vehicle: str | None
 ) -> str:
-    """The whole wake-up record file: coherent, in boot order, comment-free."""
+    """Render the whole startup table in boot order."""
     return "\n".join(render_rows(select_apps(apps, parts, scenario, vehicle))) + "\n"
 
 
 def table_path(out_dir: Path, vehicle: str) -> Path:
-    """Where one vehicle's landed table lives, beside the core."""
+    """Return the path of one vehicle's startup table."""
     return out_dir / f"cfe_es_startup.{vehicle}.scr"
 
 
 def write_yard(out_dir: Path, scenario: Path, vehicles: list[str] | None = None) -> list[Path]:
-    """Land every vehicle's table, clearing stale doors first.
+    """Write every vehicle's startup table after deleting stale ones from the directory.
 
-    The teardown matters as much as the write: a leftover table from a dead
-    scenario would wake the next same-named vehicle on the last world's
-    authority list - the one failure mode a deploy-time artifact invites.
-
-    ``vehicles`` narrows the fleet to one bird: a plane
-    is ONE vehicle's facts, tables included, so fleet.sh lands each
-    vehicle's table into that vehicle's own plane directory. The teardown
-    stays fleet-wide for the directory it lands in - a plane must not keep
-    another bird's wake table lying beside its own.
+    ``vehicles`` limits writing to those vehicles; fleet.sh writes each into its
+    own build directory. Stale tables for any vehicle are still removed.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     for stale in out_dir.glob("cfe_es_startup.*.scr"):
@@ -243,11 +218,9 @@ def write_yard(out_dir: Path, scenario: Path, vehicles: list[str] | None = None)
 
 
 def check_yard(out_dir: Path, scenario: Path, vehicles: list[str] | None = None) -> list[str]:
-    """Recompute every landed table; return the sentences that disagree.
+    """Recompute every written table and return a message for each mismatch.
 
-    ``vehicles`` scopes the claim (the factory face checks each plane for
-    ITS bird alone - and a table of another bird present in a plane's cf/
-    is then named as an intruder, because it is one).
+    With ``vehicles``, a table for any other vehicle in the directory is also reported.
     """
     apps, parts = load_apps(), load_registry()
     crafts = scenario_vehicles(scenario)
@@ -271,7 +244,7 @@ def check_yard(out_dir: Path, scenario: Path, vehicles: list[str] | None = None)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """The door's command line: print one table, land a fleet's, or check them."""
+    """CLI entry: print one table, write a fleet's, or check them."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--scenario", type=Path, help="scenario file; omit for the all-parts union")
     parser.add_argument(

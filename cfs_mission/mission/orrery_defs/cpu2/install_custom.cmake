@@ -3,13 +3,7 @@ if (${SIMULATION} MATCHES "^native")
     install(PROGRAMS ${CMAKE_CURRENT_LIST_DIR}/container-start DESTINATION cpu2)
 endif()
 
-# The schedule table names the CF engine's MsgIds (registry/apps.toml: the
-# timer speaks to the core, cf, sc, fcs, obc_hk). The retired apps'-27 prebaked
-# purge retired the other twelve include feeds - their apps left the build,
-# so their msgid headers left the search path with them - along with the
-# to_lab subscription table, the SBN define, and the alternate/fixture
-# table files (sch_lab_table.c is the only mission-authored table left).
-# sc returns (sequence arc), and with it its msgid feed.
+# The schedule table uses cf and sc MsgIds, so it needs their include directories.
 set(APP_INCLUDE_TABLE_LIST
     $<TARGET_PROPERTY:cf,INCLUDE_DIRECTORIES>
     $<TARGET_PROPERTY:sc,INCLUDE_DIRECTORIES>
@@ -17,7 +11,7 @@ set(APP_INCLUDE_TABLE_LIST
 target_include_directories(sch_lab.table INTERFACE ${APP_INCLUDE_TABLE_LIST})
 target_compile_definitions(sch_lab.table INTERFACE)
 
-# The factory ships no sequences, here too: see cfs_mission/build.sh install().
+# sc's sample ATS/RTS tables are removed by cfs_mission/build.sh install().
 
 # This executes the startup script generator
 install(SCRIPT ${MISSION_DEFS}/generate_startup.cmake)

@@ -1,195 +1,145 @@
 # Adding a scenario
 
-New to scenarios? [Your first mission](your_first_mission.md) is the
-plain-language door; this page is the complete rulebook behind it.
+New to scenarios? Start with [your first mission](your_first_mission.md). This
+page is the full reference.
 
-A scenario file **is** a mission: one world, its vehicles, the hardware each
-carries, and — because the file is also what the flight software builds and
-boots from — which onboard organs exist at all. The everyday act of working on
-this project is writing a new one over known parts in known vehicles, and that
-is a single file. Everything else on this page is what the file implies.
+A scenario file defines a mission: one simulation, its spacecraft, and the
+hardware each carries. Because the flight software is built and booted from the
+same file, it also decides which apps exist on each spacecraft. If this page
+disagrees with the tooling, the tooling is right and this page needs fixing.
 
-Where a sentence here disagrees with what the tooling does, **the tooling is
-right and this file is a bug.**
+## 1. Start from the closest example
 
-## 1. Start from the closest plant
+Copy the nearest file in `sim/scenarios/` and edit it:
 
-The plants in `sim/scenarios/` differ in exactly the dimensions a mission
-differs in — copy the nearest and edit, don't write from scratch:
-
-| Plant | Shape |
+| Scenario | Contents |
 | --- | --- |
-| `chief.toml` | one vehicle, the operations plant: wheeled, sensed, no camera |
-| `twin_ops.toml` | two vehicles in one world, mounted differently — the heterogeneity record |
-| `camera_ops.toml` | the camera declared: a `[[camera]]` block and the part that brings it |
-| `camera_downlink.toml` | the camera with its file planes: a store the ground may request files from — the plant `scripts/mission.sh` flies |
-| `lunar_pair.toml` | two vehicles bound to each other in a SPICE world of Earth, Moon and Sun — the ephemeris record |
-| `lunar_speed.toml` | `lunar_pair`'s physics with the imagery off: the pace bench, seconds of world per second of wall |
-| `thermal_probe.toml` | one vehicle, one panel, one thermometer, into a shadow the kernels cast: the smallest kernels world and the yard's fast-scenario shape |
-| `downlink_probe.toml` | one vehicle, one site, one queue: 2e6 bits waiting on a 47 s pass — the traffic record, and the only plant that declares `[[downlinks]]` |
+| `chief.toml` | one spacecraft with wheels and sensors, no camera |
+| `twin_ops.toml` | two spacecraft in one simulation, with different hardware |
+| `camera_ops.toml` | a `[[camera]]` block and the part that brings it |
+| `camera_downlink.toml` | a camera plus an onboard store the ground can request files from; the scenario `scripts/mission.sh` flies |
+| `lunar_pair.toml` | two spacecraft on a bound relative orbit, with SPICE-placed Earth, Moon and Sun |
+| `lunar_speed.toml` | `lunar_pair` without imagery, for measuring simulation speed |
+| `thermal_probe.toml` | one spacecraft, one panel and one thermometer passing into shadow; the smallest SPICE scenario |
+| `downlink_probe.toml` | one spacecraft, one ground site and one queue (2e6 bits over a 47 s pass); the only scenario with `[[downlinks]]` |
 
-Every plant opens with the same three sections — `[simulation]` (duration, the
-world tick), `[world]` (one sun), `[environment]` (one magnetic field) — and
-then one `[[spacecraft]]` block per vehicle. Nothing anywhere declares a port
-or a ground identity.
+Every scenario starts with `[simulation]` (duration and time steps), `[world]`
+and `[environment]`, then one `[[spacecraft]]` block per spacecraft. No file
+declares ports or ground identities.
 
-Two things a **new** scenario owes that the plants above predate:
+New scenarios also need to:
 
-- **Its bodies come from the ephemeris.** Declare `[world.spice] enabled = true`,
-  an `epoch`, and the `[[world.gravities]]` the world pulls on. Hand-placed bodies
-  mean hand-placed sunlight: a shadow, an insolation figure and a third-body pull
-  that are the author's invention. `tests/test_world_policy.py` holds the rule and
-  the named list of exceptions; joining that list is a decision written in a test,
-  not a category matched by description.
-- **It flies in seconds.** Keep the horizon to what the claim needs —
-  `thermal_probe` crosses a terminator in 180 s — and the offline seat that reads
-  it stays a seat the suite can afford. Cost here is flying seconds plus container
-  boot, not physics, so a long horizon is a choice about the suite, not about the
-  spacecraft.
+- **Place bodies from the ephemeris.** Set `[world.spice] enabled = true`, an
+  `epoch`, and the `[[world.gravities]]` that apply, so shadows, insolation and
+  third-body forces are real. `tests/test_world_policy.py` enforces this and
+  lists the exceptions.
+- **Run in seconds.** Keep the duration to what the scenario needs to show
+  (`thermal_probe` crosses a terminator in 180 s) so its tests stay cheap.
 
 ## 2. Names are the only identity you write
 
-- The **block name** is the ground identity: `name = "chief"` means the COSMOS
-  target `SAT_CHIEF`, the truth stream `TRUTH_CHIEF`, and the landed startup
-  table `cfe_es_startup.chief.scr`. Two vehicles may never share one name.
-- The **block index** is the port slot: block 0 lands on the legacy block —
-  beacon `5050`, uplink `5051`, sensor farm `5580` — and block *N* on `5050+2N`
-  and `5580+20N` (`sim/fleet.py` is the single authority). Reordering blocks
-  therefore reassigns ports **on purpose**, and the ground maps follow or the
-  pin tests refuse the build.
-- The **file stem** is orrery's state name — the stem is what `status` and
-  `down` speak.
+- The **block name** is the ground identity: `name = "chief"` gives COSMOS
+  targets `SAT_CHIEF` and `TRUTH_CHIEF` and the startup table
+  `cfe_es_startup.chief.scr`. Names must be unique.
+- The **block position** sets ports: block 0 uses telemetry `5050`, uplink
+  `5051` and sensor `5580`; block *N* uses `5050+2N` and `5580+20N`
+  (`sim/fleet.py`). Reordering blocks reassigns ports.
+- The **file stem** names the run for `status` and `down`.
 
-## 3. Mount hardware per vehicle
+## 3. Mount hardware per spacecraft
 
-A device is a `[[spacecraft.sensors]]` or `[[spacecraft.effectors]]` section
-whose `type` names a row of `registry/parts.toml` and whose `name` names the
-instance; the same type may be mounted many times (four sun sensors are one
-part, four instances):
+A device is a `[[spacecraft.sensors]]` or `[[spacecraft.effectors]]` block whose
+`type` is a row in `registry/parts.toml` and whose `name` names the instance:
 
 ```toml
 [[spacecraft.sensors]]
 type = "starTracker"     # a registered part
-name = "st"              # this vehicle's instance of it
+name = "st"              # this spacecraft's instance of it
 ```
 
-Each vehicle mounts its own hardware — a heterogeneous fleet is an ordinary
-input, not a special case. How many is rule too: a registered part allows one
-mount per vehicle unless its registry row fixes more (the sun-sensor slots
-are four because the housekeeping container fixes four cosines), and a
-scenario that mounts past the rule is refused at world build, naming the part
-and the count. A vehicle wakes exactly what its own mounts bring:
-the baseline organs every vehicle carries, plus the payload authorities whose
-parts it mounts (the registry row says which app a part brings; the camera's
-`[[camera]]` block, with `parent = "<vehicle>"`, brings the imager app on the
-vehicle that declares it). A vehicle that mounts nothing extra boots a plane
-whose build never even compiled the organ it lacks — the whole chain from
-mount to object file is derived ([what the scenario rules](what_the_scenario_rules.md)).
+Each spacecraft has its own hardware list. A part allows one mount per
+spacecraft unless its registry row raises the limit (sun sensors allow four,
+because the housekeeping packet has four slots); exceeding the limit is an
+error at simulation build.
 
-Taking a mount away is the same door in reverse, and it reaches the compiler:
-the organ leaves the vehicle's wake-up table (it never boots), the build list
-(its object file is never compiled into the image), and that vehicle's ground
-dictionary (ground cannot command what does not exist). The bench has flown
-this with the camera: the cut plane streams its beacon with no imager
-housekeeping frame at all; a plane cut for a bird that does mount the eye
-carries it.
+A spacecraft starts the baseline apps plus the payload apps its parts need (the
+registry row names them; a `[[camera]]` block with `parent = "<vehicle>"` brings
+the camera app). Apps it does not need are not compiled into its firmware
+([what the scenario decides](what_the_scenario_rules.md)).
 
-Three boundaries on the promise:
+Removing a mount removes its app from that spacecraft's startup table, its
+firmware and its COSMOS dictionary. Limits:
 
-- Organs shipped with the core — the scheduler lab and friends — ride every
-  image whatever the scenario says, and the core's own packets are nobody's
-  to scope away.
-- An organ leaves a vehicle only when that vehicle's *last* mount naming it
-  goes: four sun sensors are one app and four table rows, so deleting three
-  leaves the app awake with three entries.
-- The physics frames between the world and a craft stay defined whatever the
-  wake list says — what disappears is the onboard organ and its traffic, not
-  the message.
+- Apps shipped with the core (`sch_lab` and others) are on every spacecraft,
+  and core packets are never removed from the dictionary.
+- An app is removed only when the last part that needs it is removed: four sun
+  sensors share one app.
+- The physics frames between the simulation and the flight software stay
+  defined; only the app and its traffic go.
 
-And the mirror of removal: dropping an organ another one still entails stops
-the door with a named sentence before any compile — nothing boots short
-quietly.
+Removing an app that another app `requires` is an error before anything is
+compiled.
 
-## 4. Fly it through orrery door
+## 4. Fly it
 
 ```bash
-scripts/fleet.sh up sim/scenarios/my_mission.toml   # derive, build, launch, wait
-scripts/fleet.sh status                             # who is up, the world's latest line, the last receipt
-scripts/fleet.sh down                               # stop politely; the world prints its digests as it ends
+scripts/fleet.sh up sim/scenarios/my_mission.toml       # derive, build, launch, wait
+scripts/fleet.sh status sim/scenarios/my_mission.toml   # containers, latest world log line, last flight record
+scripts/fleet.sh down                                   # stop; the world prints its digests as it ends
 ```
 
-`DURATION=300 scripts/fleet.sh run sim/scenarios/my_mission.toml` is the graded
-shape: it flies the 300 s, lands the log, the frames and a receipt under
-`state/flights/`, and stops the fleet with the evidence already outside.
+`DURATION=300 scripts/fleet.sh run sim/scenarios/my_mission.toml` flies 300 s,
+saves the log, frames and a flight record under `state/flights/`, then stops
+the fleet.
 
-`up` is the documented door because it is the only path that refuses lies. In
-order, it: derives every vehicle's startup table from the file and lands it
-beside the core; cuts the build list to the apps this fleet can wake (the
-entailment refusal happens here — a mount that asks for a service the fleet
-cannot serve stops the door with a sentence, before any compile); builds,
-stamps the binary with the list it built from, and launches; then waits for
-**each craft's own boot sentence** — a vehicle quietly booting the image's
-fallback table is a refused boot, not a coincidence.
+`up`, in order:
 
-`down` clears every scenario build fragment and lands a recorder header that
-claims nothing: a quiet tree carries no world's cuts. It reinstalls no binary —
-the all-parts list in `targets.cmake` is what a hand-run `cfs_mission/build.sh`
-compiles when no vehicle was named, and no fleet service mounts it. The next
-`up` lands its own fragments and header before it asks which planes are stale,
-so the world you re-fly costs a stamp read and the world you moved costs a
-build.
+1. writes each spacecraft's startup table;
+2. writes each spacecraft's app list, failing if a part needs an app the
+   spacecraft cannot run;
+3. builds and stamps any firmware that is out of date and launches;
+4. waits for each spacecraft to log that it booted its own startup table.
 
-Every craft flies a plane built from this tree for that craft alone: `up` lands
-one build fragment per vehicle, the mission init builds each bird's plane
-(`mission/build-<vehicle>`) and mounts it over that container's build path, and
-the boot door grades every craft against **its own** plane's stamp — a
-heterogeneous fleet flies binaries as different as its parts. The plane list is
-a launcher fact, never a mount accident: the init refuses an empty list, and the
-craft services default their mount to their own bird's plane, so a bring-up that
-skipped `scripts/fleet.sh` builds the right firmware or fails loudly.
-`scripts/planes_proof.sh` is the bench that reads all of this from inside the
-running containers, where each claim is either true or false.
+Each spacecraft flies firmware built for it at
+`cfs_mission/mission/build-<vehicle>`, mounted over its container's build
+path, and is checked against its own provenance stamp. The init service
+refuses an empty vehicle list, so starting compose without `fleet.sh` fails
+instead of building the wrong firmware. `scripts/planes_proof.sh` checks this
+from inside the running containers.
 
-## 5. Accept it like the bench does
+`down` removes the per-scenario build fragments and resets the store header.
+Builds are kept: the next `up` rebuilds only firmware whose inputs changed.
 
-The rule at orrery's edge: at least one record never comes from the file.
-Listening is enough — `sim/ground_probe.py` speaks the beacon raw:
+## 5. Acceptance
+
+At least one record must come from outside the scenario file. Listen to the
+raw telemetry with `sim/ground_probe.py`:
 
 ```python
 from sim.ground_probe import GroundClient
 
-client = GroundClient()  # 127.0.0.1:5050 / 5051 — the operator's own ports
+client = GroundClient()  # 127.0.0.1:5050 / 5051
 ```
 
-A scenario is accepted when, on the raw beacon, its frames stream (beacon,
-housekeeping, and every mounted part's row), the frames of organs it did not
-declare stay silent, the world's physics digests print at `down` beside the
-anchors they must not move, and `scripts/firmware.sh check` is green.
-`scripts/mission.sh` flies the declared plant end to end, and its scope chapter
-is exactly that sentence: an organ that was declared answers, and the beacon stays
-silent about the ones that were not.
+A scenario is accepted when its frames arrive on the raw telemetry stream
+(housekeeping and every mounted part's frame), apps it did not declare stay
+silent, the trajectory digests printed at `down` match their baselines, and
+`scripts/firmware.sh check` passes. The `scope` stage of `scripts/mission.sh`
+checks exactly this for `camera_downlink.toml`.
 
-## 6. The surfaces you configure
+## 6. The files you configure
 
-The mission is one file. Three registry files stand behind it, each the
-extension surface for exactly one kind of question:
-
-| File | You touch it when | One row or block is |
+| File | Edit it when | One entry is |
 | --- | --- | --- |
-| `sim/scenarios/*.toml` | every day — this is the mission | one world, one vehicle, its mounts: the only file whose edit changes what flies |
-| `registry/parts.toml` | the fleet carries a device type it never carried | the part's byte contract: the `bskforge` type, the message id, which app a mount wakes, the acceptance check and its bounds — [adding a part](adding_a_sensor.md) walks it |
-| `registry/apps.toml` | a craft grows a new onboard organ | the boot record: plumbing or payload, the ground dictionaries the organ owns, what it entails — [what the scenario rules](what_the_scenario_rules.md) says when that belongs in a row instead |
+| `sim/scenarios/*.toml` | defining a mission | one simulation, its spacecraft and their hardware |
+| `registry/parts.toml` | adding a device type | the part's Basilisk type, message ids, the app it needs, and its acceptance check ([adding a sensor](adding_a_sensor.md)) |
+| `registry/apps.toml` | adding an onboard app | the app's boot entry, whether it is baseline or payload, the EDS packages it owns, and what it requires |
 
-The tail that is not TOML, so you know what you are not forgetting: a
-**new vehicle name** orrery has never launched now needs nothing beyond
-its scenario line — `up` generates its services
-([adding a spacecraft](adding_a_spacecraft.md) walks what the generator
-promises); a **new part's bytes** enter through the EDS contracts in
-`cfs_mission/mission/orrery_defs/eds/`; a **new organ** is app source beside
-the core; and `cfs.lock` pins the core, which is never edited to bend it.
-Every other TOML in the repository is Python's own plumbing
-(`pyproject.toml`, `ty.toml`), not mission configuration.
+Other changes: a new spacecraft name needs only its scenario block
+([adding a spacecraft](adding_a_spacecraft.md)); a new part's message formats
+go in the EDS files in `cfs_mission/mission/orrery_defs/eds/`; a new app is C
+source under `cfs_mission/mission/apps/`; `cfs_mission/cfs.lock` pins the cFS
+core, which is never modified.
 
-None of the registries names a scenario, and no scenario names a registry —
-the generators marry the two, so the doors read the registries and every rule
-above holds for fleets nobody has written yet.
+The registries never name a scenario and scenarios never name a registry; the
+generators combine them.

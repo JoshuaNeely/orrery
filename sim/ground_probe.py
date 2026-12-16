@@ -1,7 +1,7 @@
 """Ground-client test driver: a COSMOS-role client against the gs_tcp gateway.
 
-Streams telemetry on beacon :5050 and injects an EDS-built OBC NOOP on
-command :5051, checking EVS and the counter; beacon-port commands are refused.
+Reads telemetry on :5050 and sends an EDS-built OBC NOOP on :5051, checking EVS
+and the command counter; commands sent to the telemetry port must be refused.
 """
 
 from __future__ import annotations
@@ -23,12 +23,9 @@ GS_TCP_STRAY_RX_EID = 8  # gs_tcp_events.h GS_TCP_STRAY_RX_ERR_EID
 
 
 def cfs_checksum(header_and_body_wo_checksum: bytes) -> int:
-    """The cFE command checksum: 0xFF XOR-folded over the packet, the byte that makes it 0.
+    """Return the cFE command checksum: 0xFF XOR every byte, so a valid packet folds to 0.
 
-    The pinned core computes `chksum = 0xFF; for byte in packet: chksum ^= byte`
-    (cfe_msg_sechdr_checksum.c), and a stored image is valid when the fold
-    lands on 0. A stored ATS image is judged at the fire with no ground
-    station in the loop, so the ground must compute the identical rule.
+    Matches cfe_msg_sechdr_checksum.c; SC validates stored ATS commands the same way.
     """
     chksum = 0xFF
     for byte in header_and_body_wo_checksum:
@@ -48,13 +45,11 @@ def build_cmd(msgid: int, funccode: int, payload: bytes = b"", seq: int = 0) -> 
 
 
 class GroundClient:
-    """Length-framed CCSDS over TCP, speaking to the gs_tcp gateway.
+    """CCSDS-over-TCP client for the gs_tcp gateway.
 
-    Telemetry arrives on the beacon port, commands leave on the uplink port.
-    Every command carries the ground command count (`sim/gcc_link.py`): four
-    bytes ahead of the frame, stamped here and nowhere else, one counter per
-    session. A new session starts at 1; reconnecting to a live craft needs
-    ``resync_msgid`` or an explicit ``resync()`` call.
+    Every command carries a 4-byte ground command count prefix (`sim/gcc_link.py`),
+    starting at 1 per session. Reconnecting to a running spacecraft needs
+    ``resync_msgid`` or ``resync()``.
     """
 
     def __init__(
@@ -70,11 +65,9 @@ class GroundClient:
         self.cmd = socket.create_connection((host, cmd_port), timeout=5)
         self.tlm_port = tlm_port
         self._buf = b""
-        self.gcc = 0  # the last count stamped on this session; 0 means "not yet"
+        self.gcc = 0  # last count sent on this session; 0 before the first
         if resync_msgid is not None:
-            # A session that reconnects to a live craft announces itself
-            # rather than silently restarting at 1. The default stays silent,
-            # so an unexpected second ground is refused.
+            # Without a resync, a second ground session restarting at 1 is refused.
             self.resync(resync_msgid)
 
     def close(self) -> None:
@@ -100,50 +93,36 @@ class GroundClient:
         return None
 
     def send_packet(self, data: bytes) -> None:
-        """Inject one complete CCSDS command packet (uplink port), counted.
+        """Send one CCSDS command packet with the next ground command count prefix.
 
-        The prefix is prepended here, not inside `build_cmd`: the count rides
-        outside the frame it labels, so command definitions, checksums and
-        stored ATS rows stay byte-identical.
+        The count is outside the packet, so packets and stored ATS commands are unaffected.
         """
         self.gcc = (self.gcc + 1) & gcc_link.MAX_COUNTER
         self.cmd.sendall(gcc_link.stamp(self.gcc) + data)
 
     def resync(self, msgid: int) -> int:
-        """Announce this session's counter as the vehicle's new baseline.
+        """Send GS_TCP_RESYNC so this session's count becomes the vehicle's baseline.
 
-        The frame leaves through ``send_packet``, so it is stamped and
-        numbered like any other; the vehicle treats GS_TCP_RESYNC as exempt:
-        its tag BECOMES vcc and this session's next frame (gcc + 1) lands.
         Returns the count announced.
         """
         self.send_packet(build_cmd(msgid, 0))
         return self.gcc
 
     def send_replay(self, data: bytes, counter: int) -> None:
-        """Write the same frame again under the count it already carried.
-
-        A bench-only door: it proves the craft refuses a duplicate, since
-        nothing else may invent one by re-calling send_packet. Never touches
-        self.gcc; nothing in a mission plan should call it.
-        """
+        """Send a frame under an explicit count without advancing self.gcc; tests only."""
         self.cmd.sendall(gcc_link.stamp(counter) + data)
 
     def send_unstamped(self, data: bytes) -> None:
-        """Write a command frame with NO ground count, on purpose.
-
-        A bench-only door: it proves the vehicle notices an unstamped ground.
-        Nothing in a mission plan should call it.
-        """
+        """Send a command frame with no ground command count; tests only."""
         self.cmd.sendall(data)
 
     def send_on_beacon(self, data: bytes) -> None:
-        """Write a command frame to the beacon port on purpose: it must not work."""
+        """Send a command frame to the telemetry port, which must refuse it."""
         self.tlm.sendall(data)
 
 
 def main() -> int:
-    """Run the ground round trip both ways; returns process exit code."""
+    """Run the ground round trip and return the process exit code."""
     eds = build_eds(CFS, MISSION_DEFS)
     pkts = {p.name: p for p in eds.packets()}
     obc_cmd = pkts["OBC_CMD"]
@@ -162,8 +141,7 @@ def main() -> int:
     counter_before: int | None = None
     counter_after: int | None = None
     sent = False
-    # OBC_HK_TLM emits every 1 s (sch_lab), and its CommandCounter moves
-    # ONLY on a ground NOOP - the before/after pair is the whole proof.
+    # OBC_HK_TLM arrives every second and its CommandCounter moves only on a ground NOOP.
     deadline = time.monotonic() + 60.0
 
     while time.monotonic() < deadline and not (noop_event and counter_after):
@@ -177,13 +155,12 @@ def main() -> int:
             value = obc_tlm.wire_get(pkt, ".CommandCounter")
             if not sent:
                 counter_before = value
-            # Wait for the counter to actually move: the first packet after
-            # sending can predate the injection landing on the bus.
+            # The first packet after sending can predate the command.
             elif counter_after is None and counter_before is not None and value != counter_before:
                 counter_after = value
 
         if not sent:
-            # hold the NOOP until a counter baseline is on the books
+            # Send the NOOP only after a baseline counter is known.
             if counter_before is not None and len(seen_msgids) >= 3:
                 client.send_packet(build_cmd(obc_cmd.msgid, OBC_NOOP_FC))
                 sent = True
@@ -191,7 +168,7 @@ def main() -> int:
             continue
 
         if msgid == evs_evt.msgid:
-            # payload bytes are target-native (little-endian on x86)
+            # payload is little-endian
             app = pkt[app_off : app_off + 20].split(b"\x00")[0].decode(errors="replace")
             eid = int.from_bytes(pkt[eid_off : eid_off + 2], "little")
             text = pkt[msg_off:].split(b"\x00")[0].decode(errors="replace")
@@ -199,8 +176,7 @@ def main() -> int:
                 noop_event = True
                 print(f"EVS event via TCP: [{app}/{eid}] {text}")
 
-    # Negative half: a command written to the beacon port must not reach the
-    # bus - the counter freezes and EVS complains once.
+    # A command sent to the telemetry port must not execute and must raise one EVS event.
     stray_complaint = False
     stray_freeze_checked = False
     if counter_after is not None:
@@ -236,7 +212,7 @@ def main() -> int:
     ok = (
         noop_event
         and counter_after is not None
-        and counter_before is not None  # implied by both above being set; explicit for ty
+        and counter_before is not None  # for the type checker
         and len(distinct) >= 3
         and counter_after == counter_before + 1
         and stray_complaint

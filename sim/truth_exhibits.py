@@ -1,8 +1,8 @@
-"""Truth-boundary acceptance: truth on its own ports, the boundary checked.
+"""Truth-boundary acceptance: flight telemetry and truth arrive on separate COSMOS targets.
 
-Two vehicles (``ORRERY_SCENARIO=sim/scenarios/twin_ops.toml``), per vehicle a
-flight target on the classic pair and a TRUTH target on the gateway port,
-proven through JSON-RPC.
+For each vehicle in ``ORRERY_SCENARIO`` (default ``sim/scenarios/twin_ops.toml``), checks
+via COSMOS JSON-RPC that flight data differs from truth at sensor-noise scale but agrees
+with it, and that the truth target accepts no commands.
 """
 
 from __future__ import annotations
@@ -20,31 +20,18 @@ from sim.fleet import flight_interface, scenario_vehicles, truth_interface
 from sim.fleet_policy import load_fleet
 from sim.parts import Part, load_registry
 
-# The scenario file IS the fleet: rows are derived, never declared.
-# ORRERY_SCENARIO lets a check point this client at another fleet than the
-# operational one - the exit flight needs the SAME client for a vehicle
-# before and after one part is fitted (a check you must edit to change its
-# input is two checks).
+# Vehicles and expectations come from the scenario file; ORRERY_SCENARIO overrides it.
 SCENARIO = Path(
     os.environ.get("ORRERY_SCENARIO")
     or Path(__file__).resolve().parents[1] / "sim" / "scenarios" / "twin_ops.toml"
 )
 
-# A rendered world takes longer to speak: InitializeSimulation blocks until
-# The renderer connects in, so the first packet can arrive minutes after the fleet is
-# "up". Only a scenario that actually mounts the camera pays for the longer
-# first-packet budget - the twin world keeps its old, tight deadline.
+# With a camera, InitializeSimulation blocks until the renderer connects, delaying the first packet.
 FIRST_PACKET_S = 300.0 if load_fleet(SCENARIO).camera else 120.0
 
 
 def opnav_eye_sky(name: str) -> str:
-    """The skybox the first camera mounted on this vehicle renders ('' if none).
-
-    Read from the manifest, because the question the limb check asks is a
-    plant question: an estimator that fixes on a planet's limb needs the planet
-    to be in the declared sky. '' means the vehicle mounts no camera at all, which
-    the sigma pass already handles as declared absence.
-    """
+    """Skybox of the first camera mounted on this vehicle, or '' if it has no camera."""
     config = load_fleet(SCENARIO)
     for cam in config.camera:
         if cam.parent == name:
@@ -53,13 +40,9 @@ def opnav_eye_sky(name: str) -> str:
 
 
 def declared_omega_norm(name: str) -> float:
-    """The spin rate this vehicle's own manifest says it starts with (rad/s).
+    """Initial spin rate the scenario declares for this vehicle (rad/s).
 
-    Expectations come from the plant, never from a number an older plant lived
-    by: the truth fence below used 0.001 < |omega| < 0.5, folklore of a tumbling
-    LEO twin, and it called the re-missioned zero-rate world (TWIN-MISSION:
-    "Zero rate: nothing to detumble, everything to hold") garbage for reporting
-    honestly. A manifest that declares no rate is a refusal, not a silent zero.
+    Raises AssertionError if the vehicle or its initial ``omega_BN_B`` is missing.
     """
     for sc in load_fleet(SCENARIO).spacecraft:
         if sc.name != name:
@@ -80,11 +63,11 @@ def fleet_rows(path: Path = SCENARIO) -> list[tuple[str, str, str, str, str]]:
     ]
 
 
-# Landed registry rows whose truth_pair check this check executes. A landed row
-# promising anything else STOPS the run - a part may register ahead of its
-# circuit, never quietly ahead of its proof.
 def truth_pair_rows() -> list[Part]:
-    """The check rows, straight from registry/parts.toml."""
+    """Implemented registry parts with a truth-pair check.
+
+    Raises NotImplementedError for a check kind this module cannot run.
+    """
     rows: list[Part] = []
     for part in load_registry():
         if not part.landed or part.exhibit is None:
@@ -96,8 +79,7 @@ def truth_pair_rows() -> list[Part]:
             and ex.epoch == "strict"
             and (
                 (ex.ceiling == "3sqrt3" and ex.compare in {"vector3", "rotation_mrp"})
-                # CAM's noiseless device: the bound pair is zero-exactness vs
-                # the declared angular scale (FOV), not a Gaussian clamp
+                # the noiseless camera is bounded by its declared FOV, not by sigma
                 or (ex.ceiling == "declared" and ex.compare == "los_angle")
             )
         )
@@ -109,7 +91,7 @@ def truth_pair_rows() -> list[Part]:
             elif ex.compare == "los_angle":
                 executable = "angle_sigma" in part.declared and bool(ex.flight_pos and ex.truth_pos)
             else:
-                executable = False  # e.g. truth-vs-image joins later than CAM v1
+                executable = False
         if not executable:
             raise NotImplementedError(
                 f"{part.name}: landed row promises an exhibit this check cannot "
@@ -124,15 +106,9 @@ TRUTH_PAIR_ROWS = truth_pair_rows()
 
 
 def _sigma(block: object, field: str, vehicle: str, part: str) -> float:
-    """One bound, exactly as the manifest declared it - or the run stops.
+    """The declared sigma ``field`` of a sensor block.
 
-    ``None`` (the schema's optional noise fields) and ``0.0`` are both legal
-    TOML and both destroy the check: its two verdicts are multiples of this
-    sigma, so with no declared noise the DIFFER verdict passes vacuously - an
-    ideal device IS an oracle - and the AGREE verdict has no bound at all.
-    A check cannot grade an unjudgable manifest by pretending otherwise, so it
-    names the vehicle, the part and the field instead (the rule: a device
-    that was never fitted stays ``None``: absence is a fact, this is a lie).
+    Raises ValueError when it is None or non-positive, since both bounds scale with it.
     """
     value = getattr(block, field)
     if value is None or float(value) <= 0.0:
@@ -147,20 +123,10 @@ def _sigma(block: object, field: str, vehicle: str, part: str) -> float:
 def declared_sigmas(
     path: Path = SCENARIO,
 ) -> dict[str, dict[str, tuple[float, ...] | None]]:
-    """Per-vehicle, per-part sigmas AS DECLARED.
+    """Per-vehicle, per-part sigmas read from the scenario through the bskforge loader.
 
-    The same bskforge loader that builds the plant reads the manifest here:
-    each row's ``declared`` map names the schema fields of its device block
-    that carry the sigmas, so acceptance judges every vehicle by the manifest
-    that built it - this file restates no number a vehicle could outgrow.
-    ``None`` means the device was never fitted: absence is declared, not
-    zero-filled.
-
-    A manifest pointed at by ``ORRERY_SCENARIO`` is judged by this check
-    without the check's owner having edited it (the camera exit flight needs
-    exactly that), so it is read through the audited loader too: acceptance
-    refuses to grade a world whose fleet file smuggled in wiring, even though
-    the plant that would build it already refuses to.
+    Each row's ``declared`` map names the sensor-block fields holding the sigmas;
+    ``None`` means the part is not installed on that vehicle.
     """
     config = load_fleet(path)
     per_vehicle: dict[str, dict[str, tuple[float, ...] | None]] = {}
@@ -169,12 +135,10 @@ def declared_sigmas(
         for row in TRUTH_PAIR_ROWS:
             block = next((s for s in sc.sensors if s.type == row.bskforge_types[0]), None)
             if block is None and row.bskforge_types[0] == "camera":
-                # the rendered camera is a module SECTION mounted on the craft
-                # (CAM), not a sensor line: its declared angular scale lives
-                # in the [[camera]] block that also built the instrument
+                # the camera is declared in a [[camera]] block, not in sensors
                 block = next((c for c in config.camera if c.parent == sc.name), None)
             if block is None:
-                per_part[row.name] = None  # not fitted: declared absence, no bound needed
+                per_part[row.name] = None  # not installed
             elif row.exhibit is not None and row.exhibit.compare in {"rotation_mrp", "los_angle"}:
                 angle = _sigma(block, row.declared["angle_sigma"], sc.name, row.name)
                 per_part[row.name] = (angle,)
@@ -191,16 +155,12 @@ FLEET_ROWS = fleet_rows()
 SIGMAS = declared_sigmas()
 
 
-# The registry word "strict": raw velocity pairs may not cross any epoch gap.
-# Position still gets the first-order v*dt ride, whose residual is a*dt^2/2 -
-# millimetres at one second.
+# Max time skew for a "strict" epoch pair; position is propagated by v*dt across it.
 STRICT_EPOCH_S = 0.5
 
 
-# Attitude pairing is TICK-strict, not merely "same half second": at the
-# rates this fleet tumbles (~0.08 rad/s), ONE second of epoch skew is 4
-# degrees - four orders of magnitude over a 1e-4 rad star tracker sigma.
-# Both wires stamp the shared world tick, so same-instant pairing is exact.
+# Attitude pairs must share the simulation tick: one second of skew at ~0.08 rad/s
+# far exceeds a 1e-4 rad star tracker sigma.
 SAME_TICK_S = 1e-6
 
 
@@ -213,12 +173,7 @@ def _mrp_to_quat(s: tuple[float, float, float]) -> tuple[float, float, float, fl
 
 
 def _angle_gap_rad(q_a: tuple[float, ...], q_b: tuple[float, ...]) -> float:
-    """Rotation angle between two unit quaternions [rad], sign/shadow-agnostic.
-
-    2*acos(|dot|): the antipodal quaternion (same rotation, negated) and the
-    MRP shadow set (which negates the quaternion too) both fall out via |dot|,
-    so no shadow-selection logic can be wrong here.
-    """
+    """Rotation angle between two unit quaternions [rad], independent of sign and MRP shadow set."""
     dot = sum(a * b for a, b in zip(q_a, q_b, strict=True))
     return 2.0 * math.acos(min(1.0, abs(dot)))
 
@@ -231,13 +186,9 @@ def _run_rotation_pair(
     row: Part,
     sigma: float,
 ) -> None:
-    """rotation_mrp compare: ST quaternion vs navigator MRP, one ANGLE GAP.
+    """Compare star-tracker quaternion with truth MRP by principal angle.
 
-    The two wires describe the same rotation in different algebras, so the
-    comparison is representation-free: the principal angle between them.
-    Bounds are the row's, in units of the sigma the device DECLARED
-    (white_noise per axis): under floor*sigma the ST reads an oracle; over
-    the 3*sqrt(3)-sphere diagonal the two wires point at different worlds.
+    The angle must lie between ``floor * sigma`` and ``3 * sqrt(3) * sigma``.
     """
     ex = row.exhibit
     assert ex is not None
@@ -249,7 +200,7 @@ def _run_rotation_pair(
         t = sample(token, truth, ex.truth_packet)
         k = sample(token, flight, ex.flight_packet)
         if abs(num(k, "SIM_TIME_S") - num(t, "SIM_TIME_S")) > SAME_TICK_S:
-            continue  # one second apart is 4 degrees of rotation - not comparable
+            continue
         pairs += 1
         q_k = tuple(num(k, f"{ex.flight_pos}_{axis}") for axis in range(4))
         err_max = max(err_max, _angle_gap_rad(q_k, _mrp_to_quat(vec3(t, ex.truth_pos))))
@@ -274,18 +225,11 @@ def _run_rotation_pair(
 
 
 def _mrp_to_body(sigma: tuple[float, float, float]) -> list[list[float]]:
-    """The body-frame rotation C(this wheel's MRP2C) as a nested list.
-
-    Formula verified against the wheel's ``RigidBodyKinematics.MRP2C`` on a
-    sample MRP: C = q2c(m2q(sigma))^T with scalar-first quaternions - the
-    matrix that carries inertial components into the body frame (the probe's
-    exact usage: truth ``r_BN_N`` through C matched ``r_BN_B`` to 0.73 deg).
-    """
+    """Inertial-to-body DCM for an MRP, matching Basilisk ``RigidBodyKinematics.MRP2C``."""
     sx, sy, sz = (float(c) for c in sigma)
     s2 = sx * sx + sy * sy + sz * sz
     d = 1.0 + s2
     w, x, y, z = (1.0 - s2) / d, 2 * sx / d, 2 * sy / d, 2 * sz / d
-    # q2c transposed, written out (transpose of the standard scalar-first DCM)
     return [
         [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
         [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
@@ -294,7 +238,7 @@ def _mrp_to_body(sigma: tuple[float, float, float]) -> list[list[float]]:
 
 
 def _unit_gap_rad(a: tuple[float, ...], b: tuple[float, ...]) -> float:
-    """Angle between two vectors [rad]; zero-length input is a bug, not 0."""
+    """Angle between two vectors [rad]; asserts both are non-zero."""
     na, nb = norm3(a), norm3(b)
     assert na > 0.0 and nb > 0.0, "unit gap asked of a zero-length vector"
     dot = sum(x * y for x, y in zip(a, b, strict=True)) / (na * nb)
@@ -309,29 +253,24 @@ def _run_los_pair(
     row: Part,
     sigma: float,
 ) -> None:
-    """los_angle compare: planet vector from PIXELS vs truth rotated to body.
+    """Compare the camera's planet direction with truth rotated into body frame.
 
-    The rendered camera's knowledge is a direction, so the comparison is one
-    representation-free angle gap per tick. The device is NOISELESS by
-    construction (a deterministic renderer, no error model), which retires
-    the Gaussian floor: the oracle guard here is EXACTNESS - a gap of zero
-    would mean the wire copied the truth vector instead of measuring light.
-    The ceiling is the instrument's own DECLARED angular scale (FOV): an
-    estimate over one FOV off describes a different sky.
+    The camera is noiseless, so the angle must be non-zero (not copied from truth)
+    and within the declared FOV ``sigma``.
     """
     ex = row.exhibit
     assert ex is not None
     err_max = 0.0
     pairs = 0
-    end = time.monotonic() + 90.0  # the knowledge stream rides the render rate
+    end = time.monotonic() + 90.0  # the stream runs at the render rate
     while pairs < 4 and time.monotonic() < end:
         time.sleep(0.25)
         t = sample(token, truth, ex.truth_packet)
         k = sample(token, flight, ex.flight_packet)
         if abs(num(k, "SIM_TIME_S") - num(t, "SIM_TIME_S")) > STRICT_EPOCH_S:
-            continue  # knowledge must ride the same world tick as its truth
+            continue
         if int(num(k, "VALID")) != 1:
-            continue  # no fix in hand yet: the estimate is silence, not data
+            continue  # no fix yet
         r_b = _mrp_to_body(vec3(t, "SIGMA_BN"))
         r_n = vec3(t, ex.truth_pos)
         truth_body = tuple(sum(r_b[i][j] * r_n[j] for j in range(3)) for i in range(3))
@@ -364,14 +303,7 @@ def run_truth_pair(
     row: Part,
     sigmas: tuple[float, ...] | None,
 ) -> None:
-    """Execute one registry row's truth_pair check.
-
-    Structurally the hand-written block it replaces, with every name and
-    bound read from the row: flight and truth packet, the position/velocity
-    field pairs, the sigmas already resolved against the vehicle's manifest,
-    the oracle floor, and the Gauss-Markov clamp. Fitting a registered part
-    on a vehicle therefore arrives with its check: no edit here.
-    """
+    """Run one registry part's truth-pair check; packets, fields and bounds come from the row."""
     ex = row.exhibit
     assert ex is not None  # truth_pair_rows() guarantees it
     if sigmas is None:
@@ -386,12 +318,7 @@ def run_truth_pair(
         _run_rotation_pair(token, name, flight, truth, row, float(sigmas[0]))
         return
     if ex.compare == "los_angle":
-        # VALID=0 on every sample while sim time advanced, epochs aligned to
-        # 0.000 s, the renderer connected). This plant's optics are a record
-        # pair - chief films deputy against black - so the limb check is NOT
-        # APPLICABLE here, and it is said out loud rather than skipped: a real
-        # OpNav check needs an camera whose sky holds the target the estimator
-        # names.
+        # A black sky has no planet for the limb finder, so OpNav never reports VALID.
         sky = opnav_eye_sky(name)
         if sky == "black":
             print(
@@ -412,7 +339,7 @@ def run_truth_pair(
         n = sample(token, flight, ex.flight_packet)
         skew = num(n, "SIM_TIME_S") - num(t, "SIM_TIME_S")
         if abs(skew) > STRICT_EPOCH_S:
-            continue  # one frame apart is already 8 m/s of falling - not comparable
+            continue
         pairs += 1
         r_t, v_t = vec3(t, ex.truth_pos), vec3(t, ex.truth_vel)
         r_n, v_n = vec3(n, ex.flight_pos), vec3(n, ex.flight_vel)
@@ -458,14 +385,7 @@ def sample(token: str, target: str, packet: str) -> dict[str, object]:
 
 
 def door_row(token: str, target: str) -> dict[str, object]:
-    """The ground-access ledger (GS_TCP_VCC_TLM), read as-is.
-
-    ``sample`` cannot read it: the door counts frames, not physics ticks, so its
-    row carries the CFE time header and no sim-time field - and ``sample`` calls
-    a missing ``SIM_TIME_S`` "never received" even while the beacon is carrying
-    the row every second. The receipts this seat needs live in that row, so it
-    gets its own reader rather than a lie about when it arrived.
-    """
+    """The GS_TCP_VCC_TLM uplink counters; ``sample`` cannot read it as it has no ``SIM_TIME_S``."""
     rows = cast("list", rpc(token, "get_tlm_packet", target, "GS_TCP_VCC_TLM"))
     return {str(name): v for name, v, _ in rows}
 
@@ -482,12 +402,12 @@ def omega_norm(vals: dict[str, object]) -> float:
 
 
 def vec3(vals: dict[str, object], prefix: str) -> tuple[float, float, float]:
-    """One f64 triplet from any frame that carries it (defs flatten _0.._2)."""
+    """One f64 triplet from items ``<prefix>_0`` .. ``<prefix>_2``."""
     return (num(vals, f"{prefix}_0"), num(vals, f"{prefix}_1"), num(vals, f"{prefix}_2"))
 
 
 def norm3(v: tuple[float, ...]) -> float:
-    """|v| of one decoded triplet (len-3 by construction, not by type)."""
+    """Euclidean norm of a vector."""
     return sum(c * c for c in v) ** 0.5
 
 
@@ -525,20 +445,16 @@ def check_vehicle(
     truth_iface: str,
     sigmas: dict[str, tuple[float, ...] | None],
 ) -> None:
-    """Run the full per-vehicle proof."""
+    """Run every truth-boundary check for one vehicle."""
     for iface in (flight_iface, truth_iface):
         row = wait_interface(token, timeout=FIRST_PACKET_S, name=iface)
         assert row[1] == "CONNECTED" and row[6] > 0, f"{iface} not streaming: {row}"
     print(f"[{name}] flight {flight_iface} + truth {truth_iface}: both CONNECTED, both streaming")
 
-    # truth is fresh, physical, and orbit-scaled
+    # truth is streaming, finite, matches the declared rate and is orbit-scaled
     t0 = wait_stream(token, truth, "TRUTH_STATE_TLM", FIRST_PACKET_S, f"{name} truth")
     w_truth = omega_norm(t0)
     r_norm = sum(num(t0, f"R_BN_N_{a}") ** 2 for a in range(3)) ** 0.5
-    # Zero is no longer the same thing as garbage: NaN, a frozen stream, or a
-    # truth feed that drifts from the world it claims to watch all still die
-    # here. The REAL per-vehicle proofs remain the truth-vs-knowledge gap and
-    # the commanded decay below.
     declared_w = declared_omega_norm(name)
     assert math.isfinite(w_truth), f"{name}: truth |omega| is not a number: {w_truth}"
     assert abs(w_truth - declared_w) < 0.05, (
@@ -546,7 +462,7 @@ def check_vehicle(
     )
     assert r_norm > 1e5, f"{name}: truth |r| not orbit-scale: {r_norm}"
 
-    # the boundary, measured: differ (two wires) yet agree (one world).
+    # sensed rate must differ from truth (noise and bias) yet stay close to it
     k0 = wait_stream(token, flight, "BSK_LINK_SENSOR_FRAME_TLM", 90.0, f"{name} knowledge")
     gaps: list[float] = []
     pairs = 0
@@ -556,7 +472,7 @@ def check_vehicle(
         t = sample(token, truth, "TRUTH_STATE_TLM")
         k = sample(token, flight, "BSK_LINK_SENSOR_FRAME_TLM")
         if abs(num(k, "SIM_TIME_S") - num(t, "SIM_TIME_S")) > STRICT_EPOCH_S:
-            continue  # caches a frame apart drift by their own bias - not comparable
+            continue
         pairs += 1
         w_t, w_k = vec3(t, "OMEGA_BN_B"), vec3(k, "OMEGA_BN_B")
         gaps.append(norm3(tuple(kn - kt for kn, kt in zip(w_k, w_t, strict=True))))
@@ -572,21 +488,10 @@ def check_vehicle(
         f"differ by {gap:.2e} rad/s - biased+noisy, same world"
     )
 
-    # Every landed part that promised a truth_pair check gets it
-    # right here, bounded by the sigmas this vehicle's own manifest declared.
-    # The rule, generalized: DIFFER at device scale (the flight wire is
-    # no oracle), AGREE as one world (not two universes), on strictly shared
-    # epochs. Rows arrive from registry/parts.toml - fitting the exit demo's
-    # star tracker will run this very loop with no edit to this file.
     for row in TRUTH_PAIR_ROWS:
         run_truth_pair(token, name, flight, truth, row, sigmas.get(row.name))
 
-    # THE DOOR FIRST, and receipts from the ledger. A control command that was
-    # never obeyed is not physics refusing - it is a command that never arrived,
-    # and the two read alike unless the station is asked first: GS_TCP_VCC_TLM
-    # can report vcc=0 accepted=0 while REJECTED_TAGGED climbs per write and
-    # FCS_MODE stays DISABLED. The station's count is MODELLED, so announce and
-    # then prove obeyance before asking the world.
+    # Confirm the uplink accepted the command before checking its physical effect.
     rpc(token, "cmd", flight, "GS_TCP_RESYNC", {})
     ledger_deadline = time.monotonic() + 90.0
     while True:
@@ -599,8 +504,7 @@ def check_vehicle(
                     f"{name}: the ground-access ledger never gave a reading"
                 ) from None
             time.sleep(1)
-    # (FC selection is {"FUNCCODE": n}: the STATE names are labels on the
-    # ID_PARAMETER, not item names - "EnableCmd" as a key is unknown item.)
+    # COSMOS selects the function code by the FUNCCODE item, not by state name.
     rpc(token, "cmd", flight, "FCS_CMD", {"FUNCCODE": 1})
     armed = time.monotonic() + 30.0
     obeyed = accepted_before
@@ -617,10 +521,7 @@ def check_vehicle(
     print(f"[{name}] door obeyed the enable: accepted {accepted_before} -> {obeyed}")
     start = omega_norm(sample(token, truth, "TRUTH_STATE_TLM"))
     if declared_omega_norm(name) <= 1e-9:
-        # Said, not skipped. A plant that declares zero rate has nothing for a
-        # damp command to remove, and `now <= 0.5 * start` passes on 0 <= 0 -
-        # a run that graded nothing while printing "physics obeyed". A real
-        # damp check belongs on a plant that declares a rate, not on this one.
+        # With zero initial rate the damping check would pass vacuously.
         print(
             f"[{name}] plant declares zero rate: damp exhibit NOT APPLICABLE "
             f"(the command still flew through {flight}; |ω| stays {start:.5f})"
@@ -636,16 +537,13 @@ def check_vehicle(
         )
         print(f"[{name}] FCS via {flight}: TRUTH |ω| {start:.5f} -> {now:.5f} - physics obeyed")
 
-    # the truth target cannot be commanded: no defs, no wire, no way
+    # the truth target has no command definitions
     try:
         rpc(token, "cmd", truth, "TRUTH_STATE_CMD", {})
         raise AssertionError(f"{truth} accepted a command - truth has no command defs!")
     except (RuntimeError, urllib.error.HTTPError) as exc:
-        # HTTP 500 + JSON error body is this CE's cmd-failure idiom (same
-        # family as the get_commands trap), so read the body if there is one.
-        # Must fail at the DEF layer ("does not exist"), not later on the
-        # interface - a connected-but-commandless truth interface would also
-        # raise, and would prove nothing about the defs.
+        # COSMOS reports the error in the HTTP 500 body; it must be "does not exist",
+        # not an interface-level failure.
         detail = str(exc)
         if isinstance(exc, urllib.error.HTTPError):
             detail += exc.read().decode(errors="replace")

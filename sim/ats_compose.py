@@ -1,8 +1,7 @@
 """Ground-side composer for ATS (Absolute Time Sequence) command tables.
 
-Commands are packed against the same command_dictionary() that emits the
-flight dictionary, so a command the composer packs is one the craft accepts.
-Time tags are absolute SCT seconds with a 1/65536 s fraction, encoded by floor.
+Commands are packed from the same command_dictionary() that emits the flight
+dictionary. Time tags are absolute SCT seconds with a 1/65536 s fraction, floored.
 """
 
 from __future__ import annotations
@@ -18,18 +17,14 @@ from sim.ground_probe import CFS, MISSION_DEFS
 
 # Table limits from the mission's EDS config (orrery_defs/eds/config.xml)
 SC_MAX_ATS_CMDS = 1000
-# SC_ATS_BUFF_SIZE counts uint16s; LOAD's NumBytes must equal the size the
-# craft registers.
+# SC_ATS_BUFF_SIZE counts uint16s; LOAD's NumBytes must equal the registered size.
 ATS_BUFF_BYTES = 8000 * 2
 ATS_HDR_BYTES = 8  # SC_AtsEntryHeader_t: TimeTag_Secs(u32), CmdNumber(u16), TimeTag_Frac(u16)
-ATS_TAG_MAX_SECS = 2**32 - 1  # u32 ceiling of the seconds half (~136 years of MET)
-# The craft registers the Append ATS table (SC.APPEND_TBL) at
-# SC_APPEND_BUFF_SIZE32 * 4 bytes; LOAD's NumBytes must equal that registration.
+ATS_TAG_MAX_SECS = 2**32 - 1  # u32 seconds field
+# SC.APPEND_TBL is registered at SC_APPEND_BUFF_SIZE32 * 4 bytes; LOAD's NumBytes must match.
 APPEND_BUFF_BYTES = 4000 * 2
-# Table name as the craft registers it: the ATS pair gets an index suffix at
-# registration (ATS_TBL1, ATS_TBL2), the append table is a singleton - no
-# suffix. "SC." is the prefix of a fully qualified table name in CFE_TBL
-# LOAD/VALIDATE/ACTIVATE.
+# Registered table names: ATS tables are ATS_TBL1/ATS_TBL2, the append table has no
+# suffix. CFE_TBL commands take the qualified name with the "SC." prefix.
 APPEND_TABLE_NAME = "SC.APPEND_TBL"
 ATS_TAG_FRAC_SCALE = 65536  # units of the fraction half: 1/65536 s per count
 
@@ -37,7 +32,7 @@ ATS_TAG_FRAC_SCALE = 65536  # units of the fraction half: 1/65536 s per count
 _CFE_MAGIC = 0x63464531  # 'cFE1'
 _CFE_SUBTYPE_TBL = 8
 _CFE_HDR_LEN = 64
-_CFE_SPACECRAFT_ID = 66  # this mission's ID, as elf2cfetbl stamps it
+_CFE_SPACECRAFT_ID = 66  # mission spacecraft ID, as elf2cfetbl writes it
 _CFE_PROCESSOR_ID = 1
 _DESC_BYTES = 32
 _TBL_NAME_BYTES = 40
@@ -45,15 +40,13 @@ _IMAGE_HDR_BYTES = 116  # FS header(64) + Reserved + Offset + NumBytes + Name(40
 
 
 class AtsComposeError(Exception):
-    """A sequence the ground refuses to build. Nothing ships to the craft."""
+    """Raised when a sequence cannot be built."""
 
 
 def cfe_fold(image: bytes) -> int:
-    """The cFE checksum fold: 0xFF XOR every byte; a good image folds to 0.
+    """Return 0xFF XOR every byte; a valid command image folds to 0.
 
-    The craft re-folds every stored command at the fire
-    (CFE_MSG_ValidateChecksum on SC's ATS path); a failed fold skips that
-    command and aborts the sequence.
+    SC validates this checksum when a stored command fires and aborts the sequence on failure.
     """
     fold = 0xFF
     for byte in image:
@@ -62,11 +55,7 @@ def cfe_fold(image: bytes) -> int:
 
 
 def load_dictionary() -> tuple[dict[tuple[int, int], tuple[str, int]], dict[str, Packet]]:
-    """(dictionary rows, command packets by name) from the live EDS.
-
-    Built through the same input chain that emits the flight dictionary, so
-    ground and flight dictionaries cannot drift.
-    """
+    """Return (dictionary rows, command packets by name) from the EDS."""
     packets = mission_packets(build_eds(CFS, MISSION_DEFS).packets())
     rows = command_dictionary(packets)
     by_name: dict[str, Packet] = {}
@@ -77,7 +66,7 @@ def load_dictionary() -> tuple[dict[tuple[int, int], tuple[str, int]], dict[str,
 
 
 def _payload_leaves(packet: Packet) -> list[Leaf | Padding]:
-    """Payload items of a command packet: everything past the checksum."""
+    """Return the payload items of a command packet (everything after the checksum)."""
     idx = next(
         k
         for k, item in enumerate(packet.items)
@@ -98,9 +87,7 @@ def _pack_items(
         missing = [i.name.rsplit(".", 1)[-1] for i in items if not _is_padding(i)]
         raise AtsComposeError(f"{name} needs arguments {missing}")
     args = dict(args)
-    # ApplyFrame defaults to 0 ("on arrival"): a stored command is composed
-    # offline, so its author cannot know which frame the craft is flying when
-    # it fires.
+    # ApplyFrame defaults to 0 (apply on arrival): the firing frame is unknown offline.
     for item in items:
         _key = item.name.rsplit(".", 1)[-1]
         if _key.upper().replace("_", "").endswith("APPLYFRAME") and _key not in args:
@@ -125,11 +112,7 @@ def _pack_items(
 
 
 def _is_padding(item: Leaf | Padding) -> bool:
-    """True for struct slack the EDS names either way.
-
-    A Padding item, a leaf named "Padding"/"Pad", or the indexed leaves a
-    uint8 "Pad" array expands into (Pad_0, Pad_1...).
-    """
+    """True for padding: a Padding item, a "Padding"/"Pad" leaf, or Pad_0, Pad_1, ..."""
     if isinstance(item, Padding):
         return True
     key = item.name.rsplit(".", 1)[-1]
@@ -140,7 +123,7 @@ def _is_padding(item: Leaf | Padding) -> bool:
 
 
 def _encode_leaf(leaf: Leaf, value: float | int | bool) -> bytes:
-    """Encode one leaf value target-native, refusing values the width cannot hold."""
+    """Encode one leaf value little-endian, refusing values that do not fit."""
     suffix = leaf.name.rsplit(".", 1)[-1]
     if leaf.cbase == "float":
         fmt = {32: "f", 64: "d"}.get(leaf.bits)
@@ -171,16 +154,14 @@ def build_command(
     rows: dict[tuple[int, int], tuple[str, int]] | None = None,
     by_name: dict[str, Packet] | None = None,
 ) -> bytes:
-    """Complete wire image (header, FC, checksum, payload) of one named command.
+    """Build the full command image (header, FC, checksum, payload) for a dictionary name.
 
-    Names are dictionary names: "FCS_CMD.EnableCmd" for FC-dispatched packets,
-    "FCS_SET_GAIN" for payload packets.
+    Names are "FCS_CMD.EnableCmd" for FC-dispatched commands, "FCS_SET_GAIN" for packets.
     """
     if rows is None or by_name is None:
         rows, by_name = load_dictionary()
 
-    # dictionary name -> (msgid, fc): exact for FC-dispatch ("PKT.Sub"), or
-    # the whole packet at FC 0 when a name is itself a packet.
+    # dictionary name -> (msgid, fc); a packet name maps to FC 0.
     hit = [(mid, fc) for (mid, fc), (dname, _n) in rows.items() if dname == name]
     if not hit:
         token = name.upper().split("_")[-1]
@@ -191,9 +172,9 @@ def build_command(
     want = rows[hit[0]][1]
 
     packet = by_name.get(name)
-    if packet is not None:  # a packet is its own command (FC 0, or a bare send)
+    if packet is not None:  # the packet is the command
         items = _payload_leaves(packet)
-    else:  # FC-dispatch subtype: the parent carries it in subtype_payloads
+    else:  # FC-dispatched subtype, found in the parent's subtype_payloads
         parent, _, subtype = name.partition(".")
         packet = by_name[parent]
         items = packet.subtype_payloads.get(subtype, [])
@@ -206,7 +187,7 @@ def build_command(
             f"{name}: image {8 + len(payload)} B is not word-aligned; ATS entries cannot carry it"
         )
 
-    # imported here: the composer must not drag the socket client to import
+    # Lazy import keeps the socket client out of this module's imports.
     from sim.ground_probe import build_cmd
 
     return build_cmd(msgid, fc, payload, seq=seq)
@@ -214,34 +195,23 @@ def build_command(
 
 @dataclass
 class AtsSequence:
-    """An ordered ATS ladder: (absolute SCT second, wire image) per entry.
-
-    The second may carry a fraction, encoded by floor at 1/65536 s in image().
-    """
+    """An ordered ATS: (absolute SCT seconds, command image) per entry."""
 
     entries: list[tuple[float, bytes]] = field(default_factory=list)
     table_name: str = "SC.ATS_TBL1"
     buffer_bytes: int = ATS_BUFF_BYTES
     cmd_start: int = 1
-    """The table an image claims to be, and the buffer it must fill.
+    """Target table name, buffer size and first command number.
 
-    The DEFAULTS are the flown ATS: name SC.ATS_TBL1, 16 000 B of data,
-    commands numbered from 1. An APPEND image is the same format wearing a
-    different label: name SC.APPEND_TBL, buffer_bytes=APPEND_BUFF_BYTES (the
-    craft registers 8 000 B), and cmd_start MUST clear the running ATS's used
-    numbers - SC_ProcessAppend keys each merged row by its command number, so
-    a reused number REPLACES the live entry's offset record rather than
-    adding a row (sc_loads.c: "count only new commands, not replaced
-    commands"). Unique numbering is the ground's duty.
+    Defaults build SC.ATS_TBL1. An append image uses SC.APPEND_TBL,
+    APPEND_BUFF_BYTES, and a cmd_start above every number in the running ATS:
+    SC_ProcessAppend replaces an entry whose command number is reused.
     """
 
     def add(self, time_s: float, image: bytes) -> None:
-        """Append (absolute SCT second, wire image), checking the tag and the fold.
+        """Append (absolute SCT seconds, command image), checking the tag range and checksum.
 
-        Tags run to the u32 ceiling of the seconds half; the wire cannot
-        express more. The image must pass cfe_fold: the craft checks it at the
-        fire, and a failed fold skips that command and aborts the sequence.
-        Ties are legal (same-instant FIFO as SC walks the sorted list).
+        Equal tags are allowed and fire in insertion order.
         """
         if isinstance(time_s, bool) or not isinstance(time_s, (int, float)):
             raise AtsComposeError(f"time tag {time_s!r} is not a number of seconds")
@@ -278,20 +248,15 @@ class AtsSequence:
 
     @staticmethod
     def _encode_tag(time_s: float) -> tuple[int, int]:
-        """The (seconds, fraction) pair the entry header holds.
-
-        Encoded by floor, never rounded up, so a tag never encodes later than
-        requested and fires on the first frame at or past its own instant.
-        """
+        """Return the entry header (seconds, fraction), floored so a tag never fires late."""
         secs = math.floor(time_s)
         frac = math.floor((time_s - secs) * ATS_TAG_FRAC_SCALE)
         return secs, frac
 
     def segment_bytes(self) -> int:
-        """Bytes the craft merges from these rows: headers, images, word padding.
+        """Bytes SC appends for these entries (headers, images, word padding).
 
-        SC_ProcessAppend grows AtsSize by the segment it copies, so
-        AtpFreeBytes must fall by exactly this.
+        AtpFreeBytes falls by exactly this after an append.
         """
         total = 0
         for _time_s, packet in self.entries:
@@ -337,12 +302,9 @@ class AtsSequence:
 
 
 def pack_tag(time_s: float) -> int:
-    """The packed u64 tag the craft compares against (SC_PackAbsTime).
+    """Return SC_PackAbsTime's u64 tag, (secs << 16) | (subseconds >> 16).
 
-        tag = (secs << 16) | (subseconds >> 16)
-
-    with the fraction in 1/65536 s. Past ATS_TAG_MAX_SECS the pair saturates:
-    a wrapped tag would read as a time in the past and be skipped.
+    Saturates at ATS_TAG_MAX_SECS so a large tag never wraps into the past.
     """
     secs, frac = AtsSequence._encode_tag(time_s)
     if secs > ATS_TAG_MAX_SECS:

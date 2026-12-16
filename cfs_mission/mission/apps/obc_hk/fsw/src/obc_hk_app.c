@@ -1,7 +1,6 @@
 /*
- * obc_hk: the spacecraft's own housekeeping (see obc_hk_app.h). Passive by
- * design: every field is either a count of a packet this app watched on the
- * bus or a mirror of the freshest report. */
+ * obc_hk: spacecraft housekeeping (see obc_hk_app.h). Every field is a count
+ * of packets seen on the bus or a copy of the latest report. */
 
 #include <math.h>
 #include <string.h>
@@ -16,8 +15,7 @@ OBC_HK_AppData_t OBC_HK_AppData;
 /* --------------------------------------------------------------------------
  */
 
-/** One source's age in world frames against the watermark (sentinel if
- *  the source has never been seen; clamped one short of the sentinel). */
+/** A source's age in frames behind Watermark; 0xFFFFFFFF if never seen. */
 static uint32 OBC_HK_Age(uint64 Watermark, uint64 Last)
 {
     uint64 Age;
@@ -35,13 +33,8 @@ static uint32 OBC_HK_Age(uint64 Watermark, uint64 Last)
 
 static void OBC_HK_SendHk(void)
 {
-    /* One age climbing = that instrument's stream. All ages frozen while this
-     * packet keeps flowing = the world itself went silent, the frozen-mirror
-     * reading promoted to onboard state. The payload struct IS the image:
-     * every handler filled it as traffic arrived, so a report is an age, a
-     * stamp and a send - nothing else to assemble, nothing to drift.
-     * MissionClockS belongs to the frame handler: the reading must come from a
-     * frame's wake, not from this send. */
+    /* One age climbing means that stream stalled; all ages frozen while HK flows
+     * means the simulation stalled. MissionClockS is set by the frame handler. */
     uint64 Watermark = OBC_HK_AppData.LastFrameSensor;
 
     if (OBC_HK_AppData.LastFrameOnboard > Watermark)
@@ -72,7 +65,7 @@ static void OBC_HK_HandleCmd(const CFE_SB_Buffer_t *BufPtr)
     CFE_MSG_GetFcnCode(&BufPtr->Msg, &FcnCode);
     CFE_MSG_GetSize(&BufPtr->Msg, &Size);
 
-    /* All OBC_HK_CMD function codes are header-only by contract (obc.xml). */
+    /* All OBC_HK_CMD function codes are header-only (obc.xml). */
     if (Size != sizeof(CFE_MSG_CommandHeader_t))
     {
         OBC_HK_AppData.CommandErrorCounter++;
@@ -126,9 +119,7 @@ static int32 OBC_HK_AppInit(void)
         return Status;
     }
 
-    /* Everything the OBC can hear about its own state, one pipe. The link
-     * frames are knowledge the satellite produced, not truth it was handed:
-     * the truth stream never crosses this bus. */
+    /* Onboard knowledge only; truth never crosses this bus. */
     struct
     {
         uint32     Mid;
@@ -157,9 +148,7 @@ static int32 OBC_HK_AppInit(void)
     CFE_MSG_Init(CFE_MSG_PTR(OBC_HK_AppData.HkTlm.TelemetryHeader), CFE_SB_ValueToMsgId(OBC_HK_TLM_MID),
                  sizeof(OBC_HK_AppData.HkTlm));
 
-    /* Presence is UNKNOWN until the first fit report says otherwise: an
-     * UNFITTED zero with no report behind it would be exactly the
-     * zero-fills-absence lie this rung exists to kill. */
+    /* Installed-equipment bytes read 255 (unknown) until the first report. */
     OBC_HK_AppData.HkTlm.Payload.FittedCamera           = 255;
     OBC_HK_AppData.HkTlm.Payload.FittedCoarseSunSensor  = 255;
     OBC_HK_AppData.HkTlm.Payload.FittedFuelTank         = 255;
@@ -195,7 +184,7 @@ void OBC_HK_AppMain(void)
             Status = CFE_SB_ReceiveBuffer(&BufPtr, OBC_HK_AppData.Pipe, OBC_HK_SB_TIMEOUT);
             if (Status != CFE_SUCCESS)
             {
-                continue; /* timeout: the normal case between 1 Hz frames */
+                continue;
             }
 
             CFE_SB_MsgId_t MsgId;
@@ -215,14 +204,8 @@ void OBC_HK_AppMain(void)
                         OBC_HK_AppData.LastFrameSensor                 = Frame->Payload.Frame;
                         OBC_HK_AppData.HkTlm.Payload.SensorFramesSeen  = OBC_HK_AppData.SensorFramesSeen;
                         OBC_HK_AppData.HkTlm.Payload.LastSensorSimTimeS = OBC_HK_AppData.LastSensorSimTimeS;
-                        /* Wake-time clock: the mission clock as an observer
-                         * of sensor frames reads it, in the frame's own wake.
-                         * The link slaves the clock BEFORE publishing the
-                         * frame that wakes anyone, so this reading minus the
-                         * SimTimeS above is the wake-time skew every frame
-                         * consumer - a stored-command evaluator included -
-                         * inherits. Zero-ish is the ordering rule; the clock
-                         * bench measures it, one wake per HK sample. */
+                        /* Mission clock as read on this frame's wake; minus SimTimeS it gives the
+                         * skew every frame consumer sees. */
                         {
                             CFE_TIME_SysTime_t Now = CFE_TIME_GetTime();
                             OBC_HK_AppData.HkTlm.Payload.MissionClockS =
@@ -285,14 +268,8 @@ void OBC_HK_AppMain(void)
                     break;
 
                 case BSK_LINK_FIT_STATE_TLM_MID:
-                    /* The fit report, mirrored - masks, hashes, the verdict,
-                     * and one byte of hardware presence per catalog type. Bit
-                     * order comes from the generated header, never a hand-kept
-                     * list. Mirrored, not judged: the report speaks on knowledge
-                     * change and stays silent for a healthy session, so silence
-                     * here is normal and these fields hold the last knowledge
-                     * while OBC_HK keeps flowing. AgeFitTicks climbing beside
-                     * them is the sound of health, not of a gap. */
+                    /* Copy the `FitState` equipment report. It is sent only on change, so a
+                     * climbing AgeFitTicks is normal. */
                     if (Size == sizeof(BskFitStateTlm_t))
                     {
                         const BskFitStateTlm_t *Fit = (const BskFitStateTlm_t *)BufPtr;
@@ -306,12 +283,7 @@ void OBC_HK_AppMain(void)
                         OBC_HK_AppData.HkTlm.Payload.FitDeniedBits   = Fit->Payload.DeniedBits;
                         OBC_HK_AppData.HkTlm.Payload.FitBuiltHash    = Fit->Payload.BuiltHash;
                         OBC_HK_AppData.HkTlm.Payload.FitWorldHash    = Fit->Payload.WorldHash;
-                        /* Presence is only a fact once the world has SPOKEN:
-                         * before the first manifest, decoding a zero mask would
-                         * call every instrument UNFITTED on no evidence - the
-                         * zero-filled absence this rung exists to kill. Until
-                         * then the bytes stay UNKNOWN, and the operator reads
-                         * "not yet known", which is the truth. */
+                        /* Leave presence unknown until a report has a nonzero Verdict. */
                         if (Fit->Payload.Verdict != 0)
                         {
                             OBC_HK_AppData.HkTlm.Payload.FittedCamera = (uint8)((Types >> BSK_FIT_TYPE_CAMERA) & 1u);
@@ -342,8 +314,7 @@ void OBC_HK_AppMain(void)
                     break;
 
                 case FCS_HK_TLM_MID:
-                    /* Mirrored, not interrogated: if fcs stops publishing,
-                     * these fields freeze and the freeze IS the diagnosis. */
+                    /* If fcs stops publishing, these fields freeze. */
                     if (Size == sizeof(FcsHkTlm_t))
                     {
                         const FcsHkTlm_t *FcsHk = (const FcsHkTlm_t *)BufPtr;
@@ -367,8 +338,7 @@ void OBC_HK_AppMain(void)
                     break;
 
                 default:
-                    /* Nothing else is subscribed; a wrong MsgId here is a
-                     * routing defect worth one counter, not an event. */
+                    /* Unsubscribed MsgId: count it, no event. */
                     OBC_HK_AppData.BadLenCount++;
                     break;
             }

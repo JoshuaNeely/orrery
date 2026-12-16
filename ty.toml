@@ -1,8 +1,6 @@
 [environment]
 python = ".venv"
-# Script Runner's runtime carries the CFDP client (the plugin's own lib); the
-# local venv has no copy of it. stubs/cfdp.pyi declares the contract ty checks
-# those calls against, matching the plugin's real surface.
+# stubs/cfdp.pyi types the CFDP client that exists only in COSMOS Script Runner.
 extra-paths = ["stubs"]
 
 [src]

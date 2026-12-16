@@ -1,21 +1,10 @@
-# orrery twin fleet plant: ONE world, TWO vehicles - this
-# file IS the fleet. One Basilisk process, one clock, one sun, one dipole;
-# each [[spacecraft]] block is one independently-flown vehicle with its own
-# cFS container, its own lockstep gate and its own port block.
-#
-# Nothing here declares ports or ground identities (that is what killed the
-# manifest layer): the block INDEX is the port slot (sim/fleet.py:ports())
-# and the block NAME is the COSMOS target (SAT_<NAME>, TRUTH_<NAME>).
-#
-# Both vehicles are the operations plant (chief.toml) - copied, not
-# referenced: a scenario is one world, and a world says what bodies it has.
-# deputy rides 20 km along-track in the same circular orbit and tumbles on a
-# different axis mix, so the two truth streams differ visibly while sharing
-# one environment - the property a derived fleet gets for free.
-# Known caveat, accepted for a same-world twin: both IMUs inherit Basilisk's
-# constant default sensor seed (this Basilisk fixes RNGSeed at 464374481), so
-# the vehicles' gyro noise is CORRELATED - visible only if the two rate
-# residuals are ever differenced, harmless while each flies its own rule.
+# Two spacecraft in one world (twin_ops) with a rendered camera on chief only.
+# Each [[spacecraft]] runs its own cFS container. Block index sets the port slot
+# (sim/fleet.py) and block name the COSMOS targets (SAT_<NAME>, TRUTH_<NAME>).
+# deputy flies 20 km along-track. The camera must leave the trajectory digests
+# unchanged; at LEO Earth overfills the 50 deg FOV, so the limb estimator
+# reports no fix (valid=0).
+# Both IMUs use Basilisk's default RNG seed, so their gyro noise is correlated.
 
 [simulation]
 name = "orrery twin fleet (one world, two vehicles)"
@@ -23,8 +12,7 @@ duration = 240.0
 
 [simulation.dt]
 dynamics = 0.1
-# The fleet's world tick (see chief.toml for the fine print): one number
-# for the whole world, every vehicle's frames and acks ride it.
+# FSW tick for the whole world; every vehicle's frames and acks use it.
 fsw = 1.0
 
 [world]
@@ -38,7 +26,7 @@ position = [1.496e11, 0.0, 0.0]
 [environment.magnetic_field]
 type = "centered_dipole"
 
-# --- vehicle 0: chief (block 0 = the legacy port block) ------------------
+# --- vehicle 0: chief (port block 0) ------------------------------------
 
 [[spacecraft]]
 name = "chief"
@@ -56,9 +44,7 @@ type = "rv"
 
 [spacecraft.orbit.rv]
 position = [7.0e6, 0.0, 0.0]
-# SI - circular speed at r=7000 km is sqrt(mu/r) = 7546 m/s. (A km/s
-# decimal here had the whole fleet in free-fall until the acceptance check caught it;
-# tests/test_fleet.py now forbids falling fleets.)
+# SI units: circular speed at r = 7000 km is sqrt(mu/r) = 7546 m/s.
 velocity = [0.0, 7546.1, 0.0]
 
 [spacecraft.attitude.initial]
@@ -132,9 +118,7 @@ type = "magnetometer"
 name = "mag"
 noise_sigma = 1.0e-8
 
-# The vehicle's own GNSS opinion - the manifest picks the part,
-# the plant builds a SimpleNav receiver from it. Delete this block and the
-# NavState stream (0x08CF) goes silent: absence declared, not zero-filled.
+# GNSS receiver (SimpleNav). Without it the NavState stream is absent.
 [[spacecraft.sensors]]
 type = "gpsReceiver"
 name = "gnss"
@@ -142,8 +126,8 @@ name = "gnss"
 [spacecraft.logging.state]
 sample_time = 1.0
 
-# --- vehicle 1: deputy (block 1 = beacon 5052/5053, link 5600/5601, truth 5152) -
-# same blueprint, own world-body: 20 km along-track, own tumble.
+# --- vehicle 1: deputy (port block 1: telemetry 5052/5053, link 5600/5601, truth 5152) -
+# Same design as chief, 20 km along-track, different tumble.
 
 [[spacecraft]]
 name = "deputy"
@@ -160,9 +144,9 @@ izz = 540.0
 type = "rv"
 
 [spacecraft.orbit.rv]
-# same circular orbit, 20 km along-track (the tangential rotates with it)
+# same circular orbit, 20 km along-track
 position = [7.0e6, 2.0e4, 0.0]
-# SI: v_c=7546 m/s rotated by 2e4/7e6 rad -> x component -21.55 m/s.
+# SI: v_c = 7546 m/s rotated by 2e4/7e6 rad gives x = -21.55 m/s.
 velocity = [-21.55, 7546.05, 0.0]
 
 [spacecraft.attitude.initial]
@@ -236,9 +220,7 @@ type = "magnetometer"
 name = "mag"
 noise_sigma = 1.0e-8
 
-# The vehicle's own GNSS opinion - the manifest picks the part,
-# the plant builds a SimpleNav receiver from it. Delete this block and the
-# NavState stream (0x08CF) goes silent: absence declared, not zero-filled.
+# GNSS receiver (SimpleNav). Without it the NavState stream is absent.
 [[spacecraft.sensors]]
 type = "gpsReceiver"
 name = "gnss"
@@ -246,18 +228,14 @@ name = "gnss"
 [spacecraft.logging.state]
 sample_time = 1.0
 
-# the rendered camera needs the interface; cameras render through it
+# required for rendered cameras
 [visualization]
 enabled = true
 live_stream = false
 broadcast_stream = false
 no_display = true
 
-# --- invariance probe (CAM): append the rendered camera to the twin world -----
-# Physics must not move: the camera is a knowledge channel, and the digest
-# check proves it. At LEO the Earth overfills the 50 deg FOV, so the limb
-# estimator honestly reports no fix - the flight still renders, still
-# streams valid=0, and still lands on the twin digests unchanged.
+# --- rendered camera on chief; must not change the trajectory digests -----------
 [[camera]]
 parent = "chief"
 camera_id = 1

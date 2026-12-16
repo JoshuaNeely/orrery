@@ -1,20 +1,8 @@
-"""Fuel rung, world side: a declared tank prices the burn, dry means stopped.
+"""A declared fuel tank limits ground burns in the Basilisk simulation, without flight software.
 
-The plant question these tests ride (no flight software anywhere): the
-forge-wired tank drains NATIVELY as the effector fires, the world's fuel
-door reads that stock and buys only what it can afford - squeezing an ask
-that overshoots the stock, withholding whole ticks once it is dry - and the
-truth ledger reports the tank's own books. The craft's claim ledger is a
-later reader's business; here the divergence to prove is only that the
-WORLD goes silent when the fuel does.
-
-Flying tests build the plant without a loop (the burn door's pattern) on the
-QUIET bench plant plus a declared tank: born-still, attitude-locked, so a
-+Y-body quota is pure along-track and the fuel arithmetic is exact to the
-printed digit. Prices use steadyIsp (Basilisk's own conversion); the native
-drain can run slightly under the linear price while pulse ramps shape the
-short burns, so drain assertions carry that tolerance and the EXACT
-assertions live where the model itself is the authority (dry is exactly 0).
+The tank drains as the thrusters fire; the fuel check throttles a burn the tank cannot
+cover and refuses burns once it is empty. Drain checks allow for Basilisk's pulse ramps;
+an empty tank reads exactly zero.
 """
 
 from __future__ import annotations
@@ -39,17 +27,11 @@ pytestmark = [
 BURN_TOML = fz.DEFAULT_SCENARIO.parent / "burn.toml"
 
 G0 = 9.80665
-ISPS = 100.0  # the bench plant's Blank_Thruster default, measured off the factory
+ISPS = 100.0  # Basilisk Blank_Thruster default Isp [s]
 
 
 def _tank_scenario(tmp_path: Path, fuel_kg: float | None) -> Path:
-    """The quiet bench plant with an optional declared tank.
-
-    Same edits as the burn plant's quiet variant (a body frame that IS an
-    inertial frame), plus fuel_tank bound to the thrusters effector. With
-    fuel_kg None the plant stays exactly the Rung-1 vehicle: the fuel rows
-    must then speak absence.
-    """
+    """Copy burn.toml at rest, with a fuel tank of ``fuel_kg`` on the thrusters if given."""
     text = BURN_TOML.read_text().replace(
         "sigma_BN = [0.05, -0.08, 0.11]\nomega_BN_B = [0.05, -0.04, 0.03]",
         "sigma_BN = [0.0, 0.0, 0.0]\nomega_BN_B = [0.0, 0.0, 0.0]",
@@ -65,7 +47,7 @@ def _tank_scenario(tmp_path: Path, fuel_kg: float | None) -> Path:
 
 
 def _fly_body(path: Path) -> tuple[fz.ForgeBody, Any]:
-    """Build the plant with no loop, initialize it, hand back the body + sim."""
+    """Build and initialize the spacecraft without the lockstep loop; return body and sim."""
     config = load_scenario(path)
     (sc_cfg,) = config.spacecraft
     built = fz.ScenarioRunner(config).build()
@@ -105,19 +87,13 @@ def _burn_for_ticks(
         _advance(sim, first_tick + tick + 1.0)
 
 
-# ---- the physics: fuel buys impulse, and the tank's books are the books
-# --------
+# ---- physics ------------------------------------------------------------------
 
 
 def test_generous_tank_drains_natively_while_the_door_buys(tmp_path: Path) -> None:
-    """Ten ticks of 3 N on a 50 g tank: full service, honest native drain.
+    """A 50 g tank serves ten 3 N ticks in full and drains about 30/(Isp g0) kg.
 
-    30 N s of commanded impulse prices 30/(Isp g0) = 30.6 g at the factory
-    Isp; the tolerance (25%) covers what the pulse ramps keep off the books
-    on short on-times - the drain is graded as PHYSICS, the exact numbers
-    live in the dry tests below. Starved and throttled stay zero because the
-    stock never binds, and the orbit still rises like the fuel-free world:
-    fuel changes the END of a burn's story, not the middle.
+    The 25% tolerance covers Basilisk's thruster pulse ramps.
     """
     body, sim = _fly_body(_tank_scenario(tmp_path, 0.05))
     assert body.has_thrusters and body._fuel_out is not None
@@ -143,15 +119,7 @@ def test_generous_tank_drains_natively_while_the_door_buys(tmp_path: Path) -> No
 def test_thin_tank_throttles_then_starves_and_the_world_goes_silent(
     tmp_path: Path,
 ) -> None:
-    """The door's full life in six ticks: buy, squeeze, dry, withhold.
-
-    A 0.5 g tank against a 3.06 g/tick ask cannot buy a single full tick.
-    The first ticks squeeze to the affordable force, the model clamps the
-    stock to exactly zero, and every later ask meets a starve: no write, no
-    applied tick. The craft keeps sending frames while this happens; the
-    world's silence against that stream is the divergence, and it is now
-    physics, not arithmetic.
-    """
+    """A 0.5 g tank throttles the first burns, empties to exactly zero, then refuses the rest."""
     load = 0.0005
     body, sim = _fly_body(_tank_scenario(tmp_path, load))
     _advance(sim, 10.0)
@@ -164,23 +132,12 @@ def test_thin_tank_throttles_then_starves_and_the_world_goes_silent(
     assert dry.fuel_ticks_throttled >= 1 and dry.fuel_ticks_starved >= 1
     assert dry.fuel_ticks_starved + dry.fuel_ticks_throttled >= 3
     assert dry.burn_ticks_applied == 6.0 - dry.fuel_ticks_starved
-    # The fuel bought every N s of that, and no more than that: the burn is
-    # FINITE - strictly less than the six full asks would have bought. The
-    # exact conversion between impulse and stock is not asserted here on
-    # purpose: the door prices a tick linearly (F/(Isp g0)) while the plant
-    # charges by its own pulse physics, whose ramps and minimum on-times
-    # move a short pulse either way. The exact books are the tank's own,
-    # and they were pinned above: spent == load, remaining == 0.
+    # Impulse is below six full ticks; the exact conversion depends on pulse ramps.
     assert 0.0 < dry.burn_impulse_applied_ns < 6.0 * 3.0
 
 
 def test_dry_stays_dry_the_world_never_thrusts_on_empty_credit(tmp_path: Path) -> None:
-    """After the tank clamps at zero, later burns cannot revive the plant.
-
-    The starve is a state, not a race: a long silence between asks (a closed
-    quota, a fresh one opening) changes nothing. Applied stays frozen at what
-    the fuel bought, and every fresh burn_id meets the same dry door.
-    """
+    """Once the tank is empty, later burns are refused even after a long coast."""
     load = 0.0005
     body, sim = _fly_body(_tank_scenario(tmp_path, load))
     _advance(sim, 10.0)
@@ -188,7 +145,7 @@ def test_dry_stays_dry_the_world_never_thrusts_on_empty_credit(tmp_path: Path) -
     first = body.truth()
     assert first.fuel_remaining_kg == 0.0
 
-    _advance(sim, 40.0)  # the coast buys nothing back
+    _advance(sim, 40.0)
     body.apply_burn(
         BurnCommand(sim_time_s=40.0, force_n=5.0, axis_b=(1.0, 0.0, 0.0), frame=41, burn_id=2)
     )
@@ -200,13 +157,7 @@ def test_dry_stays_dry_the_world_never_thrusts_on_empty_credit(tmp_path: Path) -
 
 
 def test_no_tank_declares_absence_not_zero_stock(tmp_path: Path) -> None:
-    """The Rung-1 vehicle, re-read through the fuel rows: NaN says "no tank".
-
-    A tankless plant that burns says "I have no fuel books" with NaN on the
-    two mass rows (a zero would claim an empty tank - a different and wrong
-    fact) while the event counts stay true zeros: it never starved a tick,
-    because it never priced one.
-    """
+    """Without a tank, fuel masses read NaN (not zero) and the fuel counters stay zero."""
     body, sim = _fly_body(_tank_scenario(tmp_path, None))
     assert body._fuel_out is None
 
@@ -222,17 +173,11 @@ def test_no_tank_declares_absence_not_zero_stock(tmp_path: Path) -> None:
     assert burned.fuel_ticks_starved == 0.0 and burned.fuel_ticks_throttled == 0.0
 
 
-# ---- the wire: the fuel rows ride the truth frame bit-honestly
-# ------------------
+# ---- wire format ----------------------------------------------------------------
 
 
 def test_truth_wire_carries_the_fuel_rows() -> None:
-    """22 doubles out, the same 22 back, NaN and all.
-
-    The frame is EDS-encoded; this is the pin that a fuel row cannot silently
-    change size or order: struct unpack by NAME via the decoded entries, the
-    same way every later reader will.
-    """
+    """The 176 B truth frame carries the fuel fields by name, NaN included."""
     truth = Truth(
         sim_time_s=7.5,
         r_bn_n=(7e6, 0.0, 0.0),
@@ -255,5 +200,4 @@ def test_truth_wire_carries_the_fuel_rows() -> None:
     assert float(obj["FuelTicksStarved"]()) == 4.0
     assert float(obj["FuelTicksThrottled"]()) == 2.0
     assert np.isnan(float(obj["FuelSpentKg"]())), "NaN must survive the wire as a declaration"
-    # Everything the burn rule already promised still rides unchanged.
     assert float(obj["BurnImpulseAppliedNs"]()) == pytest.approx(42.5, rel=1e-12)

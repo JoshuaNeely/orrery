@@ -1,45 +1,16 @@
 #!/usr/bin/env bash
-# The acceptance ladder, in one command, in the only order that works.
+# Run the acceptance checks in order: offline, build, live.
 #
-#   scripts/verify.sh                      offline + build + the live tier
-#   scripts/verify.sh --tier offline       the mirrors, ~10 s
-#   scripts/verify.sh --tier build         EDS database + every plane the live tier boots
-#   scripts/verify.sh --tier live          the mission and the planes (needs orrery)
-#   scripts/verify.sh --list               the plan and what each check proves
-#   scripts/verify.sh --only mission       one check, by name
+#   scripts/verify.sh                      all tiers
+#   scripts/verify.sh --tier offline       tests, lint, format, types (~10 s)
+#   scripts/verify.sh --tier build         cFS pin, EDS database, vehicle firmware builds
+#   scripts/verify.sh --tier live          mission.sh and planes_proof.sh (needs Docker)
+#   scripts/verify.sh --list               print the plan
+#   scripts/verify.sh --only mission       run checks whose name matches (comma-separated)
+#   --keep-going   continue past failures   --allow-dirty   run live checks on a dirty tree
+#   --no-restore   leave a running fleet down afterwards
 #
-# Two live checks, two timelines: scripts/mission.sh flies ONE satellite through
-# the project's capabilities and sim/mission.py grades it into one report with
-# one verdict and one wall time (10 features, about 4.5 minutes), and
-# scripts/planes_proof.sh raises the twin and reads EACH container's own compile
-# list, stamp and wake table from inside that container.
-#
-# Tiers are cumulative: --tier live also runs offline and build, because
-# scripts/fleet.sh launches the ALREADY-BUILT plane at
-# cfs_mission/mission/build-<vehicle>/exe/cpu1/container-start, and a live check
-# against a stale plane flies old firmware while the tree says otherwise.
-#
-# Structure, not memory:
-#   1. orrery comes down before any digest check: anchored checks refuse to
-#      anchor against a running world;
-#   2. a dirty tree does not fly digest checks - the `git status` they record is
-#      the receipt that the flight matched the commit (--allow-dirty overrides,
-#      and the override voids what it overrides);
-#   3. COSMOS is probed, not assumed: a missing gem otherwise fails as a
-#      three-minute timeout when a two-second JSON-RPC call names the fix;
-#   4. nothing is skipped quietly: a check that could not run is INCOMPLETE and
-#      exits non-green with its fix; a check whose dependency failed is BLOCKED
-#      even under --keep-going;
-#   5. stale firmware is refused by scripts/firmware.sh at every boot of
-#      container-start (ORRERY_ALLOW_STALE=1 to fly knowingly);
-#   6. a check is a command a child shell can resolve - a script or an argv,
-#      never a shell function living only here;
-#   7. orrery is restored on the way out, so the standing fleet is found as its
-#      operator left it (--no-restore to keep it down).
-#
-# Every check's output stays in $LOG_DIR (default
-# $STATE_DIR/checks/<UTC stamp>/), one file per check: this script adds no
-# verdict beyond an exit code, because the checks are the authority.
+# Tiers are cumulative. Logs go to $STATE_DIR/checks/<UTC stamp>/, one per check.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -53,11 +24,7 @@ NO_RESTORE=0
 ONLY=""
 GATE_TIMEOUT="${GATE_TIMEOUT:-3600}"
 
-# A bench's verdict is its testimony, and a killed process keeps an unflushed
-# stdout buffer: python block-buffers below ~8 KB when its stdout is a pipe, so
-# a gate ended by `timeout` can leave its stage lines unwritten. Unbuffered,
-# every line reaches the log the moment it is spoken and a red gate can be read
-# instead of inferred.
+# A check killed by `timeout` must not lose buffered output.
 export PYTHONUNBUFFERED=1
 STATE_DIR="${STATE_DIR:-$REPO/state}"
 LOG_DIR="${GATE_LOG_DIR:-$STATE_DIR/checks/$(date -u +%Y%m%d-%H%M%SZ)}"
@@ -79,15 +46,12 @@ GATES=(
 declare -A TIER_RANK=([offline]=1 [build]=2 [live]=3)
 
 usage() {
-    # the header comment IS the help: one place, no drift
+    # prints the header comment
     awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"
 }
 
-# A check is a command a CHILD shell must resolve (`timeout … bash -c "$cmd"`):
-# a script path or an argv, never a shell function defined here, and never a
-# variable that lives only in this process. rc=127 came from the invisible
-# function and rc=125 from $REPO arriving as a name instead of a value
-# (`docker: invalid spec: :/work`). scripts/mission_build.sh is both fixes.
+# Each check runs in a child shell (`bash -c`), so it must be a script or argv,
+# never a function or unexported variable defined here.
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -108,16 +72,13 @@ if [ -z "${TIER_RANK[$TIER]:-}" ]; then
     exit 2
 fi
 WANTED_TIER="${TIER_RANK[$TIER]}"
-# --only names a gate wherever it lives: asking for one thing should never be
-# limited by which shelf it was filed on.
+# --only searches every tier.
 if [ -n "$ONLY" ] && [ "$WANTED_TIER" -lt "${TIER_RANK[live]}" ]; then
     WANTED_TIER="${TIER_RANK[live]}"
 fi
 
 # --- plan -------------------------------------------------------------------
-# `--only` takes one name fragment or a comma-separated list, and a pass pays for
-# the tiers once however many gates it selects. A fragment that matches nothing still selects nothing, so a
-# typo says so in the plan rather than quietly flying less.
+# `--only` takes comma-separated name fragments; `*` is a wildcard.
 wanted_by_name() {
     local name="$1" frag
     [ -z "$ONLY" ] && return 0
@@ -125,7 +86,7 @@ wanted_by_name() {
     for frag in $ONLY; do
         frag="${frag// /}"
         [ -n "$frag" ] || continue
-        # shellcheck disable=SC2254  # the fragment is the pattern, that is the feature
+        # shellcheck disable=SC2254  # the fragment is a pattern
         [[ "$name" == *"${frag//\*/*}"* ]] && return 0
     done
     return 1
@@ -155,15 +116,8 @@ if [ "$LIST_ONLY" -eq 1 ]; then
 fi
 
 # --- preflight --------------------------------------------------------------
-# One ladder at a time. Two of them tear down and re-raise the SAME fleet, and
-# the loser's report is a verdict on nothing: its craft dies mid-run and every
-# feature after the death fails as a connection error, which reads like firmware
-# that does not work. The lock lives on this process's own file descriptor, so a
-# killed ladder cannot leave it stuck, and the refusal names the holder.
-#
-# VERIFY_LOCK moves the lock to another file. The mirror test needs it: that seat
-# runs INSIDE this runner's own pytest gate, so a seat that reached for the
-# default path would queue behind the ladder that launched it - forever.
+# One run at a time, since runs share the fleet. The lock is held on fd 9, so a
+# killed run releases it. VERIFY_LOCK overrides the path (tests run nested).
 LOCK="${VERIFY_LOCK:-$STATE_DIR/verify.lock}"
 if ! command -v flock >/dev/null 2>&1; then
     echo "verify.sh: no flock(1) on this host, and an unenforced lock is not a lock." >&2
@@ -193,9 +147,7 @@ STOPPED_AT=""
 
 fleet_count() { docker ps --filter name=orrery- --format '{{.Names}}' 2>/dev/null | grep -c . || true; }
 
-# The probe asks for the thing the ground checks actually need, not for a web
-# server: COSMOS answers JSON-RPC all day with no orrery gem loaded, and the
-# wrap would then die on an unknown target three minutes in.
+# Ground checks need the orrery targets loaded, not just a COSMOS that answers.
 cosmos_answers() {
     GROUND_WHY="$(uv run python -c 'import sys
 
@@ -256,19 +208,14 @@ fi
 TIMEOUT_BIN=""
 command -v timeout >/dev/null 2>&1 && TIMEOUT_BIN="timeout ${GATE_TIMEOUT}s"
 
-# Two lines per check: a teardown runs for the better part of an hour, and a
-# single line written only when a check finishes looks like a hang from the
-# third check onward.
+# Prints one line when a check starts and one when it ends.
 run_gate() {
     local tier=$1 name=$2 proves=$3 cmd=$4 log="$LOG_DIR/$1-$2.log"
     local start rc dur status
     printf '%-7s %-13s running    %s\n' "$tier" "$name" "$proves"
     start=$SECONDS
-    # shellcheck disable=SC2086  # word splitting of TIMEOUT_BIN is the point
-    # </dev/null is load-bearing: this runs inside `while read` over the gate
-    # plan, so a gate (or a tool it spawns) that reads stdin DRAINS the rest
-    # of the plan - three live gates went uneaten this way while the verdict
-    # cheerfully counted only what survived. Gates get no stdin. Ever.
+    # shellcheck disable=SC2086  # TIMEOUT_BIN is split on purpose
+    # No stdin: the caller's `while read` loop feeds the plan through it.
     $TIMEOUT_BIN bash -c "$cmd" </dev/null >"$log" 2>&1
     rc=$?
     dur=$((SECONDS - start))
@@ -290,11 +237,8 @@ GROUND_OK=""
 while IFS='|' read -r tier name proves cmd tag; do
     [ -n "$tier" ] || continue
 
-    # A dependency is not a peer: --keep-going collects verdicts among
-    # independent checks and must never override the fact that live checks fly
-    # the firmware the build tier produces. Blocked live checks are reported
-    # BEFORE the teardown, so a broken build does not even take the operator's
-    # orrery down.
+    # Live checks need the build tier, even under --keep-going; report them
+    # BLOCKED before the teardown so a broken build leaves the fleet running.
     if [ "$tier" = live ] && [ -n "$BUILD_BROKEN" ]; then
         printf '%-7s %-13s %-14s  the build tier did not pass (%s)\n' \
             "$tier" "$name" "BLOCKED" "$BUILD_BROKEN"
@@ -345,10 +289,7 @@ while IFS='|' read -r tier name proves cmd tag; do
     fi
 done < <(selected | tee "$LOG_DIR/gate-plan.txt")
 
-# The verdict may only count what the plan promised; a plan that ran short is
-# not success with fewer gates. A DECLARED stop (the first failure breaks the
-# loop unless --keep-going) reports as such - it stopped, not vanished - and a
-# shortfall with no declared stop is the runner itself failing.
+# Fail if fewer checks ran than were planned.
 PLANNED=$(grep -c . "$LOG_DIR/gate-plan.txt" 2>/dev/null || echo 0)
 if [ "$PLANNED" -ne "$RAN" ]; then
     if [ -n "$STOPPED_AT" ]; then

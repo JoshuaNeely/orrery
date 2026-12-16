@@ -1,32 +1,11 @@
-# hinge_probe: one array on one joint, swinging against the bus it is bolted to.
+# Hinged solar array test: one panel on one joint, reported in
+# `BSK_LINK/HingeState`. No camera, ground station or thrusters.
 #
-# The yard can downlink a joint's angle and rate (`BSK_LINK/HingeState`); this is the
-# smallest world that earns one. One craft, no camera, no ground station, no thrusters:
-# nothing in this file moves the vehicle except its own structure and the world's pull.
-#
-# WHY A JOINT IS WORTH A FRAME. An appendage that flexes is not a second attitude sensor:
-# it trades angular momentum with the bus, so the same physics appears twice - as the
-# joint's own state, and as a wobble on the bus's rate. The declaration sets the size of
-# the second one (I_panel * thetaDot / I_yy), and tests/test_hinge_exhibit.py seats that
-# equality on the same step. A ground that sees only the bus can tell a flexible bird from
-# a rigid one; this file is that claim flying in a real world.
-#
-# THE SWING IS THE SUBJECT, SO THE NUMBERS ARE PICKED FOR A BEAT INSIDE THE HORIZON.
-# The beat is set by the array's inertia PLUS the parallel-axis term of its offset mass:
-# measured on the bench, T = 2*pi*sqrt((I + m*d^2)/k), to half a percent (seats in
-# tests/test_hinge_plant.py). Here that is 1.4 + 3.0 * 1.15^2 = 5.37 kg*m^2 against
-# k = 0.21 N*m/rad, so 31.7 s and five and a half beats inside 180 s. Size the spring from
-# the declared inertia alone and the joint beats 1.96 times slower than intended.
-# No damping is declared, which is the honest datasheet answer for a root bearing nobody
-# instrumented: the swing persists instead of being waved away, and a horizon that ended
-# on a still joint would prove nothing.
-#
-# FAST BY CONSTRUCTION: 180 s of world, which in-process costs hundredths of a second.
-# Cost here is flying seconds plus container boot, not physics.
-#
-# REAL GRAVITY BODIES, the yard's rule for new scenarios: name the gravitating bodies
-# and the epoch, and let the kernels place them. The Moon and the Sun pull at this instant
-# and at no other, and the Sun is also the light.
+# The swing exchanges angular momentum with the bus, so the bus rate shows a
+# matching wobble of I_panel * thetaDot / I_yy. The period is
+# T = 2*pi*sqrt((I + m*d^2)/k) = 2*pi*sqrt((1.4 + 3.0 * 1.15^2) / 0.21) = 31.7 s,
+# about five and a half swings in 180 s. No damping is declared, so the swing
+# persists. Gravity bodies and epoch come from SPICE kernels.
 
 [simulation]
 name = "hinged appendage plant"
@@ -34,14 +13,12 @@ duration = 180.0
 
 [simulation.dt]
 dynamics = 0.1
-# fsw is the FSW tick: sensor frames, the hinge frame and every anchored digest ride this
-# rate. An integer multiple of dynamics, or the ceremony re-anchors.
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
 fsw = 1.0
 
 [world]
 central_body = "earth"
-# The same epoch thermal_probe measured: the real Sun sits near inertial -X, so the
-# geometry below is placed by the kernels rather than asserted.
+# Same epoch as thermal_probe; the Sun is near inertial -X.
 epoch = "2026-09-22 00:00:00.0 TDB"
 
 [world.spice]
@@ -54,9 +31,8 @@ central = true
 [[world.gravities]]
 name = "moon"
 
-# Naming the Sun is the only way to have it come from the kernels: bskforge gives a
-# world a live SpicePlanetStateMsg for bodies this list names and for no others. An
-# ephemeris sun therefore pulls as well - the price of asking.
+# bskforge publishes SPICE states only for bodies listed here, so the Sun also
+# contributes gravity.
 [[world.gravities]]
 name = "sun"
 
@@ -69,7 +45,7 @@ position = [-1.501336e11, 3.251692e9, 1.410326e9]
 type = "centered_dipole"
 
 [[spacecraft]]
-name = "halyard"  # plant-only identity: the COSMOS target derives from it (SAT_HALYARD)
+name = "halyard"
 
 [spacecraft.hub]
 mass = 260.0
@@ -83,22 +59,18 @@ izz = 350.0
 type = "rv"
 
 [spacecraft.orbit.rv]
-# Circular at r = 7000 km: sqrt(mu/r) = 7546 m/s, metres per second and not km/s.
+# m/s, not km/s: circular at r = 7000 km is sqrt(mu/r) = 7546 m/s.
 position = [2.5e6, -6.5379e6, 0.0]
 velocity = [7047.9, 2693.9, 0.0]
 
 [spacecraft.attitude.initial]
-# Held, and not turning: every degree of hinge angle this world reports is the structure's
-# own, with no maneuver to blame.
+# Fixed attitude, so all hinge motion comes from the structure.
 sigma_BN = [0.0, 0.0, 0.0]
 omega_BN_B = [0.0, 0.0, 0.0]
 
 # --- structure: one array, released 8 deg off its root -----------------------------
-# The hinge frame equals the body frame (sigma_HB is zero), so the panel swings about the
-# body's y axis and the bus's counter-rate lands on the same axis - which is what makes
-# the two channels comparable. com_distance_m puts the array's centre of mass out along
-# the hinge frame's s1, where a root hinge actually has it; the pull of the Earth on that
-# offset mass is the world's own torque on the joint, unmodelled and welcome.
+# sigma_HB is zero, so the panel swings about body y and the bus reacts on the same axis.
+# com_distance_m places the array's centre of mass along the hinge frame's s1.
 
 [[spacecraft.hinge]]
 name = "array"

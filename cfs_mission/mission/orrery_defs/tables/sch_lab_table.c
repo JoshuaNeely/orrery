@@ -24,8 +24,8 @@
 ** Include headers for message IDs here
 */
 #include "cf_msgids.h"
-#include "sc_msgids.h"    /* sc SEND_HK (stock SC app from the bundle) */
-#include "orrery_msgids.h" /* fcs SEND_HK (mission custom app) */
+#include "sc_msgids.h"
+#include "orrery_msgids.h"
 
 /*
 ** SCH Lab schedule table
@@ -35,20 +35,9 @@
 **  2. You can have commented out entries or entries with a packet rate of 0
 **  3. If the table grows too big, increase SCH_LAB_MAX_SCHEDULE_ENTRIES
 **
-** The schedule may speak only to apps this craft's wake list can serve: a
-** scheduled poll into an un-subscribed MsgId is SB-refusal noise on every tick,
-** and an app nobody commands does not deserve a heartbeat. Retired modules
-** (registry/apps.toml) therefore leave their SEND_HK rows behind here.
-**
-** sc (stored-sequence execution) gets a SEND_HK poll but deliberately NO
-** wakeup row. Upstream sc counted a stock
-** 1 Hz sch tick; this mission's heartbeat is the bsk_link sensor frame, and the
-** link sends sc its own 8-byte wakeup on every frame edge, right after slaving
-** the clock to that frame's timecode (bsk_link.c BSK_Link_WakeSequencer) - one
-** wake per sim second, frame-quantized like the ATS tags it evaluates. A
-** schedule row aimed at TC+171 would wake the sequencer twice: once on physics
-** time, once on the timer's wall time, and a sequencer that decides on two
-** clocks decides on neither.
+** List only MIDs that a running app subscribes to; others are refused by SB on every tick.
+** sc has no wakeup row: bsk_link wakes it on each sensor frame, and a second wakeup source
+** would run the ATS on wall-clock time.
 */
 
 /* clang-format: off */
@@ -65,7 +54,7 @@ SCH_LAB_ScheduleTable_t SCH_TBL_Structure =
         {CFE_SB_MSGID_WRAP_VALUE(CF_WAKE_UP_MID),         1,  0}, /* every 0.1 seconds (example of 10 Hz packet) */
         {CFE_SB_MSGID_WRAP_VALUE(FCS_SEND_HK_MID),         78, 0}, /* every 7.8 seconds */
         {CFE_SB_MSGID_WRAP_VALUE(OBC_HK_SEND_HK_MID),      10, 0}, /* OBC HK every 1.0 second */
-        {CFE_SB_MSGID_WRAP_VALUE(SC_SEND_HK_MID),          62, 0}, /* sc ATS/RTS state every 6.2 s (no wakeup row: the sensor frame wakes sc) */
+        {CFE_SB_MSGID_WRAP_VALUE(SC_SEND_HK_MID),          62, 0}, /* every 6.2 seconds */
     }
 };
 

@@ -1,7 +1,6 @@
-"""The compose overlay for added vehicles is derived, refused, and byte-identical.
+"""The compose overlay for vehicles not in compose.yml.
 
-Canonical scenarios gain no overlay; an added vehicle gets chief's exact shape
-with name and truth-instance swapped; bad names are refused with a message.
+An added vehicle copies chief's services with its name and truth instance; bad names are refused.
 """
 
 from __future__ import annotations
@@ -33,11 +32,9 @@ def _scenario(tmp_path: Path, *names: str) -> Path:
 
 
 def _overlay_doc(scenario: Path) -> dict:
-    """Parse the overlay beside compose.yml the way docker compose will see it.
+    """Parse compose.yml plus the overlay as one YAML stream, as docker compose does.
 
-    The generated services borrow compose.yml's YAML anchors (`*engine-volumes`,
-    `*engine-env`); docker compose parses the `-f` list into one document stream,
-    so anchors cross the file boundary. This mirrors that merge in `-f` order.
+    The overlay uses compose.yml's anchors (`*engine-volumes`, `*engine-env`).
     """
     text = overlay_text(scenario_vehicles(scenario))
     assert text, "expected an overlay for a stranger scenario"
@@ -53,18 +50,14 @@ def test_canonical_scenarios_gain_no_overlay() -> None:
 
 
 def test_write_overlay_lands_nothing_for_the_union_fleet(tmp_path: Path) -> None:
-    """A canonical `up` must not even touch the overlay path."""
+    """write_overlay writes nothing for vehicles compose.yml already names."""
     dest = tmp_path / "fleet.yml"
     assert write_overlay(SCENARIOS / "twin_ops.toml", dest) is None
     assert not dest.exists()
 
 
 def test_a_stranger_gains_exactly_chiefs_shape(tmp_path: Path) -> None:
-    """A generated vehicle gets chief's exact shape, names substituted.
-
-    The generated block is compared against compose.yml's own chief block: when
-    chief's shape grows this test fails until the generator grows with it.
-    """
+    """A generated vehicle matches compose.yml's chief services with names substituted."""
     scen = _scenario(tmp_path, "chief", "sparrow")
     doc = _overlay_doc(scen)
     services = doc["services"]
@@ -76,12 +69,7 @@ def test_a_stranger_gains_exactly_chiefs_shape(tmp_path: Path) -> None:
         assert set(gen) == set(ref), f"{gen_name}: service keys diverged from {ref_name}"
         assert set(gen["environment"]) == set(ref["environment"]), f"{gen_name}: env law diverged"
         for key in sorted(set(gen["environment"])):
-            # Literal values too, not just the key set: the overlay spells shapes
-            # compose owns (the kernel-cache path among them) because anchors do
-            # not cross a file boundary, and a spelled value that drifts is a
-            # silent second answer to "where does this container read from".
-            # Anything the yard exports through the environment is chief's own
-            # door - its defaults are not the overlay's business.
+            # Compare literal values; skip ones interpolated from the launcher's environment.
             mine, theirs = str(gen["environment"][key]), str(ref["environment"][key])
             if "RESOLVED" in mine or "${" in theirs:
                 continue
@@ -95,7 +83,7 @@ def test_a_stranger_gains_exactly_chiefs_shape(tmp_path: Path) -> None:
 
 
 def test_truth_gateway_gets_the_block_index(tmp_path: Path) -> None:
-    """The gateway's --instance is the port slot; the scenario's vehicle order fixes it."""
+    """The truth gateway's --instance is the vehicle's index in the scenario."""
     scen = _scenario(tmp_path, "chief", "deputy", "sparrow")
     doc = _overlay_doc(scen)
     cmd = doc["services"]["truth-sparrow"]["command"]
@@ -103,11 +91,11 @@ def test_truth_gateway_gets_the_block_index(tmp_path: Path) -> None:
 
 
 def test_the_overlay_names_the_env_the_launcher_exports(tmp_path: Path) -> None:
-    """One port authority: the vehicle reads <NAME>_BEACON, as fleet.sh exports it."""
+    """The overlay reads the per-vehicle port variables fleet.sh exports."""
     text = overlay_text(scenario_vehicles(_scenario(tmp_path, "sparrow")))
     for var in ("SPARROW_BEACON", "SPARROW_UPLINK", "SPARROW_SENSOR", "SPARROW_CMD"):
         assert f"${{{var}:-}}" in text, f"overlay lost the launcher's {var}"
-    assert "ORRERY_PLANE_SPARROW" in text  # the plane mount, same scheme as chief
+    assert "ORRERY_PLANE_SPARROW" in text  # per-vehicle build mount, as for chief
 
 
 @pytest.mark.parametrize(
@@ -122,20 +110,20 @@ def test_the_overlay_names_the_env_the_launcher_exports(tmp_path: Path) -> None:
     ],
 )
 def test_bad_names_refuse_with_a_sentence(tmp_path: Path, name: str, phrase: str) -> None:
-    """Reserved, illegal, and collision names are refused at the door, each with a reason."""
+    """Reserved, illegal and colliding names are refused with a reason."""
     scen = _scenario(tmp_path, name)
     with pytest.raises(ValueError, match=phrase):
         unknown(scenario_vehicles(scen))
 
 
 def test_a_digit_first_name_is_a_legal_bird(tmp_path: Path) -> None:
-    """`9lives` starts with a digit and still names a legal service."""
+    """`9lives` starts with a digit and is a legal service name."""
     strangers = unknown(scenario_vehicles(_scenario(tmp_path, "9lives")))
     assert [v.name for v in strangers] == ["9lives"]
 
 
 def test_the_cli_is_a_door_not_a_crash(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-    """Refusal exits REFUSE and prints the cure on stderr, as fleet.sh expects."""
+    """The CLI exits REFUSE and prints the reason on stderr."""
     scen = _scenario(tmp_path, "world")
     assert main(["--scenario", str(scen)]) == REFUSE
     assert "machinery" in capsys.readouterr().err
@@ -150,7 +138,7 @@ def test_a_stranger_alone_still_flies_the_law(tmp_path: Path) -> None:
     assert doc["services"]["sparrow"]["environment"]["ORRERY_VEHICLE"] == "sparrow"
     dest = tmp_path / "out" / "fleet.yml"
     assert write_overlay(scen, dest) == dest
-    # byte-stable: the second call rewrites nothing
+    # A second write is byte-identical.
     before = dest.read_bytes()
     assert write_overlay(scen, dest) == dest
     assert dest.read_bytes() == before

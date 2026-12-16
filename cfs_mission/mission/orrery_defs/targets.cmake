@@ -86,30 +86,14 @@ SET(SPACECRAFT_ID 0x42)
 # and must be loaded explicitly via startup script or command.
 # This list is effectively appended to every TGTx_APPLIST in targets.cmake.
 #
-# orrery: the list is a scenario fact (docs/what_the_scenario_rules.md).
-# The orrery door lands mission_applist.cmake (codegen/emit_applist) naming
-# the apps the flying scenario can wake - a scenario that never grew the
-# camera compiles no cam object at all. With no fragment (a hand-run orrery)
-# the list below is the all-parts union: every organ, the way this build
-# has always booted. tests/test_scenario_image.py pins this union to
-# registry/apps.toml; moving the inventory moves this list too.
-# The fragment's presence is decided by a CONFIGURE_DEPENDS glob, not by an
-# OPTIONAL include: an include records nothing while the file is absent, and
-# CMake only tracks dependencies it saw at configure time - a fragment that
-# APPEARS later (a torn down orrery waking a scenario) would sleep through every
-# build. A globbed path re-checks at build time: appear, change, vanish, all
-# reconfigure.
-# Factory face: a plane is fed by the fragment its
-# MARKER names, written by `cfs_mission/build.sh` at the plane's root. The
-# marker - not a -D - is the carrier because cFS re-reads this file FRESH in
-# the subordinate per-CPU cmake invocations, and a -D given to the top
-# configure never reaches them; upstream survives this because its
-# targets.cmake is self-literal, and the marker is our self-literal carrier
-# (MISSION_BINARY_DIR is one of the few variables cFS exports across that
-# boundary, which is exactly where the marker lives). Because the glob only
-# ever sees ONE named fragment, fragments of other vehicles sitting beside it
-# are structurally invisible: no mount accident can hand a plane the wrong
-# bird's organs.
+# orrery: the app list comes from the scenario. codegen/emit_applist writes
+# mission_applist.cmake; without it the list below is every app, and
+# tests/test_scenario_image.py checks it against registry/apps.toml.
+# A CONFIGURE_DEPENDS glob (not an OPTIONAL include) finds the fragment, so
+# adding, changing or removing it triggers a reconfigure.
+# A per-vehicle build dir names its fragment in the orrery_applist_choice file
+# written by cfs_mission/build.sh: cFS re-reads this file in each per-CPU
+# cmake run, where a -D from the top-level configure is not visible.
 set(ORRERY_APPLIST_FILE "mission_applist.cmake")
 if (MISSION_BINARY_DIR AND EXISTS "${MISSION_BINARY_DIR}/orrery_applist_choice")
     file(READ "${MISSION_BINARY_DIR}/orrery_applist_choice" ORRERY_APPLIST_FILE)
@@ -121,9 +105,7 @@ if (ORRERY_APPLIST_FRAGMENT)
     include("${ORRERY_APPLIST_FRAGMENT}")
     message(STATUS "orrery plane '${MISSION_BINARY_DIR}' fed by '${ORRERY_APPLIST_FILE}': ${ORRERY_SCENARIO_APPLIST}")
 elseif (NOT ORRERY_APPLIST_FILE STREQUAL "mission_applist.cmake")
-    # THE FACTORY RULE: a per-vehicle plane that silently fell back to the
-    # union would compile organs its bird must never carry - the exact
-    # lie-by-residue this rung exists to end. Refuse instead.
+    # A per-vehicle build never falls back to every app.
     message(FATAL_ERROR
         "this plane is configured for fragment '${ORRERY_APPLIST_FILE}' and it does not exist: "
         "land it with `python -m codegen.emit_applist --scenario S --vehicle V` "
@@ -135,8 +117,7 @@ else ()
 endif ()
 list(APPEND MISSION_GLOBAL_APPLIST ${ORRERY_SCENARIO_APPLIST})
 
-# orrery: SBN is excluded entirely (sample def legacy; it subscribes to
-# every topic and floods pipe-overflow events; the ground link is gs_tcp).
+# orrery: SBN is not built; it subscribes to every topic and floods pipe-overflow events.
 
 # The "MISSION_GLOBAL_STATIC_APPLIST" is similar to MISSION_GLOBAL_APPLIST
 # but the apps are statically linked.
@@ -161,8 +142,7 @@ endif ()
 # all the CFS apps.  RISCV-64 is selected as the platform
 # to line up with expectations of next-gen flight hardware.
 SET(cpu1_PROCESSORID 1)
-# ci_lab and to_lab are not built: gs_tcp injects the uplink itself and streams
-# the beacon, so the labs' copies of those jobs would boot silent.
+# ci_lab and to_lab are not built on cpu1: gs_tcp handles uplink and downlink.
 SET(cpu1_APPLIST sch_lab)
 SET(cpu1_SYSTEM riscv64-poky-linux)
 

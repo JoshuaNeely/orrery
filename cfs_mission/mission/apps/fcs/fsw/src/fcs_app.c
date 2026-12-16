@@ -1,8 +1,6 @@
 /*
- * fcs: rate-damping flight control (see fcs_app.h for the contract).
- * Event-driven where it matters: the control step runs the moment a sensor
- * frame arrives, not on a timer, so the loop delay is one link hop plus one SB
- * hop regardless of the scheduler phase. / */
+ * fcs: rate-damping flight control (see fcs_app.h). The control step runs on
+ * sensor frame arrival, not on a timer. */
 
 #include <math.h>
 #include <string.h>
@@ -13,10 +11,7 @@
 #include "fcs_events.h"
 #include "fcs_version.h"
 
-/* Default gains mirror KP_RADS in sim/detumble_scenario.py: per-axis closed
- * loop tau = I/Kp near 12 s on this spacecraft, far under the Kp at which a
- * 1 Hz update goes unstable. Ground can retune live with FCS_SET_GAIN; the
- * defaults exist so an ENABLE with no upload is a known, tested state. */
+/* Default gains, matching KP_RADS in sim/detumble_scenario.py (closed-loop tau near 12 s). */
 static const double FCS_DEFAULT_KP[FCS_AXES] = {60.0, 50.0, 45.0};
 
 FCS_AppData_t FCS_AppData;
@@ -24,10 +19,7 @@ FCS_AppData_t FCS_AppData;
 /* --------------------------------------------------------------------------
  */
 
-/**
- * The rate-feed watchdog, then the housekeeping report. Silence is the one
- * fact a silent feed cannot report: the control law wakes on the frames, so
- * when they stop, every record inside the stream stops with them. */
+/** Run the sensor-stall watchdog, then send housekeeping. */
 static void FCS_SendHk(void)
 {
     if (FCS_AppData.SensorFramesReceived != 0)
@@ -46,8 +38,8 @@ static void FCS_SendHk(void)
             FCS_AppData.Mode               = FCS_MODE_SAFE;
             FCS_AppData.ModeTrips++;
             FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_SAFE;
-            FCS_AppData.PendingValid       = 0; /* staged rule dies with the armed authority */
-            FCS_AppData.PendingAuthValid   = 0; /* recovery from a trip is a fresh decision, never a scheduled one */
+            FCS_AppData.PendingValid       = 0;
+            FCS_AppData.PendingAuthValid   = 0; /* a trip cancels staged commands */
             CFE_EVS_SendEvent(FCS_SENSOR_STALL_ERR_EID, CFE_EVS_EventType_ERROR,
                               "rate feed stalled: frame %llu unchanged for %u housekeeping beats: "
                               "ENABLED->SAFE, torque stopped, ground recovery required",
@@ -57,7 +49,7 @@ static void FCS_SendHk(void)
     }
     else
     {
-        /* No frame ever seen: no verdict, and the watermark tracks nothing. */
+        /* No frame seen yet: nothing to watch. */
         FCS_AppData.StallLastFrame = FCS_AppData.LastFrameNumber;
     }
 
@@ -81,11 +73,7 @@ static const char *FCS_ModeName(FCS_Mode_t Mode)
     }
 }
 
-/**
- * Is the onboard knowledge fresh enough to judge the actuators now? Fresh
- * means at least one snapshot whose frame is within a few sensor frames of the
- * one being processed (the simulator publishes ONBOARD right after SENSOR, so
- * a live link sits at age 1). */
+/** True when the onboard snapshot is within FCS_ONBOARD_MAX_AGE frames of SensorFrame. */
 static bool FCS_OnboardFresh(uint64 SensorFrame)
 {
     if (FCS_AppData.OnboardFramesReceived == 0)
@@ -94,7 +82,7 @@ static bool FCS_OnboardFresh(uint64 SensorFrame)
     }
     if (SensorFrame < FCS_AppData.OnboardFrame)
     {
-        return false; /* snapshot from a newer session: not evidence about now */
+        return false; /* snapshot from a newer session */
     }
     return (SensorFrame - FCS_AppData.OnboardFrame) <= FCS_ONBOARD_MAX_AGE;
 }
@@ -123,23 +111,14 @@ static bool FCS_WheelsAtLimit(void)
 /* --------------------------------------------------------------------------
  */
 
-/**
- * Close the open quota and stamp HK. Shared by BURNSTOP, the clock, and the
- * session-restart guard; the EVS belongs to the CALLER, because only the
- * caller knows whether the ground, the duration, or a dead world ended the
- * burn - and a bench reading events later should never have to guess. / */
+/** Close the open burn quota; the caller sends the event saying why. */
 static void FCS_CloseBurn(void)
 {
     FCS_AppData.BurnActive              = 0;
     FCS_AppData.HkTlm.Payload.BurnState = 0;
 }
 
-/**
- * One law handover, egressed on the frame it takes effect. This is the ORDER,
- * not the outcome: the plant refuses a grant it will not honour and counts the
- * refusal on its own row, so the bench - never the craft - reads the two
- * against each other. Apply-once at the sim door, like the burn frame.
- */
+/** Publish a control-mode handover on the frame it takes effect; the simulation may refuse it. */
 static void FCS_EgressLawFrame(const BskSensorFrame_Payload_t *Sensor, uint8 Law, uint8 Owner)
 {
     BskLawCmdTlm_t LawPkt;
@@ -164,18 +143,13 @@ static void FCS_EgressLawFrame(const BskSensorFrame_Payload_t *Sensor, uint8 Law
     }
     else
     {
-        /* Nothing reached the sim, so the effector answers whom it answered
-         * before; this event is the only witness that the order was lost. */
+        /* Nothing reached the simulation, so the previous owner keeps the effector. */
         CFE_EVS_SendEvent(FCS_SET_LAW_TLM_ERR_EID, CFE_EVS_EventType_ERROR,
                           "law handover frame publish rejected (status %d): law unchanged", (int)Status);
     }
 }
 
-/**
- * One tick of an open quota: forward this frame's burn command to the sim.
- * Called only from ControlStep's new-frame path, which makes the rule
- * structural rather than polite: a barrier retransmit re-acks without
- * re-running, so one sensor frame buys at most one tick of thrust. */
+/** Forward one burn frame for an open quota; called once per new sensor frame. */
 static void FCS_EgressBurnFrame(const BskSensorFrame_Payload_t *Sensor)
 {
     BskBurnCmdTlm_t Burn;
@@ -229,11 +203,7 @@ static void FCS_EgressBurnFrame(const BskSensorFrame_Payload_t *Sensor)
 /* --------------------------------------------------------------------------
  */
 
-/**
- * The lockstep barrier ack: every processed sensor frame gets one, whatever
- * the mode. The sim blocks its next Basilisk step until the ack carrying the
- * frame number it just published arrives on the link, so the ack is where "the
- * satellite saw frame N" stops being an assumption. / */
+/** Ack a processed sensor frame for the lockstep driver, in every mode. */
 static void FCS_StepAck(const BskSensorFrame_Payload_t *Sensor)
 {
     BskStepAckTlm_t Ack;
@@ -253,9 +223,7 @@ static void FCS_StepAck(const BskSensorFrame_Payload_t *Sensor)
     }
     else if (FCS_AppData.StepAckFailCount == 0)
     {
-        /* Say it once: the sim is about to hang at its gate, and this event
-         * is the difference between "why did the scenario abort?" and a
-         * hunt through logs and source. */
+        /* Report once: the simulation will hang waiting for this ack. */
         CFE_EVS_SendEvent(FCS_STEP_ACK_ERR_EID, CFE_EVS_EventType_ERROR, "step ack publish rejected: 0x%08X",
                           (unsigned int)Status);
         FCS_AppData.StepAckFailCount++;
@@ -269,10 +237,7 @@ static void FCS_StepAck(const BskSensorFrame_Payload_t *Sensor)
 /* --------------------------------------------------------------------------
  */
 
-/**
- * One control step: measured rate in, commanded torque out, barrier ack last.
- */
-
+/** Enter ENABLED, refused while SAFE and the wheels are still at the limit. */
 static bool FCS_EnterEnabled(void)
 {
     if (FCS_AppData.Mode == FCS_MODE_SAFE && FCS_OnboardFresh(FCS_AppData.LastFrameNumber) &&
@@ -288,9 +253,7 @@ static bool FCS_EnterEnabled(void)
     FCS_AppData.HkTlm.Payload.CommandCounter++;
     FCS_AppData.Mode               = FCS_MODE_ENABLED;
     FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_ENABLED;
-    /* The stall clock starts over at ground's order, not where the silence
-     * left it: ENABLE into a feed that is STILL silent re-trips in two beats,
-     * which is the honest answer, not a race with the watchdog. */
+    /* Restart the stall watchdog from the current frame. */
     FCS_AppData.StallLastFrame     = FCS_AppData.LastFrameNumber;
     FCS_AppData.SensorSilenceBeats = 0;
     CFE_EVS_SendEvent(FCS_ENABLE_INF_EID, CFE_EVS_EventType_INFORMATION,
@@ -304,7 +267,7 @@ static void FCS_EnterDisabled(void)
     FCS_AppData.HkTlm.Payload.CommandCounter++;
     FCS_AppData.Mode               = FCS_MODE_DISABLED;
     FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_DISABLED;
-    FCS_AppData.PendingValid       = 0; /* staged rules belong to armed loops; recovery re-rules */
+    FCS_AppData.PendingValid       = 0;
     CFE_EVS_SendEvent(FCS_DISABLE_INF_EID, CFE_EVS_EventType_INFORMATION,
                       "control loop DISABLED: sensor frames still ingested, no torque commanded");
 }
@@ -314,15 +277,8 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
     BskTorqueCmdTlm_t Torque;
     CFE_Status_t      Status;
 
-    /* Barrier idempotency: the sim retransmits sensor{N} while
-     * it waits, because a fresh ZMQ PUB/SUB pair eats the first published
-     * frame - and a lockstep sim that loses frame 1 must not deadlock, it
-     * must shout until the shout lands. An already-processed frame number is
-     * therefore re-acked WITHOUT re-running the rule: the control law and
-     * every counter here stay exactly once-per-frame. Frame numbers rise by
-     * one within a sim session, so a LOWER number is no link accident - it
-     * means the sim restarted against a warm mission; the watermark resets
-     * and the new session runs on its own terms. */
+    /* The lockstep driver resends a frame until acked: re-ack a repeat without
+     * re-running the step. A lower frame number means the simulation restarted. */
     if (Sensor->Frame == FCS_AppData.LastFrameNumber)
     {
         FCS_AppData.StepAckResends++;
@@ -342,22 +298,17 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
         FCS_AppData.TorqueCommandsIssued = 0;
         FCS_AppData.HkTlm.Payload.SensorFramesReceived = 0;
         FCS_AppData.HkTlm.Payload.TorqueCommandsIssued = 0;
-        /* The watchdog's memory belongs to the dead session too: its
-         * watermark would compare a live frame against a dead one. */
+        /* Reset the stall watchdog to the new run. */
         FCS_AppData.StallLastFrame     = Sensor->Frame;
         FCS_AppData.SensorSilenceBeats = 0;
         if (FCS_AppData.BurnActive)
         {
-            /* A burn cannot straddle two worlds: its clock is the old
-             * session's sim time, and a quota judged against a restarted
-             * clock thrusts forever or never. It dies with its world. */
+            /* A burn is timed in the old run's sim time: close it. */
             FCS_CloseBurn();
         }
         if (FCS_AppData.PendingLawValid)
         {
-            /* One stamp cannot straddle them either: a handover staged for frame
-             * 500 of the old world would fire 500 s into a different flight, or
-             * never. It dies with its world, like the burn beside it. */
+            /* A staged handover refers to the old run's frame numbers: drop it. */
             FCS_AppData.PendingLawValid = 0;
         }
     }
@@ -366,16 +317,12 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
     FCS_AppData.SensorFramesReceived++;
     FCS_AppData.LastSimTimeS = Sensor->SimTimeS;
 
-    /* Frame-stamped authority: the stamp, not the arrival, decides which
-     * frame's torque is the first to carry it. Applied before the supervisor
-     * check and the torque gate, so a rule entering on this frame is supervised
-     * on this frame and actuates on it too. A staged ENABLE can still be
-     * REFUSED here: staging schedules a decision, it cannot pre-answer an
-     * actuator statement made in the meantime. */
+    /* Apply staged ENABLE/DISABLE before the supervisor check, so it is
+     * supervised and actuates on this frame. A staged ENABLE can still be refused. */
     if (FCS_AppData.PendingAuthValid && Sensor->Frame >= FCS_AppData.PendingAuthFrame)
     {
         uint8 ModeAtApply = FCS_AppData.PendingMode;
-        FCS_AppData.PendingAuthValid = 0; /* the rule fires once, whichever way it lands */
+        FCS_AppData.PendingAuthValid = 0;
         if (ModeAtApply == (uint8)FCS_MODE_ENABLED)
         {
             if (FCS_EnterEnabled())
@@ -400,22 +347,17 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
         }
     }
 
-    /* A staged law handover lands on its stamp too: this is the frame the
-     * effector starts answering its new owner, and the frame the sim is told
-     * about. It is not gated on the bus's own authority - the handover says who
-     * commands the PLANT's effector, and the ground may stage it precisely to
-     * take an effector away from a rule the supervisor just stopped. */
+    /* Apply a staged control-mode handover regardless of mode: ground may use it
+     * to move an effector away from a loop the supervisor stopped. */
     if (FCS_AppData.PendingLawValid && Sensor->Frame >= FCS_AppData.PendingLawFrame)
     {
         uint8 LawAtApply   = FCS_AppData.PendingLaw;
         uint8 OwnerAtApply = FCS_AppData.PendingLawOwner;
-        FCS_AppData.PendingLawValid = 0; /* the order fires once, whichever way it lands */
+        FCS_AppData.PendingLawValid = 0;
         FCS_EgressLawFrame(Sensor, LawAtApply, OwnerAtApply);
     }
 
-    /* The frame stamp, not the arrival, is when a staged gain enters the
-     * physics: torque computed from this frame onward carries the new rule,
-     * and torque before it provably carries the old one. */
+    /* Apply a staged gain from its stamped frame. */
     if (FCS_AppData.PendingValid && Sensor->Frame >= FCS_AppData.PendingApplyFrame)
     {
         memcpy(FCS_AppData.Kp, FCS_AppData.PendingKp, sizeof(FCS_AppData.Kp));
@@ -427,15 +369,14 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
                           FCS_AppData.Kp[2]);
     }
 
-    /* Supervisor first: the frame that proves a wheel is at its limit must not
-     * also receive torque from a rule that pushed it there. */
+    /* Supervisor first: no torque on the frame that shows a wheel at its limit. */
     if (FCS_AppData.Mode == FCS_MODE_ENABLED && FCS_OnboardFresh(Sensor->Frame) && FCS_WheelsAtLimit())
     {
         FCS_AppData.Mode               = FCS_MODE_SAFE;
         FCS_AppData.ModeTrips++;
         FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_SAFE;
-        FCS_AppData.PendingValid       = 0; /* staged rule dies with the armed authority */
-        FCS_AppData.PendingAuthValid   = 0; /* recovery from a trip is a fresh decision, never a scheduled one */
+        FCS_AppData.PendingValid       = 0;
+        FCS_AppData.PendingAuthValid   = 0; /* a trip cancels staged commands */
         CFE_EVS_SendEvent(FCS_MODE_SAFE_ERR_EID, CFE_EVS_EventType_ERROR,
                           "wheel %+.1f rad/s at limit %.1f (t=%.1fs frame=%llu): ENABLED->SAFE, torque stopped, "
                           "ground recovery required",
@@ -473,13 +414,10 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
         }
     }
 
-    /* Burn after torque, before the ack: the tick's authority is the same
-     * fresh knowledge the torque was computed from, and the ack still
-     * answers the frame last, gate undisturbed. */
+    /* Burn after torque; the ack goes last. */
     FCS_EgressBurnFrame(Sensor);
 
-    /* The gate answers disabled runs too: an inert satellite still proves it
-     * saw the frame, which is exactly what lets a lockstep sim keep stepping. */
+    /* Ack in every mode so the lockstep driver keeps stepping. */
     FCS_StepAck(Sensor);
 }
 
@@ -505,9 +443,8 @@ static void FCS_HandleSetGain(const CFE_SB_Buffer_t *BufPtr)
         return;
     }
 
-    /* Two accepted forms: the stamped 32-byte payload (apply from frame N)
-     * and the legacy 24-byte one (apply on arrival) that predates the stamp
-     * and still serves operator tools. A 0 stamp means immediate by rule. */
+    /* Accepts the 32-byte stamped payload or the 24-byte unstamped one; stamp 0
+     * means apply on arrival. */
     if (Size == sizeof(FcsSetGainCmd_t))
     {
         ApplyFrame = Cmd->Payload.ApplyFrame;
@@ -516,9 +453,7 @@ static void FCS_HandleSetGain(const CFE_SB_Buffer_t *BufPtr)
     for (uint8 Axis = 0; Axis < FCS_AXES; ++Axis)
     {
         Candidate[Axis] = Cmd->Payload.Kp[Axis];
-        /* Reject NaN/Inf and nonsense magnitudes: a NaN gain would silently
-         * poison every future torque frame, and an NaN in a float telemetry
-         * field is a miserable thing to debug from the ground. */
+        /* Reject NaN/Inf and out-of-range gains. */
         if (!isfinite(Candidate[Axis]) || Candidate[Axis] <= 0.0 || Candidate[Axis] > FCS_KP_MAX)
         {
             Acceptable = false;
@@ -542,10 +477,7 @@ static void FCS_HandleSetGain(const CFE_SB_Buffer_t *BufPtr)
         FCS_AppData.HkTlm.Payload.CommandCounter++;
         if (ApplyFrame != 0)
         {
-            /* The stamp was kept, the arrival was not: the rule applies now,
-             * and loudly. A closed-loop flight asserts this line is absent -
-             * the client sends with a frame of lead precisely so lateness
-             * stays a ground-side bug instead of a silent digest move. */
+            /* Late stamp: applied on arrival and reported as an error. */
             CFE_EVS_SendEvent(FCS_SET_GAIN_LATE_ERR_EID, CFE_EVS_EventType_ERROR,
                               "SET_GAIN apply frame %llu already past (last frame %llu): gain applied on arrival",
                               (unsigned long long)ApplyFrame, (unsigned long long)FCS_AppData.LastFrameNumber);
@@ -555,10 +487,7 @@ static void FCS_HandleSetGain(const CFE_SB_Buffer_t *BufPtr)
         return;
     }
 
-    /* Staged: the frame stamp, not the arrival, is when this gain enters the
-     * physics. FCS_ControlStep applies it on the wake that processes the
-     * stamped sensor frame. A later command simply restages: last rule
-     * written wins, and every stage speaks on the event bus. */
+    /* Stage for FCS_ControlStep; a later command restages. */
     memcpy(FCS_AppData.PendingKp, Candidate, sizeof(FCS_AppData.PendingKp));
     FCS_AppData.PendingApplyFrame = ApplyFrame;
     FCS_AppData.PendingValid      = 1;
@@ -571,16 +500,9 @@ static void FCS_HandleSetGain(const CFE_SB_Buffer_t *BufPtr)
 /* --------------------------------------------------------------------------
  */
 
-/* --------------------------------------------------------------------------
- */
-
 /**
- * Move one plant law's effector. The command validates what the craft can
- * validate - a known law, a known mode, a frame stamp that has not already
- * passed - and never what only the plant knows: whether the hold law will
- * arrive, whether the vehicle even mounts the effector, whether the law's
- * output reaches the wire this door can turn. Those are the plant's refusals,
- * counted on its own row.
+ * Hand a control mode's effector to its control law or to ground. Validates the
+ * mode, owner and stamp; the simulation reports its own refusals.
  */
 static void FCS_HandleSetLaw(const CFE_SB_Buffer_t *BufPtr)
 {
@@ -627,9 +549,7 @@ static void FCS_HandleSetLaw(const CFE_SB_Buffer_t *BufPtr)
 
     if (ApplyFrame == 0 || ApplyFrame <= FCS_AppData.LastFrameNumber)
     {
-        /* On arrival - or late, which is the same physics with a loud line: the
-         * stamp was kept, the arrival was not, so the order acts now and the
-         * frame it named no longer owns the switch. */
+        /* Immediate, or late (reported as an error). */
         if (ApplyFrame != 0)
         {
             CFE_EVS_SendEvent(FCS_SET_LAW_LATE_ERR_EID, CFE_EVS_EventType_ERROR,
@@ -637,7 +557,7 @@ static void FCS_HandleSetLaw(const CFE_SB_Buffer_t *BufPtr)
                               (unsigned long long)ApplyFrame,
                               (unsigned long long)FCS_AppData.LastFrameNumber);
         }
-        FCS_AppData.PendingLawValid = 0; /* last order wins over any earlier future one */
+        FCS_AppData.PendingLawValid = 0; /* replaces any staged command */
         memset(&Last, 0, sizeof(Last));
         Last.SimTimeS = FCS_AppData.LastSimTimeS;
         Last.Frame    = FCS_AppData.LastFrameNumber;
@@ -645,8 +565,7 @@ static void FCS_HandleSetLaw(const CFE_SB_Buffer_t *BufPtr)
         return;
     }
 
-    /* Staged: the frame stamp, not the arrival, is when the effector starts
-     * answering its new owner. A later command restages; last rule written wins. */
+    /* Stage for FCS_ControlStep; a later command restages. */
     FCS_AppData.PendingLaw      = Law;
     FCS_AppData.PendingLawOwner = Owner;
     FCS_AppData.PendingLawFrame = ApplyFrame;
@@ -677,7 +596,7 @@ static void FCS_HandleSetAuthority(const CFE_SB_Buffer_t *BufPtr)
         return;
     }
 
-    /* FCS_CMD vocabulary, so ground has ONE name for the state it commands. */
+    /* Mode uses the FCS_CMD codes: 1 ENABLE, 2 DISABLE. */
     Mode       = Cmd->Payload.Mode;
     ApplyFrame = Cmd->Payload.ApplyFrame;
     if (Mode != 1 && Mode != 2)
@@ -691,18 +610,14 @@ static void FCS_HandleSetAuthority(const CFE_SB_Buffer_t *BufPtr)
 
     if (ApplyFrame == 0 || ApplyFrame <= FCS_AppData.LastFrameNumber)
     {
-        /* Immediate - or late, which is the same physics with a loud line:
-         * the stamp was kept, the arrival was not, so the frame lost its
-         * claim and the order acts on arrival. A closed-loop flight asserts
-         * this line is absent; the client sends with a frame of lead
-         * precisely so lateness stays a ground-side bug. */
+        /* Immediate, or late (reported as an error). */
         if (ApplyFrame != 0)
         {
             CFE_EVS_SendEvent(FCS_SET_AUTH_LATE_ERR_EID, CFE_EVS_EventType_ERROR,
                               "SET_AUTHORITY apply frame %llu already past (last frame %llu): mode entered on arrival",
                               (unsigned long long)ApplyFrame, (unsigned long long)FCS_AppData.LastFrameNumber);
         }
-        FCS_AppData.PendingAuthValid = 0; /* last order wins over any earlier future one */
+        FCS_AppData.PendingAuthValid = 0; /* replaces any staged command */
         if (Mode == 1)
         {
             FCS_EnterEnabled();
@@ -714,10 +629,8 @@ static void FCS_HandleSetAuthority(const CFE_SB_Buffer_t *BufPtr)
         return;
     }
 
-    /* Staged: the frame stamp, not the arrival, is when authority enters the
-     * physics. A later command restages (last rule written wins); legacy
-     * immediate ENABLE/DISABLE override it, and a SAFE trip kills it - the
-     * full interlock table lives beside the fields in fcs_app.h. */
+    /* Stage for FCS_ControlStep; a later command restages, an immediate
+     * ENABLE/DISABLE or a SAFE trip cancels it. */
     FCS_AppData.PendingMode      = (Mode == 1) ? (uint8)FCS_MODE_ENABLED : (uint8)FCS_MODE_DISABLED;
     FCS_AppData.PendingAuthFrame = ApplyFrame;
     FCS_AppData.PendingAuthValid = 1;
@@ -741,9 +654,7 @@ static void FCS_HandleSetWheelLimit(const CFE_SB_Buffer_t *BufPtr)
     }
 
     Candidate = Cmd->Payload.WheelLimit;
-    /* Same poison logic as gains: the threshold is compared against floats
-     * off the link every frame, and a NaN would make the supervisor fire
-     * never - or always - with no visible cause. */
+    /* Reject NaN/Inf and out-of-range limits. */
     if (!isfinite(Candidate) || Candidate <= 0.0 || Candidate > FCS_WHEEL_LIMIT_MAX)
     {
         FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
@@ -764,10 +675,7 @@ static void FCS_HandleSetWheelLimit(const CFE_SB_Buffer_t *BufPtr)
 /* --------------------------------------------------------------------------
  */
 
-/**
- * FCS_BURN: the ground's quota ask - force along a body axis for a duration.
- * The gates here are the firmware's honest limits: finite, positive, capped
- * against absurdity, non-degenerate axis, one quota at a time. */
+/** FCS_BURN: open a quota of force along a body axis for a duration; one at a time. */
 static void FCS_HandleBurn(const CFE_SB_Buffer_t *BufPtr)
 {
     const FcsBurnCmd_t *Cmd = (const FcsBurnCmd_t *)BufPtr;
@@ -812,9 +720,7 @@ static void FCS_HandleBurn(const CFE_SB_Buffer_t *BufPtr)
 
     if (FCS_AppData.BurnActive)
     {
-        /* Overlapping quotas have no honest meaning: whose force wins,
-         * whose clock runs? The ground closes the open burn first or waits
-         * for the duration to do it. */
+        /* Quotas do not queue. */
         FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
         FCS_AppData.HkTlm.Payload.BurnCommandsRefused++;
         CFE_EVS_SendEvent(FCS_BURN_REJ_ERR_EID, CFE_EVS_EventType_ERROR,
@@ -854,11 +760,8 @@ static void FCS_HandleBurn(const CFE_SB_Buffer_t *BufPtr)
 /* --------------------------------------------------------------------------
  */
 
-/* CF reads its command payload in machine endianness, and the CF-side build of
- * the PDU is all CF's). FCS never learns CFDP - it carries one file's worth of
- * bytes into a struct CF published, keeps its own file rule (keep=1: a request
- * may not delete craft files), and counts what it handed over. Whether the
- * file exists or transfers is CF's testimony, not a second opinion here. */
+/* Relay a file downlink request to CF as TX_FILE. Keep=1: a request never
+ * deletes onboard files. */
 static void FCS_HandleCfdpDown(const CFE_SB_Buffer_t *BufPtr)
 {
     const FcsCfdpDownCmd_t *Cmd = (const FcsCfdpDownCmd_t *)BufPtr;
@@ -866,8 +769,6 @@ static void FCS_HandleCfdpDown(const CFE_SB_Buffer_t *BufPtr)
     CFE_Status_t               Status;
     size_t                     Size;
 
-    /* the request's fixed names and CF's fixed names are the same rule: if
-     * either mirror is resized, this build fails here, not on the wire. */
     _Static_assert(sizeof(((const FcsCfdpDownCmd_t *)NULL)->Payload.SrcPath) ==
                        sizeof(((const CfTxFileCmd_t *)NULL)->Payload.SrcFilename),
                    "CFDP_DOWN path width drifted from the CF TX_FILE mirror");
@@ -893,9 +794,7 @@ static void FCS_HandleCfdpDown(const CFE_SB_Buffer_t *BufPtr)
     CFE_MSG_Init(CFE_MSG_PTR(Tx.CommandHeader), CFE_SB_ValueToMsgId(CF_CMD_MID), sizeof(Tx));
     CFE_MSG_SetFcnCode(CFE_MSG_PTR(Tx.CommandHeader), CF_TX_FILE_CC);
     Tx.Payload.CfdpClass = Cmd->Payload.CfdpClass;
-    Tx.Payload.Keep      = 1; /* the transport never deletes: the recorder owns
-                               * every byte that leaves the store, and under
-                               * the queue rule it owns the moment too */
+    Tx.Payload.Keep      = 1; /* never delete the source file */
     Tx.Payload.ChanNum   = 0;
     Tx.Payload.Priority  = 0;
     Tx.Payload.DestId    = Cmd->Payload.DestEntityId;
@@ -925,9 +824,7 @@ static void FCS_HandleCmd(const CFE_SB_Buffer_t *BufPtr)
     CFE_MSG_GetFcnCode(&BufPtr->Msg, &FcnCode);
     CFE_MSG_GetSize(&BufPtr->Msg, &Size);
 
-    /* All FCS_CMD function codes are header-only by contract (fcs.xml):
-     * a nonzero payload means the sender and this app disagree about the
-     * schema, which is a defect to report, not to interpret. */
+    /* All FCS_CMD function codes are header-only (fcs.xml). */
     if (Size != sizeof(FcsNoopCmd_t))
     {
         FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
@@ -946,23 +843,18 @@ static void FCS_HandleCmd(const CFE_SB_Buffer_t *BufPtr)
             break;
 
         case 1: /* ENABLE */
-            /* Last order wins: an immediate command overrides any staged
-             * authority rule, whether this one is accepted or refused - the
-             * ground speaking now outranks the ground scheduled for later. */
+            /* An immediate command cancels any staged ENABLE/DISABLE. */
             FCS_AppData.PendingAuthValid = 0;
             FCS_EnterEnabled();
             break;
 
         case 2: /* DISABLE */
-            FCS_AppData.PendingAuthValid = 0; /* same interlock: immediate overrides staged */
+            FCS_AppData.PendingAuthValid = 0;
             FCS_EnterDisabled();
             break;
 
         case 3: /* BURNSTOP */
-            /* Argumentless by contract, and REFUSED when idle: a stop with
-             * nothing to stop means the ground and the craft disagree about
-             * a burn that does not exist - exactly the misunderstanding an
-             * acked no-op would hide. */
+            /* Refused when no burn is open. */
             if (!FCS_AppData.BurnActive)
             {
                 FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
@@ -1013,8 +905,7 @@ static int32 FCS_AppInit(void)
         return Status;
     }
 
-    /* Control input and everything the ground (or scheduler) can say, on one
-     * pipe: at this message rate separation would buy latency, not clarity. */
+    /* Sensor input, commands and HK requests share one pipe. */
     struct
     {
         uint32     Mid;
@@ -1043,9 +934,7 @@ static int32 FCS_AppInit(void)
         }
     }
 
-    /* Housekeeping: initialized once, like the stock apps, so the sequence
-     * count flows; counters live in the payload so they cannot drift from
-     * what the beacon shows. */
+    /* Initialize HK once so the sequence count advances. */
     CFE_MSG_Init(CFE_MSG_PTR(FCS_AppData.HkTlm.TelemetryHeader), CFE_SB_ValueToMsgId(FCS_HK_TLM_MID),
                  sizeof(FCS_AppData.HkTlm));
     FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_AppData.Mode;
@@ -1076,7 +965,7 @@ void FCS_AppMain(void)
             Status = CFE_SB_ReceiveBuffer(&BufPtr, FCS_AppData.Pipe, FCS_SB_TIMEOUT);
             if (Status != CFE_SUCCESS)
             {
-                continue; /* timeout: the normal case between 1 Hz frames */
+                continue;
             }
 
             CFE_SB_MsgId_t    MsgId;
@@ -1106,10 +995,7 @@ void FCS_AppMain(void)
                     break;
 
                 case BSK_LINK_ONBOARD_STATE_TLM_MID:
-                    /* Knowledge snapshot for the supervisor + HK window into
-                     * what the controller knows. Sampled, never rule input:
-                     * the rate rule stays on SensorFrame (frame-exact rule
-                     * acceptance untouched). */
+                    /* Supervisor and HK input only; the control step uses SensorFrame. */
                     if (Size == sizeof(BskOnboardStateTlm_t))
                     {
                         const BskOnboardStateTlm_t *State = (const BskOnboardStateTlm_t *)BufPtr;
@@ -1121,9 +1007,7 @@ void FCS_AppMain(void)
                                sizeof(FCS_AppData.OnboardWheelSpeeds));
                         for (uint8 Eye = 0; Eye < 4; ++Eye)
                         {
-                            /* Largest cosine wins: "is there sun anywhere"
-                             * is the question HK should answer, and shadows
-                             * on three cameras are not news. */
+                            /* HK reports the largest sun-sensor cosine. */
                             if (State->Payload.CssCos[Eye] > Sun)
                             {
                                 Sun = State->Payload.CssCos[Eye];
@@ -1175,9 +1059,7 @@ void FCS_AppMain(void)
                     break;
 
                 default:
-                    /* Nothing else is subscribed on this pipe; a wrong MsgId
-                     * reaching here is a routing defect worth one counter,
-                     * not an event storm. */
+                    /* Unsubscribed MsgId: count it, no event. */
                     FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
                     break;
             }

@@ -1,40 +1,21 @@
 #!/usr/bin/env bash
-# The ground station, fetched to its pin: COSMOS CE (OpenC3), pinned by cosmos.lock.
+# Fetch or verify the COSMOS CE (OpenC3) checkout pinned by cosmos.lock.
 #
 #   scripts/get_cosmos.sh            clone the pinned checkout if none; else verify
-#   scripts/get_cosmos.sh --verify   a fraction of a second, writes nothing
-#   scripts/get_cosmos.sh --force    move OUR checkout back onto the pin (refuses a
-#                                    tree with local edits beyond .env and the
-#                                    bench ACL, both sanctioned local edits)
-#   scripts/get_cosmos.sh --print    what the pin says, and where it should live
+#   scripts/get_cosmos.sh --verify   check only, write nothing
+#   scripts/get_cosmos.sh --force    move the checkout onto the pin (refuses local
+#                                    edits other than .env and the bench ACL)
+#   scripts/get_cosmos.sh --print    print the pin and the checkout path
 #
-# WHY a pin. COSMOS CE deploys from a checkout: openc3.sh SOURCES that
-# checkout's .env and starts the images it names. There are two version facts
-# and they must agree - the checkout (compose templates, launcher scripts)
-# and the images (OPENC3_TAG) - and `OPENC3_TAG=latest`, the upstream
-# default, quietly guarantees they do not: this deployment once ran a
-# v6.4-era checkout against 7.5-era images, the checkout cloned in May and
-# the images pulled in October. Nothing else in this orrery runs on an
-# unverified version. cfs.lock is the sibling lockfile - same discipline,
-# different fetcher, because the cFS core is a build input and this is a
-# deployment.
-#
-# The checkout lives OUTSIDE this repository (COSMOS_HOME, default
-# ~/Projects/cosmos): a live installation with volumes, buckets and loaded
-# gems; vendoring it would pretend it is ours. The one tracked file this
-# script EDITS is .env - upstream's documented deployment knob, where
-# OPENC3_TAG lives - so "on the pin" means: HEAD equals the pinned commit,
-# .env carries the pinned image tag, nothing else modified. Anything further
-# is the operator's work, and --force refuses to bulldoze it.
-#
-# Environment: COSMOS_HOME, GIT_BIN, COSMOS_LOCK (tests point at a fake lock).
+# "On the pin" means HEAD is the pinned commit and .env's OPENC3_TAG is the pinned
+# image tag, so the checkout and the images match. The checkout lives outside this
+# repository. Environment: COSMOS_HOME, GIT_BIN, COSMOS_LOCK.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOCK="${COSMOS_LOCK:-$REPO/cosmos.lock}"
 COSMOS_HOME="${COSMOS_HOME:-$HOME/Projects/cosmos}"
-# one git invocation for the whole script; safe.directory because the checkout
-# may arrive via bind mount or belong to another day's user
+# safe.directory: the checkout may be bind-mounted or owned by another user
 GIT=("${GIT_BIN:-git}" -c safe.directory='*')
 
 die() {
@@ -52,22 +33,16 @@ PIN_IMAGE=$(lock_get image_tag)
 [ -n "$PIN_REPO" ] && [ -n "$PIN_COMMIT" ] && [ -n "$PIN_IMAGE" ] ||
     die "lock file $LOCK is missing repository, commit or image_tag"
 
-# Array values in the lock (required_paths, renames_from): the quoted entries
-# between the key line and the closing bracket. grep/sed, not Python: this runs
-# before anything is installed, on the deployment box, at any hour.
+# Quoted entries of a lock array; sed, because this runs before Python is set up.
 lock_array() {
     sed -n "/^$1/,/^\]/p" "$LOCK" | sed -n 's/.*"\(.*\)".*/\1/p'
 }
 required_paths() { lock_array required_paths; }
 
-# GitHub paths are case-insensitive and .git is optional; compare URLs on the
-# project's own terms, not byte-wise.
+# GitHub URLs compare case-insensitively with .git optional.
 _norm_url() { tr 'A-Z' 'a-z' <<<"$1" | sed 's/\.git$//'; }
 
-# The checkout's origin must be the pinned repository OR a name it has answered
-# to (renames_from). A project that renamed once will rename again; the lock
-# records the lineage so --force can tell "old clone of the right project" from
-# "someone else's deployment" - which is the whole question a refusal answers.
+# True when an origin URL is the pinned repository or one of its renames_from.
 origin_on_lineage() {
     local want; want=$(_norm_url "${1:-}")
     [ -n "$want" ] || return 1
@@ -82,8 +57,7 @@ short() { cut -c1-7 <<<"$1"; }
 
 image_tag_in_env() { sed -n 's/^OPENC3_TAG=//p' "$COSMOS_HOME/.env" 2>/dev/null | head -1; }
 
-# Everything this script can see wrong, in one pass: a half-listed diagnosis
-# sends someone off to fix one thing, come back, and find the second.
+# Print every difference between the checkout and the pin.
 problems() {
     [ -e "$COSMOS_HOME" ] || { echo "no checkout at $COSMOS_HOME (clone it: scripts/get_cosmos.sh)"; return; }
     "${GIT[@]}" -C "$COSMOS_HOME" rev-parse --git-dir >/dev/null 2>&1 ||
@@ -100,10 +74,7 @@ problems() {
     tag=$(image_tag_in_env)
     [ "$tag" = "$PIN_IMAGE" ] ||
         echo ".env carries OPENC3_TAG=${tag:-<unset>}, the pin wants $PIN_IMAGE - the stack would run images this checkout does not describe"
-    # .env is this script's own edit; openc3-redis/users.acl is the bench ACL
-    # (scripts/cosmos_bench_acl.sh: the sanctioned additive keyset the pinned
-    # bootstrap otherwise enforces shut, killing every acceptance pilot).
-    # Everything else is someone's work and stays visible.
+    # .env and openc3-redis/users.acl (scripts/cosmos_bench_acl.sh) are expected edits.
     dirty=$("${GIT[@]}" -C "$COSMOS_HOME" status --porcelain 2>/dev/null \
         | grep -vE '^ M (\.env|openc3-redis/users\.acl)$' | head -5)
     [ -z "$dirty" ] ||
@@ -124,8 +95,7 @@ verify() {
     echo "COSMOS checkout OK: $PIN_TAG @ $(short "$PIN_COMMIT"), images tagged $PIN_IMAGE ($COSMOS_HOME)"
 }
 
-# The .env rewrite: upstream default is OPENC3_TAG=latest; the pin replaces it,
-# idempotently, appending only if the key vanished from a future layout.
+# Set OPENC3_TAG in .env to the pinned image tag, appending it if absent.
 pin_env() {
     local envf="$COSMOS_HOME/.env"
     [ -f "$envf" ] || die "$envf missing after checkout - required_paths should have caught this"
@@ -153,9 +123,7 @@ fetch() {
         fi
         pin_env
     elif [ "${FORCE:-0}" = "1" ]; then
-        # --force may only move OUR lineage's checkout: a repository the pin
-        # knows (by current name or recorded rename), and the only local edit
-        # is the .env line this script itself writes.
+        # Only move a checkout of the pinned repository with no unexpected edits.
         local origin
         origin=$("${GIT[@]}" -C "$COSMOS_HOME" remote get-url origin 2>/dev/null || echo "")
         origin_on_lineage "$origin" ||
@@ -166,9 +134,7 @@ fetch() {
         dirty=$("${GIT[@]}" -C "$COSMOS_HOME" status --porcelain 2>/dev/null \
             | grep -vE '^ M (\.env|openc3-redis/users\.acl)$' | head -3)
         [ -z "$dirty" ] || die "--force refuses: $COSMOS_HOME has local edits beyond .env and the bench ACL"
-        # Fetch opportunistically: a deployment box may be offline, or the
-        # origin may be a recorded rename that no longer resolves. The commit
-        # must exist LOCALLY either way - that is the fact checkout needs.
+        # Fetching may fail offline; only the commit's local presence matters.
         "${GIT[@]}" -C "$COSMOS_HOME" fetch --quiet origin "refs/tags/$PIN_TAG:refs/tags/$PIN_TAG" 2>/dev/null ||
             "${GIT[@]}" -C "$COSMOS_HOME" fetch --quiet origin 2>/dev/null || true
         "${GIT[@]}" -C "$COSMOS_HOME" cat-file -e "${PIN_COMMIT}^{commit}" 2>/dev/null ||

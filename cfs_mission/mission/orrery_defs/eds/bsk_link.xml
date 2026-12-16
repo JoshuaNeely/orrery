@@ -2,30 +2,12 @@
 <!--
     orrery Basilisk <-> cFS link package.
 
-    These containers cross the ZMQ link (Basilisk publishes SENSOR; the flight
-    software answers with TORQUE_COMMAND; TRUTH goes to ground only). The
-    SENSOR and TORQUE containers also live on the Software Bus: bsk_link
-    ingests the wire frame and republishes it as BSK_LINK_SENSOR_FRAME_TLM for
-    fcs_app, and forwards the BSK_LINK_TORQUE_COMMAND_TLM fcs_app publishes back
-    out to the sim. They therefore carry TopicIds, and codegen/eds2cosmos emits
-    ground defs for them: COSMOS watching SAT_OBC sees exactly what the onboard
-    computer senses and commands. TRUTH_STATE deliberately keeps NO TopicId -
-    it must never enter cFS (the two-target rule).
+    SensorFrame and TorqueCommand cross the ZMQ link and the Software Bus, so they carry TopicIds
+    and get COSMOS definitions. TruthState has no TopicId: it never enters cFS.
 
-    Endianness is the whole point of this file. The non-EDS cFE runtime puts
-    payload bytes in target-native order (x86 little-endian) and CCSDS headers in
-    big-endian, so a payload container that crosses the link has to be declared
-    littleEndian or the two sides disagree:
-
-        Python (EdsLib) encode == C struct bytes == COSMOS LITTLE_ENDIAN items
-
-    Verified against the live mission in the EdsLib spike: the same declaration
-    round-trips byte-identically to struct.pack("<4dQ"). Do not "tidy" these to
-    inherit ${CFE_MISSION/DATA_BYTE_ORDER}. That define is bigEndian and EdsLib
-    honours it, which is precisely what broke the core-service payloads.
-
-    Bus-struct twins: orrery_defs/inc/orrery_bus_msg.h mirrors these
-    layouts as packed C, with compile-time asserts on every byte size.
+    Link payloads are declared littleEndian because cFE puts payloads in target-native order.
+    Do not inherit ${CFE_MISSION/DATA_BYTE_ORDER}, which is bigEndian.
+    orrery_defs/inc/orrery_bus_msg.h mirrors these layouts as packed C structs.
 -->
 <PackageFile xmlns="http://www.ccsds.org/schema/sois/seds">
   <Package name="BSK_LINK" shortDescription="Basilisk to cFS link frames (target-native little endian)">
@@ -83,15 +65,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> cFS: everything else the OBC reads off its own buses for
-           one tick. The rate stays in SensorFrame - it is the control
-           loop's input and gate's witness; this container is the observability
-           companion, published alongside it, never gated. Wheel speeds are
-           actuator feedback (a real FSW reads them from the wheel drivers),
-           ST/CSS/MAG are sensor outputs: all legitimate onboard knowledge,
-           which is exactly why they cross the link while navigator truth
-           (TruthState, below) never does. Wheel axes fixed at three; four
-           CSS units in TOML order. -->
+      <!-- Basilisk -> cFS: wheel speeds and star tracker, CSS and magnetometer outputs for one tick,
+           published alongside SensorFrame. Three wheel axes; four CSS units in TOML order. -->
       <ContainerDataType name="OnboardState" shortDescription="Actuator and instrument state for one sim instant">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -103,17 +78,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> cFS: the satellite's OPINION of its orbital state
-           A modelled GPS receiver's fix — position and velocity with a
-           declared, seeded error model, produced scenario-side because
-           Basilisk core ships no receiver (the witness-gyro precedent: an
-           honest sensor model in the world, never truth with a relabeled
-           variable). It rides the observer path (published every tick,
-           never gated, never acked) beside OnboardState, so the knowledge
-           table loses its empty position/velocity rows the honest way: an
-           instrument earned them. Truth keeps its own wire (TruthState) —
-           the pair must differ (receiver scale) and agree (one world);
-           the knowledge coverage check asserts both halves. -->
+      <!-- Basilisk -> cFS: modelled GPS receiver fix with a declared, seeded error model. Basilisk has
+           no receiver model, so the scenario produces it. TruthState carries the true orbit. -->
       <ContainerDataType name="NavState" shortDescription="GNSS receiver fix for one sim instant (opinion, not truth)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -123,16 +89,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> cFS: the tank's thermodynamic ledger, sampled onto the bus.
-           The craft is fuel-blind by design - no sensor, no fuel claim, zero
-           onboard knowledge - and this frame does not reverse that:
-           no onboard app subscribes. It is the WORLD sampling its own FuelTank
-           outmsg every tick (the same books truth() reads, sampled not derived) so
-           an operator can watch the tank from downlink bytes alone. The
-           books-not-open lesson rides the wire: a never-written outmsg is spoken as
-           NaN, and a zero never pretends to be stock. Starved/throttled are the
-           world's per-tick consumed-side counts - they ride the frame, never a
-           cFS-side counter. -->
+      <!-- Basilisk -> ground: FuelTank state sampled every tick; no onboard app subscribes. NaN means
+           the tank has not reported. Starved/throttled are the simulation's per-tick counts. -->
       <ContainerDataType name="FuelState" shortDescription="Fuel tank ledger for one sim instant (the world's books, sampled)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -144,15 +102,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> ground: the SUN ASPECT for one sim instant - the
-           first frame row landed by pure selection, registry row +
-           provider, the rig's table walk streaming it with no shared code
-           opened. Cells ride TOML order, the OnboardState CssCos idiom;
-           NaN means no such cell, zero is a physical value (the sun is
-           perpendicular), so absence keeps its own sentinel. No onboard
-           reader (subscribers = []): the craft stays sun-blind by design
-           and the OPERATOR gets the cosines - fuel's ground-observation
-           shape. -->
+      <!-- Basilisk -> ground: coarse sun sensor cosines in TOML order; NaN means no such cell.
+           No onboard subscriber. -->
       <ContainerDataType name="SunAspect" shortDescription="Coarse sun sensor cosines for one sim instant (cells in TOML order, NaN = no cell)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -164,17 +115,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> ground: the ELECTRICAL BUDGET for one sim instant.
-           The plant builds what [spacecraft.power] declares -
-           battery, one array, loads - and every field here is what the
-           module itself reports: the battery's books, the panel's own
-           watts, each load side of the balance. Sign law is Basilisk's:
-           a LOAD rides negative, so the three load fields plus the array
-           sum to NetPowerW and a reader can tie the net to its spenders.
-           Power is read-only against the mission (the bskforge law): the
-           budget watches the flight, never steers it. No onboard reader
-           (subscribers = []): the craft flies on watts it cannot see, and
-           the OPERATOR keeps the books - fuel's ground-observation shape. -->
+      <!-- Basilisk -> ground: electrical budget from the [spacecraft.power] modules. Loads are negative
+           (Basilisk convention), so the load fields plus the array sum to NetPowerW. No onboard subscriber. -->
       <ContainerDataType name="PowerState" shortDescription="Electrical budget for one sim instant (battery books, array earnings, load sides)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -196,13 +138,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> ground: one joint's state for one sim instant (structure rung). The
-           joint is the simulation's own state, not an instrument's opinion, so the frame
-           ships truth and promises no verdict - the class of fuel and power. Angle and rate
-           only: the schema's reference angle moves nothing (no motor stage is built), so a
-           frame claiming a held position would state a control law this plant does not have.
-           HingeId is the 1-based declaration index, so multi-joint vehicles ride the same
-           container append-only. -->
+      <!-- Basilisk -> ground: one hinge's angle and rate (simulation truth). HingeId is the 1-based
+           declaration index. -->
       <ContainerDataType name="HingeState" shortDescription="One hinged appendage reporting its angle and rate for one sim instant">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -213,19 +150,9 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> ground: the DOWNLINK LEDGER for one declared tie. The
-           plant holds a finite queue and drains it at the rate the path
-           supports; this row is that book, shipped. It reports bytes and the
-           rate moving now, never a claim about the sky: visibility is
-           ContactState's, and the counters are zero-growth while the door is
-           shut because the plant asks for nothing in the dark.
-           RemovalPolicy is published so the ledger reads itself: under
-           ATTEMPTED, Removed counts every packet the radio spent a retry on
-           and so sits at or above Delivered; under DELIVERED ONLY, nothing
-           leaves storage until it lands and Removed equals Delivered. The
-           module's own droppedDataRate is absent by decision: its unit changes
-           with this same policy, so a reader could not tell bytes from
-           attempts, which is a field that cannot be published. -->
+      <!-- Basilisk -> ground: downlink queue state for one declared link. Counters do not grow out of
+           contact. Under ATTEMPTED, Removed counts every retried packet and is >= Delivered; under
+           DELIVERED ONLY, Removed equals Delivered. droppedDataRate is omitted: its unit depends on the policy. -->
       <ContainerDataType name="DownlinkState" shortDescription="Downlink queue ledger for one declared tie (bytes, rate, cumulative counters)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -251,14 +178,9 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> ground: the ACCESS VERDICT for one sim instant (contact
-           rung). The world computes it at ground stations the vehicle never
-           claims as hardware; the row is infrastructure, not a part: the craft
-           reads nothing (subscribers = []) and the verdict rides every frame,
-           in contact or out - truth never blanks. Aggregate by the UNION rule
-           over the vehicle's referenced stations: Visible = OR, the geometry
-           from the currently best station. Wire law: numbers only - station
-           names are ground-side knowledge the screens already hold. -->
+      <!-- Basilisk -> ground: ground-station access, published in and out of contact. Aggregated over
+           the vehicle's stations: Visible is the OR, geometry comes from the best station.
+           No onboard subscriber; station names stay on the ground. -->
       <ContainerDataType name="ContactState" shortDescription="Ground access verdict for one sim instant (union across referenced stations)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -271,20 +193,9 @@
           </Entry>
           <Entry name="BestElevationDeg" type="float64" shortDescription="elevation at the best station, deg; negative = below every horizon" />
           <Entry name="SlantRangeKm" type="float64" shortDescription="slant range to that station [km]" />
-          <!-- The electrical reading of the SAME instant,
-               measured by the site's link budget (downlink direction: craft
-               transmits, site receives). The budget prices two antennas and
-               the distance between them and knows no occluder, so these four
-               fields are a free-space reading, never a visibility claim: a
-               site below its horizon reads carrier here while DarkCode says
-               BELOW HORIZON. Zero is Basilisk's own sentinel - a
-               row with no declared tie, or a budget that has not measured
-               this tick, reads zeros down the RF tail and can never claim
-               BELOW MARGIN. NaN never rides: the two wires compare these
-               fields for equality, and NaN is not equal to itself.
-               Thresholds ride NOWHERE - MarginDb is the world's derived
-               difference against the scenario's declared floor, so retuning
-               a floor edits no dictionary. -->
+          <!-- Free-space downlink budget, which ignores occlusion: a station below the horizon can show
+               carrier while DarkCode is BELOW HORIZON. Zero means no link or not computed this tick. NaN is
+               never sent because these fields are compared for equality. MarginDb is CNR minus the scenario's floor. -->
           <Entry name="CnrDb" type="float64" shortDescription="downlink carrier-to-noise ratio over free space [dB]; no occluder priced, so a strong value is not a claim of visibility (see DarkCode); 0 = no RF declared or unmeasured (sentinel, not silence)" />
           <Entry name="MarginDb" type="float64" shortDescription="CnrDb minus the scenario's declared floor [dB]; 0 when no floor is declared" />
           <Entry name="RxPowerDbw" type="float64" shortDescription="received power at the site [dBW]; 0 = unmeasured" />
@@ -299,14 +210,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- The gateway's own state, generated by the GATEWAY
-           (never the world) and carried on the truth stream as packet id 3.
-           It answers one operator question at a glance - "am I force-linked?"
-           - and it answers it only while the wire is open: a closed door
-           emits nothing at all, so the indicator's own silence is the honest
-           reading of enforce-out-of-contact. Like the truth stream it rides,
-           this container is bare (no TopicId): it never crosses the satellite
-           boundary, and the ground owns its protocol. -->
+      <!-- Gateway state, sent by the gateway on the truth stream as packet id 3 only while the link is
+           open. No TopicId: it never enters cFS. -->
       <ContainerDataType name="GateState" shortDescription="Gateway link-gate state (ground-owned, bypass indicator)">
         <EntryList>
           <Entry name="ForceLinked" type="uint64" shortDescription="1 = force-link bypass is engaged: packets flow regardless of the verdict">
@@ -334,14 +239,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> cFS: the satellite's OPINION of its attitude (registered exit
-           part). The star tracker's OWN message (Basilisk STSensorMsgPayload:
-           quaternion in, nothing else) sampled off the fitted device with the
-           white-noise sigma the scenario TOML declared - so the wire says
-           exactly what this hardware knows, no invented rate channel. The
-           quaternion is scalar-first (rigidBodyKinematics C2EP: b[0] is the
-           scalar); coverage compares it against the navigator's MRP as a rotation
-           ANGLE GAP, bounded by that same declared sigma. -->
+      <!-- Basilisk -> cFS: star tracker attitude (Basilisk STSensorMsgPayload) with the scenario's
+           declared noise sigma. The quaternion is scalar-first. -->
       <ContainerDataType name="AttitudeState" shortDescription="Star tracker attitude fix for one sim instant (opinion, not truth)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -350,15 +249,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> cFS: knowledge derived by the camera from rendered images
-           (CAM). This is a KNOWLEDGE channel, not an image pipe: the 512x512
-           frame never leaves the Basilisk process; what crosses the airgap is
-           the OpNav estimator's planet vector. Opinion by construction - the
-           camera joins no control loop, fcs subscribes nothing, and the
-           trajectory digests must print unchanged with the renderer on or off.
-           The uint64 flags keep every field an 8-byte scalar, so the container
-           packs to exactly 72 B with no padding question for the C twin
-           (uint8 exists - StepAck's Mode - but mixes scales into the row). -->
+      <!-- Basilisk -> cFS: OpNav planet vector estimated from rendered images; the images stay in the
+           Basilisk process and no control loop uses this. uint64 flags keep every field 8 bytes (72 B). -->
       <ContainerDataType name="OpNavState" shortDescription="OpNav planet knowledge for one render instant (opinion, never truth)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -371,20 +263,9 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> cFS: the camera device's CONFIRMED state. The
-           commanded view rides CAM_HK; this is the sim's side of the pair,
-           sampled from the camera module's live fields each frame - the
-           An early spike proved those fields are the truth (camera.cpp
-           re-reads them every update, and vizInterface gates image requests
-           on exactly them). uint64 fields throughout, the OpNavState law:
-           64 B, no padding question for the C twin. Captured counts image
-           RESPONSES received since boot: the firstPass boot stream (Basilisk
-           streams 11 renders before the rate/shutter gates own the port) is
-           included, as honesty demands - it is what the camera captured.
-           Snapshots is the sim's side of the shutter-pulse pair: frames
-           that left the shutter because the ground asked, outside the
-           record cadence - CAM_HK.SnapshotCmds counts the asks, this counts
-           the deliveries, and the gap between them is the defect. -->
+      <!-- Basilisk -> cFS: the camera module's applied state each frame; CAM_HK carries the commanded
+           state. Captured counts image responses since boot, including Basilisk's 11 startup renders.
+           Snapshots counts snapshot captures delivered; compare CAM_HK.SnapshotCmds. -->
       <ContainerDataType name="CamState" shortDescription="Camera device state for one sim instant (confirmed, not commanded)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -407,15 +288,9 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- cFS -> Basilisk: one accepted CAM_SET_CONFIG, forwarded by the cam
-           app. This frame never gates and never acks: it rides the
-           cmd channel as its own ZeroMQ topic, drained between ticks, and a
-           dropped one shows on the ground as CAM_HK.RenderRateCmd drifting
-           from CamState.RenderRateS - diagnosis by divergence, not by an
-           ack the lockstep must wait on. Shutter/RenderRateS carry ground
-           units; the sim door converts the seconds to the module's
-           nanoseconds. RenderRateS > 0 is law on BOTH sides of the airgap:
-           the vizInterface request modulo divides by it. -->
+      <!-- cFS -> Basilisk: one accepted CAM_SET_CONFIG, forwarded by cam on its own ZeroMQ topic and not
+           acknowledged. A dropped frame shows as CAM_HK.RenderRateCmd differing from CamState.RenderRateS.
+           RenderRateS is in seconds and must be > 0; vizInterface divides by it. -->
       <ContainerDataType name="CamConfig" shortDescription="Camera payload command for the sim's eye (never gated)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time at the command [s]" />
@@ -436,16 +311,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- cFS -> Basilisk: one tick of an accepted burn, forwarded by fcs
-           while the burn is active. Like CamConfig it never gates and never
-           acks - it rides the cmd channel as its own ZeroMQ topic, drained
-           between ticks. Unlike torque it is apply-ONCE, never held: each
-           frame buys exactly one tick of thrust, so a craft that goes silent
-           mid-burn stops thrusting on the next tick. That is the safe
-           direction (a lost frame is a short burn, never an endless one), and
-           it makes the world's applied-impulse ledger a tick-for-tick mirror
-           of the craft's forwarded-frame ledger - the bench, not the craft,
-           reads the two against each other. -->
+      <!-- cFS -> Basilisk: one tick of an active burn, forwarded by fcs on its own ZeroMQ topic.
+           Each frame applies exactly one tick of thrust, so thrust stops when the frames stop. -->
       <ContainerDataType name="BurnCommand" shortDescription="One tick of commanded thrust (apply-once, never held)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time at the command [s]" />
@@ -456,15 +323,9 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- cFS -> Basilisk: one plant law changing hands, egressed on the frame it
-           takes effect (fcs holds the ask until ApplyFrame, so the frame IS the
-           switch). It never gates and never acks - it rides the cmd channel as
-           its own ZeroMQ topic, drained between ticks - and it is apply-once: a
-           lost frame is a law that never moved, never a law that flipped twice.
-           Owner names who commands the effector AFTER the switch, because an
-           effector is never free: a law that is off has handed its effector to
-           the bus. The plant answers with the verdict on its own row, refusals
-           counted - the bench, not the craft, reads command against outcome. -->
+      <!-- cFS -> Basilisk: one control mode handover, sent on the frame it takes effect (fcs holds it
+           until ApplyFrame) and applied once. Owner names who commands the effector after the switch;
+           the simulation reports the result and counts refusals. -->
       <ContainerDataType name="LawCommand" shortDescription="One plant-law handover: which side commands the effector now">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time at the handover [s]" />
@@ -488,13 +349,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- cFS -> Basilisk: lockstep barrier acknowledgement. fcs answers EVERY
-           sensor frame it processes - enabled or not -
-           so StepAck{N} proves "the satellite has seen frame N" and the sim
-           may take step N+1. This is a link-protocol message: bus-internal
-           (fcs -> bsk_link) and BEACON-EXCLUDED by codegen/eds2cosmos, so if
-           it ever leaked to the ground feed COSMOS stamps it UNKNOWN - the
-           absence of a def is the tripwire, not an oversight. -->
+      <!-- cFS -> Basilisk: lockstep ack. fcs acks every sensor frame, enabled or not, and the simulation
+           takes step N+1 after StepAck{N}. Bus-internal: codegen/eds2cosmos excludes it from the downlink. -->
       <ContainerDataType name="StepAck" shortDescription="Lockstep ack for one processed sensor frame">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time of the acked frame [s]" />
@@ -514,9 +370,7 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> ground truth stream (COSMOS target BSK_TRUTH). This is the
-           simulator's own solution: it never enters cFS, so nothing here can be
-           mistaken for something the satellite knows. -->
+      <!-- Basilisk -> ground truth stream (COSMOS target BSK_TRUTH). Never enters cFS. -->
       <ContainerDataType name="TruthState" shortDescription="Ideal navigators truth at one sim instant">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -524,23 +378,13 @@
           <Entry name="v_BN_N" type="Vector3" shortDescription="inertial velocity of B [m/s]" />
           <Entry name="sigma_BN" type="Quaternion" shortDescription="attitude of B relative to N (MRP)" />
           <Entry name="omega_BN_B" type="Vector3" shortDescription="body rate [rad/s]" />
-          <!-- The world's APPLIED ledger (Rung 1 burns): what the plant's
-               thrusters were actually given, tick by tick. The craft's claim
-               (fcs HK) is a different packet on a different wire, and no
-               flight software reads these bytes - truth reaches only the
-               ground. Counts ride float64 like every other entry here: exact
-               below 2^53, and the whole truth frame stays one <18d. -->
+          <!-- Thrust the simulation applied, per tick. Counts are float64, exact below 2^53. -->
           <Entry name="BurnImpulseAppliedNs" type="float64" shortDescription="|achieved force| x tick summed over applied ticks [N s]" />
           <Entry name="BurnTicksApplied" type="float64" shortDescription="ticks this vehicle actually thrust" />
           <Entry name="BurnTicksSaturated" type="float64" shortDescription="applied ticks the hardware could not fully deliver" />
           <Entry name="BurnId" type="float64" shortDescription="craft ordinal of the last applied burn (0: never)" />
-          <!-- The fuel ledger (fuel rung). The tank is the world's physical
-               stock: it drains natively as the set fires and does NOT gate
-               the force (measured, bsk 2.12), so the world reads it and
-               withholds what it cannot afford. A vehicle with NO declared
-               tank reports NaN for the two mass rows - an absence declared,
-               not a zero-filled fiction - while the two event counts are
-               true zeros: a tankless plant never starved a tick. -->
+          <!-- Fuel state. The simulation withholds thrust the tank cannot supply. A vehicle with no tank
+               reports NaN for the masses and zero for the event counts. -->
           <Entry name="FuelRemainingKg" type="float64" shortDescription="tank stock at this instant [kg]; NaN when no tank is declared" />
           <Entry name="FuelSpentKg" type="float64" shortDescription="fuel the tank reported spending this flight [kg]; NaN when no tank is declared" />
           <Entry name="FuelTicksStarved" type="float64" shortDescription="ticks a burn ask met an empty tank and was withheld" />
@@ -548,60 +392,30 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Link CONTROL frame, not a part: what the world's manifest
-           claims this vehicle is fitted with, shipped on the sensor socket
-           every tick so the spacecraft can compare three views at boot -
-           TOML claims (this frame), build contains (orrery_frames.h), bus
-           streams (per-row decode counts). The digest is the registry's
-           SEMANTICS, so a binary older than the catalog names itself instead
-           of mis-decoding a frame whose layout changed. Deliberately NO
-           TopicId: it is not telemetry, it is a handshake, and absence-of-def
-           is the tripwire that keeps handshake bytes off the ground. -->
+      <!-- Link control frame, not a part: the scenario's declared equipment, sent every tick on the
+           sensor socket. bsk_link compares it with the build (orrery_frames.h) and the streams it receives.
+           No TopicId: it is a handshake, not telemetry. -->
       <ContainerDataType name="FitManifest" shortDescription="Declared part fit for this vehicle (boot handshake)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
           <Entry name="DeclaredBits" type="uint32" shortDescription="fitted parts, bitmask over the generated frame table" />
           <Entry name="RegistryHash" type="uint32" shortDescription="registry semantics digest this world was started with" />
-          <!-- Instance attribution. Slot k is the k-th id-carrying frame row
-               in generated-table order (sim/parts.py id_rows); a bit is one
-               instance: bit n is id n+1. This frame is the world's CLAIM;
-               the spacecraft builds the streamed twin itself by reading each
-               arriving frame's id field, and the verdict names the instance
-               that stalled, not just the part. An unused slot is zero the
-               same way an absent part is a cleared fit bit: nothing there
-               pretends to be something. -->
+          <!-- Per-instance bits: slot k is the k-th id-carrying frame row (sim/parts.py id_rows), and bit n
+               is instance id n+1. Unused slots are zero. -->
           <Entry name="DeclaredIds0" type="uint32" shortDescription="instance ids claimed, id-row slot 0 (bit n is id n+1)" />
           <Entry name="DeclaredIds1" type="uint32" shortDescription="instance ids claimed, id-row slot 1; zero is no row in this slot" />
           <Entry name="DeclaredIds2" type="uint32" shortDescription="instance ids claimed, id-row slot 2; zero is no row in this slot" />
           <Entry name="DeclaredIds3" type="uint32" shortDescription="instance ids claimed, id-row slot 3; zero is no row in this slot" />
-          <!-- Hardware presence: bit i is the i-th catalog hardware
-               type in sorted registry order (sim/parts.py fit_type_list).
-               The row mask above claims FRAMES; a bundle row claims one
-               frame for four instruments, so deleting one magnetometer
-               changes no bit the boot handshake can see. This mask is the
-               answer to "what is on this bird" at instrument granularity -
-               declared by the world, which is the only authority on its
-               own hardware, and deliberately NOT judged against the bus:
-               an absent instrument leaves no stream to disagree with, and
-               the craft mirrors the declaration as fact, not verdict.
-               The type list rides the registry digest, so a stale binary
-               mis-decoding presence says so at boot like any layout drift. -->
+          <!-- Hardware presence: bit i is the i-th type in sim/parts.py fit_type_list. Finer than the row mask,
+               where one bundle row covers several instruments. Mirrored onboard as declared, not checked
+               against the bus. -->
           <Entry name="DeclaredTypes" type="uint64" shortDescription="hardware types fitted, bitmask over the generated type list" />
         </EntryList>
       </ContainerDataType>
 
-      <!-- Link STATE frame, not a part and not the handshake itself: the
-           craft's own fit report, re-announced every tick so the verdict is
-           standing telemetry inside the spacecraft instead of a syslog line
-           only the bench greps. bsk_link is the only app that knows the three
-           views; obc_hk - the passive mirror - can only mirror what crosses
-           the bus, so the fit crosses the bus. Like StepAck this is
-           bus-internal and BEACON-EXCLUDED by codegen/eds2cosmos (no ground
-           def either): the operator's one honest surface is what OBC_HK
-           mirrors, never a second copy beside it. Verdict bytes here are
-           bsk_link's state at the last manifest, not a fresh judgement:
-           knowledge rides beside the trajectory, never inside it. -->
+      <!-- Link state frame: bsk_link's installed-equipment report, published for obc_hk to mirror.
+           Bus-internal like StepAck; codegen/eds2cosmos excludes it from the downlink. -->
       <ContainerDataType name="FitState" shortDescription="Craft fit report: verdict, masks, hashes, presence (bus-internal)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time of the tick that carried it [s]" />
@@ -689,15 +503,9 @@
           <Entry name="Payload" type="DownlinkState" />
         </EntryList>
       </ContainerDataType>
-      <!-- Who commands each effector, and the books behind that verdict. The
-           yard has exactly two commandable effectors, so they are named fields
-           rather than an instance list: a vehicle that mounts one reports the
-           other as UNMOUNTED (0), never as a mode it could be in. An ask is one
-           handover the ground named for THAT effector; honoured is one the plant
-           carried out; the difference is its refusals, so a handover that never
-           arrived shows up as a count that does not close. An order naming an
-           effector this vehicle does not mount - or a law number that is not a
-           law - belongs to no effector, so it lands in RefusedNoEffector. -->
+      <!-- Who commands each effector, with handover counts. There are two commandable effectors, so they
+           are named fields; one the vehicle does not have reports UNMOUNTED (0). A command for a missing
+           effector or an unknown control mode counts in RefusedNoEffector. -->
       <ContainerDataType name="AuthorityState" shortDescription="Effector authority ledger (who commands each effector, asks vs honoured)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -737,9 +545,7 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- The bus twin joins the TopicId + interface region only when the
-           registry row lands (codegen/emit_frames.py renders that part; an
-           unlanded container has no identity on the bus by design). -->
+      <!-- Bus wrappers get a TopicId only once their registry row is implemented (codegen/emit_frames.py). -->
       <ContainerDataType name="OpNavStateTlm" baseType="CFE_HDR/TelemetryHeader">
         <EntryList>
           <Entry name="Payload" type="OpNavState" />
@@ -782,24 +588,17 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- The commanded view rides CAM_HK; this wrapper carries the sim's
-           confirmed view onto the bus through bsk_link's generic registry
-           consumer (landed row "camstate"). -->
+      <!-- The simulation's applied camera state, put on the bus by bsk_link's registry consumer
+           (row "camstate"). CAM_HK carries the commanded state. -->
       <ContainerDataType name="CamStateTlm" baseType="CFE_HDR/TelemetryHeader">
         <EntryList>
           <Entry name="Payload" type="CamState" />
         </EntryList>
       </ContainerDataType>
 
-      <!-- The store ledger: what bsk_link actually reassembled
-           into /cf/img files, and what the vehicle's recorder does about it.
-           The sim's CamState.FramesRecorded is what the outlet SENT; their
-           divergence is the airgap eating frames. The capacity pair is the
-           flying scenario's [[store]] row compiled into the binary
-           (codegen/emit_store); State reads 0 nominal / 1 past the watermark
-           / 2 at the bound / 3 no recorder declared. A file may be recycled
-           only when an acknowledged transfer proved ground holds it, so
-           FilesEvicted can never out-run what a pass actually delivered. -->
+      <!-- Image store: files bsk_link wrote to /cf/img and the recorder's state. Capacity comes from the
+           scenario's [[store]] row (codegen/emit_store). State: 0 nominal, 1 past the watermark, 2 full,
+           3 no recorder declared. A file is evicted only after an acknowledged transfer. -->
       <ContainerDataType name="CamStorage" shortDescription="Onboard image storage ledger">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time of the newest sensor frame [s]" />
@@ -824,12 +623,8 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Ground commands for the time authority. The law lives in
-           bsk_link.c (TIME AUTHORITY): the sensor frame re-slaves MET
-           while FOLLOW; a ground TIME SET is obeyed only while FREEZE,
-           only forward, and always with an EVS witness measured against
-           the last frame time - the craft compares the ground's claim
-           to physics and says which one it just believed. -->
+      <!-- Time-sync ground commands. In FOLLOW each sensor frame sets MET; TIME SET is accepted only in
+           FREEZE, forward only, and logged on EVS against the last frame time. -->
       <ContainerDataType name="TimeSetCmd" baseType="CFE_HDR/CommandHeader">
       </ContainerDataType>
       <ContainerDataType name="TimeSetPayload" shortDescription="mission elapsed time to set">

@@ -1,30 +1,15 @@
-"""Rung-1 burn allocation: a body-frame force quota into per-thruster on-times.
+"""Burn allocation: convert a body-frame force request into per-thruster on-times.
 
-The rule this module implements is option A (quota): the ground commands a
-force along an axis, the craft forwards that quota once per control tick, and
-Basilisk's ``ThrusterDynamicEffector`` owns the pulse pattern WITHIN the tick.
-The only language the effector understands is
-``THRArrayOnTimeCmdMsgPayload.OnTimeRequest[i]`` - seconds thruster ``i``
-fires per command period - so the whole world-side job is this one translation::
+FCS forwards a force request once per control tick; Basilisk's
+``ThrusterDynamicEffector`` pulses within the tick from
+``THRArrayOnTimeCmdMsgPayload.OnTimeRequest``. This module computes::
 
     on_time_i = tick_s * m_i / u_max_i        sum_i m_i * d_i  ~=  force_B
 
-with ``m_i`` the magnitude allocated to thruster ``i`` and ``d_i`` its unit
-direction.  ``ComputeThrusterFire`` then does the real on/off with the
-remainder carried across sub-steps; nothing here pulses anything.
-
-The allocation walks the plant's nozzle axes against the force that remains
-unallocated: each axis group (devices sharing a direction - a cross-X has one
-device per axis, a clustered RCS may have several) may spend the positive
-projection of that residual on its axis, capped at the group's combined
-rating and split pro-rata by the devices' remaining room.  For the
-axis-aligned cross-X sets this bench flies the first pass is exact; residual
-iterations keep non-orthogonal geometries honest.  A demand outside the
-plant's feasible cone SATURATES - the shortfall is reported, never solved
-away: what the hardware cannot deliver is a fact about the plant, not a
-debt the physics layer quietly writes off.  (A min-norm pseudo-inverse with
-a clip, the tempting first try, fails exactly this test: opposed devices
-each take half the demand and cancel it.)
+Thrusters sharing a direction form a group; each group takes the positive
+projection of the remaining force on its axis, capped at its combined rating and
+split by remaining capacity. A request outside the feasible set saturates and the
+shortfall is reported, not hidden.
 """
 
 from __future__ import annotations
@@ -36,12 +21,9 @@ import numpy as np
 
 @dataclass(frozen=True)
 class BurnAllocation:
-    """What the plant will actually do with one tick's force quota.
+    """The allocation for one tick's force request.
 
-    ``achieved_force_B`` is what the allocated magnitudes deliver - the
-    world's applied ledger counts THIS, never the requested force, so a
-    saturated tick is truth-visible as a shortfall rather than a phantom
-    impulse.
+    ``achieved_force_B`` is the force actually delivered; truth records this, not the request.
     """
 
     on_times_s: np.ndarray
@@ -49,13 +31,7 @@ class BurnAllocation:
     saturated: bool
 
     def scaled(self, ratio: float) -> BurnAllocation:
-        """Proportionally shrink this plan: same shape, ratio of the burn.
-
-        Fuel cost is linear in on-time, so scaling a plan by an
-        affordability ratio stays a consistent plan: the force, the
-        on-times and the fuel they cost all shrink by exactly `ratio`.
-        Saturation is a shape, not a size: a shortfall stays true.
-        """
+        """Return this plan with force and on-times scaled by `ratio`; saturation is kept."""
         return BurnAllocation(
             on_times_s=self.on_times_s * ratio,
             achieved_force_B=self.achieved_force_B * ratio,
@@ -71,13 +47,13 @@ def allocate_on_times(
     *,
     tol_N: float = 1e-9,
 ) -> BurnAllocation:
-    """Translate one tick's force quota into per-thruster on-times.
+    """Translate one tick's force request into per-thruster on-times.
 
     Args:
         directions_B: (n, 3) unit thrust directions in the body frame.
         max_thrusts_N: (n,) per-thruster peak force, all strictly positive.
         force_B: (3,) requested body-frame force vector.
-        tick_s: the control tick the quota covers; on-times are capped at it.
+        tick_s: the control tick length; on-times are capped at it.
         tol_N: how far the achieved force may sit from the request before the
             tick counts as saturated.
 
@@ -104,10 +80,7 @@ def allocate_on_times(
     if not tick_s > 0.0:
         raise ValueError(f"tick must be positive, got {tick_s}")
 
-    # Nozzle axes, grouped: devices that share a direction spend that axis's
-    # demand pro-rata, so two 5 N devices on +X share +X's bill of 5 N each,
-    # never 5 N each against the same Newton. Group order is declaration
-    # order: deterministic, digest-safe, plant-declared.
+    # Group thrusters by direction, in declaration order so results are deterministic.
     groups: list[list[int]] = []
     seen: dict[tuple[float, float, float], int] = {}
     for index, direction in enumerate(dirs):
@@ -132,7 +105,7 @@ def allocate_on_times(
                 continue
             demand = float(dirs[group[0]] @ remaining)
             if demand <= tol_N:
-                continue  # this axis cannot help against the current residual
+                continue  # this axis cannot reduce the remaining force
             delivered = min(demand, float(room.sum()))
             magnitudes[group] += delivered * room / room.sum()
             remaining = force - magnitudes @ dirs

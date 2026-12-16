@@ -1,31 +1,15 @@
 #!/usr/bin/env bash
-# THE MISSION: raise the one plant, fly it, report. No rule lives in this file.
+# Fly the end-to-end mission check on sim/scenarios/camera_downlink.toml.
 #
-# One satellite, one plant (sim/scenarios/camera_downlink.toml - the widest
-# plane the bench has), flown by sim/mission.py, which owns every assertion.
-# This script does only what a human would type: make sure the ground station
-# is up, raise orrery, check the world really came up, run the mission, and
-# put orrery back.
+# Starts COSMOS if needed, launches the fleet with scripts/fleet.sh, runs
+# sim/mission.py (which holds every check), then takes the fleet down.
 #
-#    bash scripts/mission.sh                     fly it, then stand orrery down
-#    bash scripts/mission.sh --only "command door"   a subset (debugging)
-#    bash scripts/mission.sh --only "boot identity" --only "command door"
-#        repeated --only accumulates; a name matching no feature is refused
-#    bash scripts/mission.sh --keep-going        leave the plant up afterwards
+#    bash scripts/mission.sh                         run every feature, then stop the fleet
+#    bash scripts/mission.sh --only "command door"   run matching features (repeatable)
+#    bash scripts/mission.sh --keep-going            leave the fleet running afterwards
 #
-# The downlink is addressed to the station's CFDP entity, read from the CFDP plugin's
-# instance file when it is readable from here; ORRERY_CFDP_GROUND_ENTITY overrides it.
-#
-# The orrery is raised through scripts/fleet.sh, not by hand: the scenario's world
-# needs its renderer peer, the store stage, and the per-vehicle link gate
-# files. A hand-rolled `docker run` + `python -m sim.forge_scenario` produces
-# a craft that connects to nothing and reports zero frames - a bench failure
-# dressed up as a flight failure.
-#
-# The world runs UNPACED here (ORRERY_PACE_ARG=""): the mission grades counts,
-# digests and files - claims in sim seconds - so it takes no wall-clock
-# budget. `--pace` stays a BRAKE for rules that measure the wall clock, and
-# compose.yml's default is unchanged, so every other seat flies as it did.
+# ORRERY_CFDP_GROUND_ENTITY sets the ground CFDP entity id; otherwise it is read
+# from the COSMOS CFDP plugin instance (ORRERY_CFDP_INSTANCE). The world runs unpaced.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -53,10 +37,8 @@ done
 
 mkdir -p "$OUT"
 
-# A downlink is addressed to the entity the station's CFDP engine receives as, and that
-# engine drops a PDU addressed to any other number in its own log only. The station's
-# plugin instance names the number, so it is read when it can be found; what is addressed
-# is printed either way, because a wrong one looks exactly like a lost file.
+# The ground CFDP engine silently drops PDUs addressed to another entity id, so the
+# id in use is always printed.
 CFDP_INSTANCE="${ORRERY_CFDP_INSTANCE:-}"
 ENTITY_FROM=""
 if [ -z "$CFDP_INSTANCE" ]; then
@@ -98,9 +80,7 @@ else
     echo "ground CFDP entity: the sim/mission.py default"
 fi
 
-# The physics socket must be free. `pgrep -f forge_scenario` cannot answer this: the
-# orrery's own world is a host-visible process too. So the test is the port plus the
-# world container's own state - held, while orrery's world is NOT the thing alive.
+# Refuse if something other than orrery's world holds the sensor port.
 world_state="$("$RUNTIME" inspect -f '{{.State.Status}}' orrery-world 2>/dev/null || echo none)"
 if ss -ltn 2>/dev/null | grep -q ":$SENSOR_PORT " && [ "$world_state" != "running" ]; then
     holder="$(ss -ltnp 2>/dev/null | awk -v p=":$SENSOR_PORT" '$4 ~ p"$" {print $NF}' | head -1)"
@@ -109,9 +89,7 @@ if ss -ltn 2>/dev/null | grep -q ":$SENSOR_PORT " && [ "$world_state" != "runnin
     exit 1
 fi
 
-# A requested file lands in the ground station's folder, so the station is a
-# precondition, not a hope: raised here rather than missed at the fourth feature
-# with a confusing "no verdict".
+# Downlinked files land in COSMOS's bucket, so start COSMOS if it is down.
 if ! "$RUNTIME" exec "$BUCKET" ls "$BUCKET_DIR" >/dev/null 2>&1; then
     echo "=== ground station down: raising it (its folder is where files land) ==="
     bash "$REPO/scripts/cosmos_stack.sh" up >/dev/null 2>&1 || {
@@ -120,20 +98,14 @@ if ! "$RUNTIME" exec "$BUCKET" ls "$BUCKET_DIR" >/dev/null 2>&1; then
     }
 fi
 
-# The station's CFDP engine numbers transfers in a field whose width is a MIB value; the
-# vendor default fits 256 transfers, and past that the craft echoes an id that fits while
-# the engine looks up the real one - so every file transfer starts looking like a lost
-# file. Read-only check, before any feature asks for a file. The rule travels with
-# the thing that flies files.
+# The default CFDP transaction-id width wraps after 256 transfers (scripts/cfdp_seq_width.sh).
 bash "$REPO/scripts/cfdp_seq_width.sh" --check || {
     echo "the station's transaction-id field is too narrow for a run: bash scripts/cfdp_seq_width.sh"
     exit 1
 }
 
 echo "=== a clean sky: the mission always flies a FRESH plant ==="
-# Not politeness: a craft left running by an earlier run carries that run's state
-# (an enabled controller, a filled store), and this mission's first chapters read
-# exactly that state as their evidence.
+# A running vehicle carries state (enabled controller, full store) the first checks read.
 bash "$REPO/scripts/fleet.sh" down >/dev/null 2>&1 || true
 
 echo "=== raising the fleet: $SCENARIO ==="
@@ -183,7 +155,6 @@ ARGS=(--container "$CRAFT" --runtime "$RUNTIME" --out "$OUT")
 rc=0
 uv run python -m sim.mission "${ARGS[@]}" || rc=$?
 
-# The landing folder is shared with every other seat's transfers: this run's files
-# are named with its prefix, so this teardown cannot delete anyone else's evidence.
+# Remove only this run's files (mission_* prefix) from the shared bucket folder.
 "$RUNTIME" exec "$BUCKET" sh -c "rm -f $BUCKET_DIR/mission_*" >/dev/null 2>&1 || true
 exit "$rc"

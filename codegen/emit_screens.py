@@ -1,28 +1,10 @@
-"""Derived screens: "this bird carries", assembled from rows, never typed.
+"""Generate each vehicle's installed-equipment COSMOS screen from its scenario.
 
-The registry rule says a part's behavior is
-written once, in its row; the operator's face should obey the same rule.
-This module writes ONE screen per vehicle - `screens/carries.txt` inside
-the COSMOS target - from three sources, none of them hand-copied:
-
-* the scenario's mounts (the same grammar `sim.parts.vehicle_mounted_types`
-  gives the wake door),
-* the registry rows those mounts claim (display name, telemetry row,
-  declared store outlet),
-* the target's GENERATED defs (the item names the screen references).
-
-That third source is the rule: a LABELVALUE is only written when the item
-exists in the defs COSMOS actually loads. The screen cannot advertise a
-widget that would error on open - the execute-or-refuse doctrine again,
-and the reason the generator reads the defs back instead of re-deriving
-names from Python (a screen that re-implements naming is a second
-authority; the fade-probe lesson, spoken at the operator layer).
-
-Screens have always been hand-written here - and the judgment screens
-(fit_report, link_gate, truth_vs_*) stay that way: they MIRROR verdicts
-and grading is authored. This screen CATALOGS; a catalog written twice is
-drift waiting to happen, so it is generated. The header marks it; regen
-overwrites without ceremony.
+Writes `screens/carries.txt` in each vehicle's COSMOS target from the scenario's
+mounts (`sim.parts.vehicle_mounted_types`), the registry rows they match, and the
+target's generated tlm defs. A LABELVALUE is written only for an item that exists
+in those defs, so the screen never references a missing item. Hand-written
+screens (fit_report, link_gate, truth_vs_*) are separate.
 """
 
 from __future__ import annotations
@@ -45,12 +27,12 @@ SCREEN_NAME = "carries.txt"
 
 
 class ScreenDoorError(ValueError):
-    """The screen cannot be written honestly for this vehicle."""
+    """Raised when a vehicle's screen would reference missing telemetry."""
 
 
 @dataclass(frozen=True)
 class DefItems:
-    """One telemetry packet as the generated defs declare it."""
+    """One telemetry packet and its item names from the generated defs."""
 
     target: str
     packet: str
@@ -58,14 +40,7 @@ class DefItems:
 
 
 def read_tlm_packets(defs_dir: Path) -> dict[str, DefItems]:
-    """Parse a target's generated tlm defs into packet -> item names.
-
-    The defs are the single source for what a screen may reference:
-    TELEMETRY lines name packets, APPEND_ITEM lines name items, in the
-    spelling COSMOS loads. Padding is present in the wire layout but is
-    never operator knowledge, so it is skipped (the defs mark it with
-    their own description).
-    """
+    """Parse a target's generated tlm defs into packet -> item names, skipping padding."""
     packets: dict[str, DefItems] = {}
     if not defs_dir.is_dir():
         return packets
@@ -95,12 +70,10 @@ def screen_text(
     defs: dict[str, DefItems],
     doc: Mapping[str, Any],
 ) -> str:
-    """The carries screen for one vehicle, or a refusal naming the row that lies.
+    """Render the equipment screen for one vehicle.
 
-    A mounted row whose packet is absent from the target's defs REFUSES
-    the run: either the row is unlanded (its frame does not exist to
-    show) or the defs are stale (regen first). A screen quietly missing a
-    mounted part is the silence this whole rung exists to end.
+    Raises when a mounted row's packet is missing from the defs: the row is not
+    implemented or the defs are stale.
     """
     mounted = vehicle_mounted_types(doc, vehicle)
     target = sat_target(vehicle)
@@ -158,7 +131,7 @@ def write_screens(
     parts: list[Part] | None = None,
     plugin: Path = PLUGIN,
 ) -> list[Path]:
-    """Land one carries screen per vehicle of the scenario. Returns the paths."""
+    """Write one equipment screen per vehicle and return the paths."""
     with scenario.open("rb") as fh:
         doc = tomllib.load(fh)
     parts = load_registry() if parts is None else parts
@@ -182,7 +155,7 @@ def write_screens(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry: land the scenario's carries screens beside its generated defs."""
+    """CLI entry: write the scenario's equipment screens beside its generated defs."""
     ap = argparse.ArgumentParser(prog="emit_screens", description=__doc__.splitlines()[0])
     ap.add_argument("--scenario", type=Path, required=True)
     ap.add_argument(

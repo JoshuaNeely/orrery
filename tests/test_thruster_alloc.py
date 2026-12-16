@@ -1,8 +1,6 @@
-"""The allocation math: a tick's force quota into honest on-times, pure Python.
+"""`allocate_on_times`: per-step force demand to thruster on-times, in pure Python.
 
-No Basilisk, no wire, no clock: these are the geometry facts the burn bench
-relies on, checked where they are cheap. The physics side (a burn that really
-raises an apoapsis) lives in tests/test_burn_plant.py.
+Basilisk-level burn tests live in tests/test_burn_plant.py.
 """
 
 from __future__ import annotations
@@ -12,14 +10,14 @@ import pytest
 
 from sim.thruster_alloc import allocate_on_times
 
-# The burn bench plant's set: four 5 N devices on +/-X and +/-Y.
+# The burn bench thruster set: four 5 N nozzles on +/-X and +/-Y.
 CROSS_X_DIRS = np.array([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]])
 CROSS_X_UMAX = np.full(4, 5.0)
 TICK = 1.0
 
 
 def test_axis_aligned_demand_is_exact() -> None:
-    """A demand along a nozzle axis lands whole on that axis, nothing elsewhere."""
+    """A demand along a nozzle axis fires only that nozzle."""
     alloc = allocate_on_times(CROSS_X_DIRS, CROSS_X_UMAX, np.array([0.0, 3.0, 0.0]), TICK)
     assert alloc.on_times_s == pytest.approx([0.0, 0.0, 3.0 / 5.0, 0.0])
     assert alloc.achieved_force_B == pytest.approx([0.0, 3.0, 0.0])
@@ -27,11 +25,9 @@ def test_axis_aligned_demand_is_exact() -> None:
 
 
 def test_in_cone_diagonal_demand_is_exact() -> None:
-    """Two opposed pairs decompose a diagonal without the pairs cancelling it.
+    """A diagonal demand inside the thrust cone is met exactly by two nozzles.
 
-    This is the property the tempting pseudo-inverse+clip loses: the min-norm
-    fit spreads +X's demand across BOTH +X and -X devices, and clipping the
-    negative half leaves half the force on the table.
+    A pseudo-inverse with clipping would split +X across +X and -X and lose half the force.
     """
     alloc = allocate_on_times(CROSS_X_DIRS, CROSS_X_UMAX, np.array([2.0, 3.0, 0.0]), TICK)
     assert alloc.achieved_force_B == pytest.approx([2.0, 3.0, 0.0])
@@ -40,29 +36,29 @@ def test_in_cone_diagonal_demand_is_exact() -> None:
 
 
 def test_negative_axis_uses_the_opposing_device() -> None:
-    """A -X demand fires the -X device alone: direction is decided by the demand."""
+    """A -X demand fires only the -X nozzle."""
     alloc = allocate_on_times(CROSS_X_DIRS, CROSS_X_UMAX, np.array([-4.0, 0.0, 0.0]), TICK)
     assert alloc.on_times_s == pytest.approx([0.0, 4.0 / 5.0, 0.0, 0.0])
     assert not alloc.saturated
 
 
 def test_rating_is_the_ceiling_and_says_so() -> None:
-    """9 N on a 5 N axis buys 5 N: the shortfall is reported, not invented."""
+    """A demand above a nozzle's rating is capped and reported as saturated."""
     alloc = allocate_on_times(CROSS_X_DIRS, CROSS_X_UMAX, np.array([9.0, 0.0, 0.0]), TICK)
     assert alloc.achieved_force_B == pytest.approx([5.0, 0.0, 0.0])
-    assert alloc.on_times_s.max() == pytest.approx(TICK)  # never more than the tick
+    assert alloc.on_times_s.max() == pytest.approx(TICK)
     assert alloc.saturated
 
 
 def test_unreachable_component_shortfalls_alone() -> None:
-    """A cross-X plant cannot push along Z; X and Y still land whole."""
+    """A component no nozzle can produce is dropped while the others are met."""
     alloc = allocate_on_times(CROSS_X_DIRS, CROSS_X_UMAX, np.array([3.0, 4.0, 2.0]), TICK)
     assert alloc.achieved_force_B == pytest.approx([3.0, 4.0, 0.0])
     assert alloc.saturated
 
 
 def test_collinear_devices_share_the_bill() -> None:
-    """Two devices on one axis split that axis's demand pro-rata by their room."""
+    """Collinear nozzles share demand in proportion to their ratings."""
     dirs = np.array([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]])
     umax = np.array([2.0, 8.0, 5.0])
     alloc = allocate_on_times(dirs, umax, np.array([5.0, 0.0, 0.0]), TICK)
@@ -77,7 +73,7 @@ def test_collinear_devices_share_the_bill() -> None:
 
 
 def test_on_times_never_exceed_the_tick() -> None:
-    """Whatever the demand, one tick buys at most one tick of firing."""
+    """On-times stay within [0, step] for any demand."""
     rng = np.random.default_rng(7)
     for _ in range(50):
         demand = rng.normal(0.0, 4.0, 3)
@@ -87,7 +83,7 @@ def test_on_times_never_exceed_the_tick() -> None:
 
 
 def test_allocation_is_deterministic() -> None:
-    """Same plant, same quota: bit-identical on-times (digest rule)."""
+    """The same inputs give bit-identical on-times and forces."""
     demand = np.array([1.25, -0.75, 0.0])
     first = allocate_on_times(CROSS_X_DIRS, CROSS_X_UMAX, demand, TICK)
     second = allocate_on_times(CROSS_X_DIRS, CROSS_X_UMAX, demand, TICK)
@@ -96,7 +92,7 @@ def test_allocation_is_deterministic() -> None:
 
 
 def test_honest_inputs_or_nothing() -> None:
-    """Bad plants and bad asks raise out loud; the allocator never guesses."""
+    """Invalid directions, ratings, step or demand raise ValueError."""
     with pytest.raises(ValueError, match="unit vectors"):
         allocate_on_times(np.array([[2.0, 0.0, 0.0]]), np.array([5.0]), np.zeros(3), TICK)
     with pytest.raises(ValueError, match="strictly positive"):
@@ -110,12 +106,7 @@ def test_honest_inputs_or_nothing() -> None:
 
 
 def test_scaling_a_plan_is_linear_in_every_book() -> None:
-    """BurnAllocation.scaled is the door's affordability shrink (fuel rung).
-
-    One ask, one squeeze: force, on-times and (linearly) fuel cost all move
-    by the ratio; direction survives; saturation is a shape, so a shortfall
-    stays true and a clean plan stays clean.
-    """
+    """`BurnAllocation.scaled` scales force and on-times linearly and keeps the saturation flag."""
     demand = np.array([4.0, 0.0, 0.0])
     plan = allocate_on_times(CROSS_X_DIRS, CROSS_X_UMAX, demand, TICK)
     half = plan.scaled(0.5)

@@ -1,29 +1,9 @@
-/* cf_tcp: the CFDP transport bridge.
+/* cf_tcp: CFDP transport bridge between CF's channel MIDs and one ground socket.
 
-   CF 4.0 keeps its sockets at home: every CFDP PDU is one SB message on
-   the channel TX MID, and every PDU CF must hear arrives on the channel RX
-   MID. This app is the wire those messages imagine: it listens, the ground
-   CFDP engine connects in, and each direction moves whole PDUs - never
-   halves. A frame that would go out broken takes the link down instead
-   (half a PDU would desynchronise the peer's framing forever); a frame
-   that arrives broken is refused and counted, and the peer reconnects. A
-   peer's leaving is visible - a FIN frees the seat on the next tick, and
-   keepalive catches the silent deaths - so the one-peer rule never strands
-   the bridge on a corpse: refusal means a live conversation is not
-   displaced, which is the only thing it was ever for. The
-   bridge has no opinions about CFDP: no acks, no retransmit, no file
-   knowledge - reliability is CF class 2's declared job, and a pipe doing
-   reliability quietly would be the second, lying copy of it.
-
-   Delimitation is the one framing duty CCSDS 727.0-B-5 (2.2.5) hands to
-   the bearer, and it prescribes no shape, so this is the mission's own:
-   4-byte big-endian length covering the stream id and the PDU (value = 4
-   + PDU bytes), a 4-byte stream id (value 1), then the raw CFDP PDU. The
-   interop flights pin it: real CFDP engines byte-matched through it. On
-   the bus side the PDU starts where CF's own struct says it starts -
-   after the full telemetry message header, time secondary included
-   (measured rule: the bridge once stripped the CCSDS primary alone, and
-   the engine drowned in 7-byte timestamps). */
+   Each direction moves whole PDUs only: a frame that cannot be written whole
+   resets the link, and a malformed inbound frame is refused and counted.
+   Framing is described in cf_tcp_app.h. Bus-side PDUs start after the full
+   CFE message header, including the secondary header. */
 
 #include "cf_tcp_app.h"
 #include "cf_tcp_events.h"
@@ -43,10 +23,7 @@
 
 CF_TCP_AppData_t CF_TCP_AppData;
 
-/* Inbound PDUs are stamped into this scratch and written to the bus, the
- * same idiom gs_tcp uses to inject ground commands: the bridge never
- * allocates on the bus, and the CCSDS header is built by hand so the one
- * MID this app speaks is visibly the one from cf_msgids.h. */
+/* Static buffer for inbound PDUs; the CCSDS header is built by hand. */
 static union
 {
     CFE_SB_Buffer_t Buf;
@@ -55,11 +32,7 @@ static union
 
 static uint8 CF_TCP_TxFrame[CF_TCP_LEN_BYTES + CF_TCP_ID_BYTES + CF_TCP_PDU_MAX];
 
-/* CF's TX messages are telemetry - CCSDS primary PLUS the 7-byte CFE time
- * secondary, which is where offsetof(CF_PduTlmMsg_t, ph) points; PDUs arriving
- * on the command RX MID are parsed at offsetof(CF_PduCmdMsg_t, ph)
- * - primary plus the 2-byte function/checksum secondary, the same shape a
- * ground upload has. */
+/* PDU offsets: CF TX messages carry a telemetry header, RX messages a command header. */
 #define CF_TCP_TX_HDR ((size_t)sizeof(CFE_MSG_TelemetryHeader_t))
 #define CF_TCP_RX_HDR ((size_t)sizeof(CFE_MSG_CommandHeader_t))
 
@@ -78,7 +51,7 @@ static uint16 CF_TCP_ResolvePort(const char *EnvName, uint16 CompiledDefault)
     Value = strtol(Env, NULL, 10);
     if (Value <= 0 || Value > 65535)
     {
-        return CompiledDefault; /* a garbage env degrades, never misroutes */
+        return CompiledDefault; /* invalid env falls back to the default */
     }
     return (uint16)Value;
 }
@@ -144,10 +117,7 @@ static void CF_TCP_CloseClient(CF_TCP_Client_t *Client, const char *Why)
 }
 
 /**
- * Write one whole frame: length (stream id + PDU), stream id, PDU. Partial
- * writes are link death, not a queue: the peer's framing cannot resynchronise
- * from half a PDU, so the frame that cannot be completed takes the
- * conversation down and the counters say which. / */
+ * Write one whole frame; a partial write closes the link, as the peer cannot resynchronise. */
 static void CF_TCP_SendFrame(CF_TCP_Client_t *Client, const uint8 *Pdu, size_t PduLen)
 {
     size_t LenField = CF_TCP_ID_BYTES + PduLen;
@@ -211,12 +181,8 @@ static void CF_TCP_InjectPdu(const uint8 *Pdu, size_t PduLen)
 }
 
 /**
- * Rebuild whole segments from what the buffer holds, refuse what cannot be
- * framed. The stream id is checked but not yet load-bearing; the length limits
- * are the rule: a declared length outside [id+1, id+PDU_MAX] cannot be trusted
- * to ever deliver a clean byte boundary, so the link resets on it. Eof says
- * the peer sent its FIN and no more bytes are coming, which is what turns a
- * half-segment from patience into a dead link. */
+ * Inject every whole segment in the buffer; a bad length or stream id resets the link.
+ * Eof means the peer sent FIN, so a partial segment is dropped and the link closed. */
 static void CF_TCP_DrainFrames(CF_TCP_Client_t *Client, bool Eof)
 {
     for (;;)
@@ -229,7 +195,7 @@ static void CF_TCP_DrainFrames(CF_TCP_Client_t *Client, bool Eof)
             {
                 if (Client->RxLen > 0)
                 {
-                    Client->RxDropCount++; /* a header fragment dies with the peer */
+                    Client->RxDropCount++; /* partial header dropped */
                 }
                 CF_TCP_CloseClient(Client, "peer closed");
             }
@@ -251,12 +217,12 @@ static void CF_TCP_DrainFrames(CF_TCP_Client_t *Client, bool Eof)
         {
             if (Eof)
             {
-                Client->RxDropCount++; /* the rest of this segment never comes */
+                Client->RxDropCount++; /* partial segment dropped */
                 CF_TCP_CloseClient(Client, "peer died mid-segment");
                 return;
             }
             Client->RxPartial = CF_TCP_LEN_BYTES + LenField - Client->RxLen;
-            return; /* mid-segment: patience, the rest is in flight */
+            return; /* wait for the rest of the segment */
         }
 
         {
@@ -275,22 +241,14 @@ static void CF_TCP_DrainFrames(CF_TCP_Client_t *Client, bool Eof)
             }
             if (Client->RxInjected >= CF_TCP_INJECT_BUDGET)
             {
-                /* This tick's allowance to CF's pipe is spent and a whole
-                 * segment is still in hand. Hold it: the segment stays in the
-                 * buffer, the socket stops being read, and TCP's own window is
-                 * what tells the ground engine to wait. Dropping it here is
-                 * what a bus-full looks like, and a bus-full is silent on this
-                 * app's side and fatal on CF's. */
+                /* Budget spent: keep the segment buffered and stop reading, so TCP
+                 * flow control holds the ground engine back instead of a pipe overflow. */
                 if (!Client->RxThrottled)
                 {
                     Client->RxThrottled = true;
                     Client->RxThrottle++;
                     if (Client->RxThrottle == 1 || Client->RxThrottle % 50 == 1)
                     {
-                        /* Pacing is the app behaving as designed, so it is not
-                         * an error and it is not repeated every tick either:
-                         * one line to open a long spell, and the ledger at
-                         * link close carries the total. */
                         CFE_EVS_SendEvent(CF_TCP_PACE_INF_EID, CFE_EVS_EventType_INFORMATION,
                                           "cfdp socket paced: %u segments to CF this tick, the "
                                           "rest waits on the socket (tick %lu)",
@@ -311,7 +269,7 @@ static void CF_TCP_DrainFrames(CF_TCP_Client_t *Client, bool Eof)
             }
             else
             {
-                Client->RxPartial = 0; /* nothing held: the framing record is clean */
+                Client->RxPartial = 0;
             }
         }
     }
@@ -321,17 +279,14 @@ static void CF_TCP_DrainFrames(CF_TCP_Client_t *Client, bool Eof)
  */
 
 /**
- * Drain the socket into whole segments, one read at a time. The parse comes
- * FIRST, before every read, because the buffer is exactly one maximum segment:
- * a ground burst bigger than it is normal (a file upload is one metadata, then
- * a run of file-data PDUs, then an EOF, back to back in milliseconds), and
- * recv() asked for zero bytes answers 0 - the very value a FIN answers. */
+ * Read the socket and inject whole segments. Parsing precedes each read because
+ * the buffer holds one maximum segment, and recv() into zero space returns 0 like a FIN. */
 static void CF_TCP_ServiceRx(CF_TCP_Client_t *Client)
 {
     bool Eof = false;
 
-    Client->RxThrottled = false; /* this tick starts with its full allowance */
-    Client->RxInjected  = 0; /* ...and the budget is counted over the whole tick, not per read */
+    Client->RxThrottled = false;
+    Client->RxInjected  = 0; /* budget is per tick, not per read */
 
     while (Client->Used)
     {
@@ -341,22 +296,20 @@ static void CF_TCP_ServiceRx(CF_TCP_Client_t *Client)
         CF_TCP_DrainFrames(Client, Eof);
         if (!Client->Used)
         {
-            return; /* DrainFrames reset the link, and its own EVS line said why */
+            return; /* DrainFrames closed the link */
         }
         if (Client->RxThrottled)
         {
-            return; /* CF's pipe allowance is spent: the rest waits for the next tick */
+            return; /* budget spent until the next tick */
         }
         if (Eof)
         {
-            return; /* the peer's FIN is spent: DrainFrames told the story of what it left */
+            return; /* FIN processed */
         }
 
         Space = sizeof(Client->Rx) - Client->RxLen;
         if (Space == 0)
         {
-            /* A segment is still in flight in the buffer: nothing more can be
-             * parsed this tick, and nothing more should be read into it. */
             return;
         }
 
@@ -368,9 +321,9 @@ static void CF_TCP_ServiceRx(CF_TCP_Client_t *Client)
         }
         if (Got < 0)
         {
-            return; /* EAGAIN: the socket is quiet, the next tick will read again */
+            return; /* EAGAIN: nothing to read */
         }
-        Eof = true; /* FIN: one more pass parses what the peer left, then closes the link */
+        Eof = true; /* FIN: parse what remains, then close */
     }
 }
 
@@ -391,10 +344,7 @@ static void CF_TCP_AcquirePeer(void)
             fcntl(ClientFd, F_SETFL, Flags | O_NONBLOCK);
         }
         setsockopt(ClientFd, IPPROTO_TCP, TCP_NODELAY, &One, sizeof(One));
-        /* A peer that vanishes without a FIN (killed mid-flight, unreachable
-         * network) is detected by keepalive - slowly, but without anyone
-         * rebooting the craft. The polite goodbye is handled on the next
-         * tick; this covers the impolite one. */
+        /* Keepalive detects a peer that vanishes without a FIN. */
         setsockopt(ClientFd, SOL_SOCKET, SO_KEEPALIVE, &One, sizeof(One));
 
         if (!CF_TCP_AppData.Client[0].Used)
@@ -411,11 +361,7 @@ static void CF_TCP_AcquirePeer(void)
         }
         else
         {
-            /* One file pipe has one peer: the second dialer is refused loudly
-             * rather than displacing the conversation in flight. (INFORMATION,
-             * not error: refusing a squatter is the app behaving exactly as
-             * designed - and the severity ladder has no WARNING rung anyway.)
-             */
+            /* One peer at a time: refuse the new client rather than displace the current one. */
             close(ClientFd);
             CFE_EVS_SendEvent(CF_TCP_REFUSE_INF_EID, CFE_EVS_EventType_INFORMATION,
                               "second cfdp dialer refused: link already has a peer");
@@ -446,8 +392,7 @@ static int32 CF_TCP_AppInit(void)
         return Status;
     }
 
-    /* Idempotence against a rerun after an ES restart: the whole ledger
-     * starts clean, the fd seats start empty, before anything claims them. */
+    /* Reset all state so an ES restart starts clean. */
     memset(&CF_TCP_AppData, 0, sizeof(CF_TCP_AppData));
     CF_TCP_AppData.Client[0].Fd = -1;
     CF_TCP_AppData.ListenFd     = -1;
@@ -473,9 +418,6 @@ static int32 CF_TCP_AppInit(void)
     CF_TCP_AppData.ListenFd   = CF_TCP_BindListener(Port);
     if (CF_TCP_AppData.ListenFd < 0)
     {
-        /* The bridge is silent without the listener, but silent is not dead:
-         * CF still runs and its EVS still testifies. Dying here would
-         * hide the one app whose silence IS the link's story. */
         return CFE_STATUS_EXTERNAL_RESOURCE_FAIL;
     }
 
@@ -501,10 +443,7 @@ void CF_TCP_AppMain(void)
     {
         while (CFE_ES_RunLoop(&RunStatus))
         {
-            /* A tick that held segments back on the socket has more to give
-             * the moment CF's pipe has room, and the bus may well stay silent
-             * while that is true - so ask again soon instead of sleeping out
-             * the full quiet-link timeout on a still-full socket. */
+            /* Poll sooner while inbound segments are held back by pacing. */
             Status = CFE_SB_ReceiveBuffer(
                 &BufPtr, CF_TCP_AppData.Pipe,
                 CF_TCP_AppData.Client[0].RxThrottled ? CF_TCP_SB_BUSY_TIMEOUT : CF_TCP_SB_TIMEOUT);

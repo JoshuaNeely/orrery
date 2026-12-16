@@ -1,12 +1,8 @@
-"""The boot handshake: three views of one vehicle's fit.
+"""The boot equipment handshake between the simulation and flight software.
 
-The scenario's TOML CLAIMS a fit, the flight binary was BUILT from a registry
-digest, and the bus STREAMS whatever actually decoded. These tests pin the
-vocabulary both sides share - the bit order, the digest's rules, and the
-injection knobs the acceptance flight uses - so a verdict on the event bus means
-exactly what it says. The verdict itself was flown live by a seat that was
-retired with the fleet; nothing here substitutes for that flight,
-and this file does not claim to.
+The scenario declares installed equipment, the flight binary carries a registry digest,
+and the bus streams what decoded. These tests cover the shared bit order, the digest's
+inputs, and the override options.
 """
 
 from __future__ import annotations
@@ -42,46 +38,28 @@ def _write_registry(tmp_path: Path, text: str) -> list:
 
 
 def _registry_text(changed: str, value: str) -> str:
-    """The real registry with one field rewritten (semantics, not prose)."""
+    """Return registry/parts.toml with the first ``changed`` replaced by ``value``."""
     text = (REPO / "registry" / "parts.toml").read_text()
     assert text.count(changed) >= 1, changed
     return text.replace(changed, value, 1)
 
 
 def test_bit_order_is_the_generated_table_order() -> None:
-    """A bit index means the same part in Python, in C, and on the console.
-
-    The mask crosses the airgap as a number, so the ORDER is the contract. Both
-    sides claim to render registry order; this is where that is checked instead
-    of assumed.
-    """
+    """orrery_frames.h lists topics in registry order, so bit indices agree in Python and C."""
     table = FRAMES_H.read_text()
     c_topics = re.findall(r'^\s+\{ "([A-Z]+)", "BSK_LINK/', table, flags=re.MULTILINE)
     assert c_topics == [row.zmq_topic for row in ROWS]
 
 
 def test_baked_digest_matches_the_catalog_the_world_loads() -> None:
-    """The firmware's baked digest is the live registry's digest.
-
-    If this test fails, either the header is stale (re-run ``emit_frames``) or
-    the registry changed and every flight binary on the bench is about to abort
-    its handshake - which is the correct verdict, but the offline check must say
-    so before a fleet does.
-    """
+    """The digest in orrery_frames.h equals the registry's digest; re-run ``emit_frames`` if not."""
     baked = re.search(r"#define BSK_LINK_FIT_REGISTRY_HASH 0x([0-9a-f]{8})u", FRAMES_H.read_text())
     assert baked is not None, "no baked registry digest in orrery_frames.h"
     assert baked.group(1) == registry_digest(load_registry())
 
 
 def test_digest_moves_with_wire_semantics_only(tmp_path: Path) -> None:
-    """A reworded comment must not demand a rebuild; a new field name must.
-
-    The digest is the build's identity, so its sensitivity profile is the
-    project's: prose is free, the wire is not. Both directions are pinned -
-    a digest blind to a container change would let stale firmware decode another
-    field's bytes, and a digest that moved for a typo would have the operator
-    rebuild a mission that cannot tell the difference.
-    """
+    """The registry digest ignores display text and changes with any wire-format field."""
     base = load_registry()
     base_text = (REPO / "registry" / "parts.toml").read_text()
     assert registry_digest(base) == registry_digest(_write_registry(tmp_path, base_text))
@@ -94,10 +72,7 @@ def test_digest_moves_with_wire_semantics_only(tmp_path: Path) -> None:
     assert display_only != base_text
     assert registry_digest(_write_registry(tmp_path, display_only)) == registry_digest(base)
 
-    # instance attribution counts at boot and decodes nothing: renaming the
-    # id field is a rule change, not a layout change, and must not demand a
-    # rebuild - the frame's own bytes are untouched (layout is pinned by the
-    # container audit and the manifest codec, not by this digest)
+    # instance_field does not affect frame layout, so it is not a digest input.
     id_field = base_text.replace('instance_field = "CameraId"', 'instance_field = "CameraIdV2"', 1)
     assert id_field != base_text
     assert registry_digest(_write_registry(tmp_path, id_field)) == registry_digest(base)
@@ -112,9 +87,7 @@ def test_digest_moves_with_wire_semantics_only(tmp_path: Path) -> None:
         ),
         ("size", _registry_text("container_bytes = 64", "container_bytes = 72")),
         ("evs voice", _registry_text("evs_info_id = 15", "evs_info_id = 19")),
-        # presence vocabulary: the type mask's bit order is wire
-        # semantics, so naming a new hardware type must demand a rebuild -
-        # stale firmware would decode every bit past the insertion wrong
+        # The hardware type list sets the type mask's bit order.
         (
             "presence types",
             _registry_text(
@@ -127,12 +100,7 @@ def test_digest_moves_with_wire_semantics_only(tmp_path: Path) -> None:
 
 
 def test_declared_mask_reads_the_manifest_not_the_wire() -> None:
-    """A row is claimed when the TOML declares any type it covers.
-
-    The bundle row covers four instruments, so one CSS claims it; a vehicle with
-    no GNSS cannot claim the nav frame no matter what its bus later streams -
-    that disagreement is precisely what the handshake reports.
-    """
+    """A row's bit is set when the TOML declares any bskforge type the row covers."""
     from sim.parts import declared_mask
 
     rows = ROWS
@@ -142,27 +110,17 @@ def test_declared_mask_reads_the_manifest_not_the_wire() -> None:
         return 1 << NAMES.index(name)
 
     assert declared_mask(["gpsReceiver"], None, rows) == bit("gnss")
-    # The star tracker is the fan-out in one line: its type feeds the onboard
-    # bundle AND the registry's own attitude frame, so claiming the device
-    # claims both wires. A manifest that names one sensor is not naming one
-    # part, and the handshake report says so in two bits.
+    # A star tracker feeds both the onboard bundle and the attitude frame.
     assert declared_mask(["starTracker"], None, rows) == bit("onboard") | bit("attitude")
-    # The sun cells fan out the same way: one device feeds the onboard
-    # bundle AND its own registry frame - the fan-out rule applied to the
-    # first row landed by pure
-    # selection, its presence voice arriving with the row, not with code.
+    # Coarse sun sensors likewise feed the onboard bundle and the sunaspect frame.
     assert declared_mask(["coarseSunSensor"], None, rows) == bit("onboard") | bit("sunaspect")
     wheels_and_nav = declared_mask(["reactionWheels", "gpsReceiver"], None, rows)
     assert wheels_and_nav == bit("onboard") | bit("gnss")
     assert declared_mask([], None, rows) == 0
-    # a type no row covers claims nothing (and is refused elsewhere, by the
-    # registry's first-class-type audit)
+    # A type no row covers sets no bit.
     assert declared_mask(["someDeviceNobodyLanded"], None, rows) == 0
 
-    # The bundle's coverage is READINGS, not nearby hardware. Its frame carries
-    # wheel speeds, ST quaternion, CSS cosines and the magnetic field, so the
-    # effector is in the list; the IMU is not, because its bytes ride the
-    # barrier's SENSOR frame and a vehicle with only an IMU streams no bundle.
+    # The onboard bundle covers the devices whose readings it carries; IMU data is in SENSOR.
     assert by_name["onboard"].bskforge_types == (
         "reactionWheels",
         "starTracker",
@@ -173,14 +131,9 @@ def test_declared_mask_reads_the_manifest_not_the_wire() -> None:
 
 
 def test_infrastructure_rows_are_claimed_directly_never_by_type() -> None:
-    """Contact has no type to declare, so claims are its only door.
+    """The contact row is set only by a direct claim (a ground station reference), never by a type.
 
-    An infrastructure row names no bskforge type: no hardware declaration in
-    the world claims it (declaring every type there is leaves its bit low).
-    The scenario's DIRECT claim - a ground_stations reference - is what puts
-    the bit up, because the claim is a fact about the DATA BUS. An override
-    still has final say: acceptance can lie about this row exactly like any
-    other, and a claim naming a row with no frame is a no-op, not a crash.
+    An override takes precedence, and a claim naming an unknown row is ignored.
     """
     from sim.parts import declared_mask
 
@@ -200,18 +153,13 @@ def test_infrastructure_rows_are_claimed_directly_never_by_type() -> None:
 
 
 def test_injections_lie_about_bits_and_never_the_digest() -> None:
-    """The knobs a check uses are validated before a plant is built.
-
-    An override flips a claim. A digest override simulates STALE FIRMWARE, and
-    only that: a test about a missing sensor must not also pretend the catalog
-    changed, or a passing verdict proves nothing about either.
-    """
+    """`resolve_fit_knobs` validates bit, instance-id and digest overrides independently."""
     override, id_inject, digest = resolve_fit_knobs(["attitude"], ["gnss"], "deadbeef", [])
     assert override == {"attitude": True, "gnss": False}
     assert id_inject == {}
     assert digest == "deadbeef"
 
-    # the id knob aims only at id rows, only at ids the mask can hold
+    # Instance ids apply only to rows with ids, within the mask width.
     assert resolve_fit_knobs([], [], None, ["camstate=2"])[1] == {"camstate": {2}}
     with pytest.raises(ValueError, match="pick one per part"):
         resolve_fit_knobs(["attitude"], ["attitude"], None, [])
@@ -227,14 +175,7 @@ def test_injections_lie_about_bits_and_never_the_digest() -> None:
 
 
 def test_handshake_never_reaches_the_ground() -> None:
-    """No TopicId, so no MsgId, no ground definition, no beacon line.
-
-    The fit is the spacecraft's own claim about itself. Giving it a telemetry
-    identity would put the ground's copy of the verdict on the wire beside the
-    flight one, and the next reader would grade the wrong number. The absence is
-    the tripwire: a leak here turns into an UNKNOWN packet on the interface
-    service, which the beacon-defs check already refuses.
-    """
+    """FitManifest has no TopicId and appears in no COSMOS definition."""
     eds = BSK_LINK_EDS.read_text()
     assert 'ContainerDataType name="FitManifest"' in eds
     block = eds.split('ContainerDataType name="FitManifest"', 1)[1]
@@ -255,13 +196,7 @@ def test_handshake_never_reaches_the_ground() -> None:
 
 @pytest.mark.skipif(not available(), reason="EdsLib database not built")
 def test_the_handshake_round_trips_through_the_mission_schema() -> None:
-    """The handshake numbers survive the mission's own codec, id slots included.
-
-    The bits, the digest, and the four instance masks are the whole message;
-    if any were silently truncated by the container's width, the spacecraft
-    would compare two numbers that were never meant to be equal - the
-    quietest possible way to be wrong.
-    """
+    """FitManifest round-trips through the EDS codec without truncating any field."""
     from sim.eds_link import decode_fit_manifest, encode_fit_manifest
 
     packed = bytes(encode_fit_manifest(12.5, 7, 0b101, "f0b0bfb6", [0b1, 0, 0, 0], 0x2A))
@@ -272,14 +207,12 @@ def test_the_handshake_round_trips_through_the_mission_schema() -> None:
     assert frame.declared_bits == 0b101
     assert frame.registry_hash == "f0b0bfb6"
     assert frame.declared_ids == (0b1, 0, 0, 0)
-    # hardware presence: a 64-bit mask that must survive the 32-bit fields
-    # around it - a truncation here would silently unbolt every instrument past
-    # the 32nd catalog type
+    # DeclaredTypes is 64-bit.
     assert frame.declared_types == 0x2A
     wide = decode_fit_manifest(bytes(encode_fit_manifest(1.0, 2, 0, "f0b0bfb6", [], 1 << 40)))
     assert wide.declared_types == 1 << 40
 
-    # an honest one-camera claim: slot 0 (camstate) carries id 1 and nothing else
+    # One camera: slot 0 (camstate) carries id 1.
     honest = decode_fit_manifest(bytes(encode_fit_manifest(1.0, 2, 0b1, "f0b0bfb6", [0b1])))
     assert honest.declared_ids == (0b1, 0, 0, 0)
     with pytest.raises(ValueError, match="4 slots"):
@@ -287,29 +220,14 @@ def test_the_handshake_round_trips_through_the_mission_schema() -> None:
 
 
 def test_the_handshake_is_not_a_part() -> None:
-    """FIT is control chatter, so it may not register as an observability part.
-
-    ``OBSERVER_TOPICS`` is the registry's landed set; a topic in it is a part with
-    a MsgId, a container, and a ground definition. The handshake has none of
-    those, and the C side reads it on the sensor socket beside the barrier's own
-    frames. Keeping it out of that set is what keeps the previous test true.
-    """
+    """FIT is a control topic, not a registry observer topic."""
     assert TOPIC_FIT == b"FIT"
     assert TOPIC_FIT.decode() not in OBSERVER_TOPICS
     assert all(row.zmq_topic != TOPIC_FIT.decode() for row in ROWS)
 
 
 def test_the_fit_report_is_bus_internal_like_the_barrier_ack() -> None:
-    """The craft's standing fit report: real on the bus, invisible to ground.
-
-    ``BSK_LINK/FitState`` exists so ``obc_hk`` - which may only mirror bus
-    traffic - can carry the fit to the operator's one honest surface. Like
-    the step ack it is BEACON-EXCLUDED by codegen: a second ground copy of
-    the handshake verdict would be a second number to grade, and the
-    handshake already settled which one is authoritative. The plugin tripwire is the
-    same one the manifest obeys: regeneration that leaks the def shows up
-    as an UNKNOWN packet, never as a quiet decode.
-    """
+    """``BSK_LINK/FitState`` is a bus packet for ``obc_hk``, excluded from downlink and defs."""
     from codegen.eds2cosmos import BEACON_EXCLUSIONS
 
     eds = BSK_LINK_EDS.read_text()
@@ -326,16 +244,9 @@ def test_the_fit_report_is_bus_internal_like_the_barrier_ack() -> None:
 
 
 def test_the_fit_report_crosses_only_on_change() -> None:
-    """bsk_link speaks only on knowledge change; obc_hk mirrors into OBC_HK.
+    """bsk_link publishes FitState only on change, never per frame, and obc_hk mirrors it.
 
-    Where the report crosses is rule, measured three ways on the anchored
-    twin: publishing inside the frame wake moved the chief digest every
-    flight (8f0def1f -> f393a441); a ~2 s wall-gated keepalive at the loop
-    bottom still moved it one flight in four; change-only, the digests are
-    bit-identical. Any flight-side publish that could land in the physics'
-    window is inside the physics - so a healthy session's fit report is
-    silent, and the tick's block AND the run loop must both stay free of
-    any metronome around this call.
+    A periodic publish can land inside the physics tick and change trajectory digests.
     """
     bsk = (REPO / "cfs_mission/mission/apps/bsk_link/fsw/src/bsk_link.c").read_text()
     assert "BSK_Link_AnnounceFitState();" in bsk

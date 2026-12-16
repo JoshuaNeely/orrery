@@ -1,38 +1,15 @@
-"""VIZ FLIGHT RECORDER: the world saves what it was, for a replay.
+"""Visualization recordings: Basilisk ``vizInterface`` FILE mode, checked and repaired.
 
-The recorder is the Basilisk ``vizInterface`` module in FILE mode - the world
-writes the very protobuf stream a scene generator replays (scryer reads it with
-``--replay``). bskforge already
-plumbs it (``[visualization].save_file``); this module adds orrery's rule:
-the manifest sidecar and a parser that grades a recording by its BYTES.
+The recording is the protobuf stream scryer replays with ``--replay``. Recording needs
+a renderer running, because ``vizInterface`` blocks ``InitializeSimulation`` until one
+connects. Each frame is a varint-length-prefixed message holding an envelope {sequence,
+sim time ns} and per-vehicle states {name, position}; recordings with cameras also use
+an envelope-led layout. Basilisk can drop message bodies but keep their length prefixes
+on camera ticks, which ``repair_recording`` removes. Every recording gets a manifest
+sidecar with the scenario hash and versions, since a ``.bin`` only decodes with a
+matching renderer.
 
-1. **A recording world needs a renderer.** ``vizInterface`` blocks
-   ``InitializeSimulation`` until the scene generator's greeting lands, even when nobody
-   will watch - refused or half-answered, the world hangs forever. So the
-   bench boots the renderer first, as recording equipment. (An unrecorded
-   ``[visualization]`` world never opens the socket and needs none.)
-2. **The file is graded by bytes, never by hope.** A frame is a
-   varint-length-prefixed protobuf message: an envelope {sequence, sim time
-   in nanoseconds} and per-vehicle states {name, three little-endian position
-   doubles}. The verdict: frames > 0, times strictly rising, the span covers
-   the window, at least one craft MOVED. "The player opened it" is a demo,
-   not a record. Files instrumented with cameras and plumes need a second
-   reading - envelope-led blocks, where the classic varint walk dies partway
-   - and the verdict arithmetic is the same whichever reading sees the recording;
-   a file that argues with both is called broken, which is the point.
-   A third fault is a HOLE, not a framing: Basilisk's file writer drops
-   message BODIES while leaving their length prefixes behind on camera render
-   ticks, which makes the file unopenable by ANY length-following reader,
-   this recorder included. The payloads themselves are intact, so
-   ``repair_recording`` stitches the stream back together.
-3. **A ``.bin`` ages with its decoder.** A recording speaks only to the scene
-   generator of the generation that matches the Basilisk stream which wrote it,
-   so every
-   file lands with a manifest sidecar - scenario hash, versions, orrery stamp,
-   sim window. A file without its birth record is a decryption
-   candidate, not an artifact.
-
-usage (the verdict voice):
+usage:
     uv run python -m sim.viz_record grade logs/viz/<run>.bin [--duration S]
     uv run python -m sim.viz_record repair logs/viz/<run>.bin [--out other.bin]
 """
@@ -52,20 +29,15 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # the recorder's stage is bskforge's; the grade voice needs neither
+if TYPE_CHECKING:  # checking a recording does not need bskforge
     from bskforge.schema.root import ScenarioConfig
 
 REPO = Path(__file__).resolve().parents[1]
 
-# the span the recording must cover of the requested window: the first
-# frame lands one tick AFTER init and the last may precede the stop, so a
-# small edge is physics, not a fault - half a tick of slack per side is
-# plenty for any scenario's dt, and 20% stays comfortably honest.
+# Minimum fraction of the requested window the recording must span; edge frames may be missing.
 SPAN_FRACTION = 0.8
 
-# a "moved" verdict needs more than float dust: one metre over the window
-# is below every real orbit's motion by orders and above a stuck craft's
-# by the same.
+# Minimum displacement for a vehicle to count as moving.
 MOVED_MIN_M = 1.0
 
 
@@ -73,13 +45,9 @@ MOVED_MIN_M = 1.0
 
 
 def apply_recording(config: ScenarioConfig, path: str | Path) -> Path:
-    """Order any scenario config to record its scene stream to ``path``.
+    """Enable headless visualization recording to ``path`` on a loaded scenario config.
 
-    Recording forces the module on and headless: the point is the file,
-    not a window. Callers apply this to the loaded config BEFORE the
-    builder runs (both the single-vehicle and fleet doors of
-    ``sim.forge_scenario`` do), so no TOML needs a recording stanza and a
-    scenario's committed face stays un-recorded.
+    Call before the builder runs. ``path`` must end in ``.bin``.
     """
     out = Path(path)
     if out.suffix != ".bin":
@@ -112,15 +80,15 @@ def _varint(buf: bytes, i: int) -> tuple[int, int]:
 
 @dataclass
 class Frame:
-    """One recorded tick: what it is, when it was, and the states it carried."""
+    """One recorded frame: sequence, sim time and vehicle positions."""
 
     seq: int
     time_ns: float
-    states: dict[str, tuple[float, float, float]]  # craft name -> position
+    states: dict[str, tuple[float, float, float]]  # vehicle name -> position
 
 
 def _parse_state(buf: bytes, start: int, end: int) -> tuple[str, tuple[float, float, float]] | None:
-    """A state submessage: field 1 the craft name, field 2 the position."""
+    """A state submessage: field 1 the vehicle name, field 2 the position."""
     name = ""
     pos: tuple[float, float, float] | None = None
     i = start
@@ -172,21 +140,17 @@ def _parse_envelope(buf: bytes, start: int, end: int) -> tuple[int, float]:
 
 
 def read_frames(path: str | Path) -> list[Frame]:
-    """Every frame of a recording, by the measured layout (module docstring).
+    """Every frame of a recording; raises ValueError if neither layout parses.
 
-    Tries the classic varint framing, falls back to envelope-led blocks
-    (rule 2's second measured face) ONLY when the classic walk saw almost
-    nothing - a truncated classic file is broken, not re-framed, and the
-    fallback must not launder it. Raises ValueError when the stream is
-    neither: a half-written trailer stays a broken recording, which is
-    the parser's whole job.
+    Envelope-led parsing is used only when classic framing finds far fewer frames,
+    so a truncated classic file is reported broken rather than re-parsed.
     """
     buf = Path(path).read_bytes()
     anchors = _envelope_anchors(buf)
     classic, error = _read_classic_frames(buf)
     if error is None and classic and len(classic) * 2 >= max(1, len(anchors)):
         return classic
-    if len(anchors) > 2 * len(classic):  # a DIFFERENT framing, not a broken file
+    if len(anchors) > 2 * len(classic):  # envelope-led layout
         anchored = _read_anchored_frames(buf, anchors)
         if anchored:
             return anchored
@@ -196,12 +160,7 @@ def read_frames(path: str | Path) -> list[Frame]:
 
 
 def _read_classic_frames(buf: bytes) -> tuple[list[Frame], str | None]:
-    """The classic walk, but the partial read survives a mid-file fault.
-
-    Returns (frames, error): error is None on a clean teardown, else the
-    fault message - the caller decides whether that fault means a broken
-    classic file or merely a file in the OTHER measured framing.
-    """
+    """Parse classic framing; returns (frames read, error message or None)."""
     frames: list[Frame] = []
     try:
         _classic_walk(buf, frames)
@@ -249,14 +208,7 @@ def _classic_walk(buf: bytes, frames: list[Frame]) -> None:
 
 
 def _envelope_anchors(buf: bytes) -> list[int]:
-    """Offsets where a state envelope header begins (rule 2's second face).
-
-    The header: ``0a <ln> 08 <seq varint> 11 <8-byte ns double>`` with
-    ln = 10 + the sequence's width. Candidates are found by byte pattern,
-    but a candidate is only an anchor when the WHOLE header decodes -
-    noise that merely resembles 0a 0b 08 does not get to call itself a
-    frame.
-    """
+    """Offsets of decodable envelope headers ``0a <ln> 08 <seq varint> 11 <ns double>``."""
     out: list[int] = []
     for pat in (b"\x0a\x0b\x08", b"\x0a\x0c\x08", b"\x0a\x0d\x08"):
         start = 0
@@ -273,7 +225,7 @@ def _envelope_anchors(buf: bytes) -> list[int]:
                 _, k = _varint(buf, p + 3)
             except Exception:
                 continue
-            if k != tag2:  # the sequence varint must END exactly at the 11
+            if k != tag2:  # the sequence varint must end exactly at the 0x11 tag
                 continue
             out.append(p)
     out.sort()
@@ -281,7 +233,7 @@ def _envelope_anchors(buf: bytes) -> list[int]:
 
 
 def _read_anchored_frames(buf: bytes, anchors: list[int]) -> list[Frame]:
-    """Envelope-led blocks: the envelope leads, instrument settings are ballast."""
+    """Parse envelope-led blocks, reading only the envelope and vehicle states."""
     frames: list[Frame] = []
     for idx, p in enumerate(anchors):
         ln, k = _varint(buf, p + 1)
@@ -309,9 +261,9 @@ def _read_anchored_frames(buf: bytes, anchors: list[int]) -> list[Frame]:
                 elif wt == 5:
                     j = j2 + 4
                 else:
-                    break  # settings ballast or the next block's header: states are read
+                    break  # unparseable remainder of the block
         except Exception:
-            pass  # trailing junk ends the block; the envelope is already banked
+            pass  # trailing bytes end the block; the envelope is already parsed
         if seq >= 0 and time_ns >= 0.0:
             frames.append(Frame(seq=seq, time_ns=time_ns, states=states))
     return frames
@@ -323,13 +275,7 @@ _ENVELOPE_LEADS = (b"\x0a\x0b\x08", b"\x0a\x0c\x08", b"\x0a\x0d\x08")
 
 
 def _envelope_lead(buf: bytes, start: int) -> tuple[int, float] | None:
-    """A record payload's right to exist: a state envelope led by field 1.
-
-    The signature is ``0a <ln> 08 <seq varint> 11 <ns double>`` and the
-    declared submessage length must cover exactly that sequence and that
-    double. Noise which merely resembles the header is refused - the whole
-    thing has to decode and end precisely where the envelope ends.
-    """
+    """(sequence, time_ns) if a complete envelope header starts at ``start``, else None."""
     if not any(buf.startswith(sig, start) for sig in _ENVELOPE_LEADS):
         return None
     try:
@@ -347,13 +293,9 @@ def _envelope_lead(buf: bytes, start: int) -> tuple[int, float] | None:
 
 
 def _record_at(buf: bytes, i: int) -> tuple[int, int, int, float] | None:
-    """The conforming record whose length prefix starts at ``i``, if any.
+    """``(body_start, body_length, sequence, time_ns)`` for a valid record at ``i``, else None.
 
-    ``(body_start, body_length, sequence, time_ns)`` when the declared
-    payload is in bounds and leads with a state envelope. A dropped body
-    leaves an orphan prefix: it declares a length, has no payload, and the
-    bytes it points at belong to the NEXT record - which is exactly why
-    the envelope test, not the length, is what tells a hole from a frame.
+    An orphan prefix from a dropped body fails the envelope test.
     """
     try:
         ln, body = _varint(buf, i)
@@ -368,24 +310,11 @@ def _record_at(buf: bytes, i: int) -> tuple[int, int, int, float] | None:
 
 
 def repair_recording(source: str | Path, destination: str | Path | None = None) -> dict:
-    """Rewrite a recording as strictly conforming ``[length][message]`` records.
+    """Rewrite a recording as conforming ``[length][message]`` records, dropping orphan prefixes.
 
-    A recording whose bodies were dropped by the writer's headless-camera path
-    (rule 2's third fault) still holds every message it ever wrote - only
-    the index to them lies. So the repair reads forward from each length
-    prefix and keeps a record when its payload LEADS with a state envelope
-    whose sequence and time both advance; a prefix whose payload is absent
-    fails that test and is dropped along with the lie it told. Nothing is
-    rewritten, re-encoded, or invented: kept records are copied byte for
-    byte, so the repaired file carries the same states, the same plume
-    bytes, the same camera config as the recording it came from.
-
-    A healthy recording is a no-op - the walk keeps every record and drops no
-    prefix, so the repair is safe to run on anything. The verdict is only
-    paid out after the repaired bytes are re-read by the classic walk: a
-    repair that still does not teardown clean is a failure, not a file.
-
-    ``destination`` defaults to the source (repaired in place, atomically).
+    Kept records are copied byte for byte; a healthy file is unchanged. Raises ValueError
+    if the result does not re-parse cleanly. ``destination`` defaults to the source,
+    replaced atomically.
     """
     src = Path(source)
     dst = src if destination is None else Path(destination)
@@ -436,7 +365,7 @@ def repair_recording(source: str | Path, destination: str | Path | None = None) 
 
 
 def grade_recording(path: str | Path, duration_s: float | None = None) -> str:
-    """The verdict, in one honest sentence; raises AssertionError with the fault."""
+    """Check frames, rising times, span and motion; returns a summary or raises AssertionError."""
     frames = read_frames(path)
     assert frames, f"{path}: no frames at all"
     times = [f.time_ns / 1e9 for f in frames]
@@ -487,14 +416,9 @@ def _git_stamp() -> str:
 
 
 def _renderer_stamp() -> dict[str, str]:
-    """Which generator drew this stream, as far as the world can know.
+    """Renderer identity from the JSON at ``ORRERY_RENDERER_RECORD``, else ``unknown``.
 
-    A recording ages with its decoder, so the sidecar names it. The world cannot
-    see the renderer process - it connects a socket and gets frames - so orrery
-    leaves the answer where the world can read it: `ORRERY_RENDERER_RECORD` is
-    the in-container path of the record `scripts/renderer.sh` wrote when it
-    staged the generator. Absent or unreadable is said as `unknown`, never
-    guessed: a wrong version on a birth record is worse than a blank one.
+    ``scripts/renderer.sh`` writes that file when it stages the renderer.
     """
     where = os.environ.get("ORRERY_RENDERER_RECORD", "")
     if where:
@@ -518,14 +442,14 @@ def _renderer_stamp() -> dict[str, str]:
 
 
 def manifest_path(recording: Path) -> Path:
-    """The sidecar's name is a rule, not a choice: ``foo.bin`` -> ``foo.manifest.json``."""
+    """Manifest path for a recording: ``foo.bin`` -> ``foo.manifest.json``."""
     return recording.with_suffix(".manifest.json")
 
 
 def write_manifest(
     recording: Path, scenario_path: str | Path, duration_s: float | None, completed: bool
 ) -> Path:
-    """Stamp the recording's birth record; the file without one is a riddle."""
+    """Write the recording's manifest sidecar and return its path."""
     from Basilisk import __version__ as bsk_version
 
     scenario = Path(scenario_path)
@@ -551,7 +475,7 @@ def write_manifest(
 
 
 def read_manifest(recording: Path) -> dict:
-    """The sidecar as data; raises OSError when the record is absent."""
+    """The manifest sidecar as a dict; raises OSError when it is missing."""
     return json.loads(manifest_path(recording).read_text())
 
 
@@ -559,7 +483,7 @@ def read_manifest(recording: Path) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """The verdict voice: 0 with the honest sentence, 1 naming the fault on stderr."""
+    """CLI entry point: returns 0 on success, 1 with the fault on stderr."""
     ap = argparse.ArgumentParser(description="grade a scene flight recording by its bytes")
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("grade", help="verify frames, times, span, and motion")

@@ -1,14 +1,7 @@
-"""The Basilisk <-> cFS link contract: one schema, target-native payload bytes.
+"""The Basilisk <-> cFS link schema in ``bsk_link.xml``.
 
-Two guarantees, both cheap and both easy to break by accident:
-
-1. ``cfs_mission/mission/orrery_defs/eds/bsk_link.xml`` is the only description of
-   the link frames, it declares its data types little-endian, and EdsLib therefore
-   produces exactly the bytes a plain C struct in an FSW app reads. If a type is
-   "tidied" to inherit ``${CFE_MISSION/DATA_BYTE_ORDER}`` (bigEndian), the simulator
-   and the flight code start disagreeing about every float on the link, silently.
-2. The EdsLib database build (``edslink/``) and ``codegen/eds2cosmos`` consume the
-   same XML files, so ground definitions and the runtime schema cannot drift.
+Link types are little-endian so EdsLib bytes match the C structs flight apps read, and
+``edslink/`` and ``codegen/eds2cosmos`` consume the same XML files.
 """
 
 from __future__ import annotations
@@ -37,9 +30,7 @@ pytestmark = pytest.mark.skipif(
     not CFS.is_dir(), reason="cFS is not fetched: run scripts/fetch_cfs.sh"
 )
 
-# The link package lives in the mission EDS dir: its two frames
-# graduated to the Software Bus, so they need TopicIds next to the other
-# mission topics. Same file, same guarantees, fewer directories.
+# The link package lives with the mission EDS because its frames have Software Bus TopicIds.
 LINK_XML = MISSION_DEFS_EDS / "bsk_link.xml"
 EDSLINK = REPO / "edslink"
 DIST = EDSLINK / "dist"
@@ -60,7 +51,7 @@ def test_link_package_declares_target_native_order() -> None:
 
 
 def test_codegen_parses_the_link_package_too() -> None:
-    """Our codegen and NASA's toolchain must accept the same link XML."""
+    """The codegen EDS loader parses the link XML and finds its frames."""
     eds = load_eds(CFS, mission_define_files(), extra_files=[])
     assert "BSK_LINK/SensorFrame" in eds.types
     assert "BSK_LINK/TorqueCommand" in eds.types
@@ -78,12 +69,7 @@ def test_cmake_mirror_matches_the_python_enumeration() -> None:
 
 
 def test_step_ack_decode_matches_packed_bytes() -> None:
-    """The sim's check decodes the 24 B barrier ack from raw struct bytes.
-
-    The bytes are what bsk_link forwards verbatim from the bus: struct.pack
-    here is the same contract verify.py pins on the encode side, seen from the
-    consumer that actually blocks on it (``DetumbleScenario._await_barrier``).
-    """
+    """decode_step_ack reads the 24 B StepAck from plain struct bytes."""
     if not (DIST / "EdsLib.so").is_file():
         pytest.skip("run edslink/build.sh to build the EdsLib database and binding")
     import struct
@@ -96,11 +82,7 @@ def test_step_ack_decode_matches_packed_bytes() -> None:
 
 
 def test_onboard_state_codec_round_trip() -> None:
-    """Observability frame: exact values out, plain C bytes on the wire.
-
-    The sim packs observability containers through ONE registry-checked
-    codec - the dict keys are the schema's field names, nothing per-frame.
-    """
+    """OnboardState round-trips through the registry codec as plain C bytes."""
     if not (DIST / "EdsLib.so").is_file():
         pytest.skip("run edslink/build.sh to build the EdsLib database and binding")
     import struct
@@ -136,7 +118,7 @@ def test_onboard_state_codec_round_trip() -> None:
 
 
 def test_nav_state_codec_round_trip() -> None:
-    """The GNSS observability frame: opinion out exactly, plain C bytes in."""
+    """NavState round-trips through the registry codec as plain C bytes."""
     if not (DIST / "EdsLib.so").is_file():
         pytest.skip("run edslink/build.sh to build the EdsLib database and binding")
     import struct
@@ -158,13 +140,7 @@ def test_nav_state_codec_round_trip() -> None:
 
 
 def test_opnav_container_round_trips_through_the_registry_door() -> None:
-    """CAM knowledge frame: the row landed, the generic door opened, the layout held.
-
-    The 72-byte layout pinned while the row was unlanded (bytes the rendered-
-    pixel probe measured) is what the registry's generic codec - the one the
-    sim's provider packs through - now produces and the decoder reads back:
-    row, schema, and C twin still read one number.
-    """
+    """OpNavState round-trips through the registry codec at 72 B."""
     if not (DIST / "EdsLib.so").is_file():
         pytest.skip("run edslink/build.sh to build the EdsLib database and binding")
     import struct
@@ -194,12 +170,7 @@ def test_opnav_container_round_trips_through_the_registry_door() -> None:
 
 
 def test_container_codec_refuses_unregistered_containers() -> None:
-    """Observability codecs come from the registry: no row, no codec.
-
-    The control-plane frames (SensorFrame and friends) are not parts and
-    never pack through this door - a provider asking for an unregistered or
-    unlanded container is a bug at the edge of the world, raised there.
-    """
+    """encode_container refuses containers that are not implemented registry parts."""
     if not (DIST / "EdsLib.so").is_file():
         pytest.skip("run edslink/build.sh to build the EdsLib database and binding")
     from sim.eds_link import LinkUnavailable, encode_container
@@ -207,19 +178,13 @@ def test_container_codec_refuses_unregistered_containers() -> None:
     with pytest.raises(LinkUnavailable, match="not a landed registry container"):
         encode_container("BSK_LINK/SensorFrame", {"SimTimeS": 1.0, "Frame": 2})
     with pytest.raises(LinkUnavailable, match="not a landed registry container"):
-        encode_container("BSK_LINK/CameraState", {"SimTimeS": 1.0})  # CAM-era container, unwritten
+        encode_container("BSK_LINK/CameraState", {"SimTimeS": 1.0})
 
 
 def test_edslink_dist_env_selects_the_worlds_own_binding(tmp_path: Path) -> None:
-    """A CPython extension is not portable between interpreters.
+    """EDSLINK_DIST selects the binding directory at import time.
 
-    So the importer must be told which world it is in - EDSLINK_DIST is that
-    saying. Out of process, because that is how the worlds consume it: every
-    container, and every honest check, is a fresh interpreter deciding its
-    DIST at import. (Reloading the module in-process would rewrite the very
-    module object the other tests' worlds are running - reload mutates in
-    place - which is the same "one module, two worlds" mistake this knob
-    exists to prevent.)
+    Runs in a subprocess because reloading the module would affect other tests.
     """
     probe = "import sim.eds_link as m; print(m.DIST); print(m.available())"
     other = tmp_path / "cp312-dist"
@@ -235,8 +200,7 @@ def test_edslink_dist_env_selects_the_worlds_own_binding(tmp_path: Path) -> None
     assert pointed.returncode == 0, pointed.stdout + pointed.stderr
     lines = pointed.stdout.splitlines()
     assert lines[0] == str(other)
-    # nothing was built there: the module must report the link absent, never
-    # reach back into the tree's (foreign) artifacts
+    # Nothing is built there, so the link reports unavailable.
     assert lines[1] == "False"
 
     host = subprocess.run(
@@ -250,11 +214,7 @@ def test_edslink_dist_env_selects_the_worlds_own_binding(tmp_path: Path) -> None
 
 
 def test_built_database_encodes_frames_as_c_structs() -> None:
-    """edslink/verify.py: EdsLib bytes == struct.pack bytes, for every link frame.
-
-    Run out of process so the check exercises the same import path a fresh
-    interpreter takes (the binding dlopen()s ``orrery_eds_db.so`` by name).
-    """
+    """edslink/verify.py confirms EdsLib bytes equal struct.pack bytes for every link frame."""
     if not (DIST / "EdsLib.so").is_file():
         pytest.skip("run edslink/build.sh to build the EdsLib database and binding")
     result = subprocess.run(
@@ -268,13 +228,9 @@ def test_built_database_encodes_frames_as_c_structs() -> None:
 
 
 def test_housekeeping_float_vector_decodes_at_model_offsets() -> None:
-    """``FCS_HK_TLM.Kp`` is three little-endian float64 at the model's offsets.
+    """``FCS_HK_TLM.Kp`` is three little-endian float64s that wire_float decodes at model offsets.
 
-    ``Packet.wire_get`` decodes integers, so a gain read that way comes back as a
-    bit pattern (11.0 arrives as 4.6e18) rather than raising. The acceptance
-    chapters read the craft's declared gain as their only evidence of which rule a
-    damped loop obeys - torque over rate needs a rate, and a settled loop has none -
-    so the width, the wire order and the offset base are pinned here, not at a bench.
+    ``Packet.wire_get`` decodes integers, so it would return the bit pattern instead.
     """
     import struct
 
@@ -288,7 +244,6 @@ def test_housekeeping_float_vector_decodes_at_model_offsets() -> None:
     offsets = []
     for i in range(3):
         leaf = next(item for item in hk.items if item.name.endswith(f".Kp_{i}"))
-        # A pad entry carries no type, width or wire order to check.
         assert isinstance(leaf, Leaf)
         assert (leaf.cbase, leaf.bits, leaf.big_endian) == ("float", 64, False)
         offsets.append(hk.byte_offset(f".Kp_{i}"))

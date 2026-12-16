@@ -1,13 +1,8 @@
-"""The build list is a scenario fact: cut by the wake list, pinned to the inventory.
+"""Per-vehicle cFS build list (`codegen/emit_applist`): derived from the scenario's startup list.
 
-Rung two of the source-of-truth ladder (docs/what_the_scenario_rules.md): the
-manifest decides not only what the core boots but what the mission compiles.
-Every bird gets its own cut, because every bird gets its own plane. The tests
-read like every other generated surface - a fragment equals its own vehicle's
-wake list, the camera appears only where a part mounted it, core-shipped organs
-sit outside the cut, cmake's all-parts fallback stays equal to the inventory,
-the entailments refuse compilation with the boot door's sentence, and the
-build-time wake table can only name what the build actually compiled.
+Each vehicle gets its own fragment and build directory. Core-shipped apps stay outside the
+fragment, the cmake all-parts fallback equals the app inventory, unmet `requires` are rejected
+as at startup, and the startup table can only start apps the build compiled.
 """
 
 from __future__ import annotations
@@ -38,30 +33,25 @@ SCENARIOS = REPO / "sim" / "scenarios"
 
 
 def _names(scenario: str, vehicle: str = "chief") -> list[str]:
-    """What ONE bird's plane compiles out of a shipped scenario."""
+    """Return the apps one vehicle compiles for a shipped scenario."""
     return vehicle_apps(load_apps(), load_registry(), SCENARIOS / scenario, vehicle)
 
 
-# --- the cut follows the wake list ---------------------------------------------
+# --- build list follows the startup list ---------------------------------------
 
 
 def test_the_eye_is_built_only_for_the_bird_that_grew_it() -> None:
-    """No camera on this bird, no cam in its compile list."""
+    """Only vehicles with a camera compile cam."""
     assert "cam" in _names("camera_ops.toml")
     assert "cam" in _names("camera_downlink.toml")
-    # TWIN-MISSION : the GEO plant mounted cameras on both birds.
+    # The GEO pair mounts cameras on both vehicles.
     assert "cam" in _names("twin_ops.toml"), "the GEO twins declared eyes"
     for bare in ("chief.toml",):
         assert "cam" not in _names(bare), f"{bare} built an organ nobody mounted"
 
 
 def test_moving_an_organ_between_birds_moves_it_between_planes(tmp_path: Path) -> None:
-    """Two cut lists from one world: the eye follows the mount, not the file.
-
-    The same door asked of each bird means a heterogeneous fleet compiles
-    heterogeneous planes. Chief carrying the eye puts cam in chief's list and
-    not in deputy's; move the mount and the two lists trade it.
-    """
+    """Moving the camera mount between vehicles moves cam between their build lists."""
     text = (SCENARIOS / "camera_ops.toml").read_text(encoding="utf-8")
     apps, parts = load_apps(), load_registry()
 
@@ -84,18 +74,11 @@ def test_moving_an_organ_between_birds_moves_it_between_planes(tmp_path: Path) -
     assert "cam" not in vehicle_apps(apps, parts, on_deputy, "chief")
 
 
-# --- the inventory's own shape ---------------------------------------------------
+# --- app inventory ---------------------------------------------------------------
 
 
 def test_core_shipped_organs_are_outside_the_cut() -> None:
-    """sch_lab and the assert lib answer for themselves on every image.
-
-    The fragment may not name them (the core and the per-CPU lists build
-    them); the scenario's cut is for mission organs only. The labs left
-    the inventory in the prebaked purge - ci_lab and to_lab
-    were apps the mission builds-or-not like any other, and they earned
-    their retirement like everyone else: silence.
-    """
+    """Core-shipped apps (cfe_assert, sch_lab) never appear in a scenario fragment."""
     shipped = {row.name for row in load_apps() if row.core_shipped}
     assert shipped == {"cfe_assert", "sch_lab"}
     for scenario in ("chief.toml", "camera_ops.toml"):
@@ -103,12 +86,9 @@ def test_core_shipped_organs_are_outside_the_cut() -> None:
 
 
 def test_the_all_parts_fallback_is_the_registry() -> None:
-    """The hand-run build's list and the inventory stay one fact.
+    """targets.cmake's all-parts fallback equals the mission-built apps in the inventory.
 
-    `cfs_mission/build.sh` with no vehicle named compiles targets.cmake's
-    literal: it equals every mission-built row, and the core-shipped rows are
-    exactly what the per-CPU list adds on top - move the inventory without
-    moving the cmake file and this names both.
+    The core-shipped rows are exactly what the per-CPU list adds.
     """
     literal = re.search(r"set\(ORRERY_SCENARIO_APPLIST\s+([^)]+)\)", TARGETS.read_text("utf-8"))
     assert literal, "targets.cmake lost its all-parts fallback"
@@ -121,15 +101,11 @@ def test_the_all_parts_fallback_is_the_registry() -> None:
     )
 
 
-# --- the door refuses what the boot door refuses ----------------------------------
+# --- dependency checks ------------------------------------------------------------
 
 
 def test_the_build_door_speaks_the_boot_door_sentence(tmp_path: Path) -> None:
-    """A bee without its crow never reaches the compiler.
-
-    The same refusal rung one wrote for the wake list, now upstream of cmake:
-    what the manifest cannot serve, it must not compile.
-    """
+    """An app whose required app is not declared is rejected before cmake runs."""
     apps = tmp_path / "apps.toml"
     apps.write_text(
         '[[app]]\nname = "bee"\nclass = "CFE_APP"\nentry = "BEE_AppMain"\nshort = "BEE"\n'
@@ -159,11 +135,11 @@ def test_the_build_door_speaks_the_boot_door_sentence(tmp_path: Path) -> None:
         vehicle_apps(load_apps(apps, load_registry(parts)), load_registry(parts), scenario, "chief")
 
 
-# --- the fragment itself ------------------------------------------------------------
+# --- fragment file -------------------------------------------------------------------
 
 
 def test_the_fragment_is_idempotent_and_swept_clean(tmp_path: Path) -> None:
-    """Same bird, same world twice, byte for byte; a torn down plane really is torn down."""
+    """Writing a fragment twice gives identical bytes and sweeping removes it."""
     out = tmp_path / "mission_applist_chief.cmake"
     scenario = SCENARIOS / "camera_ops.toml"
     write_fragment(scenario, "chief", path=out)
@@ -174,15 +150,11 @@ def test_the_fragment_is_idempotent_and_swept_clean(tmp_path: Path) -> None:
     assert "cam" in once
     sweep_fragment(out)
     assert not out.exists()
-    sweep_fragment(out)  # clearing a quiet orrery is a no-op, not an error
+    sweep_fragment(out)  # sweeping a missing fragment is a no-op
 
 
 def test_the_module_answers_when_the_door_calls_it(tmp_path: Path) -> None:
-    """`python -m` must SPEAK: a gate-less module exits 0 in silence.
-
-    A door that prints nothing when it ran is indistinguishable from one
-    that never ran - fleet.sh trusts this line to exist and to mean it.
-    """
+    """``python -m codegen.emit_applist`` prints what it wrote and ``--sweep`` exits 0."""
     out = tmp_path / "mission_applist_chief.cmake"
     done = subprocess.run(
         [
@@ -209,12 +181,12 @@ def test_the_module_answers_when_the_door_calls_it(tmp_path: Path) -> None:
         text=True,
         cwd=REPO,
     )
-    assert swept.returncode == 0, swept.stderr  # --teardown alone IS a complete sentence
+    assert swept.returncode == 0, swept.stderr
     assert not out.exists()
 
 
 def test_the_module_refuses_a_world_with_no_bird(tmp_path: Path) -> None:
-    """No plane is cut for a fleet: the write face has to name one vehicle."""
+    """Writing a fragment without ``--vehicle`` exits 2."""
     done = subprocess.run(
         [
             sys.executable,
@@ -234,15 +206,9 @@ def test_the_module_refuses_a_world_with_no_bird(tmp_path: Path) -> None:
 
 
 def test_the_fragment_names_no_scenario(tmp_path: Path) -> None:
-    """Two worlds that compile the same organs earn the same provenance.
+    """Fragments depend on the app set, not the scenario name.
 
-    TWIN-MISSION  moved twin_ops into the cameras-grown family, so
-    the byte-identical pair is now the scenario and a copy under a different
-    name - the same rule (the stamp is a content fact, never a name) with the
-    record the world now affords. The flip is asserted too: chief.toml and
-    twin_ops.toml compile DIFFERENT sets now, and their fragments disagree -
-    the fragment follows the organs, which is the half that keeps a stamp from
-    ever hiding an organ difference.
+    A renamed copy of twin_ops renders identically; chief.toml's different app set does not.
     """
     twin = SCENARIOS / "twin_ops.toml"
     copied = tmp_path / "twin_twice.toml"
@@ -252,38 +218,30 @@ def test_the_fragment_names_no_scenario(tmp_path: Path) -> None:
     b = render(vehicle_apps(apps, parts, copied, "chief"), "chief")
     assert a == b
     chief = render(vehicle_apps(apps, parts, SCENARIOS / "chief.toml", "chief"), "chief")
-    assert chief != a  # the camera is in the twins' list now: content speaks
+    assert chief != a
 
 
-# --- the build-time table cannot promise a missing organ -----------------------------
+# --- startup table ---------------------------------------------------------------------
 
 
 def test_the_build_table_can_only_wake_what_the_list_built() -> None:
-    """Every mission-app record is presence-gated; the core's own lib is not.
-
-    The grammar stays ES's (eight fields, quoted records); presence belongs
-    to the build list. A cam record that could enter un-gated would promise
-    a .so to a cut build that never compiled it - ES's boot failure waiting
-    for the first hand-run orrery.
-    """
+    """generate_startup.cmake gates every mission app record on the build list, not cfe_assert."""
     cmake = GEN_STARTUP.read_text(encoding="utf-8")
-    assert "list (FIND ARGN ${APP} SHOULD_START)" in cmake  # the gate's idiom
+    assert "list (FIND ARGN ${APP} SHOULD_START)" in cmake
     gated = re.search(r"foreach \(APP ([^)]+)\)", cmake)
     assert gated, "the presence gate lost its app list"
     assert "cam" in gated.group(1).split()
-    assert cmake.count('"CFE_APP, cam,') == 1  # one record, inside a LINE_ definition
-    assert "LINE_cfe_assert" in cmake  # nothing decides whether the core's lib exists
+    assert cmake.count('"CFE_APP, cam,') == 1
+    assert "LINE_cfe_assert" in cmake
 
 
-# --- the stamp sees the list ------------------------------------------------------------
+# --- firmware hash ----------------------------------------------------------------------
 
 
 def test_the_landed_fragment_moves_the_provenance_stamp() -> None:
-    """A plane built for one list fails another's check - by hash, not memory.
+    """scripts/firmware.sh hashes the fragment, so the hash changes with the build list.
 
-    The fragment is untracked (it lives exactly as long as the plane it
-    describes), so the guard must see it: this asks scripts/firmware.sh itself,
-    for ONE bird, both ways, and leaves the tree exactly as it found it.
+    The fragment is untracked, so the test restores whatever was there.
     """
 
     def _guard(verb: str) -> str:
@@ -311,16 +269,11 @@ def test_the_landed_fragment_moves_the_provenance_stamp() -> None:
             frag.unlink(missing_ok=True)
 
 
-# --- one fragment per bird -----------
+# --- one fragment per vehicle --------
 
 
 def test_the_eye_is_compiled_only_for_the_bird_that_mounted_it() -> None:
-    """The twin_cam pair, one world, two organ lists: heterogeneity at the build.
-
-    One scenario file, two compile lists, no shared lie: chief's fragment
-    names cam and its blind twin's does not, because each list is cut by that
-    bird's own wake list.
-    """
+    """In twin_cam only chief compiles cam, and deputy's list is a subset of chief's."""
     apps, parts = load_apps(), load_registry()
     world = SCENARIOS / "twin_cam.toml"
     chief = vehicle_apps(apps, parts, world, "chief")
@@ -331,12 +284,7 @@ def test_the_eye_is_compiled_only_for_the_bird_that_mounted_it() -> None:
 
 
 def test_a_plane_list_is_the_boot_list_minus_core(tmp_path: Path) -> None:
-    """The same select_apps feeds boot and build: the tables cannot lie apart.
-
-    'The build-time wake table can only name what the build actually
-    compiled', asked per bird: every non-core organ the vehicle's wake list
-    boots appears in its fragment, and nothing else does.
-    """
+    """Each vehicle's build list equals its non-core startup list."""
     apps, parts = load_apps(), load_registry()
     world = SCENARIOS / "twin_cam.toml"
     for bird in ("chief", "deputy"):
@@ -346,14 +294,14 @@ def test_a_plane_list_is_the_boot_list_minus_core(tmp_path: Path) -> None:
 
 
 def test_a_plane_header_names_the_rule_that_governs_it(tmp_path: Path) -> None:
-    """A plane never silently falls back, and the header says so to whoever reads it."""
+    """A per-vehicle fragment header states that the build fails when it is absent."""
     header = render(["fcs"], vehicle="chief")
     assert "REFUSES when it is absent" in header
     assert "all-parts list" in header
 
 
 def test_fragment_names_are_checked_before_any_path(tmp_path: Path) -> None:
-    """Names reach the filesystem twice (fragment, plane dir): the door checks."""
+    """Invalid vehicle names are rejected before forming a fragment path."""
     for bad in ("Chief", "chief bird", "chief/", "", "-chief"):
         with pytest.raises(StartupDoorError):
             fragment_path(bad)
@@ -362,13 +310,13 @@ def test_fragment_names_are_checked_before_any_path(tmp_path: Path) -> None:
 
 
 def test_a_vehicle_the_world_never_wrote_refuses(tmp_path: Path) -> None:
-    """select_apps' boot-door sentence answers the build door verbatim."""
+    """A vehicle not in the scenario raises the same error as startup selection."""
     with pytest.raises(StartupDoorError, match=r"no \[\[spacecraft\]\]"):
         vehicle_apps(load_apps(), load_registry(), SCENARIOS / "twin_cam.toml", "ghost")
 
 
 def test_write_and_sweep_round_trip_one_plane(tmp_path: Path) -> None:
-    """A plane's fragment lands, reads as its own rule, and clears alone."""
+    """A per-vehicle fragment is written with its header and swept on its own."""
     out = tmp_path / "mission_applist_chief.cmake"
     write_fragment(SCENARIOS / "twin_cam.toml", path=out, vehicle="chief")
     assert "REFUSES when it is absent" in out.read_text(encoding="utf-8")
@@ -379,7 +327,7 @@ def test_write_and_sweep_round_trip_one_plane(tmp_path: Path) -> None:
 def test_sweep_all_clears_every_plane_and_the_fallback_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The quiet-tree rule: every fragment dies, nothing else does."""
+    """`sweep_all_fragments` removes every fragment and nothing else."""
     import codegen.emit_applist as ea
 
     monkeypatch.setattr(ea, "DEFS", tmp_path)
@@ -394,11 +342,9 @@ def test_sweep_all_clears_every_plane_and_the_fallback_too(
 
 
 def test_targets_cmake_binds_a_plane_to_its_named_fragment() -> None:
-    """The cmake face of the rule.
+    """targets.cmake reads the fragment named by a marker file and fails if it is absent.
 
-    A marker file at the plane root names the feeding fragment (a -D cannot
-    cross cFS's per-CPU invocation boundary - measured, journaled), refusal
-    when a NAMED fragment is absent, and the union fallback intact.
+    A ``-D`` option does not reach cFS's per-CPU cmake invocation, hence the marker file.
     """
     text = TARGETS.read_text(encoding="utf-8")
     assert re.search(r'set\(ORRERY_APPLIST_FILE "mission_applist\.cmake"\)', text)

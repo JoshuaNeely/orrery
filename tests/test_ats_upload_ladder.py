@@ -1,7 +1,6 @@
-"""The ATS upload ladder advances only on event words the craft can emit.
+"""The ATS upload ladder waits only on event text the cFS source can emit.
 
-Every rung's expected words are checked against the pinned core's C source, and the
-rung graph must be a path that ends at START.
+The rung graph must be a path that ends at START.
 """
 
 from __future__ import annotations
@@ -17,21 +16,18 @@ CFS = Path(__file__).resolve().parents[1] / "cfs_mission/cFS"
 
 
 def _core_words() -> str:
-    """All strings the pinned flight code can emit in events, as one concatenated search text."""
+    """Concatenated C source of the pinned cFS tree."""
     return "\n".join(path.read_text(errors="replace") for path in CFS.rglob("*.c"))
 
 
 @pytest.fixture(scope="module")
 def haystack() -> str:
-    """The pinned core's C source, read once per test module."""
+    """The pinned cFS C source, read once per module."""
     return _core_words()
 
 
 def test_the_ladder_waits_only_for_measured_words(haystack: str) -> None:
-    """Each rung's expected words are literals the craft's source can emit.
-
-    Fragments are tails of format strings, so a literal match in the source is enough.
-    """
+    """Each rung's expected words appear literally in the cFS source."""
     assert CFS.is_dir(), f"pinned core not where the tripwire expects: {CFS}"
     for rung in LADDER.values():
         for word in rung.words:
@@ -41,11 +37,7 @@ def test_the_ladder_waits_only_for_measured_words(haystack: str) -> None:
 
 
 def test_start_and_the_app_names_are_not_invented(haystack: str) -> None:
-    """The terminal rung's event words and app name exist in the craft's source.
-
-    The table service names itself CFE_TBL on the wire; a matcher filtering on another
-    app name would drop the events it waits for.
-    """
+    """The terminal rung's event text and the CFE_TBL app name exist in the cFS source."""
     assert "Execution Started" in haystack  # sc_atsrq.c: "ATS %c Execution Started"
     assert "Not Loaded" in haystack
     assert "CFE_TBL" in haystack or "CFE_TBL" in ATS_NAME
@@ -76,17 +68,13 @@ def test_the_ladder_is_a_path_that_ends_at_start() -> None:
 
 
 def test_the_malformed_image_dies_on_form_not_on_bytes() -> None:
-    """The malformed image is refused by sc's validator, not by the loader.
-
-    Its file magic, table name, and checksum are valid.
-    """
+    """The malformed image has a valid header and checksum, so SC's validator refuses it."""
     image = bad_ats_image()
     assert image[:4] == b"cFE1"  # the loader's file magic: the load itself must succeed
     assert b"SC.ATS_TBL1" in image[64:116]  # the table it claims to be
     entry_len = 8 + 8  # ATS entry header (8 B) + an 8-byte command image
     entry = image[116 : 116 + entry_len]
-    # Entry wire shape: [Secs u32][CmdNumber u16][Frac u16] - the command number
-    # sits at offset 4; reading any other offset would check the wrong field.
+    # Entry layout: [Secs u32][CmdNumber u16][Frac u16].
     assert int.from_bytes(entry[0:4], "little") == 10  # the valid tag (secs, frac 0)
     cmd_number = int.from_bytes(entry[4:6], "little")
     assert cmd_number == 7000  # outside sc's 1..1000: the one invalid field

@@ -1,7 +1,7 @@
-"""Ground command count enforcement bench: every refusal branch is flown.
+"""Ground command counter enforcement test: exercises every refusal path.
 
-The craft accepts a command iff gcc == vcc + 1; an unnumbered frame is
-refused, and one resync heals the window.
+The spacecraft accepts a command only if gcc == vcc + 1; an unnumbered frame
+is refused, and a resync re-baselines the counter.
 """
 
 from __future__ import annotations
@@ -19,34 +19,31 @@ from sim.ground_probe import CFS, MISSION_DEFS, GroundClient, build_cmd
 from sim.scheduled_flight import FcsCounters, event_digest, said
 
 # Event ids from gs_tcp_events.h
-EID_STAMP = 17  # first stamped frame read: quotes the gcc the craft actually parsed
-EID_BARE = 18  # no count: REFUSED, once per msgid
-EID_REJECT = 19  # stamped frame refused: gcc was not vcc + 1
-EID_RESYNC = 20  # window re-baselined: old and new quoted
-EID_NOOP = 21  # the bridge's identity line (not checked here)
+EID_STAMP = 17  # first counted frame received; quotes the parsed gcc
+EID_BARE = 18  # frame without a count refused, once per msgid
+EID_REJECT = 19  # counted frame refused: gcc was not vcc + 1
+EID_RESYNC = 20  # counter re-baselined; quotes old and new
+EID_NOOP = 21  # gs_tcp NOOP (not checked here)
 
 FCS_NOOP_FC = 0  # fcs_app.h: FC 0 NOOP
 FCS_ENABLE_FC = 1  # fcs_app.h: FC 1 ENABLE
-SETTLE = 4.0  # wall seconds for the craft to speak after a command
+SETTLE = 4.0  # wall seconds to wait for a response after a command
 
 
 def _count(line: str, label: str) -> int | None:
-    """The decimal a craft event quotes after ``label=``, or None if it is not there."""
+    """Parse the decimal after ``label=`` in an event message, or None."""
     found = re.search(rf"{label}=(\d+)", line)
     return int(found.group(1)) if found else None
 
 
 def _hex(line: str, label: str) -> int | None:
-    """The hex a craft event quotes after ``label=`` (``msgid=%04X``, no prefix).
-
-    The digits are base 16: read as decimal, "msgid=18A9" parses to 18.
-    """
+    """Parse the hex value after ``label=`` (``msgid=%04X``, no prefix), or None."""
     found = re.search(rf"{label}=(0x)?([0-9A-Fa-f]{{2,8}})", line)
     return int(found.group(2), 16) if found else None
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Fly the command-count enforcement run; returns the process exit code."""
+    """Run the command counter enforcement test and return the process exit code."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--instance", type=int, default=0, help="fleet port block to address")
     ap.add_argument("--duration", type=float, default=150.0, help="wall seconds to observe")
@@ -61,41 +58,37 @@ def main(argv: list[str] | None = None) -> int:
     gs_cmd: Packet = pkts["GS_TCP_CMD"]
     gs_resync: Packet = pkts["GS_TCP_RESYNC"]
     vcc_tlm: Packet = pkts["GS_TCP_VCC_TLM"]
-    SEND_VCC_FC = 1  # gs_tcp.xml: FC 1 asks for one fresh row now
+    SEND_VCC_FC = 1  # gs_tcp.xml: request one GS_TCP_VCC_TLM packet
 
     client = GroundClient(tlm_port=block.beacon, cmd_port=block.uplink)
     log = FrameLog(pkts)
     ctr: FcsCounters | None = None
     row: dict[str, int | None] = {}
 
-    sent: list[str] = []  # what this session put on the wire, in order
-    base = -1  # FCS command counter before my NOOPs
-    after_land = -1  # after the landed NOOP
+    sent: list[str] = []  # frames sent this session, in order
+    base = -1  # FCS command counter before the test NOOPs
+    after_land = -1  # after the accepted NOOP
     after_heal = -1  # after the post-resync NOOP
-    dup_at = -1  # the counter the replayed frame carried
-    gap_at = -1  # the counter the gapped frame carried
-    resync_to = -1  # the count the resync announced
-    hk_rows = 0  # FCS housekeeping rows landed
-    hk_want = -1  # rows required before a counter may be trusted again
-    row_rows = 0  # GS_TCP_VCC_TLM rows landed
-    row_want = -1  # rows required before a ledger may be trusted again
+    dup_at = -1  # count carried by the replayed frame
+    gap_at = -1  # count carried by the out-of-sequence frame
+    resync_to = -1  # count announced by the resync
+    hk_rows = 0  # FCS HK packets received
+    hk_want = -1  # HK packets required before the counters are fresh
+    row_rows = 0  # GS_TCP_VCC_TLM packets received
+    row_want = -1  # VCC packets required before the counters are fresh
 
     def send(data: bytes) -> None:
         client.send_packet(data)
         sent.append(f"@{client.gcc}")
 
     def ask_hk() -> None:
-        """Ask for FCS housekeeping; no grade runs on a row older than the ask.
-
-        `FCS_HK_TLM` is a RESPONSE, so a row already in flight predates the
-        command just sent; the ask records the row count it must beat.
-        """
+        """Request FCS HK and require a packet newer than this request."""
         nonlocal hk_want
         send(build_cmd(fcs_hk_pull.msgid, 0))
         hk_want = hk_rows + 1
 
     def ask_vcc() -> None:
-        """Ask the bridge for one fresh ledger row (also a RESPONSE)."""
+        """Request one GS_TCP_VCC_TLM packet newer than this request."""
         nonlocal row_want
         send(build_cmd(gs_cmd.msgid, SEND_VCC_FC))
         row_want = row_rows + 1
@@ -178,8 +171,7 @@ def main(argv: list[str] | None = None) -> int:
                     reason = f"the landed NOOP did not reach FCS (counter {base} -> {got})"
                     break
                 after_land = ctr.command
-                # The replay: the same bytes under the same counter, which is
-                # how a retransmission arrives.
+                # Replay the same frame under the same count, as a retransmission would.
                 dup_at = client.gcc
                 frame = build_cmd(fcs_cmd.msgid, FCS_NOOP_FC)
                 client.send_replay(frame, dup_at)
@@ -200,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
                     reason = f"the reject named msgid={named:#06x}, expected {fcs_cmd.msgid:#06x}"
                     break
                 print(f"duplicate refused, loudly, by name: {line!r}")
-                # The gap: skip a count; the frame is honest, the window is not.
+                # Skip a count: a valid frame outside the window.
                 gap_at = client.gcc + 2
                 client.send_replay(build_cmd(fcs_cmd.msgid, FCS_NOOP_FC), gap_at)
                 sent.append(f"gap@{gap_at}")
@@ -220,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     break
                 print(f"gap refused too: {gap_line!r}")
-                # One resync re-baselines; nothing else may be sent first.
+                # Resync before sending anything else.
                 resync_to = client.resync(gs_resync.msgid)
                 sent.append(f"resync@{resync_to}")
                 print(f"resync announced: gcc={resync_to} becomes the new vcc")
@@ -234,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
                     reason = f"EID {EID_RESYNC} does not quote the old vcc: {line!r}"
                     break
                 print(f"heal is loud, as promised: {line!r}")
-                # the frame the gap refused, now legal: send it for real
+                # The previously refused frame is now in sequence.
                 send(build_cmd(fcs_cmd.msgid, FCS_NOOP_FC))
                 stage, moved_at = "check-heal", now
             elif stage == "check-heal" and now >= moved_at + SETTLE:
@@ -248,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     break
                 after_heal = ctr.command
-                # The bare frame: unnumbered, refused.
+                # A frame with no count must be refused.
                 bare_mark = len(log.evs_events)
                 client.send_unstamped(build_cmd(fcs_cmd.msgid, FCS_NOOP_FC))
                 sent.append("bare")
@@ -274,9 +266,7 @@ def main(argv: list[str] | None = None) -> int:
                 ask_hk()
                 ask_vcc()
                 verdict = {"base": base, "land": after_land, "heal": after_heal}
-                # Five frames reach the craft after the resync anchors the
-                # station shadow (@7, @8, bare, @9, @10); counted here, where
-                # the stage list is in scope.
+                # Frames since the resync: @7, @8, bare, @9, @10.
                 reads_since_resync = 5
                 stage, moved_at = "grade", now
             elif stage == "grade" and now >= moved_at + 1.0 and fresh():
@@ -320,7 +310,7 @@ def _grade(
     msgid: int,
     reads_since_resync: int,
 ) -> str | None:
-    """Grade the VCC ledger row against this session; None when the books close."""
+    """Check the VCC packet against this session; return a failure reason or None."""
     if ctr is None or not row:
         return "no fresh housekeeping or no row answered SEND_VCC: nothing to close the books with"
     if ctr.command != int(verdict["heal"] or -99):
@@ -330,14 +320,13 @@ def _grade(
         )
     want = {
         "vcc": gcc_end,
-        "rej_tagged": 2,  # the replay and the gap, nothing else
-        "rej_bare": 1,  # the one bare frame, nothing else
-        "resyncs": 1,  # exactly one heal
-        "bad_gcc": gap_at,  # the newest offender is the gap
-        "bad_mid": msgid,  # ... and it knows which command lied
-        "law": 1,  # strict, and the row says so
-        # The refusal columns must stay separate: want-of-a-number counts the
-        # one unstamped frame, out-of-window counts the replay and the gap.
+        "rej_tagged": 2,  # the replay and the gap
+        "rej_bare": 1,  # the one frame without a count
+        "resyncs": 1,
+        "bad_gcc": gap_at,  # the most recent refusal is the gap
+        "bad_mid": msgid,
+        "law": 1,  # strict enforcement
+        # gcc_station counts the frame without a count; gcc_lost the replay and the gap.
         "gcc_station": 1,
         "gcc_lost": 2,
     }

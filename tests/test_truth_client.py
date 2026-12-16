@@ -1,10 +1,7 @@
-"""TRUTH-WIRE-HOST integration: the broadcast rule and the operator reader.
+"""Truth gateway broadcast and the operator truth reader, over loopback TCP.
 
-The audit  found the gateway could hand a slow peer a mid-frame
-truncation (the "10-byte handshake" the owner saw), and the tree held no
-framing-correct reader at all. These tests are in-process loopback: real
-gateway, real TCP, fake world publishing real EDS truth frames. High
-instance slots (9, 10) keep the operational fleet's blocks (0, 1) untouched.
+Uses a real gateway and a fake simulation publishing real EDS truth frames. Instance slots 9 and
+10 avoid the ports of the operational fleet (0, 1).
 """
 
 from __future__ import annotations
@@ -34,7 +31,7 @@ from sim.truth_gateway import (
     pack_gate_state,
 )
 
-TRUTH_BYTES = 176  # BSK_LINK/TruthState, the edslink-audited length
+TRUTH_BYTES = 176  # BSK_LINK/TruthState payload length
 
 
 def _truth_payload(t: float, x: float = 7.0e6) -> bytes:
@@ -50,7 +47,7 @@ def _truth_payload(t: float, x: float = 7.0e6) -> bytes:
 
 
 def test_live_stream_is_frame_aligned_and_decodable() -> None:
-    """A healthy reader gets whole frames in order - the fix, recorded."""
+    """A healthy reader receives whole truth frames in time order."""
     gw, pub = _start(9)
     try:
         sock = connect("127.0.0.1", ports(9).truth_tcp, timeout_s=5.0)
@@ -80,13 +77,9 @@ def test_live_stream_is_frame_aligned_and_decodable() -> None:
 
 
 def test_slow_peer_is_dropped_not_desynchronized() -> None:
-    """The broadcast rule: a full peer buffer costs THAT peer, never framing.
+    """A peer whose buffer fills is dropped while other peers stay frame-aligned.
 
-    The slow client asks for a tiny receive buffer and never reads; once
-    its window fills, the gateway must drop it (counter moves, log names
-    it) while the healthy peer's stream stays perfectly aligned - which
-    is exactly what the old ``continue`` on BlockingIOError could not
-    promise, and the root cause of the operator's "10-byte handshake".
+    The slow client sets a small receive buffer and never reads.
     """
     gw, pub = _start(10)
     try:
@@ -122,7 +115,7 @@ def test_slow_peer_is_dropped_not_desynchronized() -> None:
             feeder.join(timeout=2)
         truths = [f for f in frames if f.packet_id == TRUTH_PACKET_ID]
         assert all(len(f.payload) == TRUTH_BYTES for f in truths)
-        # aligned ORIGIN, not just aligned lengths: times descend strictly
+        # Frames decode in time order, so they start on frame boundaries.
         rows = [decode_truth(f.payload) for f in truths]
         assert rows == sorted(rows, key=lambda r: r.sim_time_s)
     finally:
@@ -131,7 +124,7 @@ def test_slow_peer_is_dropped_not_desynchronized() -> None:
 
 
 def test_silence_names_the_gate() -> None:
-    """Zero frames must teach: a shut door is REPORTED as a shut door."""
+    """A reader that gets only a closed-contact state frame raises with the contact details."""
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.bind(("127.0.0.1", 0))
     server.listen(1)
@@ -163,7 +156,7 @@ def test_silence_names_the_gate() -> None:
 
 
 def test_separation_math_is_frame_matched() -> None:
-    """100 m along +X with a pure cross-range drift: sep 100, radial 0."""
+    """`separation` gives range 100 m, zero radial rate and the relative speed."""
     chief = TruthRow(
         sim_time_s=5.0,
         r_bn_n=(7.0e6, 0.0, 0.0),
@@ -184,7 +177,7 @@ def test_separation_math_is_frame_matched() -> None:
     assert s["rel_speed_mps"] == pytest.approx(0.0073)
 
 
-# --- helpers (kept module-local; fixtures with args do not buy clarity here)
+# --- helpers
 
 
 def _start(instance: int) -> tuple[TruthGateway, zmq.Socket]:
@@ -194,10 +187,10 @@ def _start(instance: int) -> tuple[TruthGateway, zmq.Socket]:
     gw = TruthGateway(instance=instance, name=f"test{instance}")
     thread = threading.Thread(target=gw.run, daemon=True)
     thread.start()
-    time.sleep(0.4)  # SUB connect + slow-joiner grace
+    time.sleep(0.4)  # ZMQ slow-joiner grace
     return gw, pub
 
 
 def _stop(gw: TruthGateway) -> None:
     gw.request_stop()
-    time.sleep(0.2)  # the pump closes its own sockets on exit
+    time.sleep(0.2)  # the gateway closes its sockets on exit

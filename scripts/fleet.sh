@@ -1,52 +1,34 @@
 #!/usr/bin/env bash
-# Fleet launcher: the scenario file IS the fleet, compose.yml is its engine.
+# Launch, wait for, stop and inspect the fleet a scenario file declares.
 #
 #   scripts/fleet.sh up <scenario.toml> [--port-base N]   launch (detached)
-#   scripts/fleet.sh run <scenario.toml>                  launch, fly, keep the evidence, stop
-#   scripts/fleet.sh wait [scenario.toml]                 block out the flying world, land its receipt
+#   scripts/fleet.sh run <scenario.toml>                  launch, fly, save the flight record, stop
+#   scripts/fleet.sh wait [scenario.toml]                 wait for the world to exit, save its record
 #   scripts/fleet.sh down [scenario.toml]                 stop (default: all)
-#   scripts/fleet.sh status [scenario.toml]               containers + world + last receipt
+#   scripts/fleet.sh status [scenario.toml]               containers, world, last flight record
+#   scripts/fleet.sh link-gate <vehicle|all> <enforce|force-link> [note]
 #
-# Ports come from sim/fleet.py (the single authority) and reach compose.yml
-# through the environment. A vehicle compose.yml does not name gets its service
-# pair from an overlay codegen/compose_fleet.py lands beside it; the circuit is
-# walked in docs/adding_a_spacecraft.md.
-#
-# DURATION=inf runs the world until `down` ends it at a tick boundary and prints
-# the digest so far. `wait` and `run` end a finite flight themselves: the world's
-# frames and logs land under state/flights/ BEFORE the teardown, because the
-# camera store lives inside the world container and `down` deletes it.
+# Ports come from sim/fleet.py; vehicles compose.yml does not name get a
+# generated overlay (codegen/compose_fleet.py). DURATION=inf runs until `down`.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUNTIME="${RUNTIME:-docker}"
 COMPOSE_BASE="${COMPOSE:-docker compose -f $REPO/compose.yml -p orrery}"
 COMPOSE="$COMPOSE_BASE"
-# Compose resolves every service's `user:` while it reads the document, so the host ids
-# go out for EVERY subcommand: `down` and `status` read the same document.
+# Every subcommand needs the host ids: compose resolves each service's `user:` on load.
 export ORRERY_UID="${ORRERY_UID:-$(id -u)}" ORRERY_GID="${ORRERY_GID:-$(id -g)}"
-# The yard's own directory: created before any compose command reads the
-# document, so a bind mount never makes it root-owned on a fresh seat.
+# Created before compose runs so the bind mount does not make it root-owned.
 STATE_DIR="${STATE_DIR:-$REPO/state}"
 mkdir -p "$STATE_DIR"
 DURATION="${DURATION:-600}"
-# The world's scene socket (tcp/5556) has one answerer: scryer, staged by
-# scripts/renderer.sh whenever a scenario carries [[camera]]. `scryer` is the
-# build inside orrery-render:dev, at the commit scryer.lock pins; `scryer-host`
-# runs this machine's own checkout against its own GPU. Any other `RENDERER`
-# refuses with the reason. `RENDERER=external RENDERER_PID=<pid>` hands the
-# socket to the caller - the mode for flying another generator against this
-# world - and the pid must be live now, so the mode cannot smuggle a squatter
-# past the guard. SCRYER_BIN points a host flight at a generator built
-# elsewhere; SCRYER_ARGS carries its flags through.
+# Renderer for scenarios with [[camera]]: scryer (image), scryer-host (local
+# build and GPU), or external with RENDERER_PID owning tcp/5556.
+# SCRYER_BIN and SCRYER_ARGS configure a host build.
 RENDERER="${RENDERER:-scryer}"
 export SCRYER_BIN="${SCRYER_BIN:-}"
 export SCRYER_ARGS="${SCRYER_ARGS:-}"
-# Every vehicle flies a plane built from THIS tree at
-# mission/build-<vehicle> (docs/what_the_scenario_rules.md). There is no shared
-# plane to choose and no flag to choose it with: the all-parts list in
-# targets.cmake is what a hand-run cfs_mission/build.sh compiles when no
-# scenario was ever named, which is not a fleet face.
+# Each vehicle flies its own build at cfs_mission/mission/build-<vehicle>.
 FLEET=()
 STEM=""
 cd "$REPO"
@@ -82,8 +64,7 @@ for v in scenario_vehicles('$SCENARIO', port_base=$PORT_BASE):
     done
     local _cure
     _cure="$(uv run python -m codegen.compose_fleet --scenario "$SCENARIO" 2>&1 >/dev/null)" || {
-        # the door refused: reserved name, illegal name, env collision.
-        # Speak the module's sentence (it names the why and the cure).
+        # reserved name, illegal name or env collision; relay the module's message
         echo "fleet.sh: ${_cure#compose_fleet: }" >&2
         exit 2
     }
@@ -100,22 +81,17 @@ for v in scenario_vehicles('$SCENARIO', port_base=$PORT_BASE):
 
 export_env() {
     export ORRERY_REPO="$REPO" ORRERY_STATE="$STATE_DIR" ORRERY_DURATION="$DURATION"
-    # contact-gate flag files: one per vehicle under
-    # state/plants/, addressed by the RUNNING scenario's stem so two fleets
-    # never share a bypass. Container-visible /work paths (gs_tcp and the
-    # gateway both mount the repo there); `down` clears them.
+    # Contact-gate flag files, one per vehicle and scenario stem, at container /work paths.
     local _fact _name _inst _b _u _s _c _var _names=""
     for _fact in "${FLEET[@]}"; do
         read -r _name _inst _b _u _s _c <<<"$_fact"
         _var="$(tr '[:lower:]' '[:upper:]' <<<"$_name")"
         export "${_var}_LINK_GATE_FILE=/work/state/plants/${STEM}/${_name}/link_gate"
-        # Every bird's container sees its own plane AT THE SAME CONTAINER PATH
-        # (compose stacks the bind over the repo mount), so container-start,
-        # the gate-file rule and the store stage all stay path-ignorant.
+        # compose mounts this build at the same container path for every vehicle
         export "ORRERY_PLANE_${_var}=$REPO/cfs_mission/mission/build-$_name"
         _names+="$_name "
     done
-    # The init builds exactly these planes and refuses an empty list.
+    # The mission init service builds exactly these and refuses an empty list.
     export ORRERY_VEHICLES="${_names% }"
     local _n _i _b _u sensor cmd extra=""
     if [ "${#FLEET[@]}" -eq 1 ]; then
@@ -124,14 +100,8 @@ export_env() {
     elif [ "$PORT_BASE" != 0 ]; then
         extra="--port-base $PORT_BASE"
     fi
-    # A plant whose target MOVES has to have its boresight flown. The stare is a
-    # WORLD option (--gaze chaser:target:ENGAGE_S, sim/gaze.py) that no plant can
-    # declare: TOML names hardware and geometry, not harness switches. So the yard
-    # names the pair by stem. lunar_pair engages at 0 because the bearing turns
-    # 0.064 deg/s and the half-field is 0.286 deg: a held attitude is off the edge
-    # in 4.5 s and 20 deg away by the end of the arc, and a store full of sky
-    # witnesses nothing. The plant's sigma_BN is the t=0 gaze frame, so the law
-    # starts on the line of sight with no pointing to recover, only rate to build.
+    # Target-tracking pointing is a world option (--gaze chaser:target:ENGAGE_S,
+    # sim/gaze.py), selected by scenario stem because TOML does not declare it.
     case "$STEM" in
         lunar_pair) extra="$extra --gaze deputy:chief:0" ;;
     esac
@@ -139,14 +109,8 @@ export_env() {
 }
 
 plane_inventory() {
-    # What this launch has to compile, said before compose runs. The init builds
-    # a plane only when its provenance stamp disagrees with this tree, so the
-    # question is asked per bird - after the applist fragment and the store
-    # header landed, because both are stamp inputs - and a bird that cannot
-    # answer has no fragment yet and counts as unbuilt. Nothing is refused here:
-    # a stale plane is the init's work, and the per-bird `firmware.sh check`
-    # after boot is the refusal. COLD=1 when a plane or the image is missing -
-    # a build is minutes, and the boot wait has to outlast it.
+    # Report which vehicle builds are stale; sets COLD=1 when a build or the image is missing.
+    # Call after emit_applist and emit_store: both are provenance stamp inputs.
     local _fact _v _todo="" _flown=""
     "$RUNTIME" image inspect orrery-cfs:dev >/dev/null 2>&1 || COLD=1
     for _fact in "${FLEET[@]}"; do
@@ -173,10 +137,7 @@ scenario_up() {
     scenario_facts
     export_env
 
-    # A scenario naming a vehicle compose.yml does not gets a generated
-    # overlay: one service pair per stranger, addressed by the scenario's
-    # stem, never hand-edited. Canonical scenarios write nothing. Overlay
-    # first, template second: compose's documented merge order.
+    # Vehicles compose.yml does not name get a generated overlay of service pairs.
     local _overlay="$STATE_DIR/compose/${STEM}.fleet.yml" _strangers
     _strangers="$(uv run python -m codegen.compose_fleet --scenario "$SCENARIO" --write "$_overlay" 2>/dev/null)" || exit 2
     if [ -n "$_strangers" ]; then
@@ -188,45 +149,26 @@ scenario_up() {
 
     fleet_down
 
-    # The camera guard runs after the teardown: a standing fleet is itself a
-    # listener on tcp/5556, so asking first would refuse to restore a fleet
-    # merely because it was up. Anything still holding the port afterwards
-    # left its world behind, which is what the guard exists to refuse.
-    # A scenario carrying [[camera]] brings up orrery's scene generator on
-    # tcp/5556 through scripts/renderer.sh (bind and wait, never
-    # probe-connect, the pidfile this door clears). Asking before any
-    # container starts turns an unowned port into one actionable line.
+    # Checked after the teardown, since a running fleet itself listens on tcp/5556.
     if grep -qE '^[[:space:]]*\[\[camera\]\]' "$SCENARIO" 2>/dev/null; then
         case "$RENDERER" in
         scryer | scryer-host)
-            # orrery-door squat guard: the world's REP connects to tcp/5556
-            # (the renderer owns it), so a listener here BEFORE anything starts
-            # is a renderer squatting from a dead world - it would accept the
-            # world's connect with a silent scene (measured: a silent stall
-            # mid-flight).
+            # A listener left by a dead world would accept the new world and stall it.
             if ss -tln | grep -qE ':5556([[:space:]]|$)'; then
                 echo "[$STEM] tcp/5556 already has a listener: clear the squatting renderer" >&2
                 echo "        (scripts/renderer.sh down; pkill -x scryer for a host one; docker ps for a stray)" >&2
                 return 1
             fi
-            # scryer is the image build (scryer.lock's commit, no host toolchain);
-            # scryer-host is this machine's own checkout against its own GPU.
             if [ "$RENDERER" = scryer-host ]; then
                 echo "[$STEM] renderer=scryer-host: this machine's build, not the image"
                 export RENDERER_BACKEND=host
             fi
             bash "$REPO/scripts/renderer.sh" stage "$SCENARIO" "$STEM" || return 1
-            # The world reads orrery's state directory as /state, so this is the
-            # in-container path of the record renderer.sh just wrote: what renders
-            # this world's cameras is then a fact the world can stamp into its own
-            # flight manifest, not a guess about a process it cannot see.
+            # Container path of the renderer record, stamped into the flight manifest.
             export ORRERY_RENDERER_RECORD="/state/fleet_${STEM}_renderer.json"
             ;;
         external)
-            # The caller owns the scene socket for this flight and orrery
-            # stages nothing. The pid must be a live process now, or the
-            # listener on the port is a generator outliving its world and
-            # the guard keeps its teeth.
+            # The caller owns tcp/5556; RENDERER_PID must be a live process.
             if [ -z "${RENDERER_PID:-}" ] || ! kill -0 "$RENDERER_PID" 2>/dev/null; then
                 echo "[$STEM] RENDERER=external needs RENDERER_PID: a live process owning tcp/5556" >&2
                 return 1
@@ -249,11 +191,8 @@ scenario_up() {
         esac
     fi
 
-    # A dead world can outlive its container by seconds while its exit path
-    # drains Basilisk, and a craft that connects to it completes the
-    # handshake with a dying peer: the socket lives, frames never come, and
-    # the first tick stalls on an ack nobody will send. Wait for the old
-    # sockets to die, and name the squatter if one refuses.
+    # Wait for the previous world's sockets to close: a vehicle that connects to
+    # a dying world stalls on the first tick.
     local port waited=0 fact _n _i _b _u
     for fact in "${FLEET[@]}"; do
         read -r _n _i _b _u port _ <<<"$fact"
@@ -270,8 +209,7 @@ scenario_up() {
         done
     done
 
-    # fit knobs: a world that lies about its fit prints the lie here and
-    # forwards it to the world verbatim (see sim/fit_probe.py)
+    # Equipment-manifest fault injection, forwarded to the world (sim/fit_probe.py).
     local fit_args="" part
     for part in ${FIT_DECLARE:-}; do fit_args+=" --fit-declare $part"; done
     for part in ${FIT_HIDE:-}; do fit_args+=" --fit-hide $part"; done
@@ -280,16 +218,11 @@ scenario_up() {
     [ -n "$fit_args" ] && echo "[${STEM}] FIT INJECTION declare='${FIT_DECLARE:-}' hide='${FIT_HIDE:-}' id='${FIT_DECLARE_ID:-}' digest='${FIT_DIGEST:-}'"
     export ORRERY_FIT_ARGS="$fit_args"
 
-    # launch-era host logs must not survive as evidence (containers log to
-    # their containers now)
+    # remove host logs left by pre-compose launches
     rm -f "$STATE_DIR"/fleet_*_truth.log "$STATE_DIR/fleet_${STEM}_sim.log"
 
-    # The wake list is a scenario fact: one startup table per vehicle
-    # (docs/what_the_scenario_rules.md). The generator clears stale tables
-    # first, container-start lands its own at boot and says so, and the wait
-    # below reads that sentence - a craft quietly booting the image fallback
-    # is a refused boot, not a coincidence. Each bird's table goes into that
-    # bird's own plane, the one its container mounts.
+    # One cFE startup table per vehicle, written into that vehicle's build
+    # (docs/what_the_scenario_rules.md); the boot wait below checks it was used.
     local _fact _v
     for _fact in "${FLEET[@]}"; do
         _v="${_fact%% *}"
@@ -297,11 +230,7 @@ scenario_up() {
             --write "cfs_mission/mission/build-$_v/exe/cpu1/cf" || return 1
     done
 
-    # The build list is a scenario fact too, cut to this world before compose
-    # builds it: a bird that carries no camera compiles no camera
-    # (codegen/emit_applist), and the binary carries the recorder sizes the
-    # flying scenario declared (codegen/emit_store). Both are stamp inputs, so
-    # they land here - before anything is asked about what is stale.
+    # Per-vehicle app list and store sizes; both are provenance stamp inputs.
     for _fact in "${FLEET[@]}"; do
         _v="${_fact%% *}"
         uv run python -m codegen.emit_applist --scenario "$SCENARIO" \
@@ -309,25 +238,17 @@ scenario_up() {
     done
     uv run python -m codegen.emit_store --scenario "$SCENARIO" || return 1
 
-    # The rule lives in scripts/store_stage.sh; this door calls it beside the
-    # craft's own boot script (orrery_defs/cpu1/container-start), because a
-    # bench that runs its own craft never passes through `up`. Clearing before
-    # compose touches anything keeps the handover clean, and it is where the
-    # operator's override is translated: FRESH_STORE cannot cross a `docker`
-    # boundary, so `up` writes cf/KEEP_STORE with the scenario stem it was
-    # seeded for, and a fresh `up` clears a stale one. An empty store is a
-    # scenario fact in every plane this fleet flies.
+    # Empty each vehicle's onboard store before boot (scripts/store_stage.sh).
+    # FRESH_STORE=0 becomes cf/KEEP_STORE, which container-start honours.
     for _fact in "${FLEET[@]}"; do
         _v="${_fact%% *}"
         bash scripts/store_stage.sh sweep --who "fleet.sh up ${STEM} (plane $_v)" \
             --scenario "$SCENARIO" --stage "cfs_mission/mission/build-$_v/exe/cpu1/cf" || return 1
     done
-    # Host temp stores from earlier runs - any host-side scenario, not just this
-    # fleet - are swept on the way up too, keeping only what a live world can own.
+    # Remove host camera temp stores no live world owns.
     bash scripts/store_stage.sh cam-temp sweep --who "fleet.sh up ${STEM}" || true
 
-    # a cold machine builds both images and the mission inside `up` (the
-    # compose init services); the boot wait must outlast a real build
+    # On a cold machine the init services build images and firmware first.
     local wait_max=120
     COLD=0
     plane_inventory
@@ -335,13 +256,8 @@ scenario_up() {
         echo "[${STEM}] cold start: compose is building the images and the mission (once; minutes)"
         wait_max=2400
     fi
-    # Shared machinery first; craft last and one at a time. A booting craft
-    # copies cf/cfe_es_startup.<vehicle>.scr over the single shared
-    # cf/cfe_es_startup.scr, and ES opens that file seconds into its own
-    # boot - so two craft booting together let the last copier decide who
-    # woke what, and a vehicle loses the organs its scenario declared while
-    # the world keeps rendering and says nothing. Starting each craft after
-    # the previous one has spoken its boot sentence makes the copy exclusive.
+    # Boot vehicles one at a time: each copies its startup table over the shared
+    # cf/cfe_es_startup.scr, and concurrent boots would race on that file.
     local -a wave0=("sync" "world")
     $COMPOSE up -d --remove-orphans "${wave0[@]}" >/dev/null
 
@@ -352,20 +268,15 @@ scenario_up() {
         $COMPOSE up -d "$name" "truth-$name" >/dev/null
         local booted=0 _ craft_log
         for _ in $(seq 1 "$wait_max"); do
-            # capture-then-grep: pipefail + grep -q + SIGPIPE (cosmos_stack.sh).
-            # Both sentences must be in the record: the door's startup-table
-            # line (this vehicle booted ITS wake list, not the image
-            # fallback) and the ground door opening on ITS ports.
+            # Capture first: grep -q on a pipe trips SIGPIPE under pipefail.
+            # Require the scenario startup table and gs_tcp on this vehicle's ports.
             craft_log="$($RUNTIME logs "orrery-$name" 2>&1 || true)"
             if grep -q "startup table: scenario door" <<<"$craft_log" &&
                     grep -q "gs_tcp downlink :$beacon uplink :$uplink" <<<"$craft_log"; then
                 booted=1
                 break
             fi
-            # an EXITED craft will never speak: say so now, with its last
-            # lines, instead of letting the operator watch a wait that
-            # cannot end (sparrow's 127 stared at a full wait_max before
-            # this line existed)
+            # fail fast with the last log lines if the container exited
             if [ "$($RUNTIME inspect -f '{{.State.Running}}' "orrery-$name" 2>/dev/null || true)" = "false" ]; then
                 echo "[$name] container EXITED during boot (rc=$(
                     $RUNTIME inspect -f '{{.State.ExitCode}}' "orrery-$name" 2>/dev/null || echo '?'))," >&2
@@ -381,10 +292,7 @@ scenario_up() {
             return 1
         fi
     done
-    # Every craft flew a binary the mission init built from THIS tree: grade each
-    # bird against ITS OWN plane's stamp - no craft boots on another bird's
-    # provenance - and keep the answer in the launch log, because "which binary
-    # was chief flying" is a question asked of this line after the flight.
+    # Check each vehicle's firmware against its own provenance stamp and log the result.
     local _line
     for _fact in "${FLEET[@]}"; do
         _v="${_fact%% *}"
@@ -399,9 +307,7 @@ scenario_up() {
 }
 
 legacy_pids_down() {
-    # pre-compose launchers ran the world and gateways as host processes;
-    # their pidfiles still get taken down politely (world first, to its
-    # completion: a perpetual run prints digests on SIGTERM)
+    # Stop host processes started by pre-compose launchers, by pidfile.
     local pidfile _
     for pidfile in "$STATE_DIR"/fleet_*_sim.pid "$STATE_DIR"/fleet_*_truth.pid; do
         [ -f "$pidfile" ] || continue
@@ -417,10 +323,7 @@ legacy_pids_down() {
 
 fleet_down() {
     legacy_pids_down
-    # The renderer is a host process, so orrery takes it down the way it takes
-    # down everything it started: politely, by the pidfile, before the containers
-    # are torn down. This is the teardown that makes "a renderer cannot outlive its
-    # world" true for every harness, because every `up` runs `down` first.
+    # Stop the renderer before the containers so it never outlives its world.
     bash "$REPO/scripts/renderer.sh" down || true
     $COMPOSE down -t 35 --remove-orphans >/dev/null 2>&1 || true
     local name
@@ -429,28 +332,15 @@ fleet_down() {
         "$RUNTIME" rm -f "$name" >/dev/null 2>&1 || true
     done < <("$RUNTIME" ps -a --filter "name=orrery-" --format '{{.Names}}' 2>/dev/null || true)
     rm -f "$STATE_DIR"/fleet_*.compose.json 2>/dev/null || true
-    # Nothing writes a camera store once every world is gone: the outlets are host temp
-    # dirs whose only pointer is the receipt, so a run that died mid-flight leaks one
-    # that no other door knows the path to.
+    # With no world running, every host camera temp store is orphaned.
     bash scripts/store_stage.sh cam-temp sweep --who "fleet.sh down ${STEM}" --grace 0 || true
-    # A quiet tree carries no scenario's cuts: sweep every applist fragment and
-    # land a header with no recorder claimed. The stamp gate counts both as
-    # inputs (scripts/firmware.sh, provenance_inputs), and the next `up` lands
-    # this scenario's own before it asks what is stale - so the same world
-    # re-flown is warm and a moved one rebuilds. Nothing is reinstalled here:
-    # the all-parts build in targets.cmake is what a hand-run cfs_mission/build.sh
-    # compiles when no vehicle was named, and no plane mounts it, so a teardown
-    # has no face to restore.
+    # Remove scenario app-list fragments and reset the store header to its default.
     if [ -n "$(ls cfs_mission/mission/orrery_defs/mission_applist*.cmake 2>/dev/null)" ]; then
         uv run python -m codegen.emit_applist --sweep-all >/dev/null || true
-        # Landed rather than deleted: a cmake build that never passes through this
-        # door still needs a header to include, and the all-parts default claims
-        # no recorder.
+        # a plain cmake build still includes this header
         uv run python -m codegen.emit_store >/dev/null || true
     fi
-    # The planes on disk are what this yard can account for, and `up` rebuilds
-    # one only when its stamp disagrees with the tree: they are kept, so the
-    # space they hold is named here rather than discovered by a surprised `df`.
+    # Builds are kept for reuse; report their disk usage.
     local _plane _planes="" _mb=0
     for _plane in cfs_mission/mission/build-*/; do
         [ -d "$_plane" ] || continue
@@ -462,18 +352,9 @@ fleet_down() {
         echo "[down] planes on disk:${_planes} (${_mb} MB) - a stale one rebuilds at"
         echo "         the next up; 'rm -rf cfs_mission/mission/build-<vehicle>' removes one"
     fi
-    # The per-vehicle wake lists tear down with them. container-start lands a
-    # table over the shared cf/cfe_es_startup.scr at every boot whose
-    # ORRERY_VEHICLE matches one on disk, so a wake list left by a gone
-    # scenario silently replaces the current one in whichever plane its name
-    # still lives, and that craft loses the organs the stale table does not
-    # name. `up` writes its own before boot; `down` clears every plane's, or a
-    # quiet tree still carries a world that no longer exists.
+    # Remove per-vehicle startup tables so a later boot cannot pick up a stale one.
     rm -f cfs_mission/mission/build*/exe/cpu1/cf/cfe_es_startup.*.scr 2>/dev/null || true
-    # The link-gate flag files are plant equipment: down clears them, so a
-    # fresh plant can never inherit a bypass. An unremembered flag is the
-    # moment enforcement is needed MOST, and this teardown is why the rule can
-    # afford the convenience of force-link at all.
+    # Remove contact-gate bypass flags so the next run enforces contact.
     if [ -d "$REPO/state/plants" ]; then
         local swept
         swept="$(find "$REPO/state/plants" -name link_gate -type f 2>/dev/null || true)"
@@ -483,9 +364,7 @@ fleet_down() {
             printf '         %s\n' $swept >&2
         fi
     fi
-    # A seeded-store override is plant equipment too. It is scoped to the
-    # scenario that seeded it, but a crashed bench must not leave a shield
-    # standing for the next flight to trip over: down ends its life, loudly.
+    # Remove any FRESH_STORE=0 override.
     local _keep
     for _keep in cfs_mission/mission/build*/exe/cpu1/cf/KEEP_STORE; do
         [ -e "$_keep" ] || continue
@@ -520,9 +399,7 @@ scenario_status() {
 }
 
 flight_news() {
-    # The newest receipt for this plant. Receipts are named by their finish stamp,
-    # so the newest name is the newest flight; it describes the last ENDED flight,
-    # which this command's own world line says whether it is or not.
+    # Show the newest flight record for this scenario (named by finish time).
     local newest
     newest="$(ls -1d "$STATE_DIR"/flights/"${STEM}"-*/ 2>/dev/null | tail -1 || true)"
     [ -n "$newest" ] || { echo "    no receipt: this plant has never finished a flight here"; return 0; }
@@ -531,8 +408,7 @@ flight_news() {
 }
 
 scenario_from_world() {
-    # `wait` with no plant named asks the world that flew. Its ORRERY_SCENARIO is a
-    # container path; the yard's two roots are where the same file lives on the host.
+    # Map the world container's ORRERY_SCENARIO back to a host path.
     local declared
     declared="$($RUNTIME inspect orrery-world --format '{{range .Config.Env}}{{println .}}{{end}}' \
         2>/dev/null | grep '^ORRERY_SCENARIO=' | head -1 || true)"
@@ -549,9 +425,8 @@ scenario_from_world() {
 }
 
 scenario_wait() {
-    # One finished flight, landed outside its containers: exit code, world log,
-    # frame store, receipt (sim/flight_receipt.py). The receipt's directory is the
-    # answer to "is it over", and `down` after it costs the flight nothing.
+    # Wait for the world to exit, then copy its log, frames and record to
+    # state/flights/ (sim/flight_receipt.py). Returns the world's exit code.
     local rc _fact _craft=() flight_dir
     "$RUNTIME" ps -a --filter "name=orrery-world$" --format '{{.Names}}' 2>/dev/null |
         grep -qx orrery-world || {
@@ -561,7 +436,7 @@ scenario_wait() {
     echo "[${STEM}] waiting for the world (duration ${DURATION})"
     rc="$($RUNTIME wait orrery-world 2>/dev/null | tail -1 || true)"
     case "$rc" in
-        '' | *[!0-9]*) rc=1 ;;  # a codeless wait is a lost container, never a clean run
+        '' | *[!0-9]*) rc=1 ;;  # no exit code means the container was lost
     esac
     flight_dir="$STATE_DIR/flights/${STEM}-$(date -u +%Y%m%dT%H%M%SZ)"
     for _fact in "${FLEET[@]}"; do _craft+=(--craft "orrery-${_fact%% *}"); done
@@ -574,8 +449,7 @@ scenario_wait() {
 }
 
 scenario_run() {
-    # The unattended flight: up, the world's own duration, evidence, down. The
-    # teardown waits for the copy because the frames are the run's only evidence.
+    # up, wait for the world, save the flight record, down
     if [ "$DURATION" = inf ]; then
         echo "fleet.sh run: DURATION=inf never ends; fly it with up and stop it with down" >&2
         exit 2
@@ -587,11 +461,8 @@ scenario_run() {
     return "$rc"
 }
 
-# The running plant's scenario stem, read off the world container itself -
-# the shell that toggles a bypass must address the plant that is FLYING,
-# never a remembered one. A compose fleet says so via the world's
-# ORRERY_SCENARIO; a single-plant orrery (fly_world benches) via the mission
-# container's ORRERY_LINK_GATE_FILE path: /work/state/plants/<stem>/<veh>/...
+# Scenario stem of the running world, from ORRERY_SCENARIO or, for single-vehicle
+# benches, from ORRERY_LINK_GATE_FILE (/work/state/plants/<stem>/<vehicle>/link_gate).
 running_stem() {
     local line
     line="$($RUNTIME inspect orrery-world --format '{{range .Config.Env}}{{println .}}{{end}}' \
@@ -605,16 +476,13 @@ running_stem() {
         env="$($RUNTIME inspect "$name" --format '{{range .Config.Env}}{{println .}}{{end}}' \
             2>/dev/null | grep '^ORRERY_LINK_GATE_FILE=' | head -1 || true)"
         [ -n "$env" ] || continue
-        # path convention: <root>/state/plants/<stem>/<vehicle>/link_gate
         basename "$(dirname "$(dirname "${env#ORRERY_LINK_GATE_FILE=}")")"
         return 0
     done
     return 1
 }
 
-# The vehicles orrery is flying now: compose mission containers minus the
-# orrery services (and minus a bench plant, named orrery-bench-*); a single
-# plant answers from its own gate-file path instead.
+# Names of the running vehicle containers, excluding shared and bench services.
 running_vehicles() {
     local names
     names="$("$RUNTIME" ps --filter "name=orrery-" --format '{{.Names}}' 2>/dev/null |
@@ -633,12 +501,8 @@ running_vehicles() {
     done
 }
 
-# fleet.sh link-gate <vehicle|all> <enforce|force-link>: the contact door's
-# control. Not a COSMOS command - during a blackout the uplink is the
-# refused thing - but a file the bridge re-reads within a second, effective
-# at the next frame. Every engage is loud here and on the console the bridge
-# keeps, with who and when in the file itself. Default and absent are both
-# enforce: forgetting can only make the bench more honest.
+# Write a contact-gate flag file that gs_tcp re-reads about once a second.
+# It is a file, not a command, because uplink is blocked out of contact; absent means enforce.
 link_gate() {
     local target="${1:-}" state="${2:-}" note="${3:-}"
     [ -n "$target" ] && [ -n "$state" ] || {
@@ -682,8 +546,6 @@ command="${1:-}"; shift || true
 case "$command" in
     up)
         [ $# -ge 1 ] || { echo "usage: fleet.sh up <scenario.toml> [--port-base N]" >&2; exit 2; }
-        # The provenance gate lives in scenario_up, so every door that RAISES
-        # craft passes through it (`up` and `run` alike).
         parse_args "$@"
         scenario_up
         ;;

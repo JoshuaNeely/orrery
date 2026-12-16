@@ -1,14 +1,8 @@
-"""The check runner: properties the runner itself must keep.
+"""`scripts/verify.sh`, the check runner: properties the runner itself must keep.
 
-`scripts/verify.sh` has now failed in production twice, both times for the same
-reason: a check is executed in a CHILD shell (`timeout … bash -c "$cmd"`), and the
-build check was first a shell function the child could not see (rc=127), then a
-function whose `$REPO` reached the child as a name rather than a value
-(`docker: invalid spec: :/work`, rc=125). Both were invisible to every offline
-mirror, because nothing imported the runner - so the runner gets its own tests.
-
-These are cheap on purpose (`--list` is side-effect-free): a runner whose guards
-cost minutes is a runner people bypass.
+Each check runs in a child shell (`timeout … bash -c "$cmd"`), so a check command cannot use
+shell functions or variables from the runner. `--list` has no side effects, which keeps these
+tests cheap.
 """
 
 from __future__ import annotations
@@ -23,22 +17,15 @@ REPO = Path(__file__).resolve().parent.parent
 RUNNER = REPO / "scripts" / "verify.sh"
 TEXT = RUNNER.read_text(encoding="utf-8")
 
-# Commands must be resolvable without this file's environment; a token list is
-# also the honest description of what a teardown needs installed.
+# A GATES row: "tier|name|proves|cmd|tag".
 ALLOWED_ENTRY = re.compile(r'^\s*"(?P<entry>(?:offline|build|live|census)\|[^"]*)"\s*$')
 
-# How a test would spell the lock path the runner takes by default: the state
-# directory plus the lock's name, in either quoting style.
+# The runner's default lock path, in either quoting style.
 DEFAULT_LOCK = re.compile(r"""state['"]?\s*/\s*['"]?verify[.]lock""")
 
 
 def gate_entries() -> list[dict[str, str]]:
-    """The GATES table, parsed rather than trusted.
-
-    Parsed from the shell source because that table IS the acceptance ladder: if
-    a test kept its own copy of the list, the two could disagree and the runner
-    would quietly teardown fewer checks than the suite claims exist.
-    """
+    """Parse the GATES table from the shell source so the tests never keep their own copy."""
     rows: list[dict[str, str]] = []
     for line in TEXT.splitlines():
         match = ALLOWED_ENTRY.match(line)
@@ -52,7 +39,11 @@ def gate_entries() -> list[dict[str, str]]:
 
 
 def test_the_table_is_not_empty_or_hollow() -> None:
-    """A runner that silently selected nothing would report a green teardown."""
+    """GATES has at least eight entries with descriptions, in offline/build/live tiers.
+
+    The live tier is exactly `mission` (one vehicle through all capabilities) and `planes`
+    (each vehicle boots its own binary).
+    """
     checks = gate_entries()
     assert len(checks) >= 8, f"the ladder lost entries: {len(checks)} checks"
     for check in checks:
@@ -62,11 +53,6 @@ def test_the_table_is_not_empty_or_hollow() -> None:
         "the ladder schedules in exactly three tiers; a fifth would be work that no "
         "test knows to run and no map knows to owe"
     )
-    # THE live checks, and the reason each is its own timeline: `mission` flies
-    # ONE craft through the project's capabilities, so it cannot show that a
-    # SECOND craft booted a DIFFERENT binary. `planes` grades that, witness by
-    # witness, inside both containers. A further live entry is allowed only when
-    # someone can say out loud why these two timelines could not carry it.
     live = [g["name"] for g in checks if g["tier"] == "live"]
     assert live == ["mission", "planes"], (
         f"the live tier is the mission and the planes bench, found {live}"
@@ -74,12 +60,7 @@ def test_the_table_is_not_empty_or_hollow() -> None:
 
 
 def test_no_gate_depends_on_the_runners_own_environment() -> None:
-    """The rc=125 invariant, stated once: check commands are argv, not prose.
-
-    A `$` in a check command means it needs a variable this shell happens to have,
-    and the child shell does not happen to have it. That is how the mission build
-    asked docker to mount `:/work`.
-    """
+    """No check command contains `$` or a backtick; the child shell lacks the runner's variables."""
     offenders = [g["name"] for g in gate_entries() if "$" in g["cmd"] or "`" in g["cmd"]]
     assert not offenders, (
         f"check commands must be literal argv or script paths (the child shell has "
@@ -88,7 +69,7 @@ def test_no_gate_depends_on_the_runners_own_environment() -> None:
 
 
 def test_no_gate_is_a_shell_function() -> None:
-    """`export -f` is the shape that failed twice; forbid the shape, not the case."""
+    """The runner does not use `export -f`; `bash -c` cannot see shell functions."""
     assert "export -f" not in TEXT, (
         "a check that is a shell function is invisible to `bash -c` (rc=127) - "
         "give it a script, which is also what a human would type"
@@ -96,7 +77,7 @@ def test_no_gate_is_a_shell_function() -> None:
 
 
 def test_every_gate_target_exists() -> None:
-    """Renaming a check driver must fail here, not three minutes into a teardown."""
+    """Every script path a check names exists and its first word resolves in a child shell."""
     for check in gate_entries():
         for target in re.findall(r"(?:scripts|edslink|cfs_mission)/[\w./-]+", check["cmd"]):
             path = REPO / target
@@ -111,11 +92,7 @@ def test_every_gate_target_exists() -> None:
 
 
 def test_the_blocked_rule_runs_before_the_fleet_is_touched() -> None:
-    """A broken build must not even take the operator's fleet down.
-
-    Ordering is the whole rule: report BLOCKED before the teardown, or the runner
-    destroys the standing orrery on its way to refusing to use it.
-    """
+    """The live tier reports BLOCKED for a broken build before tearing down the fleet."""
     blocked = TEXT.index('"BLOCKED"')
     teardown = TEXT.index("tearing down the fleet")
     assert blocked < teardown, "the live-tier BLOCKED check must precede the fleet teardown"
@@ -123,11 +100,9 @@ def test_the_blocked_rule_runs_before_the_fleet_is_touched() -> None:
 
 
 def test_tiers_are_cumulative_and_cheap_to_inspect() -> None:
-    """`--tier live` also runs offline and build, and `--list` proves it free.
+    """Each tier includes the tiers below it, shown by `--list`.
 
-    This is the design that keeps live checks from flying a stale build directory:
-    `fleet.sh` boots the ALREADY-BUILT container-start, so a live-only request is
-    a request to fly firmware nobody compiled.
+    The live tier runs the already-built container-start, so it must also run the build.
     """
 
     def tiers(*args: str) -> set[str]:
@@ -147,7 +122,7 @@ def test_tiers_are_cumulative_and_cheap_to_inspect() -> None:
 
 
 def _listed(*args: str) -> str:
-    """The plan, printed free: --list never touches orrery."""
+    """Return the runner's `--list` output for the given arguments."""
     result = subprocess.run(
         ["bash", str(RUNNER), "--list", *args],
         cwd=REPO,
@@ -160,13 +135,7 @@ def _listed(*args: str) -> str:
 
 
 def test_only_accepts_a_list_so_a_targeted_reflight_costs_one_sweep() -> None:
-    """Two gates asked for, one plant teardown paid.
-
-    A single fragment forced a choice between flying unrelated gates one plant at
-    a time and flying the whole census "to be safe" - the exact reflex this rework
-    exists to remove. A fragment that matches nothing must still match nothing:
-    a typo that quietly selected everything would be worse than no flag at all.
-    """
+    """``--only`` accepts a comma-separated list and selects nothing for an unknown name."""
     single = _listed("--only", "mission")
     assert "] mission" in single, single
     assert "] ruff" not in single, "a single fragment matched beyond its name"
@@ -182,7 +151,7 @@ def test_only_accepts_a_list_so_a_targeted_reflight_costs_one_sweep() -> None:
 
 
 def test_an_unknown_tier_is_refused_rather_than_flying_everything() -> None:
-    """A typo'd tier must fail loudly, never silently mean "no checks"."""
+    """An unknown tier exits 2 with an error."""
     result = subprocess.run(
         ["bash", str(RUNNER), "--tier", "liv"],
         cwd=REPO,
@@ -195,11 +164,7 @@ def test_an_unknown_tier_is_refused_rather_than_flying_everything() -> None:
 
 
 def test_every_live_gate_names_the_driver_it_runs() -> None:
-    """Live checks are the fleet ladder: each must be a driver in scripts/.
-
-    A live check that is an inline blob of docker and python is a check whose
-    verdict cannot be reproduced by hand at 2 a.m.
-    """
+    """Every live check runs a script under scripts/."""
     for check in gate_entries():
         if check["tier"] == "live":
             assert check["cmd"].startswith("bash scripts/"), (
@@ -210,17 +175,10 @@ def test_every_live_gate_names_the_driver_it_runs() -> None:
 def test_a_second_ladder_is_refused_before_it_runs_anything(
     tmp_path: Path,
 ) -> None:
-    """Two ladders tear down one fleet, so only one may hold the yard.
+    """A second runner exits 2 while another holds the lock, naming the lock file.
 
-    The collision is invisible in the report it produces: the second run's craft
-    dies when the first one's teardown-and-restore passes through it, and every
-    feature after the death fails as a connection error - a verdict that reads as
-    broken firmware rather than as two harnesses fighting.
-
-    The seat grades that refusal on its own lock file (`VERIFY_LOCK`), and takes
-    it without blocking, because this test runs inside the ladder's own pytest
-    gate: reaching for the default path would queue behind the run that launched
-    it, and a blocked mirror is a hung build.
+    The test uses its own `VERIFY_LOCK` because it may run inside a live-tier run that holds
+    the default lock.
     """
     lock = tmp_path / "verify.lock"
     fd = os.open(lock, os.O_CREAT | os.O_RDWR)
@@ -243,11 +201,9 @@ def test_a_second_ladder_is_refused_before_it_runs_anything(
 
 
 def test_no_mirror_reaches_for_the_running_ladders_lock() -> None:
-    """A test that takes the yard's real lock hangs the run that launched it.
+    """No test references the runner's default lock path.
 
-    `--tier live` holds that lock across every gate, and its first gate is the
-    suite, so a seat that reaches for the default path queues behind its own
-    parent forever. The refusal is graded on a file of the seat's own.
+    A live-tier run holds that lock while running the test suite, so a test taking it would hang.
     """
     offenders = [
         f"{path.name}:{number}"

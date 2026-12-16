@@ -1,18 +1,8 @@
-"""Contact rung, world side: the horizon speaks, the craft hears nothing.
+"""CONTACTSTATE from the simulation side, without flight software.
 
-The plant question these tests ride (no flight software anywhere): a vehicle
-that references a station gets one sampled verdict frame per tick - read off
-the groundLocation module's OWN AccessMsg, unioned across its stations - and
-a vehicle that references none ships no frame at all. The numbers are graded
-against first-principles equatorial geometry the bskforge ground tests already
-pinned (station at lon 0, min elevation 5 deg, 600 km circular orbit): the
-overhead bird reads near-nadir, the antipodal bird stays dark with a NEGATIVE
-elevation (truth never blanks), and the union rule picks visibility by OR and
-geometry by the best station.
-
-The station feeds no physics: every assertion here reads verdicts; the
-trajectory question (digests unchanged) was the live bench's, retired with
-the seat fleet.
+A vehicle referencing ground stations gets one frame per tick from groundLocation's
+AccessMsgs: visible is the OR over stations, geometry and RF come from the best station.
+A vehicle referencing none publishes no frame. Geometry: equatorial 600 km circular orbit.
 """
 
 from __future__ import annotations
@@ -48,9 +38,7 @@ def vehicle(
 ) -> dict:
     """A hub-only vehicle on an equatorial circular orbit over ``longitude_deg``.
 
-    ``tie`` is an optional ``[[spacecraft.link]]`` body: passing one radios
-    the named site - a craft antenna and the floor its
-    receiver needs, declared exactly as a scenario would.
+    ``tie`` is an optional ``[[spacecraft.link]]`` entry (or list of them).
     """
     lam = math.radians(longitude_deg)
     doc: dict = {
@@ -77,11 +65,7 @@ def station(
     radio: bool = False,
     antenna: dict | None = None,
 ) -> dict:
-    """An equatorial registry row at ``longitude_deg``; ``radio`` gives it an end.
-
-    ``antenna`` overrides the end's declared hardware - the mixed-strength
-    union tests wire one strong camera and one deliberately silent one.
-    """
+    """An equatorial ground station at ``longitude_deg``, with an antenna if requested."""
     row = {
         "name": name,
         "lat": 0.0,
@@ -109,31 +93,27 @@ def doc(vehicles: list[dict], stations: list[dict] | None = None) -> Any:  # noq
 
 
 def fly_first_vehicle(config: Any) -> tuple[fz.ForgeBody, Any]:  # noqa: ANN401
-    """Build the first vehicle's plant with no loop, initialize, step one tick.
-
-    Returns the body AND the build context: verdict cross-checks read the
-    context's public ``ground_access_msgs``, never a body private.
-    """
+    """Build the first vehicle without the loop, step one second, and return body and context."""
     (sc_cfg, *_) = config.spacecraft
     built = fz.ScenarioRunner(config).build()
     ctx = built.context
     body = fz.ForgeBody(ctx, sc_cfg, control_period_s=float(config.simulation.dt.fsw))
     ctx.sim.InitializeSimulation()
     for _ in range(int(1.0 / float(config.simulation.dt.dynamics))):
-        ctx.sim.TotalSim.SingleStepProcesses()  # one second of scans: verdicts written
+        ctx.sim.TotalSim.SingleStepProcesses()
     return body, ctx
 
 
 def verdict_msgs(ctx: Any, vehicle_name: str) -> list[Any]:  # noqa: ANN401
-    """The (station, vehicle) AccessMsgs the world computed for one vehicle."""
+    """Return the AccessMsgs for one vehicle across its stations."""
     return [msg for (_, veh), msg in ctx.ground_access_msgs.items() if veh == vehicle_name]
 
 
 class TestAbsenceLaw:
-    """No station referenced: the bus says nothing about the horizon."""
+    """A vehicle with no ground station publishes no contact frame."""
 
     def test_no_reference_no_frame_no_claim(self) -> None:
-        """A vehicle naming no station: no handles, no observer, no fit bit."""
+        """No access messages, no CONTACTSTATE observer, and no equipment bit."""
         body, ctx = fly_first_vehicle(doc([vehicle("sc1", 0.0, [])]))
         assert verdict_msgs(ctx, "sc1") == []
         assert body.has_plant_contact is False
@@ -143,10 +123,10 @@ class TestAbsenceLaw:
 
 
 class TestVerdict:
-    """One site, one bird: the reading matches the geometry it claims."""
+    """One station, one vehicle."""
 
     def test_overhead_station_reads_near_nadir(self) -> None:
-        """The epoch-overhead bird: visible, elevation ~90, range ~altitude."""
+        """Directly overhead: visible, elevation near 90 deg, range near altitude."""
         body, _ = fly_first_vehicle(doc([vehicle("sc1", 0.0, ["site"])], [station("site", 0.0)]))
         assert body.has_plant_contact is True
         assert body.declared_fit() & fit_bit("contact") != 0
@@ -156,7 +136,7 @@ class TestVerdict:
         assert ALT / 1000.0 * 0.95 < frame.slant_range_km < ALT / 1000.0 * 1.35
 
     def test_antipodal_stays_dark_and_never_blanks(self) -> None:
-        """Out of contact is a READING: visible 0 with a negative elevation."""
+        """On the far side: visible 0 with a negative elevation and a real range."""
         body, _ = fly_first_vehicle(doc([vehicle("sc1", 180.0, ["site"])], [station("site", 0.0)]))
         frame = decode_contact_state(body.contact_state_bytes(1.0, 1))
         assert frame.visible == 0
@@ -165,10 +145,10 @@ class TestVerdict:
 
 
 class TestUnionRule:
-    """Many sites, one verdict: visible by OR, geometry by the best station."""
+    """Several stations: visible by OR, geometry from the best station."""
 
     def test_visible_is_or_and_geometry_is_the_best_station(self) -> None:
-        """One dark site may not veto a bright one; the best geometry reports."""
+        """A station out of view does not hide one in view; the best elevation is reported."""
         body, ctx = fly_first_vehicle(
             doc(
                 [vehicle("sc1", 10.0, ["bright", "dark"])],
@@ -183,7 +163,7 @@ class TestUnionRule:
         assert frame.best_elevation_deg == pytest.approx(expected, abs=1e-9)
 
     def test_all_dark_reports_the_least_dark(self) -> None:
-        """LOS still ranks: the best station is the one closest to contact."""
+        """With no station in view, the highest elevation is reported."""
         body, ctx = fly_first_vehicle(
             doc(
                 [vehicle("sc1", 60.0, ["a", "b"])],
@@ -198,18 +178,14 @@ class TestUnionRule:
 
 
 class TestRfTail:
-    """The electrical reading beside the verdict, world rule.
+    """RF link fields and the no-contact reason code (horizon first, then margin).
 
-    The division of labor, graded at the plant: the budget MEASURES (the
-    row's CNR/FSPL/Rx arrive from the modules, never re-derived here), the
-    scenario DECLARES the floor, and the world DECIDES the why-dark code -
-    horizon first, margin second. A reference without a tie keeps the zero
-    sentinel down the tail: no RF was declared, so nothing may be missed.
+    Without a ``[[spacecraft.link]]`` entry the RF fields stay zero.
     """
 
     @staticmethod
     def _craft_tie(floor: float) -> dict:
-        """The craft's end of the tie: an antenna and a declared floor."""
+        """A ``[[spacecraft.link]]`` entry with an antenna and a minimum CNR."""
         return {
             "station": "site",
             "min_cnr_db": floor,
@@ -217,7 +193,7 @@ class TestRfTail:
         }
 
     def test_reference_without_tie_keeps_the_tail_zero(self) -> None:
-        """A site with no radio: verdict only, tail zero, never BELOW MARGIN."""
+        """A station with no link entry reports zero RF fields and code 0."""
         body, _ = fly_first_vehicle(doc([vehicle("sc1", 0.0, ["site"])], [station("site", 0.0)]))
         frame = decode_contact_state(body.contact_state_bytes(1.0, 1))
         assert frame.visible == 1
@@ -227,10 +203,10 @@ class TestRfTail:
             0.0,
             0.0,
         )
-        assert frame.dark_code == 0  # LINK: the horizon is all that was asked
+        assert frame.dark_code == 0  # LINK
 
     def test_tie_measures_and_margin_is_arithmetic(self) -> None:
-        """Overhead with a tie: real numbers, and margin IS CNR minus floor."""
+        """Overhead with a link: RF fields are plausible and margin equals CNR minus the floor."""
         body, _ = fly_first_vehicle(
             doc(
                 [vehicle("sc1", 0.0, ["site"], tie=self._craft_tie(20.0))],
@@ -246,12 +222,7 @@ class TestRfTail:
         assert frame.dark_code == 0
 
     def test_below_margin_speaks_when_the_floor_demands(self) -> None:
-        """A floor nothing can meet: visible, measured, and BELOW MARGIN.
-
-        The floor is absurdly high ON PURPOSE: the rule must obey whatever
-        the scenario declared, and the only honest reading of "horizon met,
-        margin missed" is code 2 with visible still truthfully 1.
-        """
+        """An unreachable CNR floor gives visible 1 with code 2 (below margin)."""
         body, _ = fly_first_vehicle(
             doc(
                 [vehicle("sc1", 0.0, ["site"], tie=self._craft_tie(1.0e6))],
@@ -264,7 +235,7 @@ class TestRfTail:
         assert frame.dark_code == 2
 
     def test_horizon_outranks_margin_when_both_miss(self) -> None:
-        """Dark and deader: the why-dark word names the horizon, not the fade."""
+        """Below the horizon and below margin reports code 1 (horizon)."""
         body, _ = fly_first_vehicle(
             doc(
                 [vehicle("sc1", 180.0, ["site"], tie=self._craft_tie(1.0e6))],
@@ -277,22 +248,7 @@ class TestRfTail:
 
 
 class TestMixedStrengthUnion:
-    """The mixed-strength union, offline: visible = OR, dB = BEST.
-
-    The union rule predates the RF tail - visible is an OR over referenced sites
-    and geometry comes from the best - and the RF tail inherited it: the
-    row's dB is what the BEST station can actually hear. Nobody had flown
-    the MIXED case: one site strong and visible while another is visible
-    but silent, then only the silent one visible. The rules here:
-
-      * a strong best station decides LINK even while a silent site shares
-        the sky (no flap: weakness elsewhere must not touch the verdict);
-      * when only the silent site is visible, the horizon says YES and the
-        margin says NO - code 2, measured, slack wide enough that no
-        future bandwidth edit flips it by accident;
-      * the same tie floor rides every site; weakness is the SITES'
-        declared hardware, never a scenario re-declaring the threshold.
-    """
+    """One strong and one weak station: visible by OR, RF fields from the best station."""
 
     @staticmethod
     def _tie(station: str) -> dict:
@@ -303,7 +259,7 @@ class TestMixedStrengthUnion:
         }
 
     def test_strong_best_decides_while_a_deaf_site_shares_the_sky(self) -> None:
-        """Overhead the strong site, a silent one 2 deg away also above 5 deg."""
+        """With both stations in view, the strong one sets the RF fields and code 0."""
         body, _ = fly_first_vehicle(
             doc(
                 [
@@ -326,7 +282,7 @@ class TestMixedStrengthUnion:
         assert frame.dark_code == 0, "weakness elsewhere must not touch LINK"
 
     def test_only_deaf_visible_horizon_says_yes_margin_says_no(self) -> None:
-        """40 deg downrange: the strong camera is dark; the silent one still sees."""
+        """With only the weak station in view: visible 1, code 2."""
         body, _ = fly_first_vehicle(
             doc(
                 [
@@ -350,7 +306,7 @@ class TestMixedStrengthUnion:
         assert frame.dark_code == 2
 
     def test_dark_everywhere_names_the_horizon_not_the_margin(self) -> None:
-        """Neither camera up: horizon outranks fade - horizon first, then margin."""
+        """With neither station in view: code 1 (horizon)."""
         body, _ = fly_first_vehicle(
             doc(
                 [

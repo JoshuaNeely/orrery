@@ -1,14 +1,7 @@
-"""The store rule is capability-driven (the behavior registry).
+"""`emit_store` derives store rows from registry `[part.store]` declarations, not part names.
 
-`emit_store` must not know the camera exists. The old door detected
-writers by reading `doc["camera"]` by name, which made "an organ that
-keeps files" a fact about ONE part, written in Python - the first new
-payload with a store would have needed new generator code. Now the
-registry declares recorder outlets (`[part.store]`) and the door iterates
-declarations: a writer with no sized recorder is refused, and a recorder
-no part declares is refused the other way. These tests are the proof of
-amnesia: a synthetic registry with a part the camera has never heard of
-flights the whole rule, and the real scenarios keep their exact rows.
+A writer with no sized store is rejected, and so is a store no part declares. A synthetic
+non-camera part exercises the whole path, and the shipped scenarios keep their exact rows.
 """
 
 from __future__ import annotations
@@ -55,7 +48,7 @@ def _scenario(tmp_path: Path, text: str) -> Path:
 
 
 def test_the_real_registry_declares_exactly_the_cam_outlet() -> None:
-    """Today the camera is the only declared outlet - and it says so by row, not by name."""
+    """The real registry declares exactly one store payload, cam."""
     caps = {p.store.payload: p.store for p in load_registry() if p.store is not None}
     assert set(caps) == {"cam"}
     assert caps["cam"].rate_block == "camera"
@@ -63,14 +56,14 @@ def test_the_real_registry_declares_exactly_the_cam_outlet() -> None:
 
 
 def test_real_scenarios_keep_their_rows_exact(tmp_path: Path) -> None:
-    """Byte-identical rule: making the door generic moved no existing store."""
+    """Shipped scenarios produce their expected store rows."""
     golden = {
         "camera_record.toml": [("chief", "cam", 67108864, 512)],
         "camera_downlink.toml": [("chief", "cam", 67108864, 512)],
     }
     for name, expected in golden.items():
         assert store_rows(SCENARIOS / name) == expected
-    # every scenario that declares stores must still pass the door at all
+    # Every scenario that declares stores produces rows.
     for scen in sorted(SCENARIOS.glob("*.toml")):
         if "[[store]]" not in scen.read_text(encoding="utf-8"):
             continue
@@ -79,11 +72,7 @@ def test_real_scenarios_keep_their_rows_exact(tmp_path: Path) -> None:
 
 
 def test_a_foreign_part_flights_the_whole_law(tmp_path: Path) -> None:
-    """The generator's amnesia proof: a part named 'reel', a payload named 'recording'.
-
-    Nothing here is a camera; if any code path still knew one, this world
-    could not land its store row.
-    """
+    """A synthetic tape-recorder part produces its store row with no camera-specific code."""
     reg, scen = (
         _registry(tmp_path),
         _scenario(
@@ -105,7 +94,7 @@ capacity_files = 8
 
 
 def test_a_writer_without_a_recorder_is_refused(tmp_path: Path) -> None:
-    """The original rule, now capability-driven: writing bytes demands a sized recorder."""
+    """A writer with no sized store raises `StoreDoorError`."""
     reg, scen = (
         _registry(tmp_path),
         _scenario(
@@ -122,7 +111,7 @@ write_rate = 2
 
 
 def test_a_recorder_no_part_declares_is_refused(tmp_path: Path) -> None:
-    """The second direction: an unclaimed recorder is refused, not ignored."""
+    """A store whose payload no part declares raises `StoreDoorError`."""
     reg, scen = (
         _registry(tmp_path),
         _scenario(
@@ -141,7 +130,7 @@ capacity_files = 8
 
 
 def test_two_parts_cannot_claim_one_payload(tmp_path: Path) -> None:
-    """The ledger keys rows by payload, so one payload cannot have two owners."""
+    """Two parts declaring the same store payload are rejected at registry load."""
     reg = _registry(tmp_path)
     dupe = reg.read_text(encoding="utf-8") + FAKE_REGISTRY.replace(
         'name = "reel"', 'name = "spool"'
@@ -152,7 +141,7 @@ def test_two_parts_cannot_claim_one_payload(tmp_path: Path) -> None:
 
 
 def test_sizing_laws_survive_the_generalization(tmp_path: Path) -> None:
-    """LEDGER_REACH and the one-row-per-store rule grade foreign payloads too."""
+    """Store size limits and one row per store apply to any payload."""
     reg, scen = (
         _registry(tmp_path),
         _scenario(
@@ -189,12 +178,7 @@ capacity_files = 8
 
 
 def test_no_scenario_out_grows_the_camera_a_store() -> None:
-    """Cross-check against the raw documents: every cam writer has its row.
-
-    This recomputes the old camera-named rule straight from the TOML files
-    and demands the generic door agrees with it for every scenario - the
-    byte-identical rule, checked as a set rather than sampled by golden.
-    """
+    """Every scenario camera with a nonzero record_rate has a cam store row."""
     for scen in sorted(SCENARIOS.glob("*.toml")):
         doc = tomllib.loads(scen.read_text(encoding="utf-8"))
         if not doc.get("store"):
