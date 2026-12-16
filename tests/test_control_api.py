@@ -144,6 +144,12 @@ def test_a_run_flies_the_text_it_was_given_and_serves_its_frames(
     name = frames["1"]["frames"][-1]["name"]
     assert client.get(f"/api/runs/{run_id}/frames/{name}").content == PNG
     assert client.get(f"/api/runs/{run_id}/frames/..%2F..%2Fsecret").status_code == 404
+    for last, want in ((1, [name]), (0, []), (10, [f["name"] for f in frames["1"]["frames"]])):
+        index = client.get(f"/api/runs/{run_id}/frames", params={"last": last}).json()
+        newest = index["cameras"]["1"]
+        listed = [f["name"] for f in newest["frames"]]
+        assert newest["count"] == 3, f"last={last} changes the count: {newest}"
+        assert listed == want, f"last={last} lists {listed}, want {want}"
 
 
 @pytest.mark.parametrize(

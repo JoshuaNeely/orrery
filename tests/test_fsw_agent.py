@@ -6,6 +6,8 @@ table, writes a store file, and sleeps until stopped.
 
 from __future__ import annotations
 
+import ctypes
+import os
 import re
 import time
 from pathlib import Path
@@ -13,6 +15,7 @@ from typing import cast
 
 import pytest
 
+from services import fsw
 from services.agent import HttpError, Process, Reply, Request, Server
 from services.fsw import Firmware, FlightComputer, Settings
 
@@ -179,6 +182,64 @@ def test_contact_writes_the_flag_the_core_reads(computer: FlightComputer) -> Non
     assert computer.set_contact(computer.slots[0], "force-link", "pass")["contact"] == "force-link"
     with pytest.raises(HttpError):
         computer.set_contact(computer.slots[0], "open", "")
+
+
+SHM_HEADER = "       key      shmid perms                  size  cpid  lpid nattch   uid"
+
+
+def _shm_table(path: Path, rows: list[tuple[int, int, int, int]]) -> Path:
+    """Write a /proc/sysvipc/shm stand-in from ``(key, shmid, nattch, uid)`` rows."""
+    lines = [SHM_HEADER] + [
+        f"{k:10d} {i:10d}  644  131072  1  1 {n:6d} {u:5d}" for k, i, n, u in rows
+    ]
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_ftok_matches_the_c_library(tmp_path: Path) -> None:
+    """The agent derives the same key the PSP gets from glibc's ftok."""
+    key_file = tmp_path / ".resetkeyfile"
+    key_file.touch()
+    libc = ctypes.CDLL(None)
+    libc.ftok.restype = ctypes.c_int
+    want = libc.ftok(str(key_file).encode(), ord("R")) & 0xFFFFFFFF
+    assert fsw.ftok(key_file) == want, f"ftok {fsw.ftok(key_file)} != libc {want}"
+
+
+def test_a_workspace_releases_only_its_own_unattached_segments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A workspace's unattached segments go; attached and foreign segments stay."""
+    cpu = tmp_path / "cpu1"
+    cpu.mkdir()
+    for name in fsw.SHM_KEY_FILES:
+        (cpu / name).touch()
+    cds, reset, reserved = (fsw.ftok(cpu / n) for n in fsw.SHM_KEY_FILES)
+    table = _shm_table(
+        tmp_path / "shm",
+        [
+            (cds, 1, 0, 10001),
+            (reset, 2, 1, 10001),
+            (reserved, 3, 0, 10001),
+            (12345, 4, 0, 10001),
+        ],
+    )
+    removed: list[int] = []
+    monkeypatch.setattr(fsw, "remove_segment", removed.append)
+    assert fsw.release_shared_memory(cpu, table) == 2
+    assert removed == [1, 3], f"removed {removed}: an attached or foreign segment went"
+
+
+def test_a_starting_agent_releases_every_unattached_segment_it_owns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At agent start no core runs, so every unattached segment of this user is stale."""
+    me = os.getuid()
+    table = _shm_table(tmp_path / "shm", [(-7, 1, 0, me), (8, 2, 1, me), (9, 3, 0, me + 1)])
+    removed: list[int] = []
+    monkeypatch.setattr(fsw, "remove_segment", removed.append)
+    assert fsw.release_own_segments(table) == 1
+    assert removed == [1], f"removed {removed}"
 
 
 def test_a_process_stops_its_whole_group(tmp_path: Path) -> None:

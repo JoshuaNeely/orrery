@@ -5,12 +5,15 @@ This container owns slots ``index*K … index*K+K-1`` (``ORRERY_FSW_INDEX``,
 firmware service by stamp, unpacks it into a fresh workspace with the startup
 table, and runs ``container-start`` there. Each core keeps its own working
 directory, which keeps the cores' shared memory apart (docs/architecture.md).
+Replacing a workspace removes its unattached shared memory, which the PSP never
+does: a reused key-file inode would key a stale segment of another size.
 
     python -m services.fsw
 """
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import logging
 import os
@@ -49,6 +52,56 @@ CORE_ENV = re.compile(r"^ORRERY_[A-Z0-9_]+$")
 KEEP_FIRMWARE = 8
 #: Contact states a slot's flag file may hold (gs_tcp re-reads it about once a second).
 CONTACT = ("enforce", "force-link")
+#: The PSP's shared-memory key files in a core's working directory (cfe_psp_memory.c).
+SHM_KEY_FILES = (".cdskeyfile", ".resetkeyfile", ".reservedkeyfile")
+SHM_TABLE = Path("/proc/sysvipc/shm")
+IPC_RMID = 0
+
+
+def ftok(path: Path, project: int = ord("R")) -> int:
+    """Return glibc's ``ftok`` key for ``path``, as the PSP computes it."""
+    st = path.stat()
+    return (st.st_ino & 0xFFFF) | ((st.st_dev & 0xFF) << 16) | ((project & 0xFF) << 24)
+
+
+def unattached_segments(table: Path = SHM_TABLE) -> list[tuple[int, int, int]]:
+    """Return ``(key, shmid, uid)`` for every System V segment no process has attached."""
+    if not table.is_file():
+        return []
+    rows = table.read_text().splitlines()
+    header = rows[0].split()
+    at = {name: header.index(name) for name in ("key", "shmid", "nattch", "uid")}
+    out = []
+    for row in rows[1:]:
+        cols = row.split()
+        if int(cols[at["nattch"]]) == 0:
+            key = int(cols[at["key"]]) & 0xFFFFFFFF
+            out.append((key, int(cols[at["shmid"]]), int(cols[at["uid"]])))
+    return out
+
+
+def remove_segment(shmid: int) -> None:
+    """Remove one System V segment."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.shmctl(shmid, IPC_RMID, None) != 0:
+        log.warning("shmctl(%d, IPC_RMID): %s", shmid, os.strerror(ctypes.get_errno()))
+
+
+def release_shared_memory(cpu: Path, table: Path = SHM_TABLE) -> int:
+    """Remove the unattached segments keyed by ``cpu``'s key files; return how many."""
+    keys = {ftok(cpu / name) for name in SHM_KEY_FILES if (cpu / name).exists()}
+    gone = [shmid for key, shmid, _ in unattached_segments(table) if key in keys]
+    for shmid in gone:
+        remove_segment(shmid)
+    return len(gone)
+
+
+def release_own_segments(table: Path = SHM_TABLE) -> int:
+    """Remove every unattached segment this user owns; for a start with no core running."""
+    gone = [shmid for _, shmid, uid in unattached_segments(table) if uid == os.getuid()]
+    for shmid in gone:
+        remove_segment(shmid)
+    return len(gone)
 
 
 @dataclass(frozen=True)
@@ -216,9 +269,11 @@ class FlightComputer:
         with slot.lock:
             self._stop(slot)
             kept = self._keep_store(slot) if body.get("keep_store") else None
+            release_shared_memory(slot.cpu)
             shutil.rmtree(slot.root, ignore_errors=True)
             slot.root.mkdir(parents=True)
             shutil.copytree(build / "exe", slot.root / "exe", symlinks=True)
+            release_shared_memory(slot.cpu)
             if kept is not None:
                 for name in STORE_FILES:
                     if (kept / name).exists():
@@ -380,6 +435,8 @@ def main() -> None:
     configure_logging()
     settings = Settings.from_env()
     computer = FlightComputer(settings)
+    if gone := release_own_segments():
+        log.info("removed %d shared-memory segments left by earlier cores", gone)
     build_server(computer).serve(settings.host, settings.port)
 
 

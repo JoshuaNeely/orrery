@@ -179,9 +179,9 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
         return {"text": path.read_text("utf-8") if path.is_file() else ""}
 
     @app.get("/api/runs/{run_id}/frames")
-    def run_frames(run_id: str) -> dict[str, Any]:
+    def run_frames(run_id: str, last: int | None = Query(None, ge=0)) -> dict[str, Any]:
         runs.get(run_id)
-        return _frames_json(dump_frames(runs.run_dir(run_id) / "frames"))
+        return _frames_json(dump_frames(runs.run_dir(run_id) / "frames"), last)
 
     @app.get("/api/runs/{run_id}/frames/{name:path}")
     def run_frame(run_id: str, name: str) -> FileResponse:
@@ -255,8 +255,8 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
         return {"flights": out}
 
     @app.get("/api/flights/{name}/frames")
-    def flight_frames(name: str) -> dict[str, Any]:
-        return _frames_json(store_frames(flight_dir(name) / "store"))
+    def flight_frames(name: str, last: int | None = Query(None, ge=0)) -> dict[str, Any]:
+        return _frames_json(store_frames(flight_dir(name) / "store"), last)
 
     @app.get("/api/flights/{name}/frames/{frame:path}")
     def flight_frame(name: str, frame: str) -> FileResponse:
@@ -340,10 +340,17 @@ async def _plan_json(
     return {"stem": plan.stem, "cameras": plan.cameras, "vehicles": vehicles}
 
 
-def _frames_json(cameras: dict[str, list[Any]]) -> dict[str, Any]:
+def _frames_json(cameras: dict[str, list[Any]], last: int | None = None) -> dict[str, Any]:
+    """Each camera's frame count and frames, or only its newest `last` frames."""
     return {
         "cameras": {
-            camera: {"count": len(frames), "frames": [f.to_json() for f in frames]}
+            camera: {
+                "count": len(frames),
+                "frames": [
+                    f.to_json()
+                    for f in (frames if last is None else frames[max(0, len(frames) - last) :])
+                ],
+            }
             for camera, frames in sorted(cameras.items(), key=lambda kv: kv[0])
         }
     }

@@ -13,12 +13,24 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ refresh: [] }>()
 
-const meta: Record<VehiclePlan['status'], { label: string; tone: string; icon: unknown }> = {
+type Meta = Record<VehiclePlan['status'], { label: string; tone: string; icon: unknown }>
+
+const ahead: Meta = {
   current: { label: 'built', tone: 'success', icon: CircleCheck },
   rebuild: { label: 'rebuilds', tone: 'warning', icon: Hammer },
   build: { label: 'first build', tone: 'warning', icon: Hammer },
   blocked: { label: 'blocked', tone: 'danger', icon: OctagonX },
 }
+
+/** A launched run's plan records what happened before boot, so it reads in the past tense. */
+const done: Meta = {
+  current: { label: 'already built', tone: 'success', icon: CircleCheck },
+  rebuild: { label: 'rebuilt', tone: 'success', icon: Hammer },
+  build: { label: 'built', tone: 'success', icon: Hammer },
+  blocked: { label: 'blocked', tone: 'danger', icon: OctagonX },
+}
+
+const meta = computed(() => (props.launched ? done : ahead))
 
 const building = computed(
   () => props.plan?.vehicles.filter((v) => v.status === 'build' || v.status === 'rebuild').length ?? 0,

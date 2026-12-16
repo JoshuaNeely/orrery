@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeft, CircleAlert, FileCode2, FolderOpen, LoaderCircle, Square, Trash2 } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { api } from '@/api/client'
 import type { Frame, LogLine, RunRecord } from '@/api/types'
@@ -21,7 +21,7 @@ const runs = useRunsStore()
 const toasts = useToasts()
 
 const run = ref<RunRecord | null>(null)
-const lines = ref<LogLine[]>([])
+const lines = shallowRef<LogLine[]>([])
 const counts = ref<Record<string, { count: number; latest: string }>>({})
 const error = ref<string | null>(null)
 const now = ref(Date.now())
@@ -32,6 +32,23 @@ const snapshot = ref<string | null>(null)
 let clock: number | undefined
 let seq = 0
 
+// A replayed log arrives line by line; lines join the view once per animation frame.
+const MAX_LINES = 20000
+let pending: LogLine[] = []
+let flushing = 0
+function flushLines(): void {
+  flushing = 0
+  const next = lines.value.concat(pending)
+  pending = []
+  lines.value = next.length > MAX_LINES ? next.slice(-MAX_LINES * 0.75) : next
+}
+function clearLines(): void {
+  window.cancelAnimationFrame(flushing)
+  flushing = 0
+  pending = []
+  lines.value = []
+}
+
 const streamUrl = computed(() => `/api/runs/${encodeURIComponent(props.id)}/events`)
 useEventStream(streamUrl, {
   status: (data) => {
@@ -40,20 +57,20 @@ useEventStream(streamUrl, {
   },
   log: (data) => {
     const { source, line } = data as { source: string; line: string }
-    lines.value.push({ seq: ++seq, source, line })
-    if (lines.value.length > 20000) lines.value.splice(0, lines.value.length - 15000)
+    pending.push({ seq: ++seq, source, line })
+    if (!flushing) flushing = window.requestAnimationFrame(flushLines)
   },
   frame: (data) => {
     const { camera, count, latest } = data as { camera: string; count: number; latest: string }
     counts.value = { ...counts.value, [camera]: { count, latest } }
-    if (viewer.value?.camera === camera) void refreshViewer()
+    if (viewer.value?.camera === camera) scheduleViewer()
   },
 })
 
 async function load(): Promise<void> {
   try {
     run.value = await api.run(props.id)
-    const index = await api.runFrames(props.id)
+    const index = await api.runFrames(props.id, 1)
     const next: Record<string, { count: number; latest: string }> = {}
     for (const [cam, data] of Object.entries(index.cameras)) {
       const latest = data.frames.at(-1)
@@ -69,11 +86,15 @@ onMounted(() => {
   void load()
   clock = window.setInterval(() => (now.value = Date.now()), 1000)
 })
-onBeforeUnmount(() => window.clearInterval(clock))
+onBeforeUnmount(() => {
+  window.clearInterval(clock)
+  window.clearTimeout(viewerTimer)
+  clearLines()
+})
 watch(
   () => props.id,
   () => {
-    lines.value = []
+    clearLines()
     counts.value = {}
     void load()
   },
@@ -113,6 +134,18 @@ const frameUrl = (name: string) => api.runFrameUrl(props.id, name)
 async function openCamera(camera: string): Promise<void> {
   viewer.value = { camera, frames: [] }
   await refreshViewer()
+}
+
+// A live camera's full frame list is refetched at most every VIEWER_REFRESH_MS.
+const VIEWER_REFRESH_MS = 2000
+let viewerTimer: number | undefined
+function scheduleViewer(): void {
+  if (viewerTimer === undefined) {
+    viewerTimer = window.setTimeout(() => {
+      viewerTimer = undefined
+      void refreshViewer()
+    }, VIEWER_REFRESH_MS)
+  }
 }
 
 let refreshing = false

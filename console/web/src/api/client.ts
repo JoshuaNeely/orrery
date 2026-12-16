@@ -66,6 +66,7 @@ function describe(data: unknown): string | null {
 }
 
 const enc = encodeURIComponent
+const lastQuery = (last?: number) => (last === undefined ? '' : `?last=${last}`)
 
 function scenarioUrl(id: string): string {
   const [library, stem] = id.split('/')
@@ -100,11 +101,14 @@ export const api = {
   stopRun: (id: string) => request<RunRecord>('POST', `/api/runs/${enc(id)}/stop`),
   deleteRun: (id: string) => request<void>('DELETE', `/api/runs/${enc(id)}`),
   runScenario: (id: string) => request<{ text: string }>('GET', `/api/runs/${enc(id)}/scenario`),
-  runFrames: (id: string) => request<FrameIndex>('GET', `/api/runs/${enc(id)}/frames`),
+  /** Each camera's frame count and frames; `last` keeps only the newest frames. */
+  runFrames: (id: string, last?: number) =>
+    request<FrameIndex>('GET', `/api/runs/${enc(id)}/frames${lastQuery(last)}`),
   runFrameUrl: (id: string, name: string) => `/api/runs/${enc(id)}/frames/${name}`,
 
   flights: () => request<{ flights: FlightRecord[] }>('GET', '/api/flights'),
-  flightFrames: (name: string) => request<FrameIndex>('GET', `/api/flights/${enc(name)}/frames`),
+  flightFrames: (name: string, last?: number) =>
+    request<FrameIndex>('GET', `/api/flights/${enc(name)}/frames${lastQuery(last)}`),
   flightFrameUrl: (name: string, frame: string) => `/api/flights/${enc(name)}/frames/${frame}`,
   flightLog: (name: string) => request<{ text: string }>('GET', `/api/flights/${enc(name)}/log`),
 

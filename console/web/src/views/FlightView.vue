@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ArrowLeft, CircleAlert, LoaderCircle } from 'lucide-vue-next'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '@/api/client'
-import type { FlightRecord, FrameIndex, LogLine } from '@/api/types'
+import type { FlightRecord, Frame, FrameIndex, LogLine } from '@/api/types'
 import CameraGrid, { type CameraTile } from '@/components/run/CameraGrid.vue'
 import FrameViewer from '@/components/run/FrameViewer.vue'
 import LogView from '@/components/run/LogView.vue'
@@ -11,14 +11,26 @@ import LogView from '@/components/run/LogView.vue'
 const props = defineProps<{ name: string }>()
 const index = ref<FrameIndex | null>(null)
 const record = ref<FlightRecord | null>(null)
-const lines = ref<LogLine[]>([])
+const lines = shallowRef<LogLine[]>([])
 const error = ref<string | null>(null)
 const open = ref<string | null>(null)
+const openFrames = ref<Frame[]>([])
+
+async function openCamera(camera: string): Promise<void> {
+  open.value = camera
+  openFrames.value = []
+  try {
+    const full = await api.flightFrames(props.name)
+    if (open.value === camera) openFrames.value = full.cameras[camera]?.frames ?? []
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err)
+  }
+}
 
 onMounted(async () => {
   try {
     const [frames, flights, log] = await Promise.all([
-      api.flightFrames(props.name),
+      api.flightFrames(props.name, 1),
       api.flights(),
       api.flightLog(props.name),
     ])
@@ -63,7 +75,7 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
     <div v-else class="columns">
       <section>
         <div class="panel-title">Cameras</div>
-        <CameraGrid v-if="tiles.length" :cameras="tiles" :url-for="urlFor" @open="(c) => (open = c)" />
+        <CameraGrid v-if="tiles.length" :cameras="tiles" :url-for="urlFor" @open="openCamera" />
         <p v-else class="faint">This flight recorded no frames.</p>
       </section>
       <LogView :lines="lines" class="logs" />
@@ -71,7 +83,7 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
     <FrameViewer
       v-if="open && index"
       :title="`${name} · camera ${open}`"
-      :frames="index.cameras[open]?.frames ?? []"
+      :frames="openFrames"
       :url-for="urlFor"
       @close="open = null"
     />
