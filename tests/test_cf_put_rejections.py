@@ -5,8 +5,11 @@ The flight side discards an unstorable file only after the whole transfer comple
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
+from sim import cf_put
 from sim.cf_put import (
     REFUSAL_CASES,
     SANCTIONED_VOLUMES,
@@ -97,6 +100,58 @@ def test_a_stage_key_is_exactly_one_name() -> None:
     for name in ("", ".", "..", "nested/sc_ats_tbl1.tbl", "/etc/passwd"):
         with pytest.raises(CfPutError):
             check_stage_key(name)
+
+
+HOSTILE_NAMES = (
+    "a;touch x",
+    "$(id)",
+    "`id`",
+    "a b",
+    "a|b",
+    "a&b",
+    "a>b",
+    "-rf",
+    ".hidden",
+    "a\nb",
+)
+
+
+@pytest.mark.parametrize("name", HOSTILE_NAMES)
+def test_a_stage_key_refuses_shell_and_option_characters(name: str) -> None:
+    """A stage key with shell metacharacters, whitespace or a leading dash is refused."""
+    with pytest.raises(CfPutError):
+        check_stage_key(name)
+
+
+@pytest.mark.parametrize("name", HOSTILE_NAMES)
+def test_stage_and_unstage_never_run_a_hostile_name(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`stage` and `unstage` refuse a hostile name before running any command."""
+    calls: list[list[str]] = []
+    monkeypatch.setattr(cf_put.subprocess, "run", lambda argv, **_: calls.append(argv))
+    with pytest.raises(CfPutError):
+        cf_put.stage(name, b"x")
+    with pytest.raises(CfPutError):
+        cf_put.unstage(name)
+    assert calls == [], f"expected no command for {name!r}, ran {calls}"
+
+
+def test_stage_and_unstage_pass_the_path_as_one_argument(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The staged path reaches the container as a single argv entry, with no shell."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(cf_put.subprocess, "run", run)
+    cf_put.stage("sc_ats_tbl1.tbl", b"x")
+    cf_put.unstage("sc_ats_tbl1.tbl")
+    path = f"{cf_put.BUCKET_DIR}/sc_ats_tbl1.tbl"
+    assert all("sh" not in argv for argv in calls), f"expected no shell, ran {calls}"
+    assert f"of={path}" in calls[1], f"expected dd of={path}, ran {calls[1]}"
+    assert calls[2][-1] == path, f"expected rm of {path}, ran {calls[2]}"
 
 
 def test_only_the_landing_combination_is_a_success() -> None:

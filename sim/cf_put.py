@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -116,10 +117,17 @@ def check_destination(dest: str, rules: NameRules | None = None) -> str:
     return dest
 
 
+#: A bucket key name: letters, digits, ``.``, ``_`` and ``-``, not starting with ``.`` or ``-``.
+_STAGE_KEY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+
+
 def check_stage_key(name: str) -> str:
-    """Return ``name`` if it is a single bucket key name, else raise CfPutError."""
-    if "/" in name or name in ("", ".", ".."):
-        raise CfPutError(f"{name!r} is not a single bucket key name under {STAGE_PREFIX}/")
+    """Return ``name`` if it is a single plain bucket key name, else raise CfPutError."""
+    if not _STAGE_KEY.fullmatch(name):
+        raise CfPutError(
+            f"{name!r} is not a single bucket key name under {STAGE_PREFIX}/ "
+            "(allowed: letters, digits, '.', '_', '-'; no leading '.' or '-')"
+        )
     return name
 
 
@@ -216,7 +224,7 @@ def stage(name: str, data: bytes) -> str:
             f"{probe.stderr.strip()[:160] or 'no output'} - is the COSMOS stack up?"
         )
     write = subprocess.run(
-        [RUNTIME, "exec", "-i", BUCKET, "sh", "-c", f"cat > {BUCKET_DIR}/{name}"],
+        [RUNTIME, "exec", "-i", BUCKET, "dd", f"of={BUCKET_DIR}/{name}", "status=none"],
         input=data,
         capture_output=True,
         check=False,
@@ -228,8 +236,9 @@ def stage(name: str, data: bytes) -> str:
 
 def unstage(name: str) -> None:
     """Remove a staged file from the bucket, ignoring failures."""
+    check_stage_key(name)
     subprocess.run(
-        [RUNTIME, "exec", BUCKET, "sh", "-c", f"rm -f {BUCKET_DIR}/{name}"],
+        [RUNTIME, "exec", BUCKET, "rm", "-f", f"{BUCKET_DIR}/{name}"],
         capture_output=True,
         check=False,
     )
