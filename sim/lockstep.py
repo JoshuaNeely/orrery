@@ -838,7 +838,14 @@ class LockstepRig:
         )
         period_ns = macros.sec2nano(self.control_period_s)
         wall_start = self._awake_now()
-        prev_boundary_index = -1
+        resumed_ns = self.sim.TotalSim.CurrentNanos
+        # A resumed world sits mid-grid: measure the first off-boundary scan
+        # against where the clock actually is, never against t=0, and pay the
+        # boundary tick the previous call left unticked. Slicing a flight is
+        # then a measurement convenience, not a change of physics.
+        prev_boundary_index = int(resumed_ns // period_ns) if resumed_ns else -1
+        if resumed_ns and resumed_ns % period_ns == 0 and (horizon is None or resumed_ns < horizon):
+            self.control_tick()
         while horizon is None or self.sim.TotalSim.NextTaskTime <= horizon:
             step_processes(self.sim)
             current_ns = self.sim.TotalSim.CurrentNanos

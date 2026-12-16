@@ -196,6 +196,43 @@ def test_a_burn_the_ground_sends_is_refused_and_the_tank_untouched(tmp_path: Pat
         world.close()
 
 
+def test_a_flight_sliced_in_two_is_the_same_flight(tmp_path: Path) -> None:
+    """``run_to`` resumes at the clock it stands on, so a flight can be sliced.
+
+    The boundary bookkeeping used to start from t=0 on every call: a resumed
+    world read its own clock as a skipped boundary, and the silencer for that -
+    seeding from the clock - drops the tick the world resumed on. Both matter
+    here because a handover is measured by slicing a flight at the moment the
+    authority changes. Measured over 180 s: chief and deputy hash
+    ad368fa8a1b9b7dd and 57ec862bec6feef7 flown in one call or in two, 180 ticks
+    either way, first tick at t=0.
+    """
+    path = _flyable(tmp_path)
+    one = fz.ForgeFleet(path, lockstep=False)
+    try:
+        one.run_to(DIGEST_HORIZON_S)
+        whole = {name: one.rate_history(name) for name in ("chief", "deputy")}
+    finally:
+        one.close()
+
+    sliced = fz.ForgeFleet(path, lockstep=False)
+    try:
+        sliced.run_to(60.0)
+        sliced.run_to(DIGEST_HORIZON_S)
+        halves = {name: sliced.rate_history(name) for name in ("chief", "deputy")}
+    finally:
+        sliced.close()
+
+    for name in ("chief", "deputy"):
+        assert len(halves[name]) == len(whole[name]) == 180, (
+            f"{name} ticked {len(halves[name])} times sliced against {len(whole[name])} whole"
+        )
+        assert trajectory_sha256(halves[name]) == trajectory_sha256(whole[name]), (
+            f"{name}'s trajectory changed because the flight was sliced: a handover "
+            "measured this way measures the harness"
+        )
+
+
 def test_a_sister_feels_the_others_inertia(tmp_path: Path) -> None:
     """The loop is closed, so the pair shares physics and not merely an environment.
 
