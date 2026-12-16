@@ -53,6 +53,13 @@
  *  under-thrust, visible as claim-vs-applied divergence at the bench. */
 #define BSK_LINK_BURN_TOPIC "BURN"
 
+/** ZMQ topic of one plant-law handover (egress). One frame per handover,
+ *  egressed on the frame the switch takes effect, and apply-ONCE downstream:
+ *  the effector moves once, so a duplicate would be a law that flipped twice.
+ *  Fire-and-forget like BURN - a lost frame leaves the effector with its
+ *  previous owner, which the plant's own row reports. */
+#define BSK_LINK_LAW_TOPIC "LAW"
+
 /* Store outlet: image bytes ride the sensor feed as their own topic
  * (fire-and-forget like every other sim frame), sliced so one frame never
  * has to hold a whole PNG. */
@@ -208,6 +215,9 @@ typedef struct
     uint32 BurnRecvCount;      /* burn frames taken off the bus (1 Hz while open)*/
     uint32 BurnFwdCount;       /* burn frames written to the sim (each = 1 tick) */
     uint32 BurnDropCount;      /* wrong length or egress failed: one tick lost   */
+    uint32 LawRecvCount;       /* handover frames taken off the bus                */
+    uint32 LawFwdCount;        /* handovers written to the sim (each moves one wire)*/
+    uint32 LawDropCount;       /* wrong length or egress failed: order lost        */
     /* Store outlet: reassembly of the sim's IMG chunk stream into
      * /cf/img files. The fd belongs to the ONE open capture; ordering is
      * TCP's, so anything out of sequence is damage to count, not to chase. */

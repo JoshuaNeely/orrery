@@ -25,9 +25,11 @@ from bskforge import step_processes
 from sim.eds_link import (
     BurnCommand,
     CamConfig,
+    LawCommand,
     StepAck,
     decode_burn_command,
     decode_cam_config,
+    decode_law_command,
     decode_step_ack,
     decode_torque_command,
     encode_sensor_frame,
@@ -53,6 +55,11 @@ TOPIC_CAM = b"CAM"
 # tick), so a craft that goes silent mid-burn stops thrusting on the next
 # tick. A lost frame is a short burn, never an endless one.
 TOPIC_BURN = b"BURN"
+# Law handover: egressed on the cmd socket like BURN, its own topic, never
+# gated, apply-ONCE. One frame moves one effector and is never re-sent, so a
+# lost frame leaves the effector with the owner it had - which the plant's mode
+# row reports rather than the harness retrying.
+TOPIC_LAW = b"LAW"
 TOPIC_TRUTH = b"TRUTH"
 # The contact rung's second truth packet: the access verdict, on the SAME
 # truth socket under its own topic. The gateway stamps the packet id from the
@@ -255,6 +262,13 @@ class RigChannel:
     # thrusters; the frame is decoded, counted here, and dropped - an
     # absence on the exit tally, never a silently absorbed impulse.
     burn_sink: Callable[[BurnCommand], None] | None = None
+    # The authority door: called with each decoded LawCommand the instant it
+    # arrives, between ticks - the effector answers its new owner from the next
+    # Basilisk read. ``None`` means this vehicle was never given a commandable
+    # law; the frame is decoded, counted here, and dropped, so the bench reads
+    # an order that went nowhere instead of a silence. The sink answers with the
+    # plant's verdict; the harness discards it and the mode row reports it.
+    law_sink: Callable[[LawCommand], str] | None = None
     sockets: dict[str, zmq.Socket] = field(default_factory=dict)
 
     stale_torques: int = 0  # frames (torque or ack) the check already passed
@@ -263,6 +277,7 @@ class RigChannel:
     bad_frames: int = 0  # undecodable or malformed multipart frames
     cam_configs: int = 0  # camera configs received (applied is the sink's tally)
     burn_frames: int = 0  # burn frames received (applied is the sink's tally)
+    law_frames: int = 0  # handover frames received (the verdict is the plant's)
     rate_history: list[tuple[float, float]] = field(default_factory=list)
     torque_history: list[tuple[float, np.ndarray]] = field(default_factory=list)
     external_torque_history: list[tuple[float, np.ndarray | None]] = field(default_factory=list)
@@ -309,6 +324,7 @@ class LockstepRig:
         fit_provider: Callable[[], bytes] | None = None,
         cam_sink: Callable[[CamConfig], None] | None = None,
         burn_sink: Callable[[BurnCommand], None] | None = None,
+        law_sink: Callable[[LawCommand], str] | None = None,
         truth_contact_provider: Callable[[], bytes] | None = None,
         time_origin_s: float = 0.0,
     ) -> None:
@@ -350,6 +366,7 @@ class LockstepRig:
                     fit_provider=fit_provider,
                     cam_sink=cam_sink,
                     burn_sink=burn_sink,
+                    law_sink=law_sink,
                     truth_contact_provider=truth_contact_provider,
                 )
             ]
@@ -424,6 +441,11 @@ class LockstepRig:
     def burn_frames(self) -> int:
         """Burn frames received across all channels (applied is the bodies' tally)."""
         return sum(ch.burn_frames for ch in self.channels)
+
+    @property
+    def law_frames(self) -> int:
+        """Handover frames received across all channels (verdicts are the plant's)."""
+        return sum(ch.law_frames for ch in self.channels)
 
     @property
     def rate_history(self) -> list[tuple[float, float]]:
@@ -639,6 +661,15 @@ class LockstepRig:
                     ch.burn_frames += 1
                     if ch.burn_sink is not None:
                         ch.burn_sink(burn)
+                    continue
+                if topic == TOPIC_LAW:
+                    # A law handover never opens a barrier either, and it moves
+                    # one wire on arrival: the plant answers with a verdict, so
+                    # the frame is the order and the mode row is the outcome.
+                    handover = decode_law_command(body)
+                    ch.law_frames += 1
+                    if ch.law_sink is not None:
+                        ch.law_sink(handover)
                     continue
                 if topic == TOPIC_CMD:
                     cmd = decode_torque_command(body)

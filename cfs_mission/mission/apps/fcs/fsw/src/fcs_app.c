@@ -135,6 +135,43 @@ static void FCS_CloseBurn(void)
 }
 
 /**
+ * One law handover, egressed on the frame it takes effect. This is the ORDER,
+ * not the outcome: the plant refuses a grant it will not honour and counts the
+ * refusal on its own row, so the bench - never the craft - reads the two
+ * against each other. Apply-once at the sim door, like the burn frame.
+ */
+static void FCS_EgressLawFrame(const BskSensorFrame_Payload_t *Sensor, uint8 Law, uint8 Owner)
+{
+    BskLawCmdTlm_t LawPkt;
+    CFE_Status_t   Status;
+
+    CFE_MSG_Init(CFE_MSG_PTR(LawPkt.TelemetryHeader), CFE_SB_ValueToMsgId(BSK_LINK_LAW_COMMAND_TLM_MID),
+                 sizeof(LawPkt));
+    LawPkt.Payload.SimTimeS = Sensor->SimTimeS;
+    LawPkt.Payload.Frame    = Sensor->Frame;
+    LawPkt.Payload.Law      = Law;
+    LawPkt.Payload.Owner    = Owner;
+
+    CFE_SB_TimeStampMsg(CFE_MSG_PTR(LawPkt.TelemetryHeader));
+    Status = CFE_SB_TransmitMsg(CFE_MSG_PTR(LawPkt.TelemetryHeader), true);
+    if (Status == CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(FCS_SET_LAW_APPLY_INF_EID, CFE_EVS_EventType_INFORMATION,
+                          "law handover in force from frame %llu: %s to %s",
+                          (unsigned long long)Sensor->Frame,
+                          (Law == FCS_LAW_STATION_KEEPING) ? "station-keeping" : "pointing",
+                          (Owner == FCS_LAW_OWNER_GROUND) ? "ground" : "law");
+    }
+    else
+    {
+        /* Nothing reached the sim, so the effector answers whom it answered
+         * before; this event is the only witness that the order was lost. */
+        CFE_EVS_SendEvent(FCS_SET_LAW_TLM_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "law handover frame publish rejected (status %d): law unchanged", (int)Status);
+    }
+}
+
+/**
  * One tick of an open quota: forward this frame's burn command to the sim.
  * Called only from ControlStep's new-frame path, which makes the rule
  * structural rather than polite: a barrier retransmit re-acks without
@@ -316,6 +353,13 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
              * clock thrusts forever or never. It dies with its world. */
             FCS_CloseBurn();
         }
+        if (FCS_AppData.PendingLawValid)
+        {
+            /* One stamp cannot straddle them either: a handover staged for frame
+             * 500 of the old world would fire 500 s into a different flight, or
+             * never. It dies with its world, like the burn beside it. */
+            FCS_AppData.PendingLawValid = 0;
+        }
     }
     FCS_AppData.LastFrameNumber = Sensor->Frame;
 
@@ -354,6 +398,19 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
                               "staged authority in force from frame %llu: DISABLED",
                               (unsigned long long)Sensor->Frame);
         }
+    }
+
+    /* A staged law handover lands on its stamp too: this is the frame the
+     * effector starts answering its new owner, and the frame the sim is told
+     * about. It is not gated on the bus's own authority - the handover says who
+     * commands the PLANT's effector, and the ground may stage it precisely to
+     * take an effector away from a rule the supervisor just stopped. */
+    if (FCS_AppData.PendingLawValid && Sensor->Frame >= FCS_AppData.PendingLawFrame)
+    {
+        uint8 LawAtApply   = FCS_AppData.PendingLaw;
+        uint8 OwnerAtApply = FCS_AppData.PendingLawOwner;
+        FCS_AppData.PendingLawValid = 0; /* the order fires once, whichever way it lands */
+        FCS_EgressLawFrame(Sensor, LawAtApply, OwnerAtApply);
     }
 
     /* The frame stamp, not the arrival, is when a staged gain enters the
@@ -513,6 +570,93 @@ static void FCS_HandleSetGain(const CFE_SB_Buffer_t *BufPtr)
 
 /* --------------------------------------------------------------------------
  */
+
+/* --------------------------------------------------------------------------
+ */
+
+/**
+ * Move one plant law's effector. The command validates what the craft can
+ * validate - a known law, a known mode, a frame stamp that has not already
+ * passed - and never what only the plant knows: whether the hold law will
+ * arrive, whether the vehicle even mounts the effector, whether the law's
+ * output reaches the wire this door can turn. Those are the plant's refusals,
+ * counted on its own row.
+ */
+static void FCS_HandleSetLaw(const CFE_SB_Buffer_t *BufPtr)
+{
+    const FcsSetLawCmd_t *Cmd = (const FcsSetLawCmd_t *)BufPtr;
+    size_t                Size;
+    uint8                 Law;
+    uint8                 Mode;
+    uint8                 Owner;
+    uint64                ApplyFrame;
+    BskSensorFrame_Payload_t Last;
+
+    CFE_MSG_GetSize(&BufPtr->Msg, &Size);
+    if (Size != sizeof(FcsSetLawCmd_t))
+    {
+        FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
+        CFE_EVS_SendEvent(FCS_CMD_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "SET_LAW length %u, expected %u: ignored",
+                          (unsigned int)Size, (unsigned int)sizeof(FcsSetLawCmd_t));
+        return;
+    }
+
+    Law        = Cmd->Payload.Law;
+    Mode       = Cmd->Payload.Mode;
+    ApplyFrame = Cmd->Payload.ApplyFrame;
+    if (Law != FCS_LAW_POINTING && Law != FCS_LAW_STATION_KEEPING)
+    {
+        FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
+        CFE_EVS_SendEvent(FCS_CMD_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "SET_LAW law %u unknown: need 1 (pointing) or 2 (station-keeping): ignored",
+                          (unsigned int)Law);
+        return;
+    }
+    if (Mode != 1 && Mode != 2)
+    {
+        FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
+        CFE_EVS_SendEvent(FCS_CMD_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "SET_LAW mode %u unknown: need 1 (ENABLE) or 2 (DISABLE): ignored",
+                          (unsigned int)Mode);
+        return;
+    }
+
+    Owner              = (Mode == 1) ? FCS_LAW_OWNER_LAW : FCS_LAW_OWNER_GROUND;
+    FCS_AppData.HkTlm.Payload.CommandCounter++;
+
+    if (ApplyFrame == 0 || ApplyFrame <= FCS_AppData.LastFrameNumber)
+    {
+        /* On arrival - or late, which is the same physics with a loud line: the
+         * stamp was kept, the arrival was not, so the order acts now and the
+         * frame it named no longer owns the switch. */
+        if (ApplyFrame != 0)
+        {
+            CFE_EVS_SendEvent(FCS_SET_LAW_LATE_ERR_EID, CFE_EVS_EventType_ERROR,
+                              "SET_LAW apply frame %llu already past (last frame %llu): handed over on arrival",
+                              (unsigned long long)ApplyFrame,
+                              (unsigned long long)FCS_AppData.LastFrameNumber);
+        }
+        FCS_AppData.PendingLawValid = 0; /* last order wins over any earlier future one */
+        memset(&Last, 0, sizeof(Last));
+        Last.SimTimeS = FCS_AppData.LastSimTimeS;
+        Last.Frame    = FCS_AppData.LastFrameNumber;
+        FCS_EgressLawFrame(&Last, Law, Owner);
+        return;
+    }
+
+    /* Staged: the frame stamp, not the arrival, is when the effector starts
+     * answering its new owner. A later command restages; last rule written wins. */
+    FCS_AppData.PendingLaw      = Law;
+    FCS_AppData.PendingLawOwner = Owner;
+    FCS_AppData.PendingLawFrame = ApplyFrame;
+    FCS_AppData.PendingLawValid = 1;
+    CFE_EVS_SendEvent(FCS_SET_LAW_STAGED_INF_EID, CFE_EVS_EventType_INFORMATION,
+                      "law handover staged: %s to %s from frame %llu",
+                      (Law == FCS_LAW_STATION_KEEPING) ? "station-keeping" : "pointing",
+                      (Owner == FCS_LAW_OWNER_GROUND) ? "ground" : "law",
+                      (unsigned long long)ApplyFrame);
+}
 
 /* --------------------------------------------------------------------------
  */
@@ -882,6 +1026,7 @@ static int32 FCS_AppInit(void)
         {FCS_SET_GAIN_MID, "gain upload"},
         {FCS_SET_WHEEL_LIMIT_MID, "wheel limit upload"},
         {FCS_SET_AUTHORITY_MID, "authority law"},
+        {FCS_SET_LAW_MID, "plant-law handover"},
         {FCS_CFDP_DOWN_MID, "file downlink request"},
         {FCS_BURN_MID, "burn quota request"},
         {FCS_SEND_HK_MID, "housekeeping request"},
@@ -1011,6 +1156,10 @@ void FCS_AppMain(void)
 
                 case FCS_SET_AUTHORITY_MID:
                     FCS_HandleSetAuthority(BufPtr);
+                    break;
+
+                case FCS_SET_LAW_MID:
+                    FCS_HandleSetLaw(BufPtr);
                     break;
 
                 case FCS_CFDP_DOWN_MID:

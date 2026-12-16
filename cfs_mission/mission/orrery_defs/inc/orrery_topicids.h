@@ -77,6 +77,14 @@
 #define CFE_MISSION_GS_TCP_RESYNC_TOPICID 220
 #define CFE_MISSION_GS_TCP_VCC_TLM_TOPICID 221
 
+/* Plant-law handover: the ground names a law - pointing, station-keeping - and
+ * who commands its effector from the stamped frame on. The frame fcs egresses on
+ * that frame IS the sim door's arrival, so the pair rides both buses like the
+ * burn. CMD 221 is the command block's next free number (217-220 went to time
+ * authority and gs_tcp); TM 225 sits above the downlink part row. */
+#define CFE_MISSION_FCS_SET_LAW_TOPICID 221
+#define CFE_MISSION_BSK_LINK_LAW_COMMAND_TLM_TOPICID 225
+
 /* cFS TIME service command port, block-relative (cfe-topicids.xml:
  * TIME_CMD = TELECOMMAND_BASE_TOPICID + 5). The link slaves mission MET to
  * the sim timecode over this port. */

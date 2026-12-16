@@ -116,6 +116,15 @@ typedef enum
     FCS_MODE_SAFE     = 2 /* supervisor latch: rule stopped, ground recovery */
 } FCS_Mode_t;
 
+/* The plant's two command-carrying laws, named as the ground names them. The
+ * numbers are the wire's: fcs.xml's enumeration and the sim's door agree on
+ * them. An effector is never left without an owner - DISABLE moves it to the
+ * bus, it does not free it. */
+#define FCS_LAW_POINTING        1 /* its torque lands on the wheels  */
+#define FCS_LAW_STATION_KEEPING 2 /* its force lands on the nozzles  */
+#define FCS_LAW_OWNER_LAW       1
+#define FCS_LAW_OWNER_GROUND    2
+
 typedef struct
 {
     CFE_SB_PipeId_t Pipe;
@@ -138,6 +147,17 @@ typedef struct
     uint8  PendingMode;      /* FCS_Mode_t the rule will enter           */
     uint64 PendingAuthFrame; /* the frame it enters on                  */
     uint8  PendingAuthValid;
+
+    /* Staged plant-law handover (frame-stamped SET_LAW): which side commands
+     * the wheels or the nozzles from the stamped frame on. A SAFE trip or a
+     * DISABLE does NOT clear it - a trip stops the bus's own rule, and the
+     * ground may be staging exactly the handover that takes an effector away
+     * from that rule. A restarted world does: the stamp belongs to the frame
+     * counter that died with it. */
+    uint8  PendingLaw;       /* FCS_LAW_POINTING or FCS_LAW_STATION_KEEPING */
+    uint8  PendingLawOwner;  /* FCS_LAW_OWNER_LAW or FCS_LAW_OWNER_GROUND   */
+    uint64 PendingLawFrame;
+    uint8  PendingLawValid;
 
     uint32 CommandCounter;
     uint32 CommandErrorCounter;

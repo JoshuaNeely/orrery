@@ -515,3 +515,44 @@ subscribers = []                       # nothing aboard reads its own queue. The
 # row promises instead is arithmetic, and tests/test_downlink_exhibit.py seats it: what leaves
 # storage equals what landed plus what was given up on, to the last bit, and no byte moves while
 # the site's verdict is false.
+
+[[part]]
+name = "authority"
+display = "effector authority ledger (who commands each effector, asks vs honoured)"
+landed = true                          # the circuit exists end to end
+#                                       NO bskforge_type and NO plant_output: command
+#                                       authority is the plant's wiring, not a device the
+#                                       craft carries and no single device message reports.
+#                                       The frame says who writes each effector's command
+#                                       input, so it claims no presence bit - the mask
+#                                       speaks hardware types only. Presence is the plant's
+#                                       own wiring: a vehicle feeds this frame exactly when
+#                                       it mounts an effector the authority door can name.
+zmq_topic = "AUTHORITYSTATE"
+stream_slot = 13                       # the stream's tail: new frames join last
+presence = "plant_authority"
+provider = "authority_state"
+eds_container = "BSK_LINK/AuthorityState"
+container_bytes = 88                   # SimTimeS + Frame + two owners + two asks/honoured/
+#                                       refused triples + one vehicle-wide refusal, every
+#                                       field an 8-byte scalar: sequential, no padding
+topic_offset = 226                     # 225 is the handover egress frame above
+topic_name = "BSK_LINK_AUTHORITY_STATE_TLM_TOPICID"
+mid_name = "BSK_LINK_AUTHORITY_STATE_TLM"
+evs_info = "BSK_LINK_AUTHORITY_STATE_INF_EID"
+evs_info_id = 43                       # 42 is the handover egress voice
+evs_label = "authority ledger"
+consumer = "bsk_link"                  # the generic consumer: zero C edits at landing
+subscribers = []                       # the craft flies the loop whoever owns the effector:
+#                                       the wire the door re-points is inside the plant, so
+#                                       nothing onboard reads this ledger to fly. The ground
+#                                       reads it to learn whether its order moved anything,
+#                                       which is the only place that question gets answered.
+# No [part.declared] and no truth_pair: the ledger is plant truth in the class of the
+# downlink books - who commands an effector is the wiring the sim door holds, shipped once,
+# so it cannot differ from itself. What the row promises is arithmetic, and
+# tests/test_authority.py seats it: for each mounted effector asks minus honoured equals
+# refused, an honoured ask is the frame that said the effector moved, and an order naming
+# hardware this vehicle does not mount raises RefusedNoEffector and no effector's asks.
+# WheelsOwner and NozzlesOwner are fixed fields because the yard has exactly two commandable
+# effectors; 0 is UNMOUNTED, never a mode an absent effector is in.

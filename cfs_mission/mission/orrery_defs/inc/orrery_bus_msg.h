@@ -436,6 +436,25 @@ typedef struct
     BskBurnCmd_Payload_t      Payload;
 } BskBurnCmdTlm_t;
 
+/* BSK_LINK/LawCommand: one plant law changing hands, egressed by bsk_link to
+ * the sim on the cmd channel under its own topic. Never a barrier frame, and
+ * apply-ONCE: a lost frame is a law that never moved, never one that flipped
+ * twice. Owner says who commands the effector afterwards, because an effector
+ * is never left uncommanded. */
+typedef struct
+{
+    double   SimTimeS;   /* sim time at the handover [s]   */
+    uint64   Frame;      /* sim frame the handover rode     */
+    uint64   Law;        /* 1 pointing, 2 station-keeping   */
+    uint64   Owner;      /* 1 law, 2 ground                 */
+} __attribute__((packed)) BskLawCmd_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TelemetryHeader;
+    BskLawCmd_Payload_t       Payload;
+} BskLawCmdTlm_t;
+
 /* TIME AUTHORITY ground commands (bsk_link). The rule is written once, in
  * bsk_link.c: while FOLLOW the sensor frame re-slaves MET every tick, and
  * a TIME SET is REFUSED - one authority at a time, so a ground set never
@@ -512,6 +531,27 @@ typedef struct
     CFE_MSG_CommandHeader_t CommandHeader;
     FcsBurn_Payload_t       Payload;
 } FcsBurnCmd_t;
+
+/* FCS/SetLawPayload: move one plant law's effector between the law and the
+ * bus. Law 1 is pointing (its torque lands on the wheels), 2 is the
+ * station-keeping hold (its force lands on the nozzles); Mode speaks the
+ * FCS_CMD vocabulary so ground has ONE name for the state it commanded.
+ * ApplyFrame names the frame the switch starts on - a rule that changes what a
+ * tick's torque is says when it begins; 0 = on arrival. Packed with an explicit
+ * pad: this struct, not compiler padding, defines the wire. */
+typedef struct
+{
+    uint8  Law;         /* 1 = pointing, 2 = station-keeping                */
+    uint8  Mode;        /* 1 = ENABLE the law, 2 = DISABLE it               */
+    uint8  Pad[6];      /* explicit filler, the EDS declares it too          */
+    uint64 ApplyFrame;  /* apply from sensor frames >= this; 0 = on arrival  */
+} __attribute__((packed)) FcsSetLaw_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_CommandHeader_t CommandHeader;
+    FcsSetLaw_Payload_t     Payload;
+} FcsSetLawCmd_t;
 
 /* BSK_LINK/CamStorage: the onboard image ledger. bsk_link owns
  * this truth - it is the one that reassembles bytes into /cf/img files -
@@ -727,6 +767,8 @@ _Static_assert(sizeof(CamHkTlm_Payload_t) == 48, "CAM HK payload drift vs cam.xm
 _Static_assert(sizeof(BskCamConfig_Payload_t) == 48, "CamConfig payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskBurnCmd_Payload_t) == 56, "BurnCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(FcsBurn_Payload_t) == 40, "Burn payload drift vs fcs.xml");
+_Static_assert(sizeof(FcsSetLaw_Payload_t) == 16, "SetLaw payload drift vs fcs.xml");
+_Static_assert(sizeof(BskLawCmd_Payload_t) == 32, "LawCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskCamStorage_Payload_t) == 96, "CamStorage payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskCamState_Payload_t) == 64, "CamState payload drift vs bsk_link.xml row");
 _Static_assert(sizeof(BskImageChunkHeader_t) == 24, "IMG chunk header drift vs sim framing");

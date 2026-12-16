@@ -34,7 +34,7 @@ from sim.detumble_scenario import (
     GYRO_NOISE_SIGMA_RADS,
     KP_RADS,
 )
-from sim.eds_link import BurnCommand, CamConfig, encode_container, encode_fit_manifest
+from sim.eds_link import BurnCommand, CamConfig, LawCommand, encode_container, encode_fit_manifest
 from sim.fleet import (
     add_link_args,
     resolve_endpoints,
@@ -119,6 +119,7 @@ STREAM_FACTS: dict[str, Callable[[ForgeBody], bool]] = {
     "plant_thermal": lambda b: b.has_plant_thermal,
     "plant_hinge": lambda b: b.has_plant_hinge,
     "plant_downlink": lambda b: b.has_plant_downlink,
+    "plant_authority": lambda b: b.has_authority_ledger,
 }
 STREAM_PROVIDERS: dict[str, str] = {
     "onboard_state": "onboard_state_bytes",
@@ -133,6 +134,7 @@ STREAM_PROVIDERS: dict[str, str] = {
     "thermal_state": "thermal_state_bytes",
     "hinge_state": "hinge_state_bytes",
     "downlink_state": "downlink_state_bytes",
+    "authority_state": "authority_state_bytes",
 }
 
 # The row names land BEFORE the loop trusts them: a registry row that
@@ -314,6 +316,20 @@ AUTHORITY_EFFECTORS = {
     "nozzles": ("translation", "thruster_firing", "onTimeOutMsg"),
 }
 
+#: The handover frame's law numbers, read plant-side. The ground names a LAW
+#: (fcs.xml's enumeration); the plant knows effectors, and one commandable law
+#: owns exactly one effector: the pointing law its torque, the hold law its force.
+LAW_NUMBER_GROUPS = {1: "wheels", 2: "nozzles"}
+
+#: The handover frame's mode numbers, from the FCS_CMD vocabulary: ENABLE puts
+#: the law back on its effector, DISABLE hands the effector to the bus.
+LAW_NUMBER_OWNERS = {1: AUTHORITY_ONBOARD, 2: AUTHORITY_GROUND}
+
+#: The ledger frame's owner numbers: an effector answers its plant's law or the
+#: bus. Nothing in between, because an effector is never left uncommanded; the
+#: frame's 0 is UNMOUNTED - a vehicle that carries no nozzles says so.
+AUTHORITY_OWNER_NUMBERS = {AUTHORITY_ONBOARD: 1, AUTHORITY_GROUND: 2}
+
 
 def _hill_error_m(station: Truth, other: Truth, hold_H: Iterable[float]) -> float:
     """``other``'s distance from ``hold_H``, the point it means to keep in ``station``'s Hill frame.
@@ -480,6 +496,12 @@ class ForgeBody:
         self._hold_band_m = (
             float(fsw.translation.outer_m) if fsw is not None and fsw.translation else None
         )
+        # Per-effector books for the ledger frame: asks minus honoured is refused, so
+        # an order that never reached a wire is a count that does not close rather than
+        # a silence. Only mounted effectors get a ledger.
+        self._authority_ledger: dict[str, dict[str, int]] = {
+            group: {"asks": 0, "honoured": 0, "refused": 0} for group in self._authority
+        }
         self._mode_stats: dict[str, int] = {
             "handovers": 0,
             "refused_no_hardware": 0,
@@ -487,6 +509,8 @@ class ForgeBody:
             "refused_unsupported": 0,
             "refused_out_of_band": 0,
             "refused_same": 0,
+            "refused_unknown_law": 0,
+            "refused_no_effector": 0,
         }
         # The error the last hold grant accepted, so the bench reads the number the
         # door checked instead of re-arguing the band from memory.
@@ -1906,12 +1930,31 @@ class ForgeBody:
 
         Returns the verdict string; a grant is idempotent in effect and refused as
         ``same``, so a bench that re-asserts a mode reads a no-op and not a second
-        handover.
+        handover. Every ask is booked against the effector it named, which is what
+        the authority ledger frame ships.
         """
         if group not in AUTHORITY_EFFECTORS:
             raise ForgeError(f"{self.name}: no effector group {group!r} to hand over")
+        if wanted not in (AUTHORITY_ONBOARD, AUTHORITY_GROUND):
+            raise ForgeError(
+                f"{self.name}: authority {wanted!r} is neither "
+                f"{AUTHORITY_ONBOARD!r} nor {AUTHORITY_GROUND!r}"
+            )
+        verdict = self._hand_over(group, wanted, offset_m)
+        entry = self._authority_ledger.get(group)
+        if entry is not None:
+            entry["asks"] += 1
+            entry["honoured" if verdict == "granted" else "refused"] += 1
+        return verdict
+
+    def _hand_over(self, group: str, wanted: str, offset_m: float | None) -> str:
+        """Move one effector's command input and return the verdict.
+
+        The books are kept by the caller, so no refusal path can forget its count.
+        """
         if self._rig_command(group) is None:
             self._mode_stats["refused_no_hardware"] += 1
+            self._mode_stats["refused_no_effector"] += 1
             return "no_hardware"
         law = self._attitude_law if group == "wheels" else self._hold_law
         if wanted == self._authority[group]:
@@ -1942,6 +1985,79 @@ class ForgeBody:
         if group == "nozzles":
             self._offset_at_grant = offset_m
         return "granted"
+
+    def apply_law_command(self, cmd: LawCommand, offset_m: float | None = None) -> str:
+        """Hand one effector over on the ground's order; return the plant's verdict.
+
+        Law 1 is the pointing law (its torque lands on the wheels), law 2 the
+        station-keeping hold (its force lands on the nozzles); owner 1 puts the
+        law back in charge, owner 2 gives the effector to the bus. An unknown
+        number is counted, never raised: a frame the plant cannot read is a
+        refusal the bench can see, not a barrier that stops the world.
+
+        ``offset_m`` is the hold error the fleet measured for a hold grant; a
+        lone vehicle cannot measure one, and an unmeasured band refuses the grant.
+        """
+        group = LAW_NUMBER_GROUPS.get(int(cmd.law))
+        wanted = LAW_NUMBER_OWNERS.get(int(cmd.owner))
+        if group is None or wanted is None:
+            self._mode_stats["refused_unknown_law"] += 1
+            self._mode_stats["refused_no_effector"] += 1
+            return "unknown_law"
+        return self.request_authority(group, wanted, offset_m=offset_m)
+
+    @property
+    def has_commandable_law(self) -> bool:
+        """True when the ground can move at least one of this vehicle's effectors."""
+        return bool(self._law_source)
+
+    @property
+    def has_authority_ledger(self) -> bool:
+        """True when this vehicle mounts an effector the authority door can name.
+
+        Broader than a commandable law: a vehicle with no declared law still answers
+        handover orders - with a refusal - and the ground must read that on the wire.
+        """
+        return bool(self._authority_ledger)
+
+    @property
+    def authority_ledger(self) -> dict[str, dict[str, int]]:
+        """The per-effector books the ledger frame ships, as the plant kept them."""
+        return {group: dict(entry) for group, entry in self._authority_ledger.items()}
+
+    def authority_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
+        """Pack one ``AuthorityState``: who commands each effector, and the books.
+
+        Every field is the door's own count, shipped as kept, so the frame cannot
+        re-derive a verdict and disagree with the handover that moved the wire. An
+        effector this vehicle does not mount reports UNMOUNTED (0) and zero books:
+        the frame names the pair the yard can command and never calls an absent
+        effector ``off``.
+        """
+        assert self._authority_ledger, "authority_state_bytes without a mounted effector"
+
+        def books(group: str) -> dict[str, int]:
+            return self._authority_ledger.get(
+                group, dict.fromkeys(("asks", "honoured", "refused"), 0)
+            )
+
+        wheels, nozzles = books("wheels"), books("nozzles")
+        return encode_container(
+            "BSK_LINK/AuthorityState",
+            {
+                "SimTimeS": float(sim_time_s),
+                "Frame": int(frame),
+                "WheelsOwner": AUTHORITY_OWNER_NUMBERS.get(self._authority.get("wheels", ""), 0),
+                "NozzlesOwner": AUTHORITY_OWNER_NUMBERS.get(self._authority.get("nozzles", ""), 0),
+                "WheelsAsks": wheels["asks"],
+                "WheelsHonoured": wheels["honoured"],
+                "WheelsRefused": wheels["refused"],
+                "NozzlesAsks": nozzles["asks"],
+                "NozzlesHonoured": nozzles["honoured"],
+                "NozzlesRefused": nozzles["refused"],
+                "RefusedNoEffector": self._mode_stats["refused_no_effector"],
+            },
+        )
 
     @property
     def authority(self) -> dict[str, str]:
@@ -2266,6 +2382,7 @@ class ForgeScenario:
             else None,
             cam_sink=self.body.apply_cam_config if self.body.has_plant_cam else None,
             burn_sink=self.body.apply_burn if self.body.has_thrusters else None,
+            law_sink=self.body.apply_law_command if self.body.has_commandable_law else None,
             fit_provider=fit_provider(
                 self.body,
                 lambda: (rig.sim_time_s, rig.frame),
@@ -2510,6 +2627,7 @@ class ForgeFleet:
                     else None,
                     cam_sink=body.apply_cam_config if body.has_plant_cam else None,
                     burn_sink=body.apply_burn if body.has_thrusters else None,
+                    law_sink=self._law_door(body) if body.has_commandable_law else None,
                     fit_provider=fit_provider(
                         body,
                         lambda: (rig.sim_time_s, rig.frame),
@@ -2559,23 +2677,51 @@ class ForgeFleet:
         """Advance the shared world, one check-everyone tick per control period."""
         self._rig.run_to(sim_time_s)
 
+    def _hold_error_m(self, body: ForgeBody) -> float | None:
+        """How far ``body`` sits from the point its hold law means to keep, or None.
+
+        The distance is in the TARGET vehicle's Hill frame and a body sees only
+        its own state, so the fleet is who can measure it. None says the band
+        cannot be measured here - no hold law, or a target that is not in this
+        fleet - which a hold grant reads as a refusal, never as a free pass.
+        """
+        fsw_cfg = body.bundle.config.fsw
+        if fsw_cfg is None or fsw_cfg.translation is None:
+            return None
+        named = fsw_cfg.translation.target
+        sister = next((b for b in self.bodies if b.name == named), None)
+        if sister is None:
+            return None
+        return _hill_error_m(sister.truth(), body.truth(), fsw_cfg.translation.hold_H)
+
+    def _law_door(self, body: ForgeBody) -> Callable[[LawCommand], str]:
+        """The ground's handover order for one vehicle, with the band it measures.
+
+        The rig calls this between ticks, so the grant is decided against the
+        formation as it stands on that frame - the same instant the effector
+        moves.
+        """
+
+        def door(cmd: LawCommand) -> str:
+            return body.apply_law_command(
+                cmd,
+                offset_m=self._hold_error_m(body)
+                if LAW_NUMBER_GROUPS.get(int(cmd.law)) == "nozzles"
+                else None,
+            )
+
+        return door
+
     def request_authority(self, vehicle: str, group: str, wanted: str) -> str:
         """Hand one of a vehicle's effectors to its law or to the ground.
 
-        The hold band is a distance in the target vehicle's Hill frame, and a
-        body sees only its own state: the fleet is who can measure it.
+        The rig's own door is ``_law_door``; this is the same verdict for a
+        caller that names the vehicle instead of sending a frame.
         """
         body = next((b for b in self.bodies if b.name == vehicle), None)
         if body is None:
             raise ForgeError(f"fleet has no vehicle {vehicle!r}")
-        offset_m: float | None = None
-        fsw_cfg = body.bundle.config.fsw
-        if group == "nozzles" and fsw_cfg is not None and fsw_cfg.translation is not None:
-            named = fsw_cfg.translation.target
-            sister = next((b for b in self.bodies if b.name == named), None)
-            if sister is None:
-                raise ForgeError(f"{vehicle}: hold target {named!r} is not in this fleet")
-            offset_m = _hill_error_m(sister.truth(), body.truth(), fsw_cfg.translation.hold_H)
+        offset_m = self._hold_error_m(body) if group == "nozzles" else None
         return body.request_authority(group, wanted, offset_m=offset_m)
 
     @property

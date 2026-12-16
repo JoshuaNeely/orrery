@@ -45,6 +45,9 @@
 /** \brief fcs authority rule: ENABLE/DISABLE stamped to a frame (ground only) */
 #define FCS_SET_AUTHORITY_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_SET_AUTHORITY_TOPICID)
 
+/** \brief fcs plant-law handover: which side commands one effector (ground only) */
+#define FCS_SET_LAW_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_SET_LAW_TOPICID)
+
 /** \brief file downlink request with payload (ground only) */
 #define FCS_CFDP_DOWN_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_CFDP_DOWN_TOPICID)
 
@@ -98,6 +101,11 @@
 /** \brief one tick of an accepted burn (fcs -> bsk_link -> sim, never gates;
  * apply-once, so a silent craft stops thrusting - see bsk_link.xml) */
 #define BSK_LINK_BURN_COMMAND_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_BURN_COMMAND_TLM_TOPICID)
+
+/** \brief one plant-law handover (fcs -> bsk_link -> sim, never gates; apply-once,
+ * so a silent craft leaves the law where the last honoured frame put it) */
+#define BSK_LINK_LAW_COMMAND_TLM_MID \
+    (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_LAW_COMMAND_TLM_TOPICID)
 #define BSK_LINK_TIME_SET_MID  (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_BSK_LINK_TIME_SET_TOPICID)
 #define BSK_LINK_TIME_SYNC_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_BSK_LINK_TIME_SYNC_TOPICID)
 

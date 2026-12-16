@@ -27,6 +27,7 @@ __all__ = [
     "DownlinkState",
     "FitManifest",
     "HingeState",
+    "LawCommand",
     "NavState",
     "OnboardState",
     "OpNavState",
@@ -40,6 +41,7 @@ __all__ = [
     "decode_downlink_state",
     "decode_fit_manifest",
     "decode_hinge_state",
+    "decode_law_command",
     "decode_nav_state",
     "decode_onboard_state",
     "decode_opnav_state",
@@ -50,6 +52,7 @@ __all__ = [
     "encode_burn_command",
     "encode_container",
     "encode_fit_manifest",
+    "encode_law_command",
     "encode_sensor_frame",
     "encode_truth_state",
     "entry",
@@ -680,6 +683,49 @@ def encode_burn_command(
         obj["AxisB"][index] = value
     obj["Frame"] = frame
     obj["BurnId"] = burn_id
+    return lib.PackedObject(obj)
+
+
+@dataclass(frozen=True)
+class LawCommand:
+    """A decoded ``BSK_LINK/LawCommand`` frame: one plant law changing hands.
+
+    ``law`` is 1 pointing (its torque lands on the wheels) or 2 station-keeping
+    (its force lands on the nozzles); ``owner`` is 1 law or 2 ground. The frame
+    is the ORDER: the plant answers with a verdict on its own mode row, and a
+    grant it will not honour is refused and counted there.
+    """
+
+    sim_time_s: float
+    frame: int
+    law: int
+    owner: int
+
+
+def decode_law_command(payload: bytes) -> LawCommand:
+    """Decode the body of a ``BSK_LINK/LawCommand`` frame (the sim's authority door)."""
+    lib = _lib()
+    obj = entry("BSK_LINK/LawCommand")(lib.PackedObject(payload))
+    return LawCommand(
+        sim_time_s=float(obj["SimTimeS"]()),
+        frame=int(obj["Frame"]()),
+        law=int(obj["Law"]()),
+        owner=int(obj["Owner"]()),
+    )
+
+
+def encode_law_command(sim_time_s: float, frame: int, law: int, owner: int) -> Any:  # noqa: ANN401 - stub-less C extension
+    """Build a packed ``BSK_LINK/LawCommand``.
+
+    Production frames are egressed by ``bsk_link`` from the bus; this encoder
+    exists for tests that drive the sim's authority door without a container.
+    """
+    lib = _lib()
+    obj = entry("BSK_LINK/LawCommand")()
+    obj["SimTimeS"] = sim_time_s
+    obj["Frame"] = frame
+    obj["Law"] = law
+    obj["Owner"] = owner
     return lib.PackedObject(obj)
 
 

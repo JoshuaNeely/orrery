@@ -642,12 +642,13 @@ def test_topicids_header_mirrors_xml() -> None:
         assert c_topics.get(name) == value, (
             f"topic {name}: XML {value} != C header {c_topics.get(name)}"
         )
-    # one fit report topic joins apps + parts + ledger + CFDP + burn + fuel
-    # + the stamped authority rule + the contact verdict row + the sun aspect
-    # row + the electrical budget row + the two TIME AUTHORITY commands + the
-    # hinged appendage row + the downlink ledger row (the mirror count grows
-    # exactly when a row or a command lands, which is the test saying so)
-    assert len(xml_topics) == len(c_topics) == 39
+    # The mirror count grows exactly when a row or a command lands, which is the
+    # test saying so: apps + parts + ledger + CFDP + burn + fuel + the stamped
+    # authority rule + the contact verdict row + the sun aspect row + the
+    # electrical budget row + the two TIME AUTHORITY commands + the hinged
+    # appendage row + the downlink ledger row + the plant-law handover and the
+    # egress frame that carries it to the sim + the authority ledger row.
+    assert len(xml_topics) == len(c_topics) == 42
     # sps's four topics left BOTH sides and stay out: a retired ID is not a
     # free ID, so neither the XML nor the C mirror may hand it out.
     assert not [n for n in c_topics if n.startswith("SPS")]

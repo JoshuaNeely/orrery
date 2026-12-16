@@ -47,4 +47,7 @@
 /** \brief downlink queue ledger (bytes waiting, rate moving, counters since t=0) (part "downlink") */
 #define BSK_LINK_DOWNLINK_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_DOWNLINK_STATE_TLM_TOPICID)
 
+/** \brief effector authority ledger (who commands each effector, asks vs honoured) (part "authority") */
+#define BSK_LINK_AUTHORITY_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_AUTHORITY_STATE_TLM_TOPICID)
+
 #endif /* ORRERY_PART_MSGIDS_H */

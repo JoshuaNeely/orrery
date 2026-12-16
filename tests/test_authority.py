@@ -16,20 +16,35 @@ The measured shape of a switch: the nozzles hand over at 120 s and a 0.5 N burn
 buys the formation back 1.51 m on 0.000527 kg; the pointing law, handed back at
 150 s, re-acquires the sister to 0.0350 deg by 240 s on 0.39 rad/s of wheel; and a
 grant the plant refuses writes nothing at all.
+
+The seats below the rig door fly the same switch through the airgap: a `LAW` frame
+(32 B) arrives between ticks and moves one wire, and the plant answers on its own
+`AUTHORITYSTATE` frame (88 B) - who commands each effector and, per effector, asks
+minus honoured equals refused.
 """
 
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
 import pytest
+import zmq
 from Basilisk.utilities import RigidBodyKinematics as rbk
 
 from sim import forge_scenario as fz
-from sim.eds_link import BurnCommand
+from sim.eds_link import (
+    BurnCommand,
+    _lib,
+    available,
+    decode_law_command,
+    encode_law_command,
+    encode_step_ack,
+    entry,
+)
 from sim.lockstep import trajectory_sha256
 
 REPO = Path(__file__).resolve().parents[1]
@@ -364,4 +379,318 @@ def test_a_fleet_nobody_switches_flies_its_declared_formation(tmp_path: Path) ->
         for body in world.bodies:
             assert body.mode_stats["handovers"] == 0, f"{body.name} handed over unprompted"
     finally:
+        world.close()
+
+
+# ---- the wire: the frame a container sends, and the wire it moves --------------
+
+NEEDS_EDS = pytest.mark.skipif(not available(), reason="run edslink/build.sh to build the EDS DB")
+
+
+def _ipc(tmp_path: Path, index: int) -> dict[str, str]:
+    """One vehicle's bind_link kwargs: per-vehicle ipc paths, so no port is chased."""
+    return {
+        "sensor_endpoint": f"ipc://{tmp_path}/sensor{index}",
+        "cmd_endpoint": f"ipc://{tmp_path}/cmd{index}",
+        "truth_endpoint": f"ipc://{tmp_path}/truth{index}",
+        "echo_endpoint": f"ipc://{tmp_path}/echo{index}",
+    }
+
+
+@NEEDS_EDS
+def test_the_handover_frame_round_trips_at_its_pinned_length() -> None:
+    """32 B, the length ``orrery_bus_msg.h`` asserts on the far side of the airgap."""
+    payload = bytes(encode_law_command(12.5, 41, 2, 1))
+    assert len(payload) == 32, "the handover frame changed size without either side noticing"
+    cmd = decode_law_command(payload)
+    assert cmd.sim_time_s == pytest.approx(12.5)
+    assert cmd.frame == 41
+    assert cmd.law == 2, "law 2 is the station-keeping hold"
+    assert cmd.owner == 1, "owner 1 is the law"
+
+
+@NEEDS_EDS
+def test_a_handover_frame_moves_the_wire_and_never_gates_the_tick(tmp_path: Path) -> None:
+    """One LAW frame, two acking containers: the effector moves and the barrier cares not.
+
+    Fire-and-forget like the burn frame - the tick completes on its acks, not on the
+    handover - and the plant answers on the frame it arrived on. Measured over two
+    ticks: the deputy's pointing law leaves the wheels, the bus torque that used to
+    be refused every tick is now honoured, and the frame tally and the plant's
+    ledger agree at one frame, one handover, no refusal.
+    """
+    context = zmq.Context.instance()
+    world = fz.ForgeFleet(
+        _written(TWIN_OPS, tmp_path, "link.toml"), lockstep=True, ack_timeout_s=5.0
+    )
+    world.attach_links([fz.bind_link(**_ipc(tmp_path, i)) for i in range(2)])
+    world.flush_link()
+    pushes = []
+    try:
+        for index in range(2):
+            push = context.socket(zmq.PUSH)
+            push.connect(_ipc(tmp_path, index)["cmd_endpoint"])
+            pushes.append(push)
+        time.sleep(0.5)  # settle the PUSH handshake
+
+        pushes[1].send_multipart([b"LAW", bytes(encode_law_command(1.0, 1, 1, 2))])
+        for index in range(2):
+            pushes[index].send_multipart([b"ACK", bytes(encode_step_ack(1.0, 1, 0, 1))])
+        world.rig.control_tick()
+
+        deputy = world.bodies[1]
+        assert deputy.authority["wheels"] == fz.AUTHORITY_GROUND, (
+            "the frame arrived and the law stayed"
+        )
+        assert deputy.mode_stats["handovers"] == 1
+        assert world.rig.law_frames == 1, "the frame was not seen on the cmd channel"
+        assert (world.stale_torques, world.foreign_frames, world.bad_frames) == (0, 0, 0)
+
+        for index in range(2):
+            pushes[index].send_multipart([b"ACK", bytes(encode_step_ack(2.0, 2, 0, 1))])
+        world.rig.control_tick()
+        stats = deputy.torque_stats
+        assert stats["refused_plant_law"] == 0, (
+            f"the plant kept refusing a bus it no longer holds: {stats}"
+        )
+        assert stats["honoured"] == 2, f"two ticks of ground authority read {stats}"
+    finally:
+        for push in pushes:
+            push.close(linger=0)
+        world.close()
+
+
+@NEEDS_EDS
+def test_a_handover_with_nothing_to_hand_over_is_counted_and_dropped(tmp_path: Path) -> None:
+    """burn.toml declares no law: the order arrives, is tallied, and moves nothing.
+
+    The vehicle's wheels answer the bus from the first tick, so there is no law to
+    enable - and a frame for it must show up as a received count with an unchanged
+    mode, the same way a burn for a vehicle with no nozzles shows up as a refusal
+    rather than a silently absorbed impulse.
+    """
+    context = zmq.Context.instance()
+    scenario = fz.ForgeScenario(
+        _written(BURN, tmp_path, "no_law_link.toml"), lockstep=True, ack_timeout_s=2.0
+    )
+    scenario.attach_link(fz.bind_link(**_ipc(tmp_path, 0)))
+    scenario.flush_link()
+    push = context.socket(zmq.PUSH)
+    push.connect(_ipc(tmp_path, 0)["cmd_endpoint"])
+    time.sleep(0.5)  # settle the PUSH handshake
+    try:
+        assert not scenario.body.has_commandable_law, (
+            "this plant grew a law; the seat needs a bare one"
+        )
+        push.send_multipart([b"LAW", bytes(encode_law_command(1.0, 1, 1, 1))])
+        push.send_multipart([b"ACK", bytes(encode_step_ack(1.0, 1, 0, 1))])
+        scenario.control_tick()
+        assert scenario.rig.law_frames == 1, "the frame was swallowed before the tally"
+        assert scenario.body.mode_stats["handovers"] == 0
+        assert scenario.body.authority["wheels"] == fz.AUTHORITY_GROUND
+        assert scenario.bad_frames == 0, (
+            "a handover for a lawless plant is a refusal, not a bad frame"
+        )
+    finally:
+        push.close(linger=0)
+        scenario.close()
+
+
+# ---- the ledger frame: the door's books, on the downlink ---------------------
+
+AUTHORITY_FIELDS = (
+    "SimTimeS",
+    "Frame",
+    "WheelsOwner",
+    "NozzlesOwner",
+    "WheelsAsks",
+    "WheelsHonoured",
+    "WheelsRefused",
+    "NozzlesAsks",
+    "NozzlesHonoured",
+    "NozzlesRefused",
+    "RefusedNoEffector",
+)
+
+
+def _read_ledger_frame(payload: bytes) -> dict[str, int | float]:
+    """Decode one ``BSK_LINK/AuthorityState`` body into a plain dict."""
+    obj = entry("BSK_LINK/AuthorityState")(_lib().PackedObject(payload))
+    return {name: obj[name]() for name in AUTHORITY_FIELDS}
+
+
+def _subscribe(context: zmq.Context, tmp_path: Path, index: int) -> zmq.Socket:
+    """A subscriber on one vehicle's sensor feed, empty of everything older."""
+    sub = context.socket(zmq.SUB)
+    sub.connect(_ipc(tmp_path, index)["sensor_endpoint"])
+    sub.setsockopt(zmq.SUBSCRIBE, b"")
+    return sub
+
+
+def _await_ledger_frame(
+    sub: zmq.Socket, want_frame: int, tries: int = 400
+) -> dict[str, int | float]:
+    """The plant's ledger frame for ``want_frame`` (or the next one it publishes).
+
+    The world publishes a frame per tick and ZeroMQ delivers them later, so an
+    empty poll here means "not yet" rather than "gone": the read keeps waiting
+    for the tick it asked for, which is the only way to read a state the plant
+    changed mid-flight.
+    """
+    for _ in range(tries):
+        if sub.poll(50, zmq.POLLIN) != zmq.POLLIN:
+            continue
+        parts = sub.recv_multipart()
+        if parts[0] != b"AUTHORITYSTATE":
+            continue
+        frame = _read_ledger_frame(parts[1])
+        if frame["Frame"] >= want_frame:
+            return frame
+    raise AssertionError(f"no ledger frame at or after frame {want_frame} reached the wire")
+
+
+@NEEDS_EDS
+def test_the_ledger_frame_ships_the_door_books(tmp_path: Path) -> None:
+    """The ground reads who commands each effector - and whether its order moved one.
+
+    Measured on ``twin_ops`` with its sensor feed tapped: before anyone asks, the
+    books are zero and the owners are the declared laws; after one handover per
+    effector, the frame names the new owner and its counts moved by exactly the
+    verdicts. ``chief`` mounts no nozzles, so its frame reports that effector as
+    UNMOUNTED (0) with empty books and files the order naming it once for the
+    vehicle - absence, never a mode an absent effector is in.
+    """
+    context = zmq.Context.instance()
+    assert len(bytes(entry("BSK_LINK/AuthorityState")())) == 88, "the ledger frame resized"
+    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "ledger.toml"), lockstep=False)
+    world.attach_links([fz.bind_link(**_ipc(tmp_path, i)) for i in range(2)])
+    subs = [_subscribe(context, tmp_path, i) for i in range(2)]
+    try:
+        world.run_to(12.0)
+        at_frame = world.rig.frame
+        before = [_await_ledger_frame(sub, at_frame) for sub in subs]
+        for name, frame in zip(("chief", "deputy"), before, strict=True):
+            assert frame["WheelsOwner"] == 1, (
+                f"{name}: the declared pointing law boots off the wheels"
+            )
+            assert frame["WheelsAsks"] == 0, f"{name}: books were open before anyone asked"
+            assert frame["RefusedNoEffector"] == 0
+
+        verdicts = [
+            world.request_authority("chief", "wheels", fz.AUTHORITY_GROUND),
+            world.request_authority("deputy", "wheels", fz.AUTHORITY_GROUND),
+            world.request_authority("deputy", "nozzles", fz.AUTHORITY_GROUND),
+            world.request_authority("deputy", "wheels", fz.AUTHORITY_GROUND),  # a re-assert
+            world.request_authority("chief", "nozzles", fz.AUTHORITY_ONBOARD),  # no such hardware
+        ]
+        assert verdicts == ["granted", "granted", "granted", "same", "no_hardware"], verdicts
+        world.run_to(24.0)
+
+        after = [_await_ledger_frame(sub, world.rig.frame) for sub in subs]
+        chief, deputy = after
+        assert chief["WheelsOwner"] == 2, "the frame still names the law that no longer commands"
+        assert (chief["WheelsAsks"], chief["WheelsHonoured"], chief["WheelsRefused"]) == (1, 1, 0)
+        assert chief["NozzlesOwner"] == 0, (
+            "chief has no nozzles: the frame must not call that a mode"
+        )
+        assert (chief["NozzlesAsks"], chief["NozzlesHonoured"], chief["NozzlesRefused"]) == (
+            0,
+            0,
+            0,
+        )
+        assert chief["RefusedNoEffector"] == 1, (
+            "the order naming absent hardware vanished from the wire"
+        )
+
+        assert deputy["WheelsOwner"] == 2 and deputy["NozzlesOwner"] == 2
+        # the re-assert is an ask the plant refused: nothing moved twice
+        assert (deputy["WheelsAsks"], deputy["WheelsHonoured"], deputy["WheelsRefused"]) == (
+            2,
+            1,
+            1,
+        )
+        assert (deputy["NozzlesAsks"], deputy["NozzlesHonoured"], deputy["NozzlesRefused"]) == (
+            1,
+            1,
+            0,
+        )
+        for frame in after:
+            for owner in ("Wheels", "Nozzles"):
+                asked, honoured, refused = (
+                    frame[f"{owner}{n}"] for n in ("Asks", "Honoured", "Refused")
+                )
+                assert asked - honoured == refused, f"books do not close: {frame}"
+        for body, frame in zip(world.bodies, after, strict=True):
+            for group, books in body.authority_ledger.items():
+                assert (
+                    frame[f"{group.capitalize()}Asks"],
+                    frame[f"{group.capitalize()}Honoured"],
+                    frame[f"{group.capitalize()}Refused"],
+                ) == (books["asks"], books["honoured"], books["refused"]), (
+                    f"{body.name}: {group} books differ"
+                )
+    finally:
+        for sub in subs:
+            sub.close(linger=0)
+        world.close()
+
+
+@NEEDS_EDS
+def test_an_order_naming_no_law_is_refused_on_the_wire(tmp_path: Path) -> None:
+    """Law 9 does not exist: the frame arrives, is counted, and no effector moves.
+
+    The plant cannot answer such an order with a handover, and it must not answer
+    one with silence either - the vehicle's own ledger frame carries the count, so
+    the bench sees a refused order on the downlink rather than inferring it from a
+    formation that stayed where it was.
+    """
+    context = zmq.Context.instance()
+    world = fz.ForgeFleet(
+        _written(TWIN_OPS, tmp_path, "bad_law.toml"), lockstep=True, ack_timeout_s=5.0
+    )
+    world.attach_links([fz.bind_link(**_ipc(tmp_path, i)) for i in range(2)])
+    world.flush_link()
+    sub = _subscribe(context, tmp_path, 0)
+    pushes = []
+    try:
+        for index in range(2):
+            push = context.socket(zmq.PUSH)
+            push.connect(_ipc(tmp_path, index)["cmd_endpoint"])
+            pushes.append(push)
+        time.sleep(0.5)  # settle the PUSH handshake
+
+        pushes[0].send_multipart([b"LAW", bytes(encode_law_command(1.0, 1, 9, 1))])
+        for index in range(2):
+            pushes[index].send_multipart([b"ACK", bytes(encode_step_ack(1.0, 1, 0, 1))])
+        world.rig.control_tick()
+
+        chief = world.bodies[0]
+        assert world.rig.law_frames == 1, "the frame was not seen on the cmd channel"
+        assert chief.mode_stats["refused_unknown_law"] == 1
+        assert chief.authority == {"wheels": fz.AUTHORITY_ONBOARD}, (
+            "a law the plant does not know moved an effector"
+        )
+        assert chief.authority_ledger["wheels"] == {"asks": 0, "honoured": 0, "refused": 0}, (
+            "an unread order booked an ask"
+        )
+
+        # The order lands after the tick that carried it - the sample, the publish
+        # and then the command channel - so the frame that reports the refusal is
+        # the next tick's.
+        for index in range(2):
+            pushes[index].send_multipart([b"ACK", bytes(encode_step_ack(2.0, 2, 0, 1))])
+        world.rig.control_tick()
+
+        frame = _await_ledger_frame(sub, world.rig.frame)
+        assert frame["Frame"] == 2, f"the ledger frame is not the tick after the order: {frame}"
+        assert frame["WheelsOwner"] == 1, "the frame names a handover that never happened"
+        assert frame["WheelsAsks"] == 0
+        assert frame["RefusedNoEffector"] == 1, (
+            f"the refusal is missing from the ledger frame: {frame}"
+        )
+        assert (world.stale_torques, world.foreign_frames, world.bad_frames) == (0, 0, 0)
+    finally:
+        sub.close(linger=0)
+        for push in pushes:
+            push.close(linger=0)
         world.close()

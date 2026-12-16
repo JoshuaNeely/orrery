@@ -45,4 +45,7 @@
 /* part: downlink - downlink queue ledger (bytes waiting, rate moving, counters since t=0) */
 #define CFE_MISSION_BSK_LINK_DOWNLINK_STATE_TLM_TOPICID 224
 
+/* part: authority - effector authority ledger (who commands each effector, asks vs honoured) */
+#define CFE_MISSION_BSK_LINK_AUTHORITY_STATE_TLM_TOPICID 226
+
 #endif /* ORRERY_PART_TOPICIDS_H */

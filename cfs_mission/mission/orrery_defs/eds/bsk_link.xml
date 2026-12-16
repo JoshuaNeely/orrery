@@ -456,6 +456,38 @@
         </EntryList>
       </ContainerDataType>
 
+      <!-- cFS -> Basilisk: one plant law changing hands, egressed on the frame it
+           takes effect (fcs holds the ask until ApplyFrame, so the frame IS the
+           switch). It never gates and never acks - it rides the cmd channel as
+           its own ZeroMQ topic, drained between ticks - and it is apply-once: a
+           lost frame is a law that never moved, never a law that flipped twice.
+           Owner names who commands the effector AFTER the switch, because an
+           effector is never free: a law that is off has handed its effector to
+           the bus. The plant answers with the verdict on its own row, refusals
+           counted - the bench, not the craft, reads command against outcome. -->
+      <ContainerDataType name="LawCommand" shortDescription="One plant-law handover: which side commands the effector now">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time at the handover [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame the handover rode" />
+          <Entry name="Law" type="uint64" shortDescription="1 = pointing (wheels), 2 = station-keeping (nozzles)">
+            <EnumeratedValueConstraint>
+              <EnumerationList>
+                <Enumeration label="POINTING" value="1" />
+                <Enumeration label="STATION_KEEPING" value="2" />
+              </EnumerationList>
+            </EnumeratedValueConstraint>
+          </Entry>
+          <Entry name="Owner" type="uint64" shortDescription="who commands the effector from this frame on">
+            <EnumeratedValueConstraint>
+              <EnumerationList>
+                <Enumeration label="LAW" value="1" />
+                <Enumeration label="GROUND" value="2" />
+              </EnumerationList>
+            </EnumeratedValueConstraint>
+          </Entry>
+        </EntryList>
+      </ContainerDataType>
+
       <!-- cFS -> Basilisk: lockstep barrier acknowledgement. fcs answers EVERY
            sensor frame it processes - enabled or not -
            so StepAck{N} proves "the satellite has seen frame N" and the sim
@@ -657,6 +689,47 @@
           <Entry name="Payload" type="DownlinkState" />
         </EntryList>
       </ContainerDataType>
+      <!-- Who commands each effector, and the books behind that verdict. The
+           yard has exactly two commandable effectors, so they are named fields
+           rather than an instance list: a vehicle that mounts one reports the
+           other as UNMOUNTED (0), never as a mode it could be in. An ask is one
+           handover the ground named for THAT effector; honoured is one the plant
+           carried out; the difference is its refusals, so a handover that never
+           arrived shows up as a count that does not close. An order naming an
+           effector this vehicle does not mount - or a law number that is not a
+           law - belongs to no effector, so it lands in RefusedNoEffector. -->
+      <ContainerDataType name="AuthorityState" shortDescription="Effector authority ledger (who commands each effector, asks vs honoured)">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
+          <Entry name="WheelsOwner" type="uint64" shortDescription="who the wheel motor input reads this step">
+            <States>
+              <State name="UNMOUNTED" value="0" />
+              <State name="PLANT_LAW" value="1" />
+              <State name="GROUND" value="2" />
+            </States>
+          </Entry>
+          <Entry name="NozzlesOwner" type="uint64" shortDescription="who the thruster array input reads this step">
+            <States>
+              <State name="UNMOUNTED" value="0" />
+              <State name="PLANT_LAW" value="1" />
+              <State name="GROUND" value="2" />
+            </States>
+          </Entry>
+          <Entry name="WheelsAsks" type="uint64" shortDescription="handovers the ground named for the wheels since t=0" />
+          <Entry name="WheelsHonoured" type="uint64" shortDescription="of those, the grants the plant carried out" />
+          <Entry name="WheelsRefused" type="uint64" shortDescription="asks minus honoured: the plant kept the wheels where they were" />
+          <Entry name="NozzlesAsks" type="uint64" shortDescription="handovers the ground named for the nozzles since t=0" />
+          <Entry name="NozzlesHonoured" type="uint64" shortDescription="of those, the grants the plant carried out" />
+          <Entry name="NozzlesRefused" type="uint64" shortDescription="asks minus honoured, band gates and missing laws included" />
+          <Entry name="RefusedNoEffector" type="uint64" shortDescription="orders naming no mounted effector, or a law number that is not a law: counted for the vehicle, because they belong to none" />
+        </EntryList>
+      </ContainerDataType>
+      <ContainerDataType name="AuthorityStateTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="AuthorityState" />
+        </EntryList>
+      </ContainerDataType>
 
       <ContainerDataType name="AttitudeStateTlm" baseType="CFE_HDR/TelemetryHeader">
         <EntryList>
@@ -700,6 +773,12 @@
       <ContainerDataType name="BurnCommandTlm" baseType="CFE_HDR/TelemetryHeader">
         <EntryList>
           <Entry name="Payload" type="BurnCommand" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="LawCommandTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="LawCommand" />
         </EntryList>
       </ContainerDataType>
 
@@ -841,6 +920,11 @@
               <GenericTypeMap name="TelemetryDataType" type="DownlinkStateTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="AUTHORITY_STATE_TLM" shortDescription="Software bus ingested effector authority ledger" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="AuthorityStateTlm" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="ATTITUDE_STATE_TLM" shortDescription="Software bus ingested star tracker attitude fix (opinion, never truth)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="AttitudeStateTlm" />
@@ -881,6 +965,11 @@
               <GenericTypeMap name="TelemetryDataType" type="BurnCommandTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="LAW_COMMAND_TLM" shortDescription="Software bus law-handover frame from fcs for basilisk (never gates)" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="LawCommandTlm" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="FIT_STATE_TLM" shortDescription="Software bus fit report from bsk_link for obc_hk (never ground)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="FitStateTlm" />
@@ -909,6 +998,7 @@
           <Variable type="BASE_TYPES/uint16" readOnly="true" name="ThermalStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_THERMAL_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="HingeStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_HINGE_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="DownlinkStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_DOWNLINK_STATE_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="AuthorityStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_AUTHORITY_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="AttitudeStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_ATTITUDE_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="OpNavStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_OPNAV_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CamStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CAM_STATE_TLM_TOPICID}" />
@@ -917,6 +1007,7 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CamConfigTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CAM_CONFIG_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CamStorageTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CAM_STORAGE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="BurnCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_BURN_COMMAND_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="LawCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_LAW_COMMAND_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="FitStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_FIT_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSetTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SET_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSyncTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SYNC_TOPICID}" />
@@ -932,6 +1023,7 @@
           <ParameterMap interface="THERMAL_STATE_TLM" parameter="TopicId" variableRef="ThermalStateTlmTopicId" />
             <ParameterMap interface="HINGE_STATE_TLM" parameter="TopicId" variableRef="HingeStateTlmTopicId" />
             <ParameterMap interface="DOWNLINK_STATE_TLM" parameter="TopicId" variableRef="DownlinkStateTlmTopicId" />
+            <ParameterMap interface="AUTHORITY_STATE_TLM" parameter="TopicId" variableRef="AuthorityStateTlmTopicId" />
             <ParameterMap interface="ATTITUDE_STATE_TLM" parameter="TopicId" variableRef="AttitudeStateTlmTopicId" />
             <ParameterMap interface="OPNAV_STATE_TLM" parameter="TopicId" variableRef="OpNavStateTlmTopicId" />
             <ParameterMap interface="CAM_STATE_TLM" parameter="TopicId" variableRef="CamStateTlmTopicId" />
@@ -940,6 +1032,7 @@
             <ParameterMap interface="CAM_CONFIG_TLM" parameter="TopicId" variableRef="CamConfigTlmTopicId" />
             <ParameterMap interface="CAM_STORAGE_TLM" parameter="TopicId" variableRef="CamStorageTlmTopicId" />
             <ParameterMap interface="BURN_COMMAND_TLM" parameter="TopicId" variableRef="BurnCommandTlmTopicId" />
+            <ParameterMap interface="LAW_COMMAND_TLM" parameter="TopicId" variableRef="LawCommandTlmTopicId" />
             <ParameterMap interface="FIT_STATE_TLM" parameter="TopicId" variableRef="FitStateTlmTopicId" />
             <ParameterMap interface="TIME_SET" parameter="TopicId" variableRef="TimeSetTopicId" />
             <ParameterMap interface="TIME_SYNC" parameter="TopicId" variableRef="TimeSyncTopicId" />

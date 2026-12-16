@@ -941,6 +941,51 @@ static void BSK_Link_ForwardCamConfig(const CFE_SB_Buffer_t *BufPtr)
  */
 
 /**
+ * Forward one plant-law handover from the bus out to the Basilisk sim. The
+ * frame IS the switch: fcs egresses it on the frame the order was stamped for,
+ * the sim moves one wire on receipt, and nothing is re-sent - so a lost frame
+ * leaves the effector answering whom it answered, which the plant's mode row
+ * says out loud. */
+static void BSK_Link_ForwardLaw(const CFE_SB_Buffer_t *BufPtr)
+{
+    const CFE_MSG_Message_t *Msg    = &BufPtr->Msg;
+    size_t                   MsgLen = 0;
+    BskLawCmd_Payload_t      Body;
+
+    BSK_LinkAppData.LawRecvCount++;
+
+    CFE_MSG_GetSize(Msg, &MsgLen);
+    if (MsgLen != sizeof(BskLawCmdTlm_t))
+    {
+        BSK_LinkAppData.LawDropCount++;
+        return;
+    }
+    memcpy(&Body, (const uint8 *)Msg + sizeof(CFE_MSG_TelemetryHeader_t), sizeof(Body));
+
+    if (BSK_Link_EgressFrame(&Body, sizeof(Body), BSK_LINK_LAW_TOPIC))
+    {
+        BSK_LinkAppData.LawFwdCount++;
+        CFE_EVS_SendEvent(BSK_LINK_LAW_INF_EID, CFE_EVS_EventType_INFORMATION,
+                          "law handover forwarded t=%.1fs law=%llu owner=%llu frame=%llu total=%lu",
+                          Body.SimTimeS, (unsigned long long)Body.Law,
+                          (unsigned long long)Body.Owner, (unsigned long long)Body.Frame,
+                          (unsigned long)BSK_LinkAppData.LawFwdCount);
+    }
+    else
+    {
+        if (BSK_LinkAppData.LawDropCount == 0)
+        {
+            CFE_EVS_SendEvent(BSK_LINK_EGRESS_ERR_EID, CFE_EVS_EventType_ERROR,
+                              "law handover dropped: no egress capacity (%s)", BSK_LinkCmdEndpoint);
+        }
+        BSK_LinkAppData.LawDropCount++;
+    }
+}
+
+/* --------------------------------------------------------------------------
+ */
+
+/**
  * Forward one per-tick burn frame from the bus out to the Basilisk sim. The
  * frame stream IS the thrust: fcs egresses one frame per sensor frame while a
  * quota is open, the sim buys one tick of thrust per frame received, so a
@@ -2597,6 +2642,16 @@ static int32 BSK_Link_AppInit(void)
         CFE_EVS_SendEvent(BSK_LINK_SUBSCRIBE_ERR_EID, CFE_EVS_EventType_ERROR,
                           "burn frame subscribe failed, status=%08x; burn egress DEAD", (unsigned int)Status);
     }
+    /* Law handover egress. A failed subscribe means the craft moved a law the
+     * world never heard about; the plant's mode row stays what the world says,
+     * and the divergence is the bench's to find. Loud, not fatal. */
+    Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(BSK_LINK_LAW_COMMAND_TLM_MID), BSK_LinkAppData.CmdPipe);
+    if (Status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(BSK_LINK_SUBSCRIBE_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "law handover subscribe failed, status=%08x; law command surface DEAD",
+                          (unsigned int)Status);
+    }
     /* TIME AUTHORITY ground commands. A failed subscribe leaves the clock in
      * the frame's hands forever - a degraded craft, not a broken one, so it
      * is loud, not fatal: without these the ground simply keeps losing the
@@ -2975,6 +3030,10 @@ void BSK_LINK_AppMain(void)
                     {
                         BSK_Link_ForwardBurn(BufPtr);
                     }
+                    else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)BSK_LINK_LAW_COMMAND_TLM_MID)
+                    {
+                        BSK_Link_ForwardLaw(BufPtr);
+                    }
                     else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)BSK_LINK_TIME_SET_MID)
                     {
                         BSK_Link_HandleTimeSet(BufPtr, MsgSize);
@@ -3015,7 +3074,7 @@ void BSK_LINK_AppMain(void)
         OS_TaskDelay(1);
     }
 
-    CFE_ES_WriteToSysLog("BSK_LINK exit: recv=%lu frames=%lu bad=%lu other_topic=%lu torque=%lu/%lu/%lu acks=%lu/%lu/%lu cam=%lu/%lu/%lu burn=%lu/%lu/%lu store=%llu files/%llu B drops=%lu\n",
+    CFE_ES_WriteToSysLog("BSK_LINK exit: recv=%lu frames=%lu bad=%lu other_topic=%lu torque=%lu/%lu/%lu acks=%lu/%lu/%lu cam=%lu/%lu/%lu burn=%lu/%lu/%lu law=%lu/%lu/%lu store=%llu files/%llu B drops=%lu\n",
                          (unsigned long)BSK_LinkAppData.MsgRecvCount,
                          (unsigned long)BSK_LinkAppData.SensorMsgCount,
                          (unsigned long)BSK_LinkAppData.MalformedMsgCount,
@@ -3032,6 +3091,9 @@ void BSK_LINK_AppMain(void)
                          (unsigned long)BSK_LinkAppData.BurnRecvCount,
                          (unsigned long)BSK_LinkAppData.BurnFwdCount,
                          (unsigned long)BSK_LinkAppData.BurnDropCount,
+                         (unsigned long)BSK_LinkAppData.LawRecvCount,
+                         (unsigned long)BSK_LinkAppData.LawFwdCount,
+                         (unsigned long)BSK_LinkAppData.LawDropCount,
                          (unsigned long long)BSK_LinkAppData.FilesStored,
                          (unsigned long long)BSK_LinkAppData.BytesStored,
                          (unsigned long)BSK_LinkAppData.ImgDropCount);

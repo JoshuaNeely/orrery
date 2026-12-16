@@ -257,6 +257,29 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "CumulativeRemovedBits": 2.0e3,
         },
     ),
+    # Who commands each effector and the books behind it: 0 is UNMOUNTED, so the
+    # frame carries a vehicle with nozzles and one without in one layout.
+    "AuthorityState": (
+        "<d10Q",
+        {
+            "SimTimeS": 61.75,
+            "Frame": 61,
+            "WheelsOwner": 1,
+            "NozzlesOwner": 0,
+            "WheelsAsks": 2,
+            "WheelsHonoured": 1,
+            "WheelsRefused": 1,
+            "NozzlesAsks": 0,
+            "NozzlesHonoured": 0,
+            "NozzlesRefused": 0,
+            "RefusedNoEffector": 3,
+        },
+    ),
+    # One plant-law handover: the order the sim's authority door acts on.
+    "LawCommand": (
+        "<dQQQ",
+        {"SimTimeS": 12.5, "Frame": 41, "Law": 2, "Owner": 1},
+    ),
 }
 
 

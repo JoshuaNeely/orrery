@@ -95,9 +95,9 @@ question about the world, not about the operator's console. The rule it leads
 to is the one this document keeps repeating - physics may depend on the FRAME,
 never on an arrival. A command whose effect is timed by arrival enters on
 whichever pipe wake runs first, and binary layout can flip that coin: new
-code in an unrelated app moves the layout. So `FCS_SET_GAIN` and
-`FCS_SET_AUTHORITY` (the stamped sibling of the payloadless ENABLE/DISABLE)
-carry their frame stamp (`ApplyFrame`; 0 or the legacy unstamped length keeps
+code in an unrelated app moves the layout. So `FCS_SET_GAIN`, `FCS_SET_AUTHORITY` (the
+stamped sibling of the payloadless ENABLE/DISABLE) and `FCS_SET_LAW` (which side commands
+one effector) carry their frame stamp (`ApplyFrame`; 0 or the legacy unstamped length keeps
 on-arrival semantics for stored ceremonies): fcs stages the rule, and it
 enters on the wake that processes a sensor frame at or past the stamp - a
 command that arrives early is merely early, and one that arrives late says so
@@ -430,6 +430,33 @@ t=96.9 s, so a finished transfer cannot be mistaken for a cut one.
 `tests/test_downlink_scenario.py` compares the frame with the module's report on every step. Every
 other bench declares no traffic and ships no ledger, which is the same absence the fleet flies: the
 shipped digests do not move.
+
+### Who commands an effector is the world's wiring, and it ships
+
+`FCS SET_LAW` names one plant law and who commands its effector from the stamped frame on:
+the pointing law's torque lands on the wheels, the station-keeping hold's force lands on the
+nozzles. The switch is inside the plant — an effector's command input has one publisher, so
+the door re-points that input between the law and the bus, having first written a benign
+command on the one the effector is about to read. The sim hears the switch as
+`BSK_LINK/LawCommand` (32 bytes), egressed by fcs on the frame the order was stamped for:
+one frame per handover, applied once, never a barrier frame.
+`BSK_LINK/AuthorityState` (88 bytes, registry row `authority`) is that door's ledger — who
+commands each effector now, and per effector the asks the ground named, the grants the plant
+carried out, and the difference.
+
+No truth pair, in the class of `fuel`, `power` and `downlink`: the owner of a wire is the
+simulation's own state, shipped once, so it cannot differ from itself. What the row promises
+is arithmetic, and `tests/test_authority.py` seats it: `asks − honoured = refused` per mounted
+effector, and the frame's counts move by exactly the verdicts the door returned. Measured on
+`twin_ops` with its sensor feed tapped, a re-asserted mode is an ask the plant refuses, so the
+deputy's wheels read (2, 1, 1) after two handovers and one no-op.
+
+Two refusals are about absence rather than authority. A vehicle that mounts no nozzles reports
+`NozzlesOwner = UNMOUNTED` (0) with empty books — never a mode an absent effector is in — and
+an order naming that effector, or a law number that is not a law, raises `RefusedNoEffector`
+and no effector's asks: `chief` carries `RefusedNoEffector = 1` for a hold order it could
+never fill. Because a handover is applied where it arrives, the ledger frame that reports an
+order is the frame of the tick after the one that carried it.
 
 ## What the boundary does not yet hold
 
