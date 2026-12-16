@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from codegen.emit_store import StoreDoorError, store_rows
+from codegen.emit_store import StoreConfigError, store_rows
 from sim.parts import REPO, load_registry
 
 SCENARIOS = REPO / "sim" / "scenarios"
@@ -68,7 +68,7 @@ def test_real_scenarios_keep_their_rows_exact(tmp_path: Path) -> None:
         if "[[store]]" not in scen.read_text(encoding="utf-8"):
             continue
         rows = store_rows(scen)
-        assert rows, f"{scen.name}: declares stores yet the door returns none"
+        assert rows, f"{scen.name}: declares stores yet store_rows returns none"
 
 
 def test_a_foreign_part_flights_the_whole_rule(tmp_path: Path) -> None:
@@ -94,7 +94,7 @@ capacity_files = 8
 
 
 def test_a_writer_without_a_recorder_is_refused(tmp_path: Path) -> None:
-    """A writer with no sized store raises `StoreDoorError`."""
+    """A writer with no sized store raises `StoreConfigError`."""
     reg, scen = (
         _registry(tmp_path),
         _scenario(
@@ -106,12 +106,12 @@ write_rate = 2
 """,
         ),
     )
-    with pytest.raises(StoreDoorError, match=r"tape.*no sized recorder.*probe"):
+    with pytest.raises(StoreConfigError, match=r"tape.*no sized recorder.*probe"):
         store_rows(scen, registry=load_registry(reg))
 
 
 def test_a_recorder_no_part_declares_is_refused(tmp_path: Path) -> None:
-    """A store whose payload no part declares raises `StoreDoorError`."""
+    """A store whose payload no part declares raises `StoreConfigError`."""
     reg, scen = (
         _registry(tmp_path),
         _scenario(
@@ -125,7 +125,7 @@ capacity_files = 8
 """,
         ),
     )
-    with pytest.raises(StoreDoorError, match=r"no part declares.*ghost"):
+    with pytest.raises(StoreConfigError, match=r"no part declares.*ghost"):
         store_rows(scen, registry=load_registry(reg))
 
 
@@ -155,7 +155,7 @@ capacity_files = 513
 """,
         ),
     )
-    with pytest.raises(StoreDoorError, match="beyond its own index"):
+    with pytest.raises(StoreConfigError, match="beyond its own index"):
         store_rows(scen, registry=load_registry(reg))
     scen.write_text(
         """
@@ -173,7 +173,7 @@ capacity_files = 8
 """,
         encoding="utf-8",
     )
-    with pytest.raises(StoreDoorError, match="two truths about one store"):
+    with pytest.raises(StoreConfigError, match="two truths about one store"):
         store_rows(scen, registry=load_registry(reg))
 
 

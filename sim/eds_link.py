@@ -23,7 +23,7 @@ __all__ = [
     "ContactState",
     "ControlModeCommand",
     "DownlinkState",
-    "FitManifest",
+    "EquipmentManifest",
     "HingeState",
     "NavState",
     "OnboardState",
@@ -36,7 +36,7 @@ __all__ = [
     "decode_burn_command",
     "decode_contact_state",
     "decode_downlink_state",
-    "decode_fit_manifest",
+    "decode_equipment_manifest",
     "decode_hinge_state",
     "decode_mode_command",
     "decode_nav_state",
@@ -48,7 +48,7 @@ __all__ = [
     "decode_torque_command",
     "encode_burn_command",
     "encode_container",
-    "encode_fit_manifest",
+    "encode_equipment_manifest",
     "encode_mode_command",
     "encode_sensor_frame",
     "encode_truth_state",
@@ -138,8 +138,8 @@ def encode_sensor_frame(
 
 
 @dataclass(frozen=True)
-class FitManifest:
-    """A decoded ``BSK_LINK/FitManifest``: the equipment the simulation declares installed.
+class EquipmentManifest:
+    """A decoded ``BSK_LINK/EquipmentManifest``: the equipment the simulation declares installed.
 
     ``declared_bits`` follows ``sim.parts.frame_rows`` order; ``registry_hash`` is the
     registry's semantics digest.
@@ -151,11 +151,11 @@ class FitManifest:
     registry_hash: str
     # one mask per slot in sim.parts.id_rows order; bit n is instance id n+1
     declared_ids: tuple[int, ...] = (0, 0, 0, 0)
-    # bit i is sim.parts.fit_type_list()[i]; covers instruments inside bundle rows
+    # bit i is sim.parts.equipment_type_list()[i]; covers instruments inside bundle rows
     declared_types: int = 0
 
 
-def encode_fit_manifest(
+def encode_equipment_manifest(
     sim_time_s: float,
     frame: int,
     declared_bits: int,
@@ -163,7 +163,7 @@ def encode_fit_manifest(
     declared_ids: Iterable[int] = (),
     declared_types: int = 0,
 ) -> Any:  # noqa: ANN401 - stub-less C extension
-    """Build a packed ``BSK_LINK/FitManifest`` (the boot handshake).
+    """Build a packed ``BSK_LINK/EquipmentManifest`` (the boot handshake).
 
     Raises ValueError for more than four ``declared_ids`` masks.
     """
@@ -171,7 +171,7 @@ def encode_fit_manifest(
     ids = list(declared_ids)
     if len(ids) > 4:
         raise ValueError(f"{len(ids)} declared-id masks exceed the manifest's 4 slots")
-    obj = entry("BSK_LINK/FitManifest")()
+    obj = entry("BSK_LINK/EquipmentManifest")()
     obj["SimTimeS"] = float(sim_time_s)
     obj["Frame"] = int(frame)
     obj["DeclaredBits"] = int(declared_bits)
@@ -182,11 +182,11 @@ def encode_fit_manifest(
     return lib.PackedObject(obj)
 
 
-def decode_fit_manifest(payload: bytes) -> FitManifest:
-    """Decode the body of a ``BSK_LINK/FitManifest`` frame."""
+def decode_equipment_manifest(payload: bytes) -> EquipmentManifest:
+    """Decode the body of a ``BSK_LINK/EquipmentManifest`` frame."""
     lib = _lib()
-    obj = entry("BSK_LINK/FitManifest")(lib.PackedObject(payload))
-    return FitManifest(
+    obj = entry("BSK_LINK/EquipmentManifest")(lib.PackedObject(payload))
+    return EquipmentManifest(
         sim_time_s=float(obj["SimTimeS"]()),
         frame=int(obj["Frame"]()),
         declared_bits=int(obj["DeclaredBits"]()),

@@ -149,13 +149,13 @@ def test_a_craft_that_says_nothing_about_degrees_builds_no_thermal(tmp_path: Pat
     plain = set(fz.ScenarioRunner(config).build().context.modules_by_tag)
     config = load_scenario(_thermal_scenario(tmp_path, sigma=SIGMA_C))
     (sc_cfg,) = config.spacecraft
-    fitted = set(fz.ScenarioRunner(config).build().context.modules_by_tag)
-    assert fitted - plain == {
+    installed = set(fz.ScenarioRunner(config).build().context.modules_by_tag)
+    assert installed - plain == {
         f"{sc_cfg.name}_panel",
         f"{sc_cfg.name}_panel_gauge",
         "eclipse",
-    }, f"thermal joined the simulation as {sorted(fitted - plain)}"
-    assert not plain - fitted, "adding degrees must not displace a module that was there"
+    }, f"thermal joined the simulation as {sorted(installed - plain)}"
+    assert not plain - installed, "adding degrees must not displace a module that was there"
 
 
 def test_the_registry_cap_on_thermometers_is_the_one_that_refuses(

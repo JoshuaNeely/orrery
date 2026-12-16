@@ -37,7 +37,7 @@ _ES_RESERVED = (",", ";", "!")
 _ES_CLASSES = ("CFE_APP", "CFE_TASK", "CFE_LIB", "CFE_DRIVER")
 
 
-class StartupDoorError(ValueError):
+class StartupTableError(ValueError):
     """Raised when a startup table cannot be built."""
 
 
@@ -64,10 +64,12 @@ class AppRow:
 def _checked_field(name: str, field_name: str, value: str) -> str:
     value = value.strip()
     if not value:
-        raise StartupDoorError(f"app {name!r}: empty {field_name}")
+        raise StartupTableError(f"app {name!r}: empty {field_name}")
     for bad in _ES_RESERVED:
         if bad in value:
-            raise StartupDoorError(f"app {name!r}: {field_name} {value!r} carries reserved {bad!r}")
+            raise StartupTableError(
+                f"app {name!r}: {field_name} {value!r} carries reserved {bad!r}"
+            )
     return value
 
 
@@ -96,20 +98,20 @@ def load_apps(path: Path = APPS_REGISTRY, parts: list[Part] | None = None) -> li
         for row in doc.get("app", [])
     ]
     if not rows:
-        raise StartupDoorError(f"{path}: no [[app]] rows - an empty inventory wakes nothing")
+        raise StartupTableError(f"{path}: no [[app]] rows - an empty inventory wakes nothing")
     for row in rows:
         if row.class_name not in _ES_CLASSES:
-            raise StartupDoorError(
+            raise StartupTableError(
                 f"app {row.name!r}: class {row.class_name!r} is not one of {_ES_CLASSES}"
             )
     names = [row.name for row in rows]
     if len(names) != len(set(names)):
-        raise StartupDoorError(f"{path}: duplicate app rows: {names}")
+        raise StartupTableError(f"{path}: duplicate app rows: {names}")
     owned: dict[str, str] = {}
     for row in rows:
         for pkg in row.eds_packages:
             if pkg in owned:
-                raise StartupDoorError(
+                raise StartupTableError(
                     f"{path}: EDS package {pkg!r} owned by both {owned[pkg]!r} and {row.name!r}"
                 )
             owned[pkg] = row.name
@@ -117,20 +119,20 @@ def load_apps(path: Path = APPS_REGISTRY, parts: list[Part] | None = None) -> li
     for row in rows:
         for want in row.requires:
             if want not in by_name:
-                raise StartupDoorError(f"app {row.name!r} requires {want!r}: not in the inventory")
+                raise StartupTableError(f"app {row.name!r} requires {want!r}: not in the inventory")
     declared = [row.name for row in rows if not row.baseline]
     brought = {
         app for part in (parts if parts is not None else load_registry()) for app in part.fsw_apps
     }
     unclaimed = sorted(set(declared) - brought)
     if unclaimed:
-        raise StartupDoorError(
+        raise StartupTableError(
             f"{path}: declared apps no part brings onto a vehicle: {unclaimed} "
             "- no scenario could ever wake them (registry/parts.toml fsw_apps)"
         )
     unknown = sorted(brought - set(names))
     if unknown:
-        raise StartupDoorError(f"{path}: parts bring apps the inventory lacks: {unknown}")
+        raise StartupTableError(f"{path}: parts bring apps the inventory lacks: {unknown}")
     return rows
 
 
@@ -152,19 +154,19 @@ def select_apps(
         selected = list(apps)
     else:
         if vehicle is None:
-            raise StartupDoorError("a per-vehicle table needs --vehicle (or write all)")
+            raise StartupTableError("a per-vehicle table needs --vehicle (or write all)")
         with scenario.open("rb") as fh:
             doc = tomllib.load(fh)
         mounted = _vehicle_mounted_types(doc, vehicle)
         if not any(craft.get("name") == vehicle for craft in doc.get("spacecraft", [])):
-            raise StartupDoorError(f"{scenario.name}: no [[spacecraft]] named {vehicle!r}")
+            raise StartupTableError(f"{scenario.name}: no [[spacecraft]] named {vehicle!r}")
         woken = declared_apps(parts, mounted)
         selected = [row for row in apps if row.baseline or row.name in woken]
     names = {row.name for row in selected}
     for row in selected:
         missing = [want for want in row.requires if want not in names]
         if missing:
-            raise StartupDoorError(
+            raise StartupTableError(
                 f"{vehicle or 'union'}: app {row.name!r} requires {missing} - "
                 "the scenario asks for a service its wake list cannot serve"
             )
@@ -207,7 +209,7 @@ def write_yard(out_dir: Path, scenario: Path, vehicles: list[str] | None = None)
         names = {c.name for c in crafts}
         for want in vehicles:
             if want not in names:
-                raise StartupDoorError(f"{scenario.name}: no [[spacecraft]] named {want!r}")
+                raise StartupTableError(f"{scenario.name}: no [[spacecraft]] named {want!r}")
         crafts = [c for c in crafts if c.name in set(vehicles)]
     written = []
     for craft in crafts:
@@ -252,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
         help="one vehicle: print its table, or narrow --write/--check to it (the factory face)",
     )
     parser.add_argument(
-        "--write", type=Path, metavar="DIR", help="land per-vehicle tables (the yard door's step)"
+        "--write", type=Path, metavar="DIR", help="write per-vehicle tables (run by fleet.sh up)"
     )
     parser.add_argument(
         "--check", type=Path, metavar="DIR", help="recompute and compare the landed tables"
@@ -262,14 +264,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.write:
             if not args.scenario:
-                raise StartupDoorError("--write needs --scenario: a union has no vehicles")
+                raise StartupTableError("--write needs --scenario: a union has no vehicles")
             only = [args.vehicle] if args.vehicle else None
             for path in write_yard(args.write, args.scenario, only):
                 print(f"landed {path}")
             return 0
         if args.check:
             if not args.scenario:
-                raise StartupDoorError("--check needs --scenario")
+                raise StartupTableError("--check needs --scenario")
             problems = check_yard(
                 args.check, args.scenario, [args.vehicle] if args.vehicle else None
             )
@@ -280,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if problems else 0
         sys.stdout.write(startup_table(load_apps(), load_registry(), args.scenario, args.vehicle))
         return 0
-    except StartupDoorError as exc:
+    except StartupTableError as exc:
         print(f"emit_startup: {exc}", file=sys.stderr)
         return 1
 

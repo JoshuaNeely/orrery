@@ -16,7 +16,7 @@ from bskforge.loader import validate_scenario
 from codegen.eds_sources import CFS
 from sim import forge_scenario as fz
 from sim.eds_link import available, decode_contact_state
-from sim.parts import fit_bit
+from sim.parts import equipment_bit
 
 pytestmark = [
     pytest.mark.skipif(not CFS.is_dir(), reason="cFS is not fetched: run scripts/fetch_cfs.sh"),
@@ -104,7 +104,7 @@ def fly_first_vehicle(config: Any) -> tuple[fz.ForgeBody, Any]:  # noqa: ANN401
     return body, ctx
 
 
-def verdict_msgs(ctx: Any, vehicle_name: str) -> list[Any]:  # noqa: ANN401
+def result_msgs(ctx: Any, vehicle_name: str) -> list[Any]:  # noqa: ANN401
     """Return the AccessMsgs for one vehicle across its stations."""
     return [msg for (_, veh), msg in ctx.ground_access_msgs.items() if veh == vehicle_name]
 
@@ -115,21 +115,21 @@ class TestAbsenceRule:
     def test_no_reference_no_frame_no_claim(self) -> None:
         """No access messages, no CONTACTSTATE observer, and no equipment bit."""
         body, ctx = fly_first_vehicle(doc([vehicle("sc1", 0.0, [])]))
-        assert verdict_msgs(ctx, "sc1") == []
+        assert result_msgs(ctx, "sc1") == []
         assert body.has_sim_contact is False
         observers = fz.sim_observers(body, lambda: (0.0, 0))
         assert "CONTACTSTATE" not in observers
-        assert body.declared_fit() & fit_bit("contact") == 0
+        assert body.declared_equipment() & equipment_bit("contact") == 0
 
 
-class TestVerdict:
+class TestResult:
     """One station, one vehicle."""
 
     def test_overhead_station_reads_near_nadir(self) -> None:
         """Directly overhead: visible, elevation near 90 deg, range near altitude."""
         body, _ = fly_first_vehicle(doc([vehicle("sc1", 0.0, ["site"])], [station("site", 0.0)]))
         assert body.has_sim_contact is True
-        assert body.declared_fit() & fit_bit("contact") != 0
+        assert body.declared_equipment() & equipment_bit("contact") != 0
         frame = decode_contact_state(body.contact_state_bytes(1.0, 1))
         assert frame.visible == 1
         assert frame.best_elevation_deg > 80.0
@@ -155,11 +155,11 @@ class TestUnionRule:
                 [station("bright", 0.0), station("dark", 180.0)],
             )
         )
-        assert len(verdict_msgs(ctx, "sc1")) == 2
-        verdicts = [msg.read() for msg in verdict_msgs(ctx, "sc1")]
+        assert len(result_msgs(ctx, "sc1")) == 2
+        results = [msg.read() for msg in result_msgs(ctx, "sc1")]
         frame = decode_contact_state(body.contact_state_bytes(1.0, 1))
         assert frame.visible == 1  # OR: the bright site alone carries it
-        expected = max(math.degrees(float(v.elevation)) for v in verdicts)
+        expected = max(math.degrees(float(v.elevation)) for v in results)
         assert frame.best_elevation_deg == pytest.approx(expected, abs=1e-9)
 
     def test_all_dark_reports_the_least_dark(self) -> None:
@@ -171,9 +171,9 @@ class TestUnionRule:
             )
         )
         frame = decode_contact_state(body.contact_state_bytes(1.0, 1))
-        verdicts = [float(v.elevation) for v in (msg.read() for msg in verdict_msgs(ctx, "sc1"))]
+        results = [float(v.elevation) for v in (msg.read() for msg in result_msgs(ctx, "sc1"))]
         assert frame.visible == 0
-        assert frame.best_elevation_deg == pytest.approx(math.degrees(max(verdicts)), abs=1e-9)
+        assert frame.best_elevation_deg == pytest.approx(math.degrees(max(results)), abs=1e-9)
         assert frame.best_elevation_deg < 0.0
 
 

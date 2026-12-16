@@ -20,8 +20,8 @@ import zmq
 
 from codegen.eds2cosmos import (
     TRUTH_CONTACT_PACKET_ID,
-    TRUTH_GATE_PACKET_ID,
     TRUTH_HEADER_BYTES,
+    TRUTH_LINK_PACKET_ID,
     TRUTH_PACKET_ID,
 )
 from sim.fleet import ports
@@ -32,7 +32,7 @@ assert TRUTH_HEADER_BYTES == 4  # length field counts octets after the 4-byte he
 HEARTBEAT_S = 30.0
 CONTACT_FMT = "<dQQdd" + "ddddQ"  # contact state + RF link budget, 80 B
 CONTACT_BYTES = struct.calcsize(CONTACT_FMT)
-GATE_FMT = "<QQQdQQ"  # BSK_LINK/GateState, field order of the EDS container
+LINK_STATE_FMT = "<QQQdQQ"  # BSK_LINK/LinkState, field order of the EDS container
 
 # Packet id per ZMQ topic; frames on any other topic are dropped and logged.
 PACKET_IDS = {TOPIC_TRUTH: TRUTH_PACKET_ID, TOPIC_TRUTH_CONTACT: TRUTH_CONTACT_PACKET_ID}
@@ -41,7 +41,7 @@ PACKET_IDS = {TOPIC_TRUTH: TRUTH_PACKET_ID, TOPIC_TRUTH_CONTACT: TRUTH_CONTACT_P
 DARK_WORDS = {0: "LINK", 1: "BELOW HORIZON", 2: "BELOW MARGIN"}
 
 
-def gate_open(contact_seen: bool, dark_code: int, bypass: bool) -> bool:
+def in_contact(contact_seen: bool, dark_code: int, bypass: bool) -> bool:
     """Return True when frames may pass: no contact row yet, code 0 (LINK), or bypassed.
 
     Mirrors the gs_tcp contact rule in C; the two must stay identical.
@@ -49,7 +49,7 @@ def gate_open(contact_seen: bool, dark_code: int, bypass: bool) -> bool:
     return (not contact_seen) or dark_code == 0 or bypass
 
 
-def read_gate_flag(path: str) -> tuple[bool, bool]:
+def read_contact_flag(path: str) -> tuple[bool, bool]:
     """Read the bypass flag file and return (force, present).
 
     A missing file leaves the environment setting in force; an unparsable file means enforce.
@@ -63,21 +63,21 @@ def read_gate_flag(path: str) -> tuple[bool, bool]:
     return (first[0] == "force-link") if first else False, True
 
 
-def pack_gate_state(
+def pack_link_state(
     force_linked: bool,
     source: int,
     last_visible: bool,
-    verdict_sim_time_s: float,
+    result_sim_time_s: float,
     rows_seen: int,
     frames_dropped: int,
 ) -> bytes:
-    """Encode the GATE_STATE_TLM payload in ``BSK_LINK/GateState`` field order."""
+    """Encode the LINK_STATE_TLM payload in ``BSK_LINK/LinkState`` field order."""
     return struct.pack(
-        GATE_FMT,
+        LINK_STATE_FMT,
         1 if force_linked else 0,
         source,
         1 if last_visible else 0,
-        verdict_sim_time_s,
+        result_sim_time_s,
         rows_seen,
         frames_dropped,
     )
@@ -106,17 +106,17 @@ class TruthGateway:
         self.unknown_topics: set[bytes] = set()
 
         # Contact state, same rule as gs_tcp.
-        self.flag_path = os.environ.get("ORRERY_LINK_GATE_FILE", "")
-        self.bypass = os.environ.get("ORRERY_LINK_GATE", "") == "force-link"
+        self.flag_path = os.environ.get("ORRERY_LINK_CONTACT_FILE", "")
+        self.bypass = os.environ.get("ORRERY_LINK_CONTACT", "") == "force-link"
         self.bypass_source = 1 if self.bypass else 0  # 0 default, 1 env, 2 file
         self.contact_seen = False
         self.visible = False
         self.dark_code = 0
-        self.verdict_sim_time_s = 0.0
+        self.result_sim_time_s = 0.0
         self.rows_seen = 0
         self.frames_dropped = 0
         self._last_flag_check = 0.0
-        self._last_gate_emit = 0.0
+        self._last_link_emit = 0.0
         self._short_row_warned = False
 
         self._context = zmq.Context.instance()
@@ -138,7 +138,7 @@ class TruthGateway:
         self._clients: dict[int, socket.socket] = {}
         self._log(
             f"truth gateway up: zmq tcp://127.0.0.1:{block.truth} -> "
-            f"tcp 0.0.0.0:{block.truth_tcp} (telemetry-only); link gate "
+            f"tcp 0.0.0.0:{block.truth_tcp} (telemetry-only); link contact "
             f"{'FORCE-LINK' if self.bypass else 'enforce'} boot, flag file "
             f"{self.flag_path or 'unset'} (arms only on a contact row)"
         )
@@ -213,46 +213,46 @@ class TruthGateway:
                 self._drop(fd)
 
     def _open(self) -> bool:
-        return gate_open(self.contact_seen, self.dark_code, self.bypass)
+        return in_contact(self.contact_seen, self.dark_code, self.bypass)
 
-    def _emit_gate_state(self) -> None:
+    def _emit_link_state(self) -> None:
         """Send the contact state packet, only while in contact."""
-        self._last_gate_emit = time.monotonic()
+        self._last_link_emit = time.monotonic()
         self._broadcast(
             build_frame(
-                pack_gate_state(
+                pack_link_state(
                     self.bypass,
                     self.bypass_source,
                     self.visible,
-                    self.verdict_sim_time_s,
+                    self.result_sim_time_s,
                     self.rows_seen,
                     self.frames_dropped,
                 ),
-                TRUTH_GATE_PACKET_ID,
+                TRUTH_LINK_PACKET_ID,
             )
         )
 
-    def _service_gate(self) -> None:
+    def _service_contact(self) -> None:
         """Re-read the bypass flag about once a second and send the periodic contact state."""
         now = time.monotonic()
         if now - self._last_flag_check >= 1.0:
             self._last_flag_check = now
-            force, present = read_gate_flag(self.flag_path)
+            force, present = read_contact_flag(self.flag_path)
             if present and force != self.bypass:
                 self.bypass = force
                 self.bypass_source = 2
                 self._log(
-                    f"LINK GATE bypass {'ENGAGED' if force else 'released'} (flag file): "
+                    f"CONTACT bypass {'ENGAGED' if force else 'released'} (flag file): "
                     + (
                         "comms forced while the horizon may disagree"
                         if force
-                        else "back to the verdict"
+                        else "back to the result"
                     )
                 )
                 if self._open():
-                    self._emit_gate_state()  # report a bypass change immediately
-        if self.contact_seen and self._open() and now - self._last_gate_emit >= HEARTBEAT_S:
-            self._emit_gate_state()
+                    self._emit_link_state()  # report a bypass change immediately
+        if self.contact_seen and self._open() and now - self._last_link_emit >= HEARTBEAT_S:
+            self._emit_link_state()
 
     def _note_contact_row(self, payload: bytes) -> None:
         """Update contact state from a contact row before deciding whether that row passes.
@@ -279,7 +279,7 @@ class TruthGateway:
         ) = struct.unpack(CONTACT_FMT, payload)
         was = self._open()
         self.rows_seen += 1
-        self.verdict_sim_time_s = sim_time_s
+        self.result_sim_time_s = sim_time_s
         if (
             self.contact_seen
             and self.dark_code != 0
@@ -290,7 +290,7 @@ class TruthGateway:
             old_word = DARK_WORDS.get(self.dark_code, "UNKNOWN DARK")
             new_word = DARK_WORDS.get(int(dark_code), "UNKNOWN DARK")
             self._log(
-                f"LINK GATE dark REASON {old_word} -> {new_word} "
+                f"CONTACT dark REASON {old_word} -> {new_word} "
                 f"(cnr={cnr_db:.1f} dB, margin={margin_db:.1f} dB)"
             )
         self.visible = bool(visible)
@@ -298,17 +298,17 @@ class TruthGateway:
         armed_now = not self.contact_seen
         self.contact_seen = True
         if armed_now:
-            self._log("LINK GATE armed: the world now speaks of the horizon")
+            self._log("CONTACT armed: the world now speaks of the horizon")
         now = self._open()
         if was and not now:
             self._log(
-                f"LINK GATE OUT OF CONTACT ({DARK_WORDS.get(dark_code, 'UNKNOWN DARK')}): "
+                f"CONTACT LOST ({DARK_WORDS.get(dark_code, 'UNKNOWN DARK')}): "
                 f"the truth stream goes dark (cnr={cnr_db:.1f} dB, "
                 f"margin={margin_db:.1f} dB)"
             )
         elif not was and now:
-            self._log(f"LINK GATE IN CONTACT: truth restored (cnr={cnr_db:.1f} dB)")
-            self._emit_gate_state()
+            self._log(f"CONTACT ACQUIRED: truth restored (cnr={cnr_db:.1f} dB)")
+            self._emit_link_state()
 
     def request_stop(self) -> None:
         """Stop the pump loop in-process, as SIGTERM does; used by tests."""
@@ -340,12 +340,12 @@ class TruthGateway:
                 elif fd in self._clients:
                     self._serve_client_read(fd)
             self._drain_sub()
-            self._service_gate()
+            self._service_contact()
             if time.monotonic() - last_beat >= HEARTBEAT_S:
                 last_beat = time.monotonic()
                 if self.frames or self._clients:
                     self._log(
-                        f"frames={self.frames} dropped_closed_gate={self.frames_dropped} "
+                        f"frames={self.frames} dropped_out_of_contact={self.frames_dropped} "
                         f"clients={len(self._clients)} stray_inbound_bytes={self.stray_bytes}"
                     )
         self.close()

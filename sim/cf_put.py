@@ -361,7 +361,7 @@ def wait_for(
         if not shipped(row, expect_bytes):
             raise CraftRefused(
                 f"transaction {txn} moved {row.get('progress') if row else 'no'} bytes of "
-                f"{expect_bytes}: the verdict is clean and the file is not the file. A source "
+                f"{expect_bytes}: the result is clean and the file is not the file. A source "
                 f"the engine cannot open ships empty and reports DATA_COMPLETE - log row "
                 + json.dumps(row, sort_keys=True)
             )
@@ -432,7 +432,7 @@ REFUSAL_CASES: tuple[tuple[str, str], ...] = (
 )
 
 
-def refusal_verdict(dest: str, rules: NameRules | None = None) -> str:
+def refusal_result(dest: str, rules: NameRules | None = None) -> str:
     """'ok' or the name of the rule ``dest`` breaks, using :func:`check_destination`."""
     try:
         check_destination(dest, rules)
@@ -461,7 +461,7 @@ def refusal_demo() -> int:
     )
     failed = 0
     for dest, want in REFUSAL_CASES:
-        got = refusal_verdict(dest, rules)
+        got = refusal_result(dest, rules)
         ok = got == want
         failed += 0 if ok else 1
         basename = dest.rsplit("/", 1)[-1]
@@ -488,19 +488,19 @@ def main(argv: list[str]) -> int:
         if len(argv) != 2:
             print("--name wants one path", file=sys.stderr)
             return 2
-        verdict = refusal_verdict(argv[1])
-        print(f"{argv[1]}: {verdict}")
-        return 0 if verdict == "ok" else 1
+        result = refusal_result(argv[1])
+        print(f"{argv[1]}: {result}")
+        return 0 if result == "ok" else 1
     if argv[0] == "--put":
         if len(argv) != 3:
             print("--put wants <local-file> <craft-destination>", file=sys.stderr)
             return 2
         try:
-            verdict = put(Path(argv[1]), argv[2])
+            result = put(Path(argv[1]), argv[2])
         except (CfPutError, CraftRefused) as exc:
             print(f"PUT refused: {exc}", file=sys.stderr)
             return 1
-        print(json.dumps(verdict, sort_keys=True))
+        print(json.dumps(result, sort_keys=True))
         return 0
     print(f"unknown mode {argv[0]!r}; try --help", file=sys.stderr)
     return 2

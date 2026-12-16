@@ -88,7 +88,7 @@ def test_the_only_refusal_left_is_the_wire_itself() -> None:
     except AtsComposeError as held:
         assert "4294967295" in str(held) and "u32" in str(held)
         return
-    raise AssertionError("a tag of 2^32 s composed: the ceiling door is open")
+    raise AssertionError("a tag of 2^32 s composed: the ceiling check is open")
 
 
 def test_tag_order_survives_the_widening() -> None:
@@ -133,7 +133,7 @@ def test_the_jump_evs_prints_through_the_rule_not_by_hand() -> None:
     )
 
 
-def test_the_runtime_model_door_speaks_the_graft_wire() -> None:
+def test_the_runtime_model_check_speaks_the_graft_wire() -> None:
     """`build_eds` decodes SC_HK NextAtsTime as 64 bits from the patched sc.xml.
 
     A 32-bit field would shift every later SC_HK field by 4 bytes.

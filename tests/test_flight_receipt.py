@@ -19,8 +19,8 @@ from sim.flight_receipt import (
     healthy_for,
     main,
     parse_closing,
+    result_for,
     summary_line,
-    verdict_for,
     write_receipt,
 )
 
@@ -113,11 +113,11 @@ def test_the_summary_refuses_to_call_a_stale_run_clean() -> None:
 
 
 def test_a_stall_is_never_called_a_finish() -> None:
-    """verdict_for maps exit code and markers to ok, stalled or failed."""
-    assert verdict_for(0, ["FLEET RUN OK"]) == "ok"
-    assert verdict_for(2, ["LOCKSTEP STALL"]) == "stalled"
-    assert verdict_for(2, []) == "failed"
-    assert verdict_for(None, []) == "failed"
+    """result_for maps exit code and markers to ok, stalled or failed."""
+    assert result_for(0, ["FLEET RUN OK"]) == "ok"
+    assert result_for(2, ["LOCKSTEP STALL"]) == "stalled"
+    assert result_for(2, []) == "failed"
+    assert result_for(None, []) == "failed"
 
 
 def test_a_lost_frame_store_is_recorded_rather_than_hidden(tmp_path: Path) -> None:
@@ -130,7 +130,7 @@ def test_a_lost_frame_store_is_recorded_rather_than_hidden(tmp_path: Path) -> No
 def test_the_summary_says_frames_only_when_there_are_frames() -> None:
     """The summary line omits the frame count when no store was copied."""
     payload = {
-        "flight": {"exit_code": 0, "verdict": "ok", "sim_time_s": None},
+        "flight": {"exit_code": 0, "result": "ok", "sim_time_s": None},
         "world": {
             "link": {"stale": 0, "foreign": 0, "bad": 0, "retransmits": 0},
             "digests": {"chief": "1" * 64},
@@ -139,7 +139,7 @@ def test_the_summary_says_frames_only_when_there_are_frames() -> None:
     }
     line = summary_line(payload)
     assert "frames" not in line
-    assert "verdict=ok" in line and "stale=0" in line and "digests=1" in line
+    assert "result=ok" in line and "stale=0" in line and "digests=1" in line
 
 
 def test_show_reads_a_written_report_back(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
@@ -147,7 +147,7 @@ def test_show_reads_a_written_report_back(tmp_path: Path, capsys: pytest.Capture
     side = write_receipt(tmp_path, _payload())
     assert main(["--show", str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    assert "verdict=ok" in out and "stale=0" in out and str(side) in out
+    assert "result=ok" in out and "stale=0" in out and str(side) in out
 
 
 def test_show_names_the_directory_when_the_receipt_is_missing(
@@ -172,7 +172,7 @@ def test_a_receipt_survives_a_frame_store_that_cannot_be_copied(
 
     payload = collect("false", "orrery-world", sim, out)
 
-    assert payload["flight"]["verdict"] == "ok"
+    assert payload["flight"]["result"] == "ok"
     assert payload["flight"]["sim_sha256"] and len(payload["flight"]["sim_sha256"]) == 64
     assert [s["camera"] for s in payload["store"]] == ["0", "1"]
     assert all("error" in s for s in payload["store"])
@@ -196,7 +196,7 @@ def _payload() -> dict[str, Any]:
     return {
         "flight": {
             "exit_code": 0,
-            "verdict": "ok",
+            "result": "ok",
             "sim_time_s": 2700,
             "finished_utc": "2026-12-11T17:05:12Z",
         },

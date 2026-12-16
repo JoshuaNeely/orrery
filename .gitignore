@@ -48,7 +48,7 @@ logs/
 .rate-dump
 
 # The yard's own directory (STATE_DIR): pid files, sim and truth logs, the
-# generated compose overlay, renderer records, contact-gate flags, mission
+# generated compose overlay, renderer records, contact flags, mission
 # evidence. `fleet.sh` writes it, `fleet.sh down` sweeps the parts that belong
 # to one flight - never tracked, never shipped, never a scenario fact.
 state/

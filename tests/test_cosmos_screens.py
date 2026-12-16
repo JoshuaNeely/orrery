@@ -88,14 +88,14 @@ def test_every_screen_row_resolves(defs_by_target: dict[str, dict[str, set[str]]
 
 def test_the_resolver_actually_refuses(defs_by_target: dict[str, dict[str, set[str]]]) -> None:
     """`unknown_row` rejects an unknown target, packet and item."""
-    good = 'LABELVALUE TRUTH_CHIEF GATE_STATE_TLM FORCE_LINKED "x"'
+    good = 'LABELVALUE TRUTH_CHIEF LINK_STATE_TLM FORCE_LINKED "x"'
     assert unknown_row(good, defs_by_target) is None
     assert "no defs" in str(unknown_row("LABELVALUE NOPE_TGT PKT ITEM", defs_by_target))
     assert "not a def packet" in str(
-        unknown_row("LABELVALUE TRUTH_CHIEF GATE_STAE_TLM FORCE_LINKED", defs_by_target)
+        unknown_row("LABELVALUE TRUTH_CHIEF LINK_STAET_TLM FORCE_LINKED", defs_by_target)
     )
     assert "carries no" in str(
-        unknown_row("LABELVALUE TRUTH_CHIEF GATE_STATE_TLM FORCES_LINKED", defs_by_target)
+        unknown_row("LABELVALUE TRUTH_CHIEF LINK_STATE_TLM FORCES_LINKED", defs_by_target)
     )
 
 
@@ -121,11 +121,11 @@ def test_the_command_count_screen_is_the_account(
         "MET_SECS_AT_BOOT",
         "ENFORCEMENT",
     }
-    doors = {
+    paths = {
         "SAT_CHIEF": "GS_TCP_INT",
         "SAT_DEPUTY": "GS_TCP2_INT",
     }
-    for target, interface in doors.items():
+    for target, interface in paths.items():
         screen = TARGETS / target / "screens" / "command_count.txt"
         assert screen.is_file(), (
             f"{target} has no command_count screen: the count is invisible to operators"
@@ -152,11 +152,11 @@ def test_the_command_count_screen_is_the_account(
             ),
             (
                 "unauthorized",
-                "and so is the API's refusal of it: no script, no door (measured, not assumed)",
+                "and so is the API's refusal of it: no script, no path (measured, not assumed)",
             ),
             (
                 "request id",
-                "the fake door's reply is a request id, not a counter (measured, not assumed)",
+                "the fake path's reply is a request id, not a counter (measured, not assumed)",
             ),
             (
                 "Details",
@@ -166,15 +166,15 @@ def test_the_command_count_screen_is_the_account(
             ("replayed", "the limit is stated: a stream is refused, not a decision"),
             (
                 "WRITTEN, never OBEYED",
-                "the command reply is no verdict: it says bytes left, not that the craft obeyed",
+                "the command reply is no result: it says bytes left, not that the craft obeyed",
             ),
         ]:
             assert needle in text, f"{target}: {claim} ({needle!r})"
         # A line mentioning `interface_cmd ... GCC_SYNC` must say it returns only a request id.
         for line in text.splitlines():
             if "interface_cmd" in line and "GCC_SYNC" in line:
-                assert "request id" in line or "not a door" in line.lower(), (
-                    f"{target}: {line.strip()[:80]} promises a door the station does not answer"
+                assert "request id" in line or "not a path" in line.lower(), (
+                    f"{target}: {line.strip()[:80]} promises a path the station does not answer"
                 )
 
 
@@ -204,23 +204,23 @@ def test_screens_stay_the_indicator() -> None:
 def test_the_link_contact_screen_is_the_indicator(
     defs_by_target: dict[str, dict[str, set[str]]],
 ) -> None:
-    """Both truth targets have a link_gate screen showing the GATE_STATE_TLM rows."""
+    """Both truth targets have a link_contact screen showing the LINK_STATE_TLM rows."""
     wanted = {
         "FORCE_LINKED",
-        "GATE_SOURCE",
+        "CONTACT_SOURCE",
         "LAST_VISIBLE",
         "ROWS_SEEN",
         "FRAMES_DROPPED",
     }
     for target in ("TRUTH_CHIEF", "TRUTH_DEPUTY"):
-        screen = TARGETS / target / "screens" / "link_gate.txt"
-        assert screen.is_file(), f"{target} has no link_gate screen"
+        screen = TARGETS / target / "screens" / "link_contact.txt"
+        assert screen.is_file(), f"{target} has no link_contact screen"
         shown = {
             hit.group(3)
             for hit in (
                 LABELVALUE.match(line) for line in screen.read_text(encoding="utf-8").splitlines()
             )
-            if hit and hit.group(2) == "GATE_STATE_TLM"
+            if hit and hit.group(2) == "LINK_STATE_TLM"
         }
-        assert wanted <= shown, f"{target}: the gate screen lost {wanted - shown}"
-        assert "GATE_STATE_TLM" in defs_by_target[target], "the defs do not carry the gate row"
+        assert wanted <= shown, f"{target}: the link screen lost {wanted - shown}"
+        assert "LINK_STATE_TLM" in defs_by_target[target], "the defs do not carry the link row"

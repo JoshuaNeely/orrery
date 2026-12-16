@@ -10,7 +10,7 @@ import pytest
 from codegen.eds2cosmos import (
     TRUTH_CONTACT_CONTAINER,
     TRUTH_CONTAINER,
-    TRUTH_GATE_CONTAINER,
+    TRUTH_LINK_CONTAINER,
     TRUTH_PKG,
     _cfs_sha,
     build_eds,
@@ -73,7 +73,7 @@ def test_truth_defs_are_their_own_golden(eds: Eds) -> None:
             eds.leaf(TRUTH_CONTAINER, TRUTH_PKG),
             target=target,
             contact_items=eds.leaf(TRUTH_CONTACT_CONTAINER, TRUTH_PKG),
-            gate_items=eds.leaf(TRUTH_GATE_CONTAINER, TRUTH_PKG),
+            link_items=eds.leaf(TRUTH_LINK_CONTAINER, TRUTH_PKG),
         )
         on_disk = {path.name: path.read_text(encoding="utf-8") for path in _defs(target)}
         assert list(on_disk) == [f"{target.lower()}_tlm_def.txt"], "the truth side has no cmd def"

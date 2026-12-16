@@ -182,7 +182,7 @@ def test_exhibit_packets_are_what_the_ground_reads(part: Part) -> None:
     iface = part.exhibit.flight_packet.removeprefix("BSK_LINK_")
     assert f'Interface name="{iface}"' in interfaces, (
         f"{part.name}: {part.exhibit.flight_packet} has no EDS interface - "
-        "no COSMOS def, no beacon slot, the acceptance check would sample a "
+        "no COSMOS def, no downlink slot, the acceptance check would sample a "
         "packet that cannot exist"
     )
     assert part.exhibit.truth_packet == "TRUTH_STATE_TLM"
@@ -319,9 +319,9 @@ def test_instance_field_is_a_real_container_entry(part: Part) -> None:
 
 def test_presence_type_order_is_the_pinned_vocabulary() -> None:
     """The equipment type order is the sorted catalog listed here."""
-    from sim.parts import fit_type_list
+    from sim.parts import equipment_type_list
 
-    assert fit_type_list(PARTS) == [
+    assert equipment_type_list(PARTS) == [
         "camera",
         "coarseSunSensor",
         "fuel_tank",
@@ -336,20 +336,20 @@ def test_presence_type_order_is_the_pinned_vocabulary() -> None:
 
 
 def test_generated_presence_header_spells_every_type() -> None:
-    """orrery_fit_types.h defines each type's bit as transcribed here."""
-    header = (MISSION_DEFS / "inc" / "orrery_fit_types.h").read_text()
+    """orrery_equipment_types.h defines each type's bit as transcribed here."""
+    header = (MISSION_DEFS / "inc" / "orrery_equipment_types.h").read_text()
     expected = {
-        "BSK_FIT_TYPE_CAMERA": 0,
-        "BSK_FIT_TYPE_COARSE_SUN_SENSOR": 1,
-        "BSK_FIT_TYPE_FUEL_TANK": 2,
-        "BSK_FIT_TYPE_GPS_RECEIVER": 3,
-        "BSK_FIT_TYPE_HINGE": 4,
-        "BSK_FIT_TYPE_MAGNETOMETER": 5,
-        "BSK_FIT_TYPE_POWER": 6,
-        "BSK_FIT_TYPE_REACTION_WHEELS": 7,
-        "BSK_FIT_TYPE_STAR_TRACKER": 8,
-        "BSK_FIT_TYPE_THERMAL": 9,
-        "BSK_LINK_FIT_TYPE_COUNT": 10,
+        "BSK_EQUIPMENT_TYPE_CAMERA": 0,
+        "BSK_EQUIPMENT_TYPE_COARSE_SUN_SENSOR": 1,
+        "BSK_EQUIPMENT_TYPE_FUEL_TANK": 2,
+        "BSK_EQUIPMENT_TYPE_GPS_RECEIVER": 3,
+        "BSK_EQUIPMENT_TYPE_HINGE": 4,
+        "BSK_EQUIPMENT_TYPE_MAGNETOMETER": 5,
+        "BSK_EQUIPMENT_TYPE_POWER": 6,
+        "BSK_EQUIPMENT_TYPE_REACTION_WHEELS": 7,
+        "BSK_EQUIPMENT_TYPE_STAR_TRACKER": 8,
+        "BSK_EQUIPMENT_TYPE_THERMAL": 9,
+        "BSK_LINK_EQUIPMENT_TYPE_COUNT": 10,
     }
     for macro, bit in expected.items():
         assert re.search(rf"#define {macro} {bit}\n", header), f"{macro} != {bit}"
@@ -357,20 +357,20 @@ def test_generated_presence_header_spells_every_type() -> None:
 
 def test_obc_hk_presence_entries_follow_the_type_list() -> None:
     """OBC HK has one presence byte per catalog type, in order, in both EDS and C."""
-    from sim.parts import fit_type_list, hk_fit_entry
+    from sim.parts import equipment_type_list, hk_equipment_entry
 
-    expected = [hk_fit_entry(t) for t in fit_type_list()] + ["FittedPad"]
+    expected = [hk_equipment_entry(t) for t in equipment_type_list()] + ["InstalledPad"]
     xml = (EDS_DIR / "obc.xml").read_text()
-    assert re.findall(r'<Entry name="(Fitted[A-Za-z0-9]+)"', xml) == expected
+    assert re.findall(r'<Entry name="(Installed[A-Za-z0-9]+)"', xml) == expected
     mirror = (MISSION_DEFS / "inc" / "orrery_bus_msg.h").read_text()
-    assert re.findall(r"\buint8\s+(Fitted[A-Za-z0-9]+);", mirror) == expected
+    assert re.findall(r"\buint8\s+(Installed[A-Za-z0-9]+);", mirror) == expected
 
 
 def test_declared_types_mask_is_catalog_order_and_blind_to_uncataloged_types() -> None:
     """The declared-types mask uses catalog order and ignores uncatalogued types."""
-    from sim.parts import declared_types_mask, fit_type_list
+    from sim.parts import declared_types_mask, equipment_type_list
 
-    order = fit_type_list(PARTS)
+    order = equipment_type_list(PARTS)
     mask = declared_types_mask(["magnetometer", "camera", "simImu"], PARTS)
     assert mask == (1 << order.index("camera")) | (1 << order.index("magnetometer"))
     assert declared_types_mask([], PARTS) == 0

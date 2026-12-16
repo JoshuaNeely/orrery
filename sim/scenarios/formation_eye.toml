@@ -28,7 +28,7 @@ position = [1.496e11, 0.0, 0.0]
 [environment.magnetic_field]
 type = "centered_dipole"
 
-# --- vehicle 0: chief (block 0 = beacon 5050/5051, link 5580/5582, truth 5150) -
+# --- vehicle 0: chief (block 0 = downlink 5050/5051, link 5580/5582, truth 5150) -
 
 [[spacecraft]]
 name = "chief"
@@ -129,7 +129,7 @@ name = "gnss"
 [spacecraft.logging.state]
 sample_time = 1.0
 
-# --- vehicle 1: deputy (block 1 = beacon 5052/5053, link 5600/5601, truth 5152) -
+# --- vehicle 1: deputy (block 1 = downlink 5052/5053, link 5600/5601, truth 5152) -
 # Same design, 100 m below chief on its own circular orbit, with its own slow tumble.
 
 [[spacecraft]]

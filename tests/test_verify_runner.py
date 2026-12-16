@@ -17,15 +17,15 @@ REPO = Path(__file__).resolve().parent.parent
 RUNNER = REPO / "scripts" / "verify.sh"
 TEXT = RUNNER.read_text(encoding="utf-8")
 
-# A GATES row: "tier|name|proves|cmd|tag".
+# A CHECKS row: "tier|name|proves|cmd|tag".
 ALLOWED_ENTRY = re.compile(r'^\s*"(?P<entry>(?:offline|build|live|census)\|[^"]*)"\s*$')
 
 # The runner's default lock path, in either quoting style.
 DEFAULT_LOCK = re.compile(r"""state['"]?\s*/\s*['"]?verify[.]lock""")
 
 
-def gate_entries() -> list[dict[str, str]]:
-    """Parse the GATES table from the shell source so the tests never keep their own copy."""
+def check_entries() -> list[dict[str, str]]:
+    """Parse the CHECKS table from the shell source so the tests never keep their own copy."""
     rows: list[dict[str, str]] = []
     for line in TEXT.splitlines():
         match = ALLOWED_ENTRY.match(line)
@@ -39,12 +39,12 @@ def gate_entries() -> list[dict[str, str]]:
 
 
 def test_the_table_is_not_empty_or_hollow() -> None:
-    """GATES has at least eight entries with descriptions, in offline/build/live tiers.
+    """CHECKS has at least eight entries with descriptions, in offline/build/live tiers.
 
     The live tier is exactly `mission` (one vehicle through all capabilities) and `planes`
     (each vehicle boots its own binary).
     """
-    checks = gate_entries()
+    checks = check_entries()
     assert len(checks) >= 8, f"the ladder lost entries: {len(checks)} checks"
     for check in checks:
         assert check["proves"], f"{check['name']}: a check that proves nothing is a sleep"
@@ -59,16 +59,16 @@ def test_the_table_is_not_empty_or_hollow() -> None:
     )
 
 
-def test_no_gate_depends_on_the_runners_own_environment() -> None:
+def test_no_check_depends_on_the_runners_own_environment() -> None:
     """No check command contains `$` or a backtick; the child shell lacks the runner's variables."""
-    offenders = [g["name"] for g in gate_entries() if "$" in g["cmd"] or "`" in g["cmd"]]
+    offenders = [g["name"] for g in check_entries() if "$" in g["cmd"] or "`" in g["cmd"]]
     assert not offenders, (
         f"check commands must be literal argv or script paths (the child shell has "
         f"none of this file's variables): {offenders}"
     )
 
 
-def test_no_gate_is_a_shell_function() -> None:
+def test_no_check_is_a_shell_function() -> None:
     """The runner does not use `export -f`; `bash -c` cannot see shell functions."""
     assert "export -f" not in TEXT, (
         "a check that is a shell function is invisible to `bash -c` (rc=127) - "
@@ -76,9 +76,9 @@ def test_no_gate_is_a_shell_function() -> None:
     )
 
 
-def test_every_gate_target_exists() -> None:
+def test_every_check_target_exists() -> None:
     """Every script path a check names exists and its first word resolves in a child shell."""
-    for check in gate_entries():
+    for check in check_entries():
         for target in re.findall(r"(?:scripts|edslink|cfs_mission)/[\w./-]+", check["cmd"]):
             path = REPO / target
             assert path.exists(), f"{check['name']}: {target} does not exist"
@@ -146,7 +146,7 @@ def test_only_accepts_a_list_so_a_targeted_reflight_costs_one_sweep() -> None:
 
     assert _listed("--tier", "offline").count("[offline]") == 4, "the offline tier changed shape"
     assert not [
-        ln for ln in _listed("--only", "no_such_gate").splitlines() if ln.startswith("  [")
+        ln for ln in _listed("--only", "no_such_check").splitlines() if ln.startswith("  [")
     ], "a fragment that names nothing selected something"
 
 
@@ -163,9 +163,9 @@ def test_an_unknown_tier_is_refused_rather_than_flying_everything() -> None:
     assert "no such tier" in result.stderr
 
 
-def test_every_live_gate_names_the_driver_it_runs() -> None:
+def test_every_live_check_names_the_driver_it_runs() -> None:
     """Every live check runs a script under scripts/."""
-    for check in gate_entries():
+    for check in check_entries():
         if check["tier"] == "live":
             assert check["cmd"].startswith("bash scripts/"), (
                 f"{check['name']}: live checks run a driver script, not an inline blob"

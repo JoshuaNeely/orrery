@@ -90,7 +90,7 @@ def _burn_for_ticks(
 # ---- physics ------------------------------------------------------------------
 
 
-def test_generous_tank_drains_natively_while_the_door_buys(tmp_path: Path) -> None:
+def test_generous_tank_drains_natively_while_the_check_buys(tmp_path: Path) -> None:
     """A 50 g tank serves ten 3 N ticks in full and drains about 30/(Isp g0) kg.
 
     The 25% tolerance covers Basilisk's thruster pulse ramps.

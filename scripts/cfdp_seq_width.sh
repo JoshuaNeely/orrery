@@ -53,7 +53,7 @@ for ms in $MS; do
             --no-auth-warning GET "cfdp/$ms/transaction_seq_num" 2>/dev/null | tr -d '\r')" || seq=""
     fi
     if [ -z "$seq" ] || ! [ "$seq" -eq "$seq" ] 2>/dev/null; then
-        echo "  $ms: no transaction counter read (no key yet, or redis unreadable) - not a verdict on the counter"
+        echo "  $ms: no transaction counter read (no key yet, or redis unreadable) - not a result on the counter"
         continue
     fi
     if [ "$seq" -ge "$capacity" ]; then

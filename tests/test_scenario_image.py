@@ -23,7 +23,7 @@ from codegen.emit_applist import (
     vehicle_apps,
     write_fragment,
 )
-from codegen.emit_startup import StartupDoorError, load_apps, select_apps
+from codegen.emit_startup import StartupTableError, load_apps, select_apps
 from sim.parts import REPO, load_registry
 
 DEFS = REPO / "cfs_mission" / "mission" / "orrery_defs"
@@ -104,7 +104,7 @@ def test_the_all_parts_fallback_is_the_registry() -> None:
 # --- dependency checks ------------------------------------------------------------
 
 
-def test_the_build_door_speaks_the_boot_door_sentence(tmp_path: Path) -> None:
+def test_the_build_check_speaks_the_boot_check_sentence(tmp_path: Path) -> None:
     """An app whose required app is not declared is rejected before cmake runs."""
     apps = tmp_path / "apps.toml"
     apps.write_text(
@@ -131,7 +131,7 @@ def test_the_build_door_speaks_the_boot_door_sentence(tmp_path: Path) -> None:
         '[[spacecraft]]\nname = "chief"\n\n[[spacecraft.sensors]]\ntype = "flower"\n',
         encoding="utf-8",
     )
-    with pytest.raises(StartupDoorError, match=r"bee.*requires.*crow"):
+    with pytest.raises(StartupTableError, match=r"bee.*requires.*crow"):
         vehicle_apps(load_apps(apps, load_registry(parts)), load_registry(parts), scenario, "chief")
 
 
@@ -153,7 +153,7 @@ def test_the_fragment_is_idempotent_and_swept_clean(tmp_path: Path) -> None:
     sweep_fragment(out)  # sweeping a missing fragment is a no-op
 
 
-def test_the_module_answers_when_the_door_calls_it(tmp_path: Path) -> None:
+def test_the_module_answers_when_the_check_calls_it(tmp_path: Path) -> None:
     """``python -m codegen.emit_applist`` prints what it wrote and ``--sweep`` exits 0."""
     out = tmp_path / "mission_applist_chief.cmake"
     done = subprocess.run(
@@ -225,11 +225,11 @@ def test_the_fragment_names_no_scenario(tmp_path: Path) -> None:
 
 
 def test_the_build_table_can_only_wake_what_the_list_built() -> None:
-    """generate_startup.cmake gates every mission app record on the build list, not cfe_assert."""
+    """generate_startup.cmake filters every mission app record on the build list, not cfe_assert."""
     cmake = GEN_STARTUP.read_text(encoding="utf-8")
     assert "list (FIND ARGN ${APP} SHOULD_START)" in cmake
     gated = re.search(r"foreach \(APP ([^)]+)\)", cmake)
-    assert gated, "the presence gate lost its app list"
+    assert gated, "the presence check lost its app list"
     assert "cam" in gated.group(1).split()
     assert cmake.count('"CFE_APP, cam,') == 1
     assert "LINE_cfe_assert" in cmake
@@ -303,7 +303,7 @@ def test_a_plane_header_names_the_rule_that_governs_it(tmp_path: Path) -> None:
 def test_fragment_names_are_checked_before_any_path(tmp_path: Path) -> None:
     """Invalid vehicle names are rejected before forming a fragment path."""
     for bad in ("Chief", "chief bird", "chief/", "", "-chief"):
-        with pytest.raises(StartupDoorError):
+        with pytest.raises(StartupTableError):
             fragment_path(bad)
     assert fragment_path() == APPLIST_FRAGMENT
     assert fragment_path("chief").name == "mission_applist_chief.cmake"
@@ -311,7 +311,7 @@ def test_fragment_names_are_checked_before_any_path(tmp_path: Path) -> None:
 
 def test_a_vehicle_the_world_never_wrote_refuses(tmp_path: Path) -> None:
     """A vehicle not in the scenario raises the same error as startup selection."""
-    with pytest.raises(StartupDoorError, match=r"no \[\[spacecraft\]\]"):
+    with pytest.raises(StartupTableError, match=r"no \[\[spacecraft\]\]"):
         vehicle_apps(load_apps(), load_registry(), SCENARIOS / "twin_cam.toml", "ghost")
 
 

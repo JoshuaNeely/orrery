@@ -1,45 +1,45 @@
-# chief - the link door, at a glance. Hand-written operator UI - screens are
+# chief - link contact, at a glance. Hand-written operator UI - screens are
 # not wire definitions; the generated-defs rule governs cmd/tlm.
 #
-# Two rows, one question. The LOWER box is the world's verdict (the horizon's
+# Two rows, one question. The LOWER box is the world's result (the horizon's
 # opinion, sampled by the world and carried on the truth stream). The UPPER box
 # is this gateway's OWN state - the only packet here the gateway generates
 # rather than relays - and it is what answers "am I force-linked?".
 #
 # Three readings an operator should trust without opening a log:
-#   verdict IN CONTACT, gate ENFORCE            the normal wire: packets flow
+#   result IN CONTACT, link ENFORCE            the normal wire: packets flow
 #                                               because the horizon allows it
-#   verdict OUT OF CONTACT, gate ENFORCE        the door is shut, and the gate
+#   result OUT OF CONTACT, link ENFORCE        the link is closed, and the gateway
 #   row NEVER RECEIVED                          row goes silent WITH the wire -
 #                                               absence is the reading, not zero
-#   verdict OUT OF CONTACT, gate FORCE-LINK     bench mode: packets flow while
-#                                               the verdict keeps saying the
+#   result OUT OF CONTACT, link FORCE-LINK     bench mode: packets flow while
+#                                               the result keeps saying the
 #                                               truth. Debugging, never ops.
 #
 # The control is the shell, never this screen: during a blackout the uplink IS
 # the refused thing, so a toggle that rode the gated path would be a switch
 # that only works when it is not needed.
-#   bash scripts/fleet.sh link-gate chief <enforce|force-link> [note]
-#   bash scripts/fleet.sh status sim/scenarios/<sim>.toml   # gate per vehicle
+#   bash scripts/fleet.sh link-contact chief <enforce|force-link> [note]
+#   bash scripts/fleet.sh status sim/scenarios/<sim>.toml   # link per vehicle
 #
 # Out of contact the craft is not told (a real radio blackout is silent
 # onboard too), and commands sent from COSMOS time out with no answer - the
-# same verdict, seen from the ground as lost packets.
+# same result, seen from the ground as lost packets.
 
 SCREEN AUTO AUTO 1.0
 
-  LABELLINE "chief - the link door: what the horizon says (below) and what the wire does (above)"
+  LABELLINE "chief - link contact: what the horizon says (below) and what the wire does (above)"
 
   HORIZONTALBOX
-    TBOX "Gate state (gateway-generated, id 3: flows ONLY while the wire is open)"
-      LABELVALUE TRUTH_CHIEF GATE_STATE_TLM FORCE_LINKED "1 = bypass engaged"
-      LABELVALUE TRUTH_CHIEF GATE_STATE_TLM GATE_SOURCE "who spoke last"
-      LABELVALUE TRUTH_CHIEF GATE_STATE_TLM LAST_VISIBLE "latest verdict seen"
-      LABELVALUE TRUTH_CHIEF GATE_STATE_TLM VERDICT_SIM_TIME_S "at sim time [s]"
-      LABELVALUE TRUTH_CHIEF GATE_STATE_TLM ROWS_SEEN "verdict rows seen"
-      LABELVALUE TRUTH_CHIEF GATE_STATE_TLM FRAMES_DROPPED "frames suppressed"
+    TBOX "Link state (gateway-generated, id 3: flows ONLY while the wire is open)"
+      LABELVALUE TRUTH_CHIEF LINK_STATE_TLM FORCE_LINKED "1 = bypass engaged"
+      LABELVALUE TRUTH_CHIEF LINK_STATE_TLM CONTACT_SOURCE "who spoke last"
+      LABELVALUE TRUTH_CHIEF LINK_STATE_TLM LAST_VISIBLE "latest result seen"
+      LABELVALUE TRUTH_CHIEF LINK_STATE_TLM RESULT_SIM_TIME_S "at sim time [s]"
+      LABELVALUE TRUTH_CHIEF LINK_STATE_TLM ROWS_SEEN "result rows seen"
+      LABELVALUE TRUTH_CHIEF LINK_STATE_TLM FRAMES_DROPPED "frames suppressed"
     END
-    TBOX "Verdict (the world's row: computed every tick, contact and out)"
+    TBOX "Result (the world's row: computed every tick, contact and out)"
       LABELVALUE TRUTH_CHIEF CONTACT_STATE_TLM SIM_TIME_S "sim time [s]"
       LABELVALUE TRUTH_CHIEF CONTACT_STATE_TLM VISIBLE "union over referenced sites"
       LABELVALUE TRUTH_CHIEF CONTACT_STATE_TLM BEST_ELEVATION_DEG "best site elevation [deg]"
@@ -48,13 +48,13 @@ SCREEN AUTO AUTO 1.0
       LABELVALUE TRUTH_CHIEF CONTACT_STATE_TLM MARGIN_DB "CNR minus declared floor [dB]"
       LABELVALUE TRUTH_CHIEF CONTACT_STATE_TLM RX_POWER_DBW "received power [dBW]"
       LABELVALUE TRUTH_CHIEF CONTACT_STATE_TLM FSPL_DB "free-space path loss [dB]"
-      LABELVALUE TRUTH_CHIEF CONTACT_STATE_TLM DARK_CODE "why the door is shut"
+      LABELVALUE TRUTH_CHIEF CONTACT_STATE_TLM DARK_CODE "why the link is closed"
     END
   END
 
   LABELLINE "FORCE-LINK with VISIBLE = OUT OF CONTACT is the debugging picture the bench wants: comms held open, truth still telling"
-  LABELLINE "gate rows NEVER RECEIVED during a dark stretch is the honest reading of enforce-out-of-contact, not a gateway that died"
-  LABELLINE "FRAMES_DROPPED is the door's own log: frames this gateway suppressed because the horizon said no"
-  LABELLINE "the shell is the control (scripts/fleet.sh link-gate); this screen is the indicator; fleet.sh down clears the bypass"
+  LABELLINE "link rows NEVER RECEIVED during a dark stretch is the honest reading of enforce-out-of-contact, not a gateway that died"
+  LABELLINE "FRAMES_DROPPED is the link's own log: frames this gateway suppressed because the horizon said no"
+  LABELLINE "the shell is the control (scripts/fleet.sh link-contact); this screen is the indicator; fleet.sh down clears the bypass"
 
 END

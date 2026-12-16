@@ -66,7 +66,7 @@ def test_driver_knows_every_row_by_name() -> None:
 def test_firmware_digest_blind_to_stream_wiring() -> None:
     """Removing stream wiring from every row leaves the registry digest unchanged.
 
-    test_fit_handshake covers the converse: a new topic or container changes the digest.
+    test_equipment_handshake covers the converse: a new topic or container changes the digest.
     """
     parts = load_registry()
     unwired = [dataclasses.replace(p, stream_slot=0, presence="", provider="") for p in parts]

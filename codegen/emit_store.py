@@ -62,7 +62,7 @@ _ROW_NOTE = """ *
  * these bytes are declared in the same file that sizes the store."""
 
 
-class StoreDoorError(ValueError):
+class StoreConfigError(ValueError):
     """Raised when a scenario's store configuration is invalid."""
 
 
@@ -79,7 +79,7 @@ def store_rows(
     for a payload no part declares is refused.
 
     Raises:
-        StoreDoorError: a writer has no sized recorder, a recorder names an
+        StoreConfigError: a writer has no sized recorder, a recorder names an
             undeclared payload, or sizes or duplicates are invalid.
     """
     with scenario.open("rb") as fh:
@@ -92,14 +92,14 @@ def store_rows(
         nbytes = int(row.get("capacity_bytes", 0))
         nfiles = int(row.get("capacity_files", 0))
         if not vehicle:
-            raise StoreDoorError(f"{scenario.name}: a [[store]] row names no parent")
+            raise StoreConfigError(f"{scenario.name}: a [[store]] row names no parent")
         if nbytes <= 0 or nfiles <= 0:
-            raise StoreDoorError(
+            raise StoreConfigError(
                 f"{scenario.name}: store {vehicle}/{payload} is not sized "
                 f"({nbytes} bytes, {nfiles} files)"
             )
         if nfiles > STORE_INDEX_MAX:
-            raise StoreDoorError(
+            raise StoreConfigError(
                 f"{scenario.name}: store {vehicle}/{payload} claims {nfiles} "
                 f"files; the onboard index holds {STORE_INDEX_MAX} - a recorder "
                 "beyond its own index cannot honor its bounds"
@@ -115,7 +115,7 @@ def store_rows(
         }
     )
     if dupes:
-        raise StoreDoorError(
+        raise StoreConfigError(
             f"{scenario.name}: one recorder per vehicle and payload - two rows "
             f"are two truths about one store: {dupes}"
         )
@@ -124,7 +124,7 @@ def store_rows(
     caps = {p.store.payload: p.store for p in parts if p.store is not None}
     unclaimed = sorted({payload for _v, payload, _n, _f in rows if payload not in caps})
     if unclaimed:
-        raise StoreDoorError(
+        raise StoreConfigError(
             f"{scenario.name}: recorder rows claim payloads no part declares: {unclaimed} - "
             "a store is behavior, so its owner needs [part.store] in the registry "
             "(or the payload is a typo commanding bytes nobody writes)"
@@ -137,7 +137,7 @@ def store_rows(
         }
         missing = sorted(writers - {row[0] for row in rows if row[1] == payload})
         if missing:
-            raise StoreDoorError(
+            raise StoreConfigError(
                 f"{scenario.name}: outlets write {payload} bytes with no sized "
                 f"recorder for {missing}"
             )
@@ -185,11 +185,11 @@ def main(argv: list[str] | None = None) -> int:
             sweep_header(args.out)
             return 0
         if args.scenario and not args.scenario.exists():
-            raise StoreDoorError(f"no such scenario: {args.scenario}")
+            raise StoreConfigError(f"no such scenario: {args.scenario}")
         landed = write_header(args.scenario, args.out)
         print(f"landed {landed.relative_to(REPO)}")
         return 0
-    except StoreDoorError as exc:
+    except StoreConfigError as exc:
         print(f"emit_store: {exc}", file=sys.stderr)
         return 1
 

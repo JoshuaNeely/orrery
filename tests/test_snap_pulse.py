@@ -169,7 +169,7 @@ def test_the_config_frame_round_trips_with_its_edge() -> None:
     )
 
 
-def test_snap_mode_closes_the_cadence_door_by_declaration(tmp_path: Path) -> None:
+def test_snap_mode_closes_the_cadence_check_by_declaration(tmp_path: Path) -> None:
     """In snap mode cadence recording sends nothing and each request sends one capture.
 
     rate 0 never reaches the modulo, and a delivered snapshot counts as recorded.
@@ -181,10 +181,10 @@ def test_snap_mode_closes_the_cadence_door_by_declaration(tmp_path: Path) -> Non
     assert body._pump_snap(eye, captures, sim_time_s=10.0) == 1
     assert _sent_ordinals(emitted) == [3]
     assert body._pump_store(eye, captures) == 1, "a delivered pulse is not counted as recorded"
-    assert body._pump_store(eye, captures) == 1, "the steady door stays shut forever"
+    assert body._pump_store(eye, captures) == 1, "the steady outlet stays shut forever"
 
 
-def test_the_snap_scenario_declares_its_own_door() -> None:
+def test_the_snap_scenario_declares_its_own_check() -> None:
     """camera_snap.toml declares snap mode without record_rate and has a sized store."""
     import tomllib
 
@@ -192,7 +192,7 @@ def test_the_snap_scenario_declares_its_own_door() -> None:
     cams = facts["camera"]
     assert len(cams) == 1 and cams[0]["record_mode"] == "snap"
     assert "record_rate" not in cams[0], (
-        "cadence smuggled beside a declared snap door: the schema would refuse this file"
+        "cadence smuggled beside a declared snap outlet: the schema would refuse this file"
     )
     assert cams[0].get("downlink", False) is False
     assert any(row["parent"] == cams[0]["parent"] for row in facts["store"]), (

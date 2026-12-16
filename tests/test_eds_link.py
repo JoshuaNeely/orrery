@@ -139,7 +139,7 @@ def test_nav_state_codec_round_trip() -> None:
     assert payload == struct.pack("<dQ6d", 6.5, 13, *pos, *vel)
 
 
-def test_opnav_container_round_trips_through_the_registry_door() -> None:
+def test_opnav_container_round_trips_through_the_registry_check() -> None:
     """OpNavState round-trips through the registry codec at 72 B."""
     if not (DIST / "EdsLib.so").is_file():
         pytest.skip("run edslink/build.sh to build the EdsLib database and binding")

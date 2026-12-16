@@ -238,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     image = seq.image(description="orrery stored Hohmann: three legs, one ATS")
 
     block = ports(args.instance)
-    client = GroundClient(tlm_port=block.beacon, cmd_port=block.uplink)
+    client = GroundClient(tlm_port=block.downlink, cmd_port=block.uplink)
     log = BurnLog(pkts)
     truth = TruthWatcher(f"tcp://127.0.0.1:{block.truth}")
     # per-burn applied impulse and fuel from truth (see burn_probe.LegTracker)
@@ -255,13 +255,13 @@ def main(argv: list[str] | None = None) -> int:
     # Fail rather than wait once sim time passes burn 3's end plus a grace period.
     w.flight_deadline_s = float(int(pl["t2"]) + COAST_TO_ASK_S + BURN3_S + FLIGHT_GRACE_S)
 
-    def require(cond: bool, verdict: str) -> None:
+    def require(cond: bool, result: str) -> None:
         """Print the result and record a failure without stopping the run."""
         if cond:
-            print(verdict)
+            print(result)
         else:
-            fails.append(verdict)
-            print(f"FAIL: {verdict}")
+            fails.append(result)
+            print(f"FAIL: {result}")
 
     def go(next_stage: str, wait: float = RUNG_WAIT) -> None:
         """Enter a stage: reset the event mark, send its command and set its deadline."""
@@ -275,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
             w.starts += 1
             _send(client, sc_start_ats(pkts["SC_CMD"]))
 
-    # Stay under verify.sh's GATE_TIMEOUT (3600 s) so a stall reports before the kill.
+    # Stay under verify.sh's CHECK_TIMEOUT (3600 s) so a stall reports before the kill.
     deadline = time.monotonic() + 2700.0
     try:
         while time.monotonic() < deadline and w.stage not in ("done", "stuck"):
@@ -317,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
                         int(hk_field(log, "mode")) == 0
                         and int(hk_field(log, "burn_state")) == 0
                         and e_now < 1.0e-4,
-                        f"sense: door idle, born circular (e={e_now:.1e}), tank OPEN at "
+                        f"sense: burn idle, born circular (e={e_now:.1e}), tank OPEN at "
                         f"{latest[FUEL_REMAINING]:.3f} kg - the whole mission budget",
                     )
                     try:
@@ -325,14 +325,14 @@ def main(argv: list[str] | None = None) -> int:
                         with tempfile.TemporaryDirectory(prefix="ats_hohmann_") as ground:
                             src = Path(ground) / ATS_FILE
                             src.write_bytes(image)
-                            verdict = cf_put.put(src, f"/cf/{ATS_FILE}", token=token)
+                            result = cf_put.put(src, f"/cf/{ATS_FILE}", token=token)
                     except (cf_put.CfPutError, cf_put.CraftRefused) as held:
                         print(f"the airgap held: {held}")
                         return 1
                     print(
-                        f"{ATS_FILE}: CFDP txn {verdict.get('transaction_id')} landed "
-                        f"{len(image)} bytes ({verdict.get('condition_code')}/"
-                        f"{verdict.get('file_status')}/{verdict.get('delivery_code')})"
+                        f"{ATS_FILE}: CFDP txn {result.get('transaction_id')} landed "
+                        f"{len(image)} bytes ({result.get('condition_code')}/"
+                        f"{result.get('file_status')}/{result.get('delivery_code')})"
                     )
                     go("load")
                 continue
@@ -439,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
                     w.stall_said = True
                     print(
                         f"truth stream: SILENT {now - w.stalled_since:.0f} s wall - t "
-                        "frozen; the coast verdicts wait for the stream to move again"
+                        "frozen; the coast results wait for the stream to move again"
                     )
                 # Apoapsis is confirmed by FALL_FRAMES consecutive falling frames, not one
                 # rdot sign change; the ~30 s detection lag is inside FLIP_TOLERANCE_S.
@@ -573,7 +573,7 @@ def main(argv: list[str] | None = None) -> int:
         client.close()
 
     if fails or w.stage == "stuck":
-        print(f"stage ended at {w.stage!r}; verdicts failed: {len(fails)}")
+        print(f"stage ended at {w.stage!r}; results failed: {len(fails)}")
         for line in fails:
             print(f"  - {line}")
         print("HOHMANN ATS CHECK FAILED")

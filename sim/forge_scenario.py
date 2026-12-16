@@ -38,7 +38,7 @@ from sim.eds_link import (
     CamConfig,
     ControlModeCommand,
     encode_container,
-    encode_fit_manifest,
+    encode_equipment_manifest,
 )
 from sim.fleet import (
     add_link_args,
@@ -86,8 +86,8 @@ PART_ROWS = {p.name: p for p in load_registry()}
 
 # Equipment rows in mask-bit order and their digest, both compiled into the FSW by
 # codegen/emit_frames.py; a mismatched digest is reported at boot.
-FIT_ROWS = frame_rows(load_registry())
-FIT_HASH = registry_digest(load_registry())
+EQUIPMENT_ROWS = frame_rows(load_registry())
+EQUIPMENT_HASH = registry_digest(load_registry())
 
 
 # The celestial id this Basilisk's message stream assigns Earth (CAM).
@@ -159,7 +159,7 @@ def sim_observers(
     return observers
 
 
-def resolve_fit_knobs(
+def resolve_equipment_knobs(
     declare: list[str], hide: list[str], digest: str | None, declare_ids: list[str]
 ) -> tuple[dict[str, bool], dict[str, set[int]], str | None]:
     """Validate the equipment-injection flags into (override map, id claims, digest or None).
@@ -168,51 +168,57 @@ def resolve_fit_knobs(
     """
     overlap = sorted(set(declare) & set(hide))
     if overlap:
-        raise ValueError(f"--fit-declare and --fit-hide both name {overlap}: pick one per part")
+        raise ValueError(
+            f"--equipment-declare and --equipment-hide both name {overlap}: pick one per part"
+        )
     override = {name: True for name in declare} | {name: False for name in hide}
-    unknown = sorted(set(override) - {row.name for row in FIT_ROWS})
+    unknown = sorted(set(override) - {row.name for row in EQUIPMENT_ROWS})
     if unknown:
-        rows = [row.name for row in FIT_ROWS]
+        rows = [row.name for row in EQUIPMENT_ROWS]
         raise ValueError(f"no such registered part(s): {unknown} (fit rows: {rows})")
     id_inject: dict[str, set[int]] = {}
-    id_names = {row.name for row in id_rows(FIT_ROWS)}
+    id_names = {row.name for row in id_rows(EQUIPMENT_ROWS)}
     for spec in declare_ids:
         name, sep, value = spec.partition("=")
         if not sep or not value.isdigit() or name not in id_names:
             raise ValueError(
-                f"--fit-declare-id wants ROW=ID for an id row {sorted(id_names)}, got {spec!r}"
+                f"--equipment-declare-id wants ROW=ID for an id row {sorted(id_names)}, "
+                f"got {spec!r}"
             )
         if not 1 <= int(value) <= 32:
-            raise ValueError(f"--fit-declare-id: instance id {value} does not fit the 1..32 mask")
+            raise ValueError(
+                f"--equipment-declare-id: instance id {value} does not fit the 1..32 mask"
+            )
         id_inject.setdefault(name, set()).add(int(value))
     if digest is not None:
         try:
             digest = f"{int(digest, 16):08x}"
         except ValueError:
-            raise ValueError(f"--fit-digest must be 8 hex digits, got {digest!r}") from None
+            raise ValueError(f"--equipment-digest must be 8 hex digits, got {digest!r}") from None
     return override, id_inject, digest
 
 
-def announce_fit_injections(args: argparse.Namespace, quiet: bool) -> None:
+def announce_equipment_injections(args: argparse.Namespace, quiet: bool) -> None:
     """Print every deliberately wrong equipment-manifest field this run injects."""
     if quiet:
         return
-    if getattr(args, "fit_override", None):
-        print(f"FIT OVERRIDE (acceptance injection): {args.fit_override}", flush=True)
-    if getattr(args, "fit_id_inject", None):
+    if getattr(args, "equipment_override", None):
+        print(f"EQUIPMENT OVERRIDE (acceptance injection): {args.equipment_override}", flush=True)
+    if getattr(args, "equipment_id_inject", None):
         print(
-            f"FIT ID INJECTION (acceptance): manifest claims instances {args.fit_id_inject}",
+            "EQUIPMENT ID INJECTION (acceptance): manifest claims instances "
+            f"{args.equipment_id_inject}",
             flush=True,
         )
-    if getattr(args, "fit_digest", None):
+    if getattr(args, "equipment_digest", None):
         print(
-            f"FIT DIGEST INJECTION (acceptance): world claims {args.fit_digest}, "
-            f"catalog says {FIT_HASH}",
+            f"EQUIPMENT DIGEST INJECTION (acceptance): world claims {args.equipment_digest}, "
+            f"catalog says {EQUIPMENT_HASH}",
             flush=True,
         )
 
 
-def fit_provider(
+def equipment_provider(
     body: ForgeBody,
     clock: Callable[[], tuple[float, int]],
     override: dict[str, bool] | None = None,
@@ -224,7 +230,7 @@ def fit_provider(
     Published every tick: ZeroMQ drops messages sent before a subscriber connects,
     and a restarted FSW must pick the manifest up again.
     """
-    return lambda: body.fit_manifest_bytes(
+    return lambda: body.equipment_manifest_bytes(
         *clock(), override=override, digest=digest, declare_ids=declare_ids
     )
 
@@ -303,8 +309,8 @@ def _reject_fsw(sc_cfg: Any, scenario_path: str | Path) -> None:  # noqa: ANN401
     if refused or not sc_cfg.fsw.model_fields_set:
         named = f"[spacecraft.fsw.{refused[0]}]" if refused else "[spacecraft.fsw]"
         raise ForgeError(
-            f"{named} in {sc_cfg.name!r} ({scenario_path}): the control "
-            "law lives in cFS fcs_app, not in the simulator; a simulation that "
+            f"{named} in {sc_cfg.name!r} ({scenario_path}): the "
+            "control law lives in cFS fcs_app, not in the simulator; a simulation that "
             "flies its own controller must name one of "
             f"{', '.join(sorted(SIM_FSW_SECTIONS))} - otherwise delete it"
         )
@@ -353,7 +359,7 @@ class ForgeBody:
         # so the equipment handshake can catch the two disagreeing.
         cams = [c for c in ctx.config.camera if c.parent == sc_cfg.name]
         tanks = any(getattr(e, "fuel_tank", None) is not None for e in sc_cfg.effectors)
-        self.fitted_types = (
+        self.installed_types = (
             frozenset(str(sensor.type) for sensor in sc_cfg.sensors)
             | ({"camera"} if cams else frozenset())
             | ({"fuel_tank"} if tanks else frozenset())
@@ -736,12 +742,14 @@ class ForgeBody:
                     "snaps": 0,
                     "steady_shutter": 1,
                 }
-                door = (
+                outlet = (
                     f"every {record_rate}th capture"
                     if record_mode == "cadence"
                     else "pulse deliveries only"
                 )
-                print(f"{self.name}: camera{cam.camera_id} store outlet ON ({door} -> {store_dir})")
+                print(
+                    f"{self.name}: camera{cam.camera_id} store outlet ON ({outlet} -> {store_dir})"
+                )
             eyes.append(
                 (
                     int(cam.camera_id),
@@ -920,10 +928,10 @@ class ForgeBody:
         eyes = {eye[0]: eye for eye in self._eyes}
         if cfg.camera_id not in eyes:
             self._cam_stats["refused_id"] += 1
-            fitted = ",".join(str(eye_id) for eye_id in sorted(eyes))
+            installed = ",".join(str(eye_id) for eye_id in sorted(eyes))
             print(
                 f"[{self.name}] cam config refused: eye {cfg.camera_id} "
-                f"not fitted (bird has {fitted})"
+                f"not installed (bird has {installed})"
             )
             return
         camera_id, module, _, _, _, image_recorder, store = eyes[cfg.camera_id]
@@ -1137,7 +1145,7 @@ class ForgeBody:
 
         NaN, not zero, because zero is a valid reading (sun perpendicular).
         """
-        assert self._css_subs, "css_state_bytes without fitted sun cells"
+        assert self._css_subs, "css_state_bytes without installed sun cells"
         cosines = [float("nan")] * 4
         for index, sub in enumerate(self._css_subs[:4]):
             cosines[index] = float(sub().OutputData)
@@ -1159,7 +1167,7 @@ class ForgeBody:
         Before the battery's first write its message reads all zero, so the level comes
         from the declared capacity and initial charge.
         """
-        assert self._power is not None, "power_state_bytes without a fitted sim"
+        assert self._power is not None, "power_state_bytes without a installed sim"
         status = self._power["battery"]()
         capacity = float(status.storageCapacity)
         if capacity <= 0.0:
@@ -1250,7 +1258,7 @@ class ForgeBody:
 
     def fuel_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
         """Pack one ``FuelState``; every field matches what ``truth()`` reports."""
-        assert self._fuel_out is not None, "fuel_state_bytes without a fitted tank"
+        assert self._fuel_out is not None, "fuel_state_bytes without a installed tank"
         remaining = self._fuel_remaining()
         return encode_container(
             "BSK_LINK/FuelState",
@@ -1272,9 +1280,9 @@ class ForgeBody:
         equal). DarkCode: 0 in contact, 1 below horizon, 2 below the declared CNR floor.
         """
         assert self._contact_pairs, "contact_state_bytes without a referenced station"
-        verdicts = [(station, msg.read()) for station, msg in self._contact_pairs]
-        best_station, best = max(verdicts, key=lambda pair: float(pair[1].elevation))
-        visible = any(bool(v.hasAccess) for _, v in verdicts)
+        results = [(station, msg.read()) for station, msg in self._contact_pairs]
+        best_station, best = max(results, key=lambda pair: float(pair[1].elevation))
+        visible = any(bool(v.hasAccess) for _, v in results)
         cnr_db = margin_db = rx_dbw = fspl_db = 0.0
         dark_code = 0 if visible else 1
         rf = self._contact_rf.get(best_station)
@@ -1437,12 +1445,12 @@ class ForgeBody:
                 f"{self.name}: authority {wanted!r} is neither "
                 f"{AUTHORITY_ONBOARD!r} nor {AUTHORITY_GROUND!r}"
             )
-        verdict = self._hand_over(group, wanted, offset_m)
+        result = self._hand_over(group, wanted, offset_m)
         entry = self._authority_table.get(group)
         if entry is not None:
             entry["asks"] += 1
-            entry["honoured" if verdict == "granted" else "refused"] += 1
-        return verdict
+            entry["honoured" if result == "granted" else "refused"] += 1
+        return result
 
     def _hand_over(self, group: str, wanted: str, offset_m: float | None) -> str:
         """Move one effector's command input and return the result; the caller counts it."""
@@ -1646,7 +1654,7 @@ class ForgeBody:
 
     def nav_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
         """Pack one ``NavState`` from the GPS receiver's output message."""
-        assert self._gps_sub is not None, "nav_state_bytes without a fitted receiver"
+        assert self._gps_sub is not None, "nav_state_bytes without a installed receiver"
         msg = self._gps_sub()
         r_raw = np.asarray(msg.r_BN_N, dtype=float).ravel()
         v_raw = np.asarray(msg.v_BN_N, dtype=float).ravel()
@@ -1662,20 +1670,20 @@ class ForgeBody:
             },
         )
 
-    def declared_fit(self, override: dict[str, bool] | None = None) -> int:
+    def declared_equipment(self, override: dict[str, bool] | None = None) -> int:
         """Return this vehicle's installed-equipment bitmask.
 
         A row is set when the scenario declares any bskforge type it covers; contact is set
         by a ground-station reference. ``override`` forces rows on or off for acceptance tests.
         """
         return declared_mask(
-            self.fitted_types,
+            self.installed_types,
             override,
-            FIT_ROWS,
+            EQUIPMENT_ROWS,
             claims=("contact",) if self.has_sim_contact else (),
         )
 
-    def fit_manifest_bytes(
+    def equipment_manifest_bytes(
         self,
         sim_time_s: float,
         frame: int,
@@ -1683,25 +1691,25 @@ class ForgeBody:
         digest: str | None = None,
         declare_ids: Mapping[str, Iterable[int]] | None = None,
     ) -> bytes:
-        """Pack ``BSK_LINK/FitManifest``: equipment bits, instance ids, and registry digest.
+        """Pack ``BSK_LINK/EquipmentManifest``: equipment bits, instance ids, and registry digest.
 
         ``override`` and ``declare_ids`` change only the bits and ids; the digest changes
         only when ``digest`` is given.
         """
         return bytes(
-            encode_fit_manifest(
+            encode_equipment_manifest(
                 sim_time_s,
                 frame,
-                self.declared_fit(override),
-                digest or FIT_HASH,
-                declared_id_masks(self._instance_ids, declare_ids, FIT_ROWS),
-                declared_types=declared_types_mask(self.fitted_types, FIT_ROWS),
+                self.declared_equipment(override),
+                digest or EQUIPMENT_HASH,
+                declared_id_masks(self._instance_ids, declare_ids, EQUIPMENT_ROWS),
+                declared_types=declared_types_mask(self.installed_types, EQUIPMENT_ROWS),
             )
         )
 
     def attitude_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
         """Pack one ``AttitudeState`` from the star tracker's quaternion (scalar first)."""
-        assert self._st_sub is not None, "attitude_state_bytes without a fitted star tracker"
+        assert self._st_sub is not None, "attitude_state_bytes without a installed star tracker"
         q_raw = np.asarray(self._st_sub().qInrtl2Case, dtype=float).ravel()
         quat = (float(q_raw[0]), float(q_raw[1]), float(q_raw[2]), float(q_raw[3]))
         return encode_container(
@@ -1733,9 +1741,9 @@ class ForgeScenario:
         ack_timeout_s: float = ACK_TIMEOUT_S,
         ack_retry_s: float = 0.5,
         pace: float = 0.0,
-        fit_override: dict[str, bool] | None = None,
-        fit_digest: str | None = None,
-        fit_declare_ids: dict[str, set[int]] | None = None,
+        equipment_override: dict[str, bool] | None = None,
+        equipment_digest: str | None = None,
+        equipment_declare_ids: dict[str, set[int]] | None = None,
         viz_record: str | Path | None = None,
     ) -> None:
         """Load the TOML, build and initialize the simulation.
@@ -1802,12 +1810,12 @@ class ForgeScenario:
             cam_sink=self.body.apply_cam_config if self.body.has_sim_cam else None,
             burn_sink=self.body.apply_burn if self.body.has_thrusters else None,
             mode_sink=self.body.apply_mode_command if self.body.has_control_modes else None,
-            fit_provider=fit_provider(
+            equipment_provider=equipment_provider(
                 self.body,
                 lambda: (driver.sim_time_s, driver.frame),
-                fit_override,
-                fit_digest,
-                fit_declare_ids,
+                equipment_override,
+                equipment_digest,
+                equipment_declare_ids,
             ),
         )
         self._driver = driver
@@ -1941,9 +1949,9 @@ class ForgeFleet:
         ack_retry_s: float = 0.5,
         pace: float = 0.0,
         port_base: int = 0,
-        fit_override: dict[str, bool] | None = None,
-        fit_digest: str | None = None,
-        fit_declare_ids: dict[str, set[int]] | None = None,
+        equipment_override: dict[str, bool] | None = None,
+        equipment_digest: str | None = None,
+        equipment_declare_ids: dict[str, set[int]] | None = None,
         viz_record: str | Path | None = None,
         gaze: tuple[str, str, float] | None = None,
     ) -> None:
@@ -2007,7 +2015,7 @@ class ForgeFleet:
             if engage_s < 0.0:
                 raise ForgeError(f"--gaze engage second is negative: {engage_s}")
 
-        def _apply_door(body: ForgeBody) -> Callable[[np.ndarray], None]:
+        def _torque_sink_for(body: ForgeBody) -> Callable[[np.ndarray], None]:
             if gaze is None or body.name != gaze[0]:
                 return body.write_torque
             return gaze_wrap(body.write_torque, body, by_name[gaze[1]], gaze[2])
@@ -2021,7 +2029,7 @@ class ForgeFleet:
                 LockstepChannel(
                     name=body.name,
                     gyro=body.gyro,
-                    apply_torque=_apply_door(body),
+                    apply_torque=_torque_sink_for(body),
                     truth_provider=(lambda b=body: truth_bytes(b.truth())),
                     kp=np.asarray(kp_rads, dtype=float),
                     observers=sim_observers(body, lambda: (driver.sim_time_s, driver.frame)),
@@ -2033,12 +2041,12 @@ class ForgeFleet:
                     cam_sink=body.apply_cam_config if body.has_sim_cam else None,
                     burn_sink=body.apply_burn if body.has_thrusters else None,
                     mode_sink=self._mode_sink_for(body) if body.has_control_modes else None,
-                    fit_provider=fit_provider(
+                    equipment_provider=equipment_provider(
                         body,
                         lambda: (driver.sim_time_s, driver.frame),
-                        fit_override,
-                        fit_digest,
-                        fit_declare_ids,
+                        equipment_override,
+                        equipment_digest,
+                        equipment_declare_ids,
                     ),
                 )
                 for body in self.bodies
@@ -2099,7 +2107,7 @@ class ForgeFleet:
     def _mode_sink_for(self, body: ForgeBody) -> Callable[[ControlModeCommand], str]:
         """Return the control-mode command handler for one vehicle, measuring its error on call."""
 
-        def door(cmd: ControlModeCommand) -> str:
+        def outlet(cmd: ControlModeCommand) -> str:
             return body.apply_mode_command(
                 cmd,
                 offset_m=self._hold_error_m(body)
@@ -2107,7 +2115,7 @@ class ForgeFleet:
                 else None,
             )
 
-        return door
+        return outlet
 
     def request_authority(self, vehicle: str, group: str, wanted: str) -> str:
         """Hand one of a vehicle's effectors to its onboard algorithm or the ground, by name."""
@@ -2215,28 +2223,28 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--ack-timeout", type=float, default=ACK_TIMEOUT_S, help="check timeout [s]")
     ap.add_argument(
-        "--fit-declare",
+        "--equipment-declare",
         action="append",
         default=[],
         metavar="PART",
         help="claim a part this vehicle does NOT declare (acceptance injection)",
     )
     ap.add_argument(
-        "--fit-hide",
+        "--equipment-hide",
         action="append",
         default=[],
         metavar="PART",
         help="conceal a part this vehicle DOES declare (acceptance injection)",
     )
     ap.add_argument(
-        "--fit-declare-id",
+        "--equipment-declare-id",
         action="append",
         default=[],
         metavar="ROW=ID",
         help="claim an instance id the vehicle does not carry (acceptance injection)",
     )
     ap.add_argument(
-        "--fit-digest",
+        "--equipment-digest",
         metavar="HEX8",
         help="claim this registry digest instead of the world's own (stale-firmware injection)",
     )
@@ -2267,8 +2275,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
     try:
-        args.fit_override, args.fit_id_inject, args.fit_digest = resolve_fit_knobs(
-            args.fit_declare, args.fit_hide, args.fit_digest, args.fit_declare_id
+        args.equipment_override, args.equipment_id_inject, args.equipment_digest = (
+            resolve_equipment_knobs(
+                args.equipment_declare,
+                args.equipment_hide,
+                args.equipment_digest,
+                args.equipment_declare_id,
+            )
         )
     except ValueError as exc:
         ap.error(str(exc))
@@ -2347,9 +2360,9 @@ def _main_fleet(args: argparse.Namespace, names: list[str]) -> int:
         args.scenario,
         control_period_s=args.control_period,
         clock_offset_s=args.clock_offset,
-        fit_override=args.fit_override or None,
-        fit_digest=args.fit_digest,
-        fit_declare_ids=args.fit_id_inject or None,
+        equipment_override=args.equipment_override or None,
+        equipment_digest=args.equipment_digest,
+        equipment_declare_ids=args.equipment_id_inject or None,
         lockstep=args.zmq,
         ack_timeout_s=args.ack_timeout,
         pace=args.pace,
@@ -2376,7 +2389,7 @@ def _main_fleet(args: argparse.Namespace, names: list[str]) -> int:
         print(f"scenario = {args.scenario}, world = {len(vehicles)} vehicles, {mode}")
         for v in vehicles:
             print(
-                f"vehicle {v.name}: instance {v.instance} beacon :{v.ports.beacon}/"
+                f"vehicle {v.name}: instance {v.instance} downlink :{v.ports.downlink}/"
                 f":{v.ports.uplink} sensor={v.ports.sensor} link_cmd={v.ports.link_cmd} "
                 f"truth={v.ports.truth} echo={v.ports.echo} target={v.cosmos_target}"
             )
@@ -2386,7 +2399,7 @@ def _main_fleet(args: argparse.Namespace, names: list[str]) -> int:
             + f", running {args.duration:.0f} s"
         )
 
-    announce_fit_injections(args, args.quiet)
+    announce_equipment_injections(args, args.quiet)
     install_stop_handlers(fleet.driver)
     try:
         # run_to takes labeled time, so add the clock offset to the elapsed duration.
@@ -2434,9 +2447,9 @@ def _main_single(args: argparse.Namespace) -> int:
         args.scenario,
         control_period_s=args.control_period,
         clock_offset_s=args.clock_offset,
-        fit_override=args.fit_override or None,
-        fit_digest=args.fit_digest,
-        fit_declare_ids=args.fit_id_inject or None,
+        equipment_override=args.equipment_override or None,
+        equipment_digest=args.equipment_digest,
+        equipment_declare_ids=args.equipment_id_inject or None,
         lockstep=args.zmq,
         ack_timeout_s=args.ack_timeout,
         pace=args.pace,
@@ -2463,7 +2476,7 @@ def _main_single(args: argparse.Namespace) -> int:
         )
         print(f"initial |omega| = {start_rate:.6f} rad/s, running {args.duration:.0f} s")
 
-    announce_fit_injections(args, args.quiet)
+    announce_equipment_injections(args, args.quiet)
     install_stop_handlers(scenario.driver)
     try:
         scenario.run_to(args.clock_offset + args.duration)

@@ -105,7 +105,7 @@ def _send_enable() -> None:
     while time.monotonic() < deadline:
         try:
             client = GroundClient(
-                tlm_port=block.beacon, cmd_port=block.uplink, resync_msgid=resync.msgid
+                tlm_port=block.downlink, cmd_port=block.uplink, resync_msgid=resync.msgid
             )
             client.send_packet(build_cmd(enable.msgid, FCS_ENABLE_FC))
             client.close()

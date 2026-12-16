@@ -57,7 +57,7 @@ def _write(tmp_path: Path, extra: str = "", body: str = BODY) -> Path:
     return path
 
 
-def test_the_fleets_we_fly_load_through_the_audited_door() -> None:
+def test_the_fleets_we_fly_load_through_the_audited_check() -> None:
     """Every checked-in scenario loads through the audited loader."""
     assert FLEETS, "no fleet files found - this test would pass vacuously"
     for fleet in FLEETS:
@@ -99,7 +99,7 @@ def test_the_failure_teaches_instead_of_only_forbidding(tmp_path: Path) -> None:
         load_fleet(path)
 
     message = str(exc.value)
-    for taught in ("fit manifest", "gpsReceiver", "bskforge", "docs/adding_a_sensor.md"):
+    for taught in ("equipment manifest", "gpsReceiver", "bskforge", "docs/adding_a_sensor.md"):
         assert taught in message, f"{taught!r} missing from the lesson:\n{message}"
 
 
@@ -113,10 +113,10 @@ def test_no_manifest_enters_a_world_without_the_audit() -> None:
         and path.is_file()
         and LOADER_CALL.search(path.read_text(encoding="utf-8"))
     }
-    assert callers == {"sim/fleet_policy.py"}, f"doors into the loader: {sorted(callers)}"
+    assert callers == {"sim/fleet_policy.py"}, f"paths into the loader: {sorted(callers)}"
 
-    door = (REPO / "sim" / "fleet_policy.py").read_text(encoding="utf-8")
-    assert "profile=AUDITED" in door, "the door must ask for the audited profile"
+    policy = (REPO / "sim" / "fleet_policy.py").read_text(encoding="utf-8")
+    assert "profile=AUDITED" in policy, "the policy must ask for the audited profile"
 
 
 def test_the_sim_refuses_before_it_builds_anything(

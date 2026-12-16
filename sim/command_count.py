@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     vcc_tlm: Packet = pkts["GS_TCP_VCC_TLM"]
     SEND_VCC_FC = 1  # gs_tcp.xml: request one GS_TCP_VCC_TLM packet
 
-    client = GroundClient(tlm_port=block.beacon, cmd_port=block.uplink)
+    client = GroundClient(tlm_port=block.downlink, cmd_port=block.uplink)
     log = FrameLog(pkts)
     ctr: FcsCounters | None = None
     row: dict[str, int | None] = {}
@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"connected; ground vector {gcc_link.GOLDEN[1][1].hex()} is count 1; "
-        f"FCS_CMD={fcs_cmd.msgid:#06x}; the door now enforces gcc == vcc+1"
+        f"FCS_CMD={fcs_cmd.msgid:#06x}; gs_tcp now enforces gcc == vcc+1"
     )
 
     ok = False
@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     deadline = time.monotonic() + args.duration
     stage = "wait-world"
     moved_at = 0.0
-    verdict: dict[str, int | None] = {}
+    result: dict[str, int | None] = {}
 
     try:
         while time.monotonic() < deadline:
@@ -179,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
             elif stage == "check-replay" and now >= moved_at + SETTLE:
                 line = said(log, "CMD REJECTED", 0)
                 if line is None:
-                    reason = f"the replay produced no EID {EID_REJECT}: the door obeyed a duplicate"
+                    reason = f"the replay produced no EID {EID_REJECT}: gs_tcp obeyed a duplicate"
                     break
                 if _count(line, "gcc") != dup_at:
                     q = _count(line, "gcc")
@@ -263,13 +263,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"the unnumbered are turned away by name: {line!r}")
                 ask_hk()
                 ask_vcc()
-                verdict = {"base": base, "land": after_land, "heal": after_heal}
+                result = {"base": base, "land": after_land, "heal": after_heal}
                 # Frames since the resync: @7, @8, bare, @9, @10.
                 reads_since_resync = 5
                 stage, moved_at = "grade", now
             elif stage == "grade" and now >= moved_at + 1.0 and fresh():
                 reason = _grade(
-                    verdict,
+                    result,
                     ctr,
                     row,
                     client.gcc,
@@ -298,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _grade(
-    verdict: dict[str, int | None],
+    result: dict[str, int | None],
     ctr: FcsCounters | None,
     row: dict[str, int | None],
     gcc_end: int,
@@ -311,10 +311,10 @@ def _grade(
     """Check the VCC packet against this session; return a failure reason or None."""
     if ctr is None or not row:
         return "no fresh housekeeping or no row answered SEND_VCC: nothing to close the books with"
-    if ctr.command != int(verdict["heal"] or -99):
+    if ctr.command != int(result["heal"] or -99):
         return (
             f"FCS took {ctr.command} commands after the bare frame, expected "
-            f"{verdict['heal']}: the bare frame was OBEYED although it carried no count"
+            f"{result['heal']}: the bare frame was OBEYED although it carried no count"
         )
     want = {
         "vcc": gcc_end,
@@ -349,7 +349,7 @@ def _grade(
         f"  enforcement held on every branch: land (+1), replay refused, gap refused,\n"
         f"  ONE resync healed (announced gcc={resync_to}) and the killed frame landed,\n"
         f"  bare refused - FCS took exactly 2 across my NOOPs "
-        f"({verdict['base']} -> {ctr.command}).\n"
+        f"({result['base']} -> {ctr.command}).\n"
         f"  the row closes the books: vcc={gcc_end} accepted={accepted} rejected=2 bare=1\n"
         f"  resyncs=1 last offender={gap_at}@{msgid:#06x} boot marker={boot}s enforcement=strict.\n"
         f"  the cost columns: want-of-a-number=1 (a sender that does not stamp),\n"

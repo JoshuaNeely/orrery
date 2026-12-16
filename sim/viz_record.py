@@ -516,7 +516,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "grade":
         try:
-            verdict = grade_recording(args.recording, args.duration)
+            result = grade_recording(args.recording, args.duration)
         except (AssertionError, ValueError, OSError) as exc:
             print(f"VIZ RECORD FAIL: {exc}", file=sys.stderr)
             return 1
@@ -534,7 +534,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.duration is not None and not m["recording"]["completed"]:
                 print("VIZ RECORD FAIL: the world says its run did not complete", file=sys.stderr)
                 return 1
-        print(f"VIZ RECORD OK: {verdict}{side}")
+        print(f"VIZ RECORD OK: {result}{side}")
     return 0
 
 

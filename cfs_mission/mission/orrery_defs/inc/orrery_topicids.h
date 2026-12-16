@@ -44,7 +44,7 @@
 #define CFE_MISSION_BSK_LINK_TIME_SYNC_TOPICID 218 /* FOLLOW the frame or FREEZE */
 
 /* Installed-equipment report from bsk_link for obc_hk to mirror; bus-internal, not downlinked. */
-#define CFE_MISSION_BSK_LINK_FIT_STATE_TLM_TOPICID 217
+#define CFE_MISSION_BSK_LINK_EQUIPMENT_STATE_TLM_TOPICID 217
 
 /* gs_tcp commands and ground command counter telemetry. */
 #define CFE_MISSION_GS_TCP_CMD_TOPICID 219

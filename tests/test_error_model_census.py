@@ -34,7 +34,7 @@ DECLARED_TERMS = frozenset(
 # Why each term has no registry bound.
 UNBOUNDED = {
     "coarseSunSensor.noise_sigma": (
-        "no row carries a CSS reading's verdict: `sunaspect` reports the aspect and "
+        "no row carries a CSS reading's result: `sunaspect` reports the aspect and "
         "names no sigma, so the datasheet figure is sim detail"
     ),
     "imuSensor.gyro_bias": (

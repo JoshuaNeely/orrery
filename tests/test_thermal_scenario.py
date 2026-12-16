@@ -15,7 +15,7 @@ from bskforge import load_scenario
 
 from sim import eds_link
 from sim import forge_scenario as fz
-from sim.parts import fit_bit
+from sim.parts import equipment_bit
 
 REPO = Path(__file__).resolve().parents[1]
 SHIPPED = REPO / "sim" / "scenarios" / "thermal_probe.toml"
@@ -109,7 +109,9 @@ def test_the_wire_carries_the_gauge_and_not_the_node() -> None:
     assert isinstance(frames, list) and len(frames) == 1, "one gauge packs one frame per tick"
     decoded = eds_link.decode_thermal_state(frames[0])
     assert decoded.gauge_id == 1, "gauges are counted from one"
-    assert body.declared_fit() & fit_bit("thermal"), "a declared gauge is not in the mask"
+    assert body.declared_equipment() & equipment_bit("thermal"), (
+        "a declared gauge is not in the mask"
+    )
     assert decoded.temp_c == pytest.approx(reported[-1], abs=0.0), (
         "the frame is not the gauge's own reading"
     )
@@ -126,4 +128,6 @@ def test_a_craft_that_declares_no_degrees_ships_no_thermal_frame() -> None:
     body = fz.ForgeBody(ctx, sc_cfg, control_period_s=float(config.simulation.dt.fsw))
     observers = fz.sim_observers(body, lambda: (0.0, 0))
     assert "THERMALSTATE" not in observers, "a silent craft published degrees"
-    assert body.declared_fit() & fit_bit("thermal") == 0, "a silent craft claimed a gauge"
+    assert body.declared_equipment() & equipment_bit("thermal") == 0, (
+        "a silent craft claimed a gauge"
+    )

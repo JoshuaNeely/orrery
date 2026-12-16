@@ -3,7 +3,7 @@
 Every implemented row whose consumer is ``bsk_link`` is rendered into:
 
   - ``orrery_frames.h``      the frame table for bsk_link
-  - ``orrery_fit_types.h``   hardware presence bit numbers (the type mask)
+  - ``orrery_equipment_types.h``   hardware presence bit numbers (the type mask)
   - ``orrery_part_topicids.h``  mission topic IDs (C copy)
   - ``orrery_part_msgids.h``    SB MsgIds derived from those topics
   - ``cfe-topicids.xml``        the <Define> region between the GENERATED
@@ -19,10 +19,10 @@ EDS size differs from the registry's.
 from __future__ import annotations
 
 from sim.parts import (
-    FIT_ID_SLOT_CAPACITY,
+    EQUIPMENT_ID_SLOT_CAPACITY,
     REPO,
     Part,
-    fit_type_list,
+    equipment_type_list,
     id_rows,
     load_registry,
     registry_digest,
@@ -31,7 +31,7 @@ from sim.parts import frame_rows as registry_frame_rows
 
 DEFS = REPO / "cfs_mission" / "mission" / "orrery_defs"
 OUT = DEFS / "inc" / "orrery_frames.h"
-OUT_FIT_TYPES = DEFS / "inc" / "orrery_fit_types.h"
+OUT_EQUIPMENT_TYPES = DEFS / "inc" / "orrery_equipment_types.h"
 OUT_TOPICIDS = DEFS / "inc" / "orrery_part_topicids.h"
 OUT_MSGIDS = DEFS / "inc" / "orrery_part_msgids.h"
 TOPICIDS_XML = DEFS / "eds" / "cfe-topicids.xml"
@@ -91,29 +91,29 @@ def table_row(part: Part, slot: int) -> str:
     )
 
 
-def emit_fit_types(parts: list[Part]) -> str:
-    """Render the type-mask bit numbers header in ``sim/parts.fit_type_list`` order.
+def emit_equipment_types(parts: list[Part]) -> str:
+    """Render the type-mask bit numbers header in ``sim/parts.equipment_type_list`` order.
 
     A stale build fails at boot on the digest. Separate from the frame table so
     obc_hk does not link it.
     """
-    types = fit_type_list(parts)
+    types = equipment_type_list(parts)
     lines = [
         f"/* {_GENERATED}\n"
         " *\n"
         " * Hardware presence bits: bit order = sim/parts.py\n"
-        " * fit_type_list (sorted catalog union of registry bskforge_types).\n"
+        " * equipment_type_list (sorted catalog union of registry bskforge_types).\n"
         " * The manifest's DeclaredTypes mask indexes these; obc_hk mirrors\n"
         " * one byte per type into OBC_HK. The list rides the registry digest\n"
         " * (orrery_frames.h), so firmware and world cannot disagree quietly.\n"
         " */\n"
-        "#ifndef ORRERY_FIT_TYPES_H\n"
-        "#define ORRERY_FIT_TYPES_H\n\n"
+        "#ifndef ORRERY_EQUIPMENT_TYPES_H\n"
+        "#define ORRERY_EQUIPMENT_TYPES_H\n\n"
     ]
     seen: dict[str, str] = {}
     for bit, name in enumerate(types):
         spelled = "".join(f"_{c}" if c.isupper() and i else c for i, c in enumerate(name))
-        macro = ("BSK_FIT_TYPE_" + spelled).upper()
+        macro = ("BSK_EQUIPMENT_TYPE_" + spelled).upper()
         if macro in seen:
             raise ValueError(
                 f"presence macros collide: {seen[macro]} and {name} both spell {macro}"
@@ -121,8 +121,8 @@ def emit_fit_types(parts: list[Part]) -> str:
         seen[macro] = name
         lines.append(f"/* type: {name} */\n")
         lines.append(f"#define {macro} {bit}\n\n")
-    lines.append(f"#define BSK_LINK_FIT_TYPE_COUNT {len(types)}\n\n")
-    lines.append("#endif /* ORRERY_FIT_TYPES_H */\n")
+    lines.append(f"#define BSK_LINK_EQUIPMENT_TYPE_COUNT {len(types)}\n\n")
+    lines.append("#endif /* ORRERY_EQUIPMENT_TYPES_H */\n")
     return "".join(lines)
 
 
@@ -133,15 +133,15 @@ def emit_frames_header(parts: list[Part]) -> str:
     lines = [_HEADER]
     lines.append(f"#define BSK_LINK_FRAME_ROWS {len(rows)}\n")
     lines.append(f"#define BSK_LINK_FRAME_MAX_PAYLOAD {max_payload}\n")
-    lines.append(f"#define BSK_LINK_FIT_ID_SLOTS {FIT_ID_SLOT_CAPACITY}\n\n")
+    lines.append(f"#define BSK_LINK_EQUIPMENT_ID_SLOTS {EQUIPMENT_ID_SLOT_CAPACITY}\n\n")
     lines.append(
-        "/* Fit handshake: the digest of this table's SEMANTICS (row order,\n"
+        "/* Equipment handshake: the digest of this table's SEMANTICS (row order,\n"
         " * topics, containers, sizes, MsgIds, EVS ids - not comments). The world\n"
         " * recomputes it from the registry it loaded and ships it in every\n"
-        " * FitManifest; a mismatch means one side is stale, which no size check\n"
+        " * EquipmentManifest; a mismatch means one side is stale, which no size check\n"
         " * can see (a stale binary is perfectly self-consistent). Rebuild:\n"
         " * uv run python -m codegen.emit_frames, then cfs_mission/build.sh. */\n"
-        f"#define BSK_LINK_FIT_REGISTRY_HASH 0x{registry_digest(parts)}u\n\n"
+        f"#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0x{registry_digest(parts)}u\n\n"
     )
     lines.append(
         "typedef struct\n"
@@ -237,12 +237,12 @@ def main() -> int:
     """Write every registry-derived file."""
     parts = load_registry()
     OUT.write_text(emit_frames_header(parts))
-    OUT_FIT_TYPES.write_text(emit_fit_types(parts))
+    OUT_EQUIPMENT_TYPES.write_text(emit_equipment_types(parts))
     OUT_TOPICIDS.write_text(emit_part_topicids(parts))
     OUT_MSGIDS.write_text(emit_part_msgids(parts))
     TOPICIDS_XML.write_text(render_topicids_xml(TOPICIDS_XML.read_text(), parts))
     rows = len(frame_rows(parts))
-    for path in (OUT, OUT_FIT_TYPES, OUT_TOPICIDS, OUT_MSGIDS, TOPICIDS_XML):
+    for path in (OUT, OUT_EQUIPMENT_TYPES, OUT_TOPICIDS, OUT_MSGIDS, TOPICIDS_XML):
         print(f"{rows} part rows -> {path.relative_to(REPO)}")
     return 0
 

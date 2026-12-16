@@ -9,7 +9,7 @@ Refused before boot, with exit code 3 and the reason on stderr:
 
 * reserved names (`world`, `sync`, `mission`, ...), which would override a stack service;
 * names whose env var form collides with a predefined vehicle's (`deputy-x` ->
-  `DEPUTY_X_BEACON`).
+  `DEPUTY_X_TLM`).
 """
 
 from __future__ import annotations
@@ -86,7 +86,7 @@ def unknown(vehicles: list[Vehicle]) -> list[Vehicle]:
             if stem.startswith(_env_stem(known) + "_"):
                 raise ValueError(
                     f"vehicle name '{v.name}' would read {known}'s port block"
-                    f"({stem}_BEACON is already {known}'s beacon);"
+                    f"({stem}_TLM is already {known}'s downlink);"
                     "pick a name that does not begin with a known bird plus a separator"
                 )
         out.append(v)
@@ -96,7 +96,7 @@ def unknown(vehicles: list[Vehicle]) -> list[Vehicle]:
 def _bird_service(v: Vehicle) -> str:
     """Return one cFS service shaped like chief's, with name and instance substituted.
 
-    Ports come from the `<NAME>_BEACON`... variables `fleet.sh` exports for every vehicle.
+    Ports come from the `<NAME>_TLM`... variables `fleet.sh` exports for every vehicle.
     """
     s = _env_stem(v.name)
     gateway = "/opt/engine/venv/bin/python -m sim.truth_gateway"
@@ -115,12 +115,12 @@ def _bird_service(v: Vehicle) -> str:
       HOME: /tmp
       ORRERY_VEHICLE: {v.name}
       ORRERY_SCENARIO: "${{ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}}"
-      ORRERY_TLM_PORT: "${{{s}_BEACON:-}}"
+      ORRERY_TLM_PORT: "${{{s}_TLM:-}}"
       ORRERY_CMD_PORT: "${{{s}_UPLINK:-}}"
       ORRERY_ZMQ_SENSOR_ENDPOINT: "tcp://127.0.0.1:${{{s}_SENSOR:-}}"
       ORRERY_ZMQ_CMD_ENDPOINT: "tcp://127.0.0.1:${{{s}_CMD:-}}"
-      ORRERY_LINK_GATE: "${{ORRERY_LINK_GATE:-}}"
-      ORRERY_LINK_GATE_FILE: "${{{s}_LINK_GATE_FILE:-}}"
+      ORRERY_LINK_CONTACT: "${{ORRERY_LINK_CONTACT:-}}"
+      ORRERY_LINK_CONTACT_FILE: "${{{s}_LINK_CONTACT_FILE:-}}"
     depends_on:
       mission:
         condition: service_completed_successfully
@@ -136,8 +136,8 @@ def _bird_service(v: Vehicle) -> str:
     volumes: *fleet-volumes
     environment:
       <<: *fleet-env
-      ORRERY_LINK_GATE: "${{ORRERY_LINK_GATE:-}}"
-      ORRERY_LINK_GATE_FILE: "${{{s}_LINK_GATE_FILE:-}}"
+      ORRERY_LINK_CONTACT: "${{ORRERY_LINK_CONTACT:-}}"
+      ORRERY_LINK_CONTACT_FILE: "${{{s}_LINK_CONTACT_FILE:-}}"
     depends_on:
       sync:
         condition: service_completed_successfully

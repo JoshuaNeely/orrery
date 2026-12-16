@@ -48,7 +48,7 @@ type = "centered_dipole"
 # --- ground station -----------------------------------------------------------
 # Keep the name short: the antenna tag `<vehicle>_<station>_tx` must fit Basilisk's char[20].
 [[ground_station]]
-name = "gate"
+name = "site"
 lat = 0.0
 long = -65.0
 elevation = 0.0
@@ -62,7 +62,7 @@ tx_power = 20.0
 # --- spacecraft: an orbit and a queue -----------------------------------------
 [[spacecraft]]
 name = "purser"
-ground_stations = ["gate"]    # contact is computed against this station
+ground_stations = ["site"]    # contact is computed against this station
 
 [spacecraft.hub]
 mass = 300.0
@@ -87,7 +87,7 @@ omega_BN_B = [0.0, 0.0, 0.0]
 
 # --- radio link and its minimum carrier-to-noise ratio -------------------------
 [[spacecraft.link]]
-station = "gate"
+station = "site"
 min_cnr_db = 20.0
 
 [spacecraft.link.antenna]
@@ -101,7 +101,7 @@ directivity_db = 30.0
 [[downlinks]]
 name = "hold"
 parent = "purser"
-station = "gate"
+station = "site"
 bits_available = 2000000.0
 bit_rate_request = 1000000.0
 packet_size_bits = 1024.0

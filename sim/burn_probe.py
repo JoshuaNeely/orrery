@@ -78,7 +78,7 @@ class BurnLog:
         self.evs_msg_off = self.evs.byte_offset(".Message")
         self.sensor_frames: set[int] = set()
         self.torque_packets = 0
-        self.burn_frames_on_beacon = 0
+        self.burn_frames_on_downlink = 0
         self.last_hk: dict[str, float | int | None] | None = None
         self.events: list[tuple[str, int]] = []
         self.texts: dict[tuple[str, int], str] = {}
@@ -92,7 +92,7 @@ class BurnLog:
         elif msgid == self.torque.msgid:
             self.torque_packets += 1
         elif msgid == self.burn_tlm.msgid:
-            self.burn_frames_on_beacon += 1
+            self.burn_frames_on_downlink += 1
         elif msgid == self.hk.msgid:
             self.last_hk = {
                 "mode": self.hk.wire_get(pkt, ".Mode"),
@@ -286,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
     fcs_cmd = pkts["FCS_CMD"]
 
     block = ports(args.instance)
-    client = GroundClient(tlm_port=block.beacon, cmd_port=block.uplink)
+    client = GroundClient(tlm_port=block.downlink, cmd_port=block.uplink)
     log = BurnLog(pkts)
     truth = TruthWatcher(f"tcp://127.0.0.1:{block.truth}")
     send_hk = pkts["FCS_SEND_HK"]
@@ -319,13 +319,13 @@ def main(argv: list[str] | None = None) -> int:
         client.send_packet(data)
         pull_hk(force=True)
 
-    def require(cond: bool, verdict: str) -> None:
+    def require(cond: bool, result: str) -> None:
         """Print a passed check, or record a failure and continue the run."""
         if cond:
-            print(verdict)
+            print(result)
         else:
-            fails.append(verdict)
-            print(f"FAIL: {verdict}")
+            fails.append(result)
+            print(f"FAIL: {result}")
 
     try:
         while time.monotonic() < deadline and stage != "done":
@@ -342,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
                     state = int(hk_field(log, "burn_state"))
                     require(
                         mode == 0 and state == 0,
-                        f"sense: frames flowing, loop DISABLED, burn door idle "
+                        f"sense: frames flowing, loop DISABLED, burn window idle "
                         f"(mode={mode}, burn_state={state})",
                     )
                     uplink(burn_packet(pkts, -5.0, 5.0, (0.0, 1.0, 0.0)))
@@ -405,13 +405,13 @@ def main(argv: list[str] | None = None) -> int:
                     hk_field(log, "forwarded") >= 3
                     and claimed >= 2 * 3.0
                     and truth_ok
-                    and log.burn_frames_on_beacon >= 1
+                    and log.burn_frames_on_downlink >= 1
                 ):
                     require(
                         abs(truth.latest[IMPULSE] - claimed) <= 4 * 3.0 * TICK_S,
                         f"two logs rise together: craft claims {claimed:.1f} N s "
                         f"({int(hk_field(log, 'forwarded'))} frames, "
-                        f"{log.burn_frames_on_beacon} on beacon), "
+                        f"{log.burn_frames_on_downlink} on downlink), "
                         f"world applied {truth.latest[IMPULSE]:.1f} N s "
                         f"({int(truth.latest[TICKS_APPLIED])} ticks)",
                     )
@@ -465,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     uplink(burn_packet(pkts, 8.0, 4.0, (0.0, 1.0, 0.0)))
                     stage = "saturate"
-                    print("uplinked 8 N along +Y: the door allows it, the 5 N sim must not")
+                    print("uplinked 8 N along +Y: fcs allows it, the 5 N sim must not")
                 continue
 
             if stage == "saturate":
@@ -486,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
                     require(
                         saturated_ticks >= 3,
                         f"world says saturated: {int(saturated_ticks)} ticks over-authority "
-                        f"(craft door capped nonsense, not the simulation - as designed)",
+                        f"(fcs capped nonsense, not the simulation - as designed)",
                     )
                     require(
                         abs(applied - claimed_total) > 0.5 * MAX_NOZZLE_N,
@@ -507,7 +507,7 @@ def main(argv: list[str] | None = None) -> int:
         client.close()
 
     print(
-        f"burn summary: beacon burn frames={log.burn_frames_on_beacon}, "
+        f"burn summary: downlink burn frames={log.burn_frames_on_downlink}, "
         f"HK forwarded={int(hk_field(log, 'forwarded'))} "
         f"claimed={hk_field(log, 'claimed'):.1f} N s, "
         f"truth applied={truth.latest[IMPULSE] if truth.latest else -1:.1f} N s "
@@ -519,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {line}")
         return 1
     print(
-        "BURN BENCH OK: quota doors, per-tick stream, apply-once truth, honest divergence",
+        "BURN BENCH OK: quota limits, per-tick stream, apply-once truth, honest divergence",
         flush=True,
     )
     return 0

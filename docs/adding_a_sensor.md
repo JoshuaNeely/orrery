@@ -149,7 +149,7 @@ bash edslink/build.sh all                # computes real container sizes and che
 Put the size `edslink/build.sh` prints into `container_bytes`.
 
 If you edit a row and skip `emit_frames`, the flight software aborts at boot
-with `FIT ABORT` (below): the firmware and the simulation were built from
+with `EQUIPMENT ABORT` (below): the firmware and the simulation were built from
 different registries.
 
 ### 5. Produce the data in the simulation
@@ -187,7 +187,7 @@ Call the subscriber (`self._altimeter_sub()`) to get the last payload.
 
 Hardware declared as a spacecraft-level section (`[spacecraft.power]`,
 `[spacecraft.thermal]`) has no `[[spacecraft.sensors]]` block, so add its type to
-`ForgeBody.fitted_types` (as power does) or it reports `UNFITTED`, and count its
+`ForgeBody.installed_types` (as power does) or it reports `NOT_INSTALLED`, and count its
 `instances` limit by hand. Spacecraft-level lists (`[[spacecraft.hinge]]`) have
 no `type` field; a non-empty list is the declaration.
 
@@ -281,14 +281,14 @@ change. Masks are hex, one bit per row.
 
 | Console line | Meaning | Check first |
 | --- | --- | --- |
-| `FIT MATCHED: declared=… streamed=… registry=…` | all views agree | nothing; a spacecraft with no parts reports `declared=00000000` |
-| `FIT SILENT: manifest claims <part> … bus never streamed it` | the scenario declares the device but no frame arrived | does the property return true? is the device message ever written (look for `BSK_WARNING … not properly initialized` in the world log)? was the row disabled at boot by a size mismatch? |
-| `FIT DENIED: bus streams <part> … the manifest denies` | a frame arrived for an undeclared part | usually `bskforge_types` is missing a type; an injected fault also causes this and is printed in the world log |
-| `FIT SILENT: manifest claims <row> id <n> but no frame carried it` | a declared instance id never appeared | does the device exist and run? does every frame carry its id (`instance_field`, 1..32)? fix a row-level SILENT first |
-| `FIT DENIED: bus streams <row> id <n> that the manifest denies` | a frame carries an undeclared id | a duplicate mount or an injected id |
-| `FIT ABORT: firmware built from registry A, world runs B` | the flight software refuses to run with a different registry; the world then stalls | run `emit_frames`, `edslink/build.sh` and `mission_build.sh`, or you are booting old firmware. Offline tests fail first in this case |
-| no `FIT …` line | no manifest arrived | the world died before the first tick; read its log |
-| `FIT MATCHED` once, then nothing | correct | reports are printed on change only |
+| `EQUIPMENT MATCHED: declared=… streamed=… registry=…` | all views agree | nothing; a spacecraft with no parts reports `declared=00000000` |
+| `EQUIPMENT SILENT: manifest claims <part> … bus never streamed it` | the scenario declares the device but no frame arrived | does the property return true? is the device message ever written (look for `BSK_WARNING … not properly initialized` in the world log)? was the row disabled at boot by a size mismatch? |
+| `EQUIPMENT DENIED: bus streams <part> … the manifest denies` | a frame arrived for an undeclared part | usually `bskforge_types` is missing a type; an injected fault also causes this and is printed in the world log |
+| `EQUIPMENT SILENT: manifest claims <row> id <n> but no frame carried it` | a declared instance id never appeared | does the device exist and run? does every frame carry its id (`instance_field`, 1..32)? fix a row-level SILENT first |
+| `EQUIPMENT DENIED: bus streams <row> id <n> that the manifest denies` | a frame carries an undeclared id | a duplicate mount or an injected id |
+| `EQUIPMENT ABORT: firmware built from registry A, world runs B` | the flight software refuses to run with a different registry; the world then stalls | run `emit_frames`, `edslink/build.sh` and `mission_build.sh`, or you are booting old firmware. Offline tests fail first in this case |
+| no `EQUIPMENT …` line | no manifest arrived | the world died before the first tick; read its log |
+| `EQUIPMENT MATCHED` once, then nothing | correct | reports are printed on change only |
 
 The first tick or two may decode before the first manifest arrives, and no
 report is issued for the first few manifests.
@@ -297,9 +297,9 @@ Fault injection, always announced in the world log:
 
 ```bash
 # A report appears only when the injection disagrees with the scenario. For
-# FIT SILENT, copy the scenario and delete the device's block first.
-FIT_HIDE=gnss       bash scripts/fleet.sh up sim/scenarios/twin_ops.toml   # streams, manifest denies
-FIT_DIGEST=deadbeef bash scripts/fleet.sh up sim/scenarios/twin_ops.toml   # wrong registry digest: FIT ABORT
+# EQUIPMENT SILENT, copy the scenario and delete the device's block first.
+EQUIPMENT_HIDE=gnss       bash scripts/fleet.sh up sim/scenarios/twin_ops.toml   # streams, manifest denies
+EQUIPMENT_DIGEST=deadbeef bash scripts/fleet.sh up sim/scenarios/twin_ops.toml   # wrong registry digest: EQUIPMENT ABORT
 ```
 
 ## Troubleshooting
@@ -313,7 +313,7 @@ FIT_DIGEST=deadbeef bash scripts/fleet.sh up sim/scenarios/twin_ops.toml   # wro
 | a ground array shows nonsense | EDS arrays flatten to `_0 … _n`; ground `ARRAY` items need integer elements | use integer elements or separate entries |
 | a quaternion comparison is off by a sign or conjugate | Basilisk's `qInrtl2Case` is scalar-first; truth attitude is an MRP | compare by rotation angle, not by component |
 | a plugin load succeeds and changes nothing | same-version loads are ignored | bump `GEM_VERSION` and reload |
-| the world stops with `LOCKSTEP STALL` | a container refused a tick, usually after `FIT ABORT` | fix the mismatch |
+| the world stops with `LOCKSTEP STALL` | a container refused a tick, usually after `EQUIPMENT ABORT` | fix the mismatch |
 | telemetry is missing a packet the flight software sends | the host message-queue limit truncates bus pipes | raise `fs.mqueue.msg_max` to at least 32 |
 
 ## What the registry does not hold

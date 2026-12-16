@@ -9,7 +9,7 @@ Preconditions: the hohmann scenario running unpaced (scripts/fleet.sh up
 sim/scenarios/hohmann.toml) and COSMOS with GS_TCP_INT and CFDP_INT connected.
 The mission is ~3,320 sim seconds, about 30 wall minutes.
 
-HOHMANN_VERDICTS=truth (default) checks against the truth stream; =bus checks
+HOHMANN_SOURCE=truth (default) checks against the truth stream; =bus checks
 against spacecraft telemetry only (GNSS for orbit, BSK_LINK_FUEL_STATE_TLM, FCS
 HK). Applied impulse has no telemetry point, so in bus mode it is only reported.
 """
@@ -156,7 +156,7 @@ def tv() -> dict[str, float]:
 # Bus mode: TRUTH_FIELDS key -> (SAT packet, item). r/v come from GNSS (15 m /
 # 0.01 m/s), BURN_ID from FCS LAST_BURN_ID. BURN_IMPULSE_APPLIED_NS has no
 # telemetry point and is NaN in bus mode.
-VERDICTS = os.environ.get("HOHMANN_VERDICTS", "truth").strip().lower()
+SOURCE = os.environ.get("HOHMANN_SOURCE", "truth").strip().lower()
 
 BUS_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("SIM_TIME_S", "BSK_LINK_NAV_STATE_TLM", "SIM_TIME_S"),
@@ -180,14 +180,14 @@ def bf() -> dict[str, float]:
     out = {k: value for (k, _p, _i), (value, _t) in zip(BUS_FIELDS, rows, strict=True)}
     missing = [k for k, value in out.items() if value is None]
     if missing:
-        raise RuntimeError(f"bus verdicts demand every row (none streamed for {missing})")
+        raise RuntimeError(f"bus results demand every row (none streamed for {missing})")
     out["BURN_IMPULSE_APPLIED_NS"] = float("nan")  # truth only
     return out
 
 
 def frame() -> dict[str, float]:
     """Return one snapshot from the selected source; keys are the same either way."""
-    return bf() if VERDICTS == "bus" else tv()
+    return bf() if SOURCE == "bus" else tv()
 
 
 def hk(packet: str, field: str) -> float:
@@ -215,10 +215,10 @@ def tbl_hk() -> dict[str, float | str]:
 
 # ------------------------------------------------------------------ fly ----
 # Report the check source first; an invalid value fails rather than defaulting.
-assert VERDICTS in ("truth", "bus"), f"HOHMANN_VERDICTS must be 'truth' or 'bus', not {VERDICTS!r}"
+assert SOURCE in ("truth", "bus"), f"HOHMANN_SOURCE must be 'truth' or 'bus', not {SOURCE!r}"
 say(
-    f"verdict source: {VERDICTS} "
-    + ("(OPERATOR VISIBLE BYTES ONLY)" if VERDICTS == "bus" else "(ground stream)")
+    f"result source: {SOURCE} "
+    + ("(OPERATOR VISIBLE BYTES ONLY)" if SOURCE == "bus" else "(ground stream)")
 )
 
 # Refuse to run unless this is the hohmann scenario near its initial state.
@@ -281,20 +281,20 @@ for attempt in range(3):
     wait(3)
     cmd("SAT_CHIEF", "CFE_TBL_VALIDATE", {"ACTIVE_TABLE_FLAG": 0, "TABLE_NAME": ATS_NAME})
     # Read the result from CFE_TBL HK: VALIDATION_COUNTER, LAST_VAL_TABLE_NAME, LAST_VAL_STATUS.
-    due, verdict = time.monotonic() + 30, None
+    due, result = time.monotonic() + 30, None
     while time.monotonic() < due:
         tbl0 = tbl_hk()
         moved = float(tbl0["VALIDATION_COUNTER"]) > base_v
         named = str(tbl0["LAST_VAL_TABLE_NAME"] or "").strip("\x00 ") == ATS_NAME
         if moved and named:
             status = int(tbl0["LAST_VAL_STATUS"])
-            verdict = "ok" if status == 0 else f"status={status:#x}"
+            result = "ok" if status == 0 else f"status={status:#x}"
             break
         wait(0.5)
-    if verdict == "ok":
+    if result == "ok":
         break
     say(
-        f"validate refused (attempt {attempt + 1}, {verdict or 'timeout'}, load rc={r}): "
+        f"validate refused (attempt {attempt + 1}, {result or 'timeout'}, load rc={r}): "
         "aborting the refused buffer, reloading"
     )
     # A refused validation leaves the load pending; abort it before reloading.
@@ -322,11 +322,11 @@ say(f"START_ATS away at sim t~{frame()['SIM_TIME_S']:.0f}; the ground is now a w
 fails: list[str] = []
 
 
-def require(cond: bool, verdict: str) -> None:
+def require(cond: bool, result: str) -> None:
     """Print a check result; record it as a failure when false."""
-    say(verdict if cond else f"FAIL: {verdict}")
+    say(result if cond else f"FAIL: {result}")
     if not cond:
-        fails.append(verdict)
+        fails.append(result)
 
 
 def orbit(r: list[float], v: list[float]) -> tuple[float, float]:
@@ -356,7 +356,7 @@ while True:
     vals = frame()
     t, spent = vals["SIM_TIME_S"], vals["FUEL_SPENT_KG"]
     if last_t is not None and t < last_t:
-        raise RuntimeError(f"verdict stream went backwards: {last_t} then {t} (craft restarted?)")
+        raise RuntimeError(f"result stream went backwards: {last_t} then {t} (craft restarted?)")
     last_t = t
     samples += 1
     r = [vals["R_BN_N_0"], vals["R_BN_N_1"], vals["R_BN_N_2"]]
@@ -426,17 +426,17 @@ require(
 )
 end = frame()
 fcs = {k: hk("FCS_HK_TLM", k) for k in ("BURN_STATE", "BURN_IMPULSE_CLAIMED")}
-burn_src = " (the craft's own claim row)" if VERDICTS == "bus" else ""
-require(end["BURN_ID"] == 3.0, f"the third leg rode the door: BurnId={end['BURN_ID']}{burn_src}")
+burn_src = " (the craft's own claim row)" if SOURCE == "bus" else ""
+require(end["BURN_ID"] == 3.0, f"the third leg flew: BurnId={end['BURN_ID']}{burn_src}")
 require(
     fcs["BURN_STATE"] == 0,
-    f"the burn door is closed at the end: burn_state={fcs['BURN_STATE']}",
+    f"the burn window is closed at the end: burn_state={fcs['BURN_STATE']}",
 )
 require(
     end["FUEL_REMAINING_KG"] < 0.01,
     f"the tank gave everything: {end['FUEL_REMAINING_KG']:.3f} kg left",
 )
-if VERDICTS == "bus":
+if SOURCE == "bus":
     # Bus mode checks claimed impulse and fuel; applied impulse is reported from truth, not checked.
     quote = tv()
     require(
@@ -464,7 +464,7 @@ else:
     )
 
 if fails:
-    say(f"HOHMANN ATS CHECK FAILED - {len(fails)} verdict(s) above")
+    say(f"HOHMANN ATS CHECK FAILED - {len(fails)} result(s) above")
     raise RuntimeError("; ".join(fails))
 say(
     "HOHMANN ATS CHECK PASSED - a ground-computed transfer flew as ONE stored ATS, "

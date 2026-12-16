@@ -16,7 +16,7 @@ from sim import gcc_link
 REPO = Path(__file__).resolve().parents[1]
 STAMP_PY = REPO / "cosmos_plugin" / "lib" / "gcc_stamp_protocol.py"
 PLUGIN_TXT = REPO / "cosmos_plugin" / "plugin.txt"
-GATE_C = REPO / "cfs_mission" / "mission" / "apps" / "gs_tcp" / "fsw" / "src" / "gs_tcp.c"
+CONTACT_C = REPO / "cfs_mission" / "mission" / "apps" / "gs_tcp" / "fsw" / "src" / "gs_tcp.c"
 APP_H = REPO / "cfs_mission" / "mission" / "apps" / "gs_tcp" / "fsw" / "src" / "gs_tcp_app.h"
 
 

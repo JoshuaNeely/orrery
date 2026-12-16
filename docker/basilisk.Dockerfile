@@ -29,7 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 LABEL org.opencontainers.image.title="orrery-bsk" \
-      org.opencontainers.image.description="The Basilisk simulation engine: one lockstep world whose stepped ticks gate on acks from the flight containers; where trajectory digests are born" \
+      org.opencontainers.image.description="The Basilisk simulation engine: one lockstep world whose stepped ticks wait on acks from the flight containers; where trajectory digests are born" \
       org.opencontainers.image.licenses="MIT"
 
 # The venv lives at /opt/engine/venv, inside the volume rather than at its
@@ -37,4 +37,4 @@ LABEL org.opencontainers.image.title="orrery-bsk" \
 
 WORKDIR /work
 
-CMD ["bash", "-c", "echo 'orrery-bsk: the Basilisk engine (the world that mission containers gate on).'; echo '  mount the repository at /work, the venv volume at /opt/engine and the'; echo '  edslink volume at /opt/edslink, run as your host UID, e.g.:'; echo '  uv sync --frozen && /opt/engine/venv/bin/python -m sim.forge_scenario --zmq --pace'"]
+CMD ["bash", "-c", "echo 'orrery-bsk: the Basilisk engine (the world that mission containers wait on).'; echo '  mount the repository at /work, the venv volume at /opt/engine and the'; echo '  edslink volume at /opt/edslink, run as your host UID, e.g.:'; echo '  uv sync --frozen && /opt/engine/venv/bin/python -m sim.forge_scenario --zmq --pace'"]

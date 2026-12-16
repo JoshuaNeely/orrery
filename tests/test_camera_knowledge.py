@@ -52,7 +52,7 @@ def test_the_camera_world_builds_its_estimators() -> None:
     camera_id, module, horizon, _, recorder, image_recorder, store = body._eyes[0]
     assert camera_id == 1
     assert store is None, "this sim says no record_rate: an outlet would be a lie"
-    assert module is not None, "the config door writes through this handle"
+    assert module is not None, "the config path writes through this handle"
     assert horizon.planetTarget == fz.OPNAV_PLANET_TARGET == 2, (
         "Earth's celestial index is what the scene's limb findings carry;"
         " another index silently navigates by a different body's radius"
@@ -105,12 +105,12 @@ def test_a_declared_estimator_replaces_the_truth_pass() -> None:
     assert f"{deputy.name}_opnavTruth" not in ctx.modules_by_tag
 
 
-def test_the_camera_line_claims_the_part_in_the_fit() -> None:
-    """A [[camera]] block adds the part to fitted_types, and only where the block exists."""
+def test_the_camera_line_claims_the_part_in_the_equipment() -> None:
+    """A [[camera]] block adds the part to installed_types, and only where the block exists."""
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
-    assert "camera" in camera_body.fitted_types
+    assert "camera" in camera_body.installed_types
     for body in build_bodies(TWIN_SCENARIO):
-        assert "camera" in body.fitted_types, "twin_ops mounted a rendered eye"
+        assert "camera" in body.installed_types, "twin_ops mounted a rendered eye"
 
 
 def test_the_opnav_provider_joins_only_the_camera_world() -> None:
@@ -298,7 +298,7 @@ def test_a_published_frame_costs_the_new_captures_only(tmp_path: Path) -> None:
     (store_dir / "20002.000000.png").write_bytes(b"png")
 
     frame = decode_cam_state(camera_body.cam_state_bytes(600.0, 1)[0])
-    assert looked == [20_002, 20_004], "the door captures that are new, and no other"
+    assert looked == [20_002, 20_004], "the store captures that are new, and no other"
     assert frame.captured == 20_004
     assert frame.frames_recorded == 1, "a capture with no file on disk is not recorded"
 
@@ -321,7 +321,7 @@ def test_the_store_outlet_is_silent_when_the_scenario_said_no() -> None:
     assert sent == []
 
 
-def test_the_config_door_applies_refuses_and_stays_reversible() -> None:
+def test_the_config_check_applies_refuses_and_stays_reversible() -> None:
     """Camera config applies a write, refuses a zero rate or unknown id, and is reversible."""
     from sim.eds_link import CamConfig
 
@@ -426,7 +426,9 @@ def test_cam_frames_apply_between_ticks_and_never_open_the_barrier() -> None:
     push.send_multipart([b"CAM", bytes(encode_cam_config(1.0, 1, 1, 0, 4.0))])
     with pytest.raises(LockStalled):
         driver._await_barrier(ch, 1, sensor_bytes)
-    assert len(seen) == 1 and ch.cam_configs == 1, "config door opened while the check stayed shut"
+    assert len(seen) == 1 and ch.cam_configs == 1, (
+        "config path opened while the capture path stayed shut"
+    )
     assert ch.bad_frames == 0, "a well-formed CAM frame is not a malformed one"
 
     # Config plus the expected ack: the check answers and both frames land.

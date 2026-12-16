@@ -17,7 +17,7 @@ from codegen.eds2cosmos import (
     scope_packets,
     woken_app_names,
 )
-from codegen.emit_startup import StartupDoorError
+from codegen.emit_startup import StartupTableError
 from sim.parts import REPO
 
 CFS = REPO / "cfs_mission" / "cFS"
@@ -107,11 +107,11 @@ def test_scope_refuses_a_package_no_app_claims() -> None:
         items=[],
         function_codes={},
     )
-    with pytest.raises(StartupDoorError, match="no owning app"):
+    with pytest.raises(StartupTableError, match="no owning app"):
         scope_packets([ghost], {"cam"})
 
 
-def test_woken_names_come_from_the_door_itself() -> None:
+def test_woken_names_come_from_the_check_itself() -> None:
     """`woken_app_names` returns the apps the startup generator starts."""
     assert "cam" not in woken_app_names(SCENARIOS / "chief.toml", "chief")
     assert "cam" in woken_app_names(SCENARIOS / "camera_downlink.toml", "chief")

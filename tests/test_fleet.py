@@ -31,7 +31,7 @@ TWIN_OPS = REPO / "sim" / "scenarios" / "twin_ops.toml"
 def test_instance_zero_is_the_legacy_port_set() -> None:
     """Instance 0 uses the base port set."""
     p = ports(0)
-    assert (p.beacon, p.uplink) == (5050, 5051)
+    assert (p.downlink, p.uplink) == (5050, 5051)
     assert p.sensor_endpoint == "tcp://*:5580"
     assert p.link_cmd_endpoint == "tcp://*:5581"
     assert p.truth_endpoint == "tcp://*:5590"
@@ -46,7 +46,7 @@ def test_port_blocks_never_collide_across_the_fleet() -> None:
     for n in range(32):
         p = ports(n)
         for field in (
-            "beacon",
+            "downlink",
             "uplink",
             "sensor",
             "link_cmd",
@@ -98,7 +98,7 @@ def test_scenario_vehicles_derive_the_fleet_in_block_order() -> None:
             truth_target="TRUTH_CHIEF",
         )
     ]
-    assert vehicles[0].ports.beacon == 5050
+    assert vehicles[0].ports.downlink == 5050
     assert scenario_spacecraft(REPO / "sim" / "scenarios" / "detumble_forge.toml") == ["w0"]
 
 
@@ -108,7 +108,7 @@ def test_port_base_shifts_slots_never_identities() -> None:
     shifted = scenario_vehicles(REPO / "sim" / "scenarios" / "twin_ops.toml", port_base=2)
     assert [(v.name, v.cosmos_target) for v in shifted] == [(v.name, v.cosmos_target) for v in base]
     assert [v.instance for v in shifted] == [2, 3]
-    assert shifted[0].ports.beacon == 5054  # 5050 + 2*2, the block arithmetic
+    assert shifted[0].ports.downlink == 5054  # 5050 + 2*2, the block arithmetic
     assert shifted[1].ports.sensor_endpoint == "tcp://*:5640"  # 5580 + 20*3
 
 
@@ -145,7 +145,7 @@ def test_plugin_map_agrees_with_the_derived_fleet() -> None:
             assert vehicle.truth_target in target_ports, f"{vehicle.truth_target} unmapped"
             block = vehicle.ports
             # flight interface: write = uplink, read = downlink
-            assert target_ports[vehicle.cosmos_target] == (block.uplink, block.beacon)
+            assert target_ports[vehicle.cosmos_target] == (block.uplink, block.downlink)
             # truth interface: one port for read and write (telemetry only)
             assert target_ports[vehicle.truth_target] == (block.truth_tcp, block.truth_tcp)
 

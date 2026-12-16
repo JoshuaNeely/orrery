@@ -9,6 +9,6 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _short_first_tick_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+def _short_first_tick_check(monkeypatch: pytest.MonkeyPatch) -> None:
     """Set a short first-tick wait so harness peers that connect early do not stall."""
     monkeypatch.setenv("ORRERY_FIRST_TICK_WAIT_S", "0.3")

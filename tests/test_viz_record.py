@@ -73,8 +73,8 @@ def test_grading_passes_a_flying_world(tmp_path: Path) -> None:
     """A recording with rising times, enough span and a moving spacecraft grades OK."""
     path = tmp_path / "flight.bin"
     path.write_bytes(_recording(_good_frames()))
-    verdict = grade_recording(path, duration_s=6.0)
-    assert "12 frames" in verdict and "moved" in verdict
+    result = grade_recording(path, duration_s=6.0)
+    assert "12 frames" in result and "moved" in result
 
 
 def test_grading_refuses_a_frozen_world(tmp_path: Path) -> None:

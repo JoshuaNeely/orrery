@@ -345,7 +345,7 @@ def test_every_container_launcher_demands_provenance() -> None:
         or any("$COMPOSE up" in line and "render" not in line for line in text.splitlines())
     )
     assert launchers, "no script launches a craft: this guard's subject has moved, name where"
-    assert "fleet.sh" in [p.name for p in launchers], "the yard's door raises craft"
+    assert "fleet.sh" in [p.name for p in launchers], "the yard's check raises craft"
 
     forgotten = [
         p.name
@@ -463,6 +463,6 @@ def test_a_plane_is_a_launcher_fact_not_a_mount_accident() -> None:
         ":/work/cfs_mission/mission/build" in compose
     ), "compose no longer mounts the declared plane: a craft would silently boot another's binary"
     # The boot wait requires the scenario startup table message.
-    assert 'grep -q "startup table: scenario door"' in fleet, (
-        "the boot wait stopped demanding the door"
+    assert 'grep -q "startup table: scenario table"' in fleet, (
+        "the boot wait stopped demanding the scenario table"
     )

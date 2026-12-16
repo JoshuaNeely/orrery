@@ -170,7 +170,7 @@
               <State name="DELIVERED ONLY" value="1" />
             </States>
           </Entry>
-          <Entry name="BitRateRequestBps" type="float64" shortDescription="rate the drain asks for [bit/s]; 0 while the site is below its horizon (the gate's own output)" />
+          <Entry name="BitRateRequestBps" type="float64" shortDescription="rate the drain asks for [bit/s]; 0 while the site is below its horizon (the check's own output)" />
           <Entry name="DeliveredDataRateBps" type="float64" shortDescription="rate landing this step [bit/s]" />
           <Entry name="QueuedBits" type="float64" shortDescription="bits still held in the queue [bit]" />
           <Entry name="CumulativeDeliveredBits" type="float64" shortDescription="bits landed since t=0 [bit]" />
@@ -181,7 +181,7 @@
       <!-- Basilisk -> ground: ground-station access, published in and out of contact. Aggregated over
            the vehicle's stations: Visible is the OR, geometry comes from the best station.
            No onboard subscriber; station names stay on the ground. -->
-      <ContainerDataType name="ContactState" shortDescription="Ground access verdict for one sim instant (union across referenced stations)">
+      <ContainerDataType name="ContactState" shortDescription="Ground access result for one sim instant (union across referenced stations)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
@@ -200,7 +200,7 @@
           <Entry name="MarginDb" type="float64" shortDescription="CnrDb minus the scenario's declared floor [dB]; 0 when no floor is declared" />
           <Entry name="RxPowerDbw" type="float64" shortDescription="received power at the site [dBW]; 0 = unmeasured" />
           <Entry name="FsplDb" type="float64" shortDescription="free-space path loss this tick [dB]; 0 = unmeasured" />
-          <Entry name="DarkCode" type="uint64" shortDescription="why the door is shut (0 = link)">
+          <Entry name="DarkCode" type="uint64" shortDescription="why the link is closed (0 = link)">
             <States>
               <State name="LINK" value="0" />
               <State name="BELOW HORIZON" value="1" />
@@ -212,30 +212,30 @@
 
       <!-- Gateway state, sent by the gateway on the truth stream as packet id 3 only while the link is
            open. No TopicId: it never enters cFS. -->
-      <ContainerDataType name="GateState" shortDescription="Gateway link-gate state (ground-owned, bypass indicator)">
+      <ContainerDataType name="LinkState" shortDescription="Gateway link-contact state (ground-owned, bypass indicator)">
         <EntryList>
-          <Entry name="ForceLinked" type="uint64" shortDescription="1 = force-link bypass is engaged: packets flow regardless of the verdict">
+          <Entry name="ForceLinked" type="uint64" shortDescription="1 = force-link bypass is engaged: packets flow regardless of the result">
             <States>
               <State name="ENFORCE" value="0" />
               <State name="FORCE-LINK" value="1" />
             </States>
           </Entry>
-          <Entry name="GateSource" type="uint64" shortDescription="who spoke last: 0=enforce default, 1=boot env, 2=flag file">
+          <Entry name="ContactSource" type="uint64" shortDescription="who spoke last: 0=enforce default, 1=boot env, 2=flag file">
             <States>
               <State name="DEFAULT" value="0" />
               <State name="BOOT ENV" value="1" />
               <State name="FLAG FILE" value="2" />
             </States>
           </Entry>
-          <Entry name="LastVisible" type="uint64" shortDescription="the latest access verdict this gateway saw (0 during a force-linked blackout - truth keeps telling)">
+          <Entry name="LastVisible" type="uint64" shortDescription="the latest access result this gateway saw (0 during a force-linked blackout - truth keeps telling)">
             <States>
               <State name="OUT OF CONTACT" value="0" />
               <State name="IN CONTACT" value="1" />
             </States>
           </Entry>
-          <Entry name="VerdictSimTimeS" type="float64" shortDescription="sim time of that verdict [s]" />
+          <Entry name="ResultSimTimeS" type="float64" shortDescription="sim time of that result [s]" />
           <Entry name="RowsSeen" type="uint64" shortDescription="contact rows received from the world since boot" />
-          <Entry name="FramesDropped" type="uint64" shortDescription="truth frames suppressed by a closed gate since boot" />
+          <Entry name="FramesDropped" type="uint64" shortDescription="truth frames suppressed out of contact since boot" />
         </EntryList>
       </ContainerDataType>
 
@@ -395,11 +395,11 @@
       <!-- Link control frame, not a part: the scenario's declared equipment, sent every tick on the
            sensor socket. bsk_link compares it with the build (orrery_frames.h) and the streams it receives.
            No TopicId: it is a handshake, not telemetry. -->
-      <ContainerDataType name="FitManifest" shortDescription="Declared part fit for this vehicle (boot handshake)">
+      <ContainerDataType name="EquipmentManifest" shortDescription="Declared part fit for this vehicle (boot handshake)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
-          <Entry name="DeclaredBits" type="uint32" shortDescription="fitted parts, bitmask over the generated frame table" />
+          <Entry name="DeclaredBits" type="uint32" shortDescription="installed parts, bitmask over the generated frame table" />
           <Entry name="RegistryHash" type="uint32" shortDescription="registry semantics digest this world was started with" />
           <!-- Per-instance bits: slot k is the k-th id-carrying frame row (sim/parts.py id_rows), and bit n
                is instance id n+1. Unused slots are zero. -->
@@ -407,20 +407,20 @@
           <Entry name="DeclaredIds1" type="uint32" shortDescription="instance ids claimed, id-row slot 1; zero is no row in this slot" />
           <Entry name="DeclaredIds2" type="uint32" shortDescription="instance ids claimed, id-row slot 2; zero is no row in this slot" />
           <Entry name="DeclaredIds3" type="uint32" shortDescription="instance ids claimed, id-row slot 3; zero is no row in this slot" />
-          <!-- Hardware presence: bit i is the i-th type in sim/parts.py fit_type_list. Finer than the row mask,
+          <!-- Hardware presence: bit i is the i-th type in sim/parts.py equipment_type_list. Finer than the row mask,
                where one bundle row covers several instruments. Mirrored onboard as declared, not checked
                against the bus. -->
-          <Entry name="DeclaredTypes" type="uint64" shortDescription="hardware types fitted, bitmask over the generated type list" />
+          <Entry name="DeclaredTypes" type="uint64" shortDescription="hardware types installed, bitmask over the generated type list" />
         </EntryList>
       </ContainerDataType>
 
       <!-- Link state frame: bsk_link's installed-equipment report, published for obc_hk to mirror.
            Bus-internal like StepAck; codegen/eds2cosmos excludes it from the downlink. -->
-      <ContainerDataType name="FitState" shortDescription="Craft fit report: verdict, masks, hashes, presence (bus-internal)">
+      <ContainerDataType name="EquipmentState" shortDescription="Craft equipment report: result, masks, hashes, presence (bus-internal)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time of the tick that carried it [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter (age is measured in these)" />
-          <Entry name="Verdict" type="uint8" shortDescription="last fit verdict">
+          <Entry name="Result" type="uint8" shortDescription="last equipment result">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
@@ -529,7 +529,7 @@
           <Entry name="WheelsRefused" type="uint64" shortDescription="asks minus honoured: the simulation kept the wheels where they were" />
           <Entry name="NozzlesAsks" type="uint64" shortDescription="handovers the ground named for the nozzles since t=0" />
           <Entry name="NozzlesHonoured" type="uint64" shortDescription="of those, the grants the simulation carried out" />
-          <Entry name="NozzlesRefused" type="uint64" shortDescription="asks minus honoured, band gates and missing controllers included" />
+          <Entry name="NozzlesRefused" type="uint64" shortDescription="asks minus honoured, band limits and missing controllers included" />
           <Entry name="RefusedNoEffector" type="uint64" shortDescription="orders naming no mounted effector, or an unknown control mode: counted for the vehicle, because they belong to none" />
         </EntryList>
       </ContainerDataType>
@@ -564,9 +564,9 @@
         </EntryList>
       </ContainerDataType>
 
-      <ContainerDataType name="FitStateTlm" baseType="CFE_HDR/TelemetryHeader">
+      <ContainerDataType name="EquipmentStateTlm" baseType="CFE_HDR/TelemetryHeader">
         <EntryList>
-          <Entry name="Payload" type="FitState" />
+          <Entry name="Payload" type="EquipmentState" />
         </EntryList>
       </ContainerDataType>
 
@@ -690,7 +690,7 @@
               <GenericTypeMap name="TelemetryDataType" type="SunAspectTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="CONTACT_STATE_TLM" shortDescription="Software bus ingested ground access verdict (union across referenced stations; no onboard reader)" type="CFE_SB/Telemetry">
+          <Interface name="CONTACT_STATE_TLM" shortDescription="Software bus ingested ground access result (union across referenced stations; no onboard reader)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="ContactStateTlm" />
             </GenericTypeMapSet>
@@ -745,7 +745,7 @@
               <GenericTypeMap name="TelemetryDataType" type="StepAckTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="CAM_CONFIG_TLM" shortDescription="Software bus camera config from cam for basilisk (never gates)" type="CFE_SB/Telemetry">
+          <Interface name="CAM_CONFIG_TLM" shortDescription="Software bus camera config from cam for basilisk (never blocks the tick)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="CamConfigTlm" />
             </GenericTypeMapSet>
@@ -755,19 +755,19 @@
               <GenericTypeMap name="TelemetryDataType" type="CamStorageTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="BURN_COMMAND_TLM" shortDescription="Software bus per-tick burn frame from fcs for basilisk (never gates)" type="CFE_SB/Telemetry">
+          <Interface name="BURN_COMMAND_TLM" shortDescription="Software bus per-tick burn frame from fcs for basilisk (never blocks the tick)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="BurnCommandTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="CONTROL_MODE_COMMAND_TLM" shortDescription="Software bus control-mode handover frame from fcs for basilisk (never gates)" type="CFE_SB/Telemetry">
+          <Interface name="CONTROL_MODE_COMMAND_TLM" shortDescription="Software bus control-mode handover frame from fcs for basilisk (never blocks the tick)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="ControlModeCommandTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="FIT_STATE_TLM" shortDescription="Software bus fit report from bsk_link for obc_hk (never ground)" type="CFE_SB/Telemetry">
+          <Interface name="EQUIPMENT_STATE_TLM" shortDescription="Software bus equipment report from bsk_link for obc_hk (never ground)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
-              <GenericTypeMap name="TelemetryDataType" type="FitStateTlm" />
+              <GenericTypeMap name="TelemetryDataType" type="EquipmentStateTlm" />
             </GenericTypeMapSet>
           </Interface>
           <Interface name="TIME_SET" shortDescription="Set mission elapsed time (obeyed while TIME SYNC is FREEZE; forward-only, EVS-witnessed)" type="CFE_SB/Telecommand">
@@ -803,7 +803,7 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CamStorageTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CAM_STORAGE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="BurnCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_BURN_COMMAND_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="ControlModeCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CONTROL_MODE_COMMAND_TLM_TOPICID}" />
-            <Variable type="BASE_TYPES/uint16" readOnly="true" name="FitStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_FIT_STATE_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="EquipmentStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_EQUIPMENT_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSetTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SET_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSyncTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SYNC_TOPICID}" />
           </VariableSet>
@@ -828,7 +828,7 @@
             <ParameterMap interface="CAM_STORAGE_TLM" parameter="TopicId" variableRef="CamStorageTlmTopicId" />
             <ParameterMap interface="BURN_COMMAND_TLM" parameter="TopicId" variableRef="BurnCommandTlmTopicId" />
             <ParameterMap interface="CONTROL_MODE_COMMAND_TLM" parameter="TopicId" variableRef="ControlModeCommandTlmTopicId" />
-            <ParameterMap interface="FIT_STATE_TLM" parameter="TopicId" variableRef="FitStateTlmTopicId" />
+            <ParameterMap interface="EQUIPMENT_STATE_TLM" parameter="TopicId" variableRef="EquipmentStateTlmTopicId" />
             <ParameterMap interface="TIME_SET" parameter="TopicId" variableRef="TimeSetTopicId" />
             <ParameterMap interface="TIME_SYNC" parameter="TopicId" variableRef="TimeSyncTopicId" />
           </ParameterMapSet>

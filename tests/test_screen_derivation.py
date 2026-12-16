@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from codegen.emit_screens import PLUGIN, ScreenDoorError, read_tlm_packets, write_screens
+from codegen.emit_screens import PLUGIN, ScreenDefError, read_tlm_packets, write_screens
 from sim.parts import REPO, Part, StoreCapability
 
 SCENARIOS = REPO / "sim" / "scenarios"
@@ -110,7 +110,7 @@ capacity_files = 9
 
 
 def test_a_mounted_row_without_a_frame_refuses(tmp_path: Path) -> None:
-    """A mounted part with no packet in the defs, or not implemented, raises `ScreenDoorError`."""
+    """A mounted part with no packet in the defs, or not implemented, raises `ScreenDefError`."""
     scen, plugin = _scratch_world(
         tmp_path,
         """
@@ -128,18 +128,18 @@ name = "g1"
         bskforge_types=("ghostdrive",),
         mid_name="BSK_LINK_GHOST_STATE_TLM",
     )
-    with pytest.raises(ScreenDoorError, match=r"ghost.*BSK_LINK_GHOST_STATE_TLM.*stale"):
+    with pytest.raises(ScreenDefError, match=r"ghost.*BSK_LINK_GHOST_STATE_TLM.*stale"):
         write_screens(scen, parts=[ghost], plugin=plugin)
     unlanded = dataclasses.replace(ghost, landed=False)
-    with pytest.raises(ScreenDoorError, match="not landed"):
+    with pytest.raises(ScreenDefError, match="not landed"):
         write_screens(scen, parts=[unlanded], plugin=plugin)
 
 
 def test_missing_defs_refuse(tmp_path: Path) -> None:
-    """Missing defs raise `ScreenDoorError` pointing at regen_defs.sh."""
+    """Missing defs raise `ScreenDefError` pointing at regen_defs.sh."""
     scen = tmp_path / "world.toml"
     scen.write_text('[[spacecraft]]\nname = "probe"\n', encoding="utf-8")
-    with pytest.raises(ScreenDoorError, match=r"regen_defs\.sh"):
+    with pytest.raises(ScreenDefError, match=r"regen_defs\.sh"):
         write_screens(scen, parts=[], plugin=tmp_path / "plugin")
 
 

@@ -201,9 +201,9 @@ def f_scheduled_actions(m: Mission) -> None:
         read_at = m.log.max_frame
         stage = m.out / "sc_mission.ats"
         stage.write_bytes(image)
-        verdict = cf_put(stage, ATS_IMAGE)
-        if not is_good(verdict):
-            return [f"put:{str(verdict.get('condition_code')).lower()}"], read_at, "", -1
+        result = cf_put(stage, ATS_IMAGE)
+        if not is_good(result):
+            return [f"put:{str(result.get('condition_code')).lower()}"], read_at, "", -1
         tbl_cmd = m.pkts["CFE_TBL_CMD"]
         words: list[str] = []
         for rung, packet, needle in (
@@ -284,7 +284,7 @@ def f_scheduled_actions(m: Mission) -> None:
     skip = [t for _n, _e, t in m.log.evs_events if "were skipped" in t]
     skipped = skip[-1] if skip else skipped
 
-    verdict_ok = (
+    result_ok = (
         bool(landed)
         and len(rung_words) == 4
         and all("ok" in w for w in rung_words)
@@ -299,7 +299,7 @@ def f_scheduled_actions(m: Mission) -> None:
     )
     m.record(
         "scheduled actions",
-        verdict_ok,
+        result_ok,
         f"{image_bytes} B image PUT to {ATS_IMAGE} (sha {landed[:12] or 'unreadable'}), "
         f"rungs {' '.join(rung_words)}; entries {noop_at:.0f} and {gain_at:.0f} "
         f"(scheduled from frame {base}, chain cost {chain_cost} frames, calibrated "
@@ -309,7 +309,7 @@ def f_scheduled_actions(m: Mission) -> None:
         f"{ladder_words[-1] if ladder_words else skipped or 'nothing about the gain'}"
         f"; {len(gain_rows)} frames also ran the ladder's gain {say_kp(SCHEDULED_KP)}",
         ""
-        if verdict_ok
+        if result_ok
         else f"landed={bool(landed)} rungs={rung_words} counter_moved={moved_by} "
         f"narrated={bool(ladder_words)} ran={ran} fcs_moved={moved_by} "
         f"ats_moved={'unread' if ats_by is None else ats_by} "

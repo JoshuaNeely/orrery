@@ -6,7 +6,7 @@
 #   scripts/fleet.sh wait [scenario.toml]                 wait for the world to exit, save its record
 #   scripts/fleet.sh down [scenario.toml]                 stop (default: all)
 #   scripts/fleet.sh status [scenario.toml]               containers, world, last flight record
-#   scripts/fleet.sh link-gate <vehicle|all> <enforce|force-link> [note]
+#   scripts/fleet.sh link-contact <vehicle|all> <enforce|force-link> [note]
 #
 # Ports come from sim/fleet.py; vehicles compose.yml does not name get a
 # generated overlay (codegen/compose_fleet.py). DURATION=inf runs until `down`.
@@ -45,21 +45,21 @@ parse_args() {
 }
 
 scenario_facts() {
-    # FLEET lines: "name instance beacon uplink sensor link_cmd"
+    # FLEET lines: "name instance downlink uplink sensor link_cmd"
     mapfile -t FLEET < <(uv run python -c "
 from sim.fleet import scenario_vehicles
 for v in scenario_vehicles('$SCENARIO', port_base=$PORT_BASE):
     p = v.ports
-    print(v.name, v.instance, p.beacon, p.uplink, p.sensor, p.link_cmd)
+    print(v.name, v.instance, p.downlink, p.uplink, p.sensor, p.link_cmd)
 ")
     [ "${#FLEET[@]}" -ge 1 ] || { echo "fleet.sh: $SCENARIO has no [[spacecraft]] blocks" >&2; exit 2; }
     STEM="$(basename "$SCENARIO" .toml)"
 
-    local fact name instance beacon uplink sensor cmd var
+    local fact name instance downlink uplink sensor cmd var
     for fact in "${FLEET[@]}"; do
-        read -r name instance beacon uplink sensor cmd <<<"$fact"
+        read -r name instance downlink uplink sensor cmd <<<"$fact"
         var="$(tr '[:lower:]' '[:upper:]' <<<"$name")"
-        export "${var}_BEACON=$beacon" "${var}_UPLINK=$uplink" \
+        export "${var}_TLM=$downlink" "${var}_UPLINK=$uplink" \
             "${var}_SENSOR=$sensor" "${var}_CMD=$cmd"
     done
     local _cure
@@ -81,12 +81,12 @@ for v in scenario_vehicles('$SCENARIO', port_base=$PORT_BASE):
 
 export_env() {
     export ORRERY_REPO="$REPO" ORRERY_STATE="$STATE_DIR" ORRERY_DURATION="$DURATION"
-    # Contact-gate flag files, one per vehicle and scenario stem, at container /work paths.
+    # Contact flag files, one per vehicle and scenario stem, at container /work paths.
     local _fact _name _inst _b _u _s _c _var _names=""
     for _fact in "${FLEET[@]}"; do
         read -r _name _inst _b _u _s _c <<<"$_fact"
         _var="$(tr '[:lower:]' '[:upper:]' <<<"$_name")"
-        export "${_var}_LINK_GATE_FILE=/work/state/sims/${STEM}/${_name}/link_gate"
+        export "${_var}_LINK_CONTACT_FILE=/work/state/sims/${STEM}/${_name}/link_contact"
         # compose mounts this build at the same container path for every vehicle
         export "ORRERY_PLANE_${_var}=$REPO/cfs_mission/mission/build-$_name"
         _names+="$_name "
@@ -209,14 +209,14 @@ scenario_up() {
         done
     done
 
-    # Equipment-manifest fault injection, forwarded to the world (sim/fit_probe.py).
-    local fit_args="" part
-    for part in ${FIT_DECLARE:-}; do fit_args+=" --fit-declare $part"; done
-    for part in ${FIT_HIDE:-}; do fit_args+=" --fit-hide $part"; done
-    [ -n "${FIT_DECLARE_ID:-}" ] && fit_args+=" --fit-declare-id $FIT_DECLARE_ID"
-    [ -n "${FIT_DIGEST:-}" ] && fit_args+=" --fit-digest $FIT_DIGEST"
-    [ -n "$fit_args" ] && echo "[${STEM}] FIT INJECTION declare='${FIT_DECLARE:-}' hide='${FIT_HIDE:-}' id='${FIT_DECLARE_ID:-}' digest='${FIT_DIGEST:-}'"
-    export ORRERY_FIT_ARGS="$fit_args"
+    # Equipment-manifest fault injection, forwarded to the world (sim/equipment_probe.py).
+    local equipment_args="" part
+    for part in ${EQUIPMENT_DECLARE:-}; do equipment_args+=" --equipment-declare $part"; done
+    for part in ${EQUIPMENT_HIDE:-}; do equipment_args+=" --equipment-hide $part"; done
+    [ -n "${EQUIPMENT_DECLARE_ID:-}" ] && equipment_args+=" --equipment-declare-id $EQUIPMENT_DECLARE_ID"
+    [ -n "${EQUIPMENT_DIGEST:-}" ] && equipment_args+=" --equipment-digest $EQUIPMENT_DIGEST"
+    [ -n "$equipment_args" ] && echo "[${STEM}] EQUIPMENT INJECTION declare='${EQUIPMENT_DECLARE:-}' hide='${EQUIPMENT_HIDE:-}' id='${EQUIPMENT_DECLARE_ID:-}' digest='${EQUIPMENT_DIGEST:-}'"
+    export ORRERY_EQUIPMENT_ARGS="$equipment_args"
 
     # remove host logs left by pre-compose launches
     rm -f "$STATE_DIR"/fleet_*_truth.log "$STATE_DIR/fleet_${STEM}_sim.log"
@@ -261,18 +261,18 @@ scenario_up() {
     local -a wave0=("sync" "world")
     $COMPOSE up -d --remove-orphans "${wave0[@]}" >/dev/null
 
-    local fact name instance beacon uplink _s _l
+    local fact name instance downlink uplink _s _l
     for fact in "${FLEET[@]}"; do
-        read -r name instance beacon uplink _s _l <<<"$fact"
-        echo "--- [$name] instance $instance: beacon :$beacon uplink :$uplink ---"
+        read -r name instance downlink uplink _s _l <<<"$fact"
+        echo "--- [$name] instance $instance: downlink :$downlink uplink :$uplink ---"
         $COMPOSE up -d "$name" "truth-$name" >/dev/null
         local booted=0 _ craft_log
         for _ in $(seq 1 "$wait_max"); do
             # Capture first: grep -q on a pipe trips SIGPIPE under pipefail.
             # Require the scenario startup table and gs_tcp on this vehicle's ports.
             craft_log="$($RUNTIME logs "orrery-$name" 2>&1 || true)"
-            if grep -q "startup table: scenario door" <<<"$craft_log" &&
-                    grep -q "gs_tcp downlink :$beacon uplink :$uplink" <<<"$craft_log"; then
+            if grep -q "startup table: scenario table" <<<"$craft_log" &&
+                    grep -q "gs_tcp downlink :$downlink uplink :$uplink" <<<"$craft_log"; then
                 booted=1
                 break
             fi
@@ -354,13 +354,13 @@ fleet_down() {
     fi
     # Remove per-vehicle startup tables so a later boot cannot pick up a stale one.
     rm -f cfs_mission/mission/build*/exe/cpu1/cf/cfe_es_startup.*.scr 2>/dev/null || true
-    # Remove contact-gate bypass flags so the next run enforces contact.
+    # Remove contact bypass flags so the next run enforces contact.
     if [ -d "$REPO/state/sims" ]; then
         local swept
-        swept="$(find "$REPO/state/sims" -name link_gate -type f 2>/dev/null || true)"
+        swept="$(find "$REPO/state/sims" -name link_contact -type f 2>/dev/null || true)"
         if [ -n "$swept" ]; then
-            find "$REPO/state/sims" -name link_gate -type f -delete
-            echo "[down] swept link-gate flag files (the next sim enforces):" >&2
+            find "$REPO/state/sims" -name link_contact -type f -delete
+            echo "[down] swept link-contact flag files (the next sim enforces):" >&2
             printf '         %s\n' $swept >&2
         fi
     fi
@@ -376,21 +376,21 @@ fleet_down() {
 
 scenario_status() {
     scenario_facts
-    local world="dead" fact name _x gate flag
+    local world="dead" fact name _x link flag
     world="$($RUNTIME ps --filter "name=orrery-world$" --format '{{.Status}}' 2>/dev/null || true)"
     [ -n "$world" ] || world="dead"
     echo "== $SCENARIO: ${#FLEET[@]} vehicles, world: $world =="
     for fact in "${FLEET[@]}"; do
         read -r name _x <<<"$fact"
-        flag="$REPO/state/sims/$STEM/$name/link_gate"
+        flag="$REPO/state/sims/$STEM/$name/link_contact"
         if [ -f "$flag" ]; then
-            gate="$(head -1 "$flag") ($(sed -n '2p' "$flag"))"
+            link="$(head -1 "$flag") ($(sed -n '2p' "$flag"))"
         else
-            gate="enforce (no flag)"
+            link="enforce (no flag)"
         fi
-        printf '%-12s %-28s gate: %s\n' "orrery-$name" \
+        printf '%-12s %-28s link: %s\n' "orrery-$name" \
             "$($RUNTIME ps --filter "name=orrery-$name$" --format '{{.Status}}' 2>/dev/null || true)" \
-            "$gate"
+            "$link"
     done
     if [ "$world" != "dead" ]; then
         $RUNTIME logs --tail 1 orrery-world 2>&1 | sed 's/^/    /' || true
@@ -462,7 +462,7 @@ scenario_run() {
 }
 
 # Scenario stem of the running world, from ORRERY_SCENARIO or, for single-vehicle
-# benches, from ORRERY_LINK_GATE_FILE (/work/state/sims/<stem>/<vehicle>/link_gate).
+# benches, from ORRERY_LINK_CONTACT_FILE (/work/state/sims/<stem>/<vehicle>/link_contact).
 running_stem() {
     local line
     line="$($RUNTIME inspect orrery-world --format '{{range .Config.Env}}{{println .}}{{end}}' \
@@ -474,9 +474,9 @@ running_stem() {
     local name env
     for name in $("$RUNTIME" ps --filter "name=orrery-" --format '{{.Names}}' 2>/dev/null); do
         env="$($RUNTIME inspect "$name" --format '{{range .Config.Env}}{{println .}}{{end}}' \
-            2>/dev/null | grep '^ORRERY_LINK_GATE_FILE=' | head -1 || true)"
+            2>/dev/null | grep '^ORRERY_LINK_CONTACT_FILE=' | head -1 || true)"
         [ -n "$env" ] || continue
-        basename "$(dirname "$(dirname "${env#ORRERY_LINK_GATE_FILE=}")")"
+        basename "$(dirname "$(dirname "${env#ORRERY_LINK_CONTACT_FILE=}")")"
         return 0
     done
     return 1
@@ -495,27 +495,27 @@ running_vehicles() {
     local name env
     for name in $("$RUNTIME" ps --filter "name=orrery-" --format '{{.Names}}' 2>/dev/null); do
         env="$($RUNTIME inspect "$name" --format '{{range .Config.Env}}{{println .}}{{end}}' \
-            2>/dev/null | grep '^ORRERY_LINK_GATE_FILE=' | head -1 || true)"
+            2>/dev/null | grep '^ORRERY_LINK_CONTACT_FILE=' | head -1 || true)"
         [ -n "$env" ] || continue
-        basename "$(dirname "${env#ORRERY_LINK_GATE_FILE=}")"
+        basename "$(dirname "${env#ORRERY_LINK_CONTACT_FILE=}")"
     done
 }
 
-# Write a contact-gate flag file that gs_tcp re-reads about once a second.
+# Write a contact flag file that gs_tcp re-reads about once a second.
 # It is a file, not a command, because uplink is blocked out of contact; absent means enforce.
-link_gate() {
+link_contact() {
     local target="${1:-}" state="${2:-}" note="${3:-}"
     [ -n "$target" ] && [ -n "$state" ] || {
-        echo "usage: fleet.sh link-gate <vehicle|all> <enforce|force-link> [note]" >&2
+        echo "usage: fleet.sh link-contact <vehicle|all> <enforce|force-link> [note]" >&2
         exit 2
     }
     case "$state" in enforce | force-link) ;; *)
-        echo "fleet.sh link-gate: state must be enforce or force-link (got '$state')" >&2
+        echo "fleet.sh link-contact: state must be enforce or force-link (got '$state')" >&2
         exit 2 ;;
     esac
     local stem
     stem="$(running_stem)" || {
-        echo "fleet.sh link-gate: no running sim (orrery-world is not up);" >&2
+        echo "fleet.sh link-contact: no running sim (orrery-world is not up);" >&2
         echo "                  the bypass is a live-fleet act by design" >&2
         exit 2
     }
@@ -525,11 +525,11 @@ link_gate() {
     else
         names=("$target")
     fi
-    [ "${#names[@]}" -ge 1 ] || { echo "fleet.sh link-gate: no vehicles found" >&2; exit 2; }
+    [ "${#names[@]}" -ge 1 ] || { echo "fleet.sh link-contact: no vehicles found" >&2; exit 2; }
     local who flag
     who="$(whoami)@$(hostname) $(date -Is)"
     for name in "${names[@]}"; do
-        flag="$REPO/state/sims/$stem/$name/link_gate"
+        flag="$REPO/state/sims/$stem/$name/link_contact"
         mkdir -p "$(dirname "$flag")"
         {
             printf '%s\n' "$state"
@@ -537,7 +537,7 @@ link_gate() {
             [ -n "$note" ] && printf 'note: %s\n' "$note"
             true
         } >"$flag"
-        echo "[${stem}] LINK-GATE ${name} -> ${state} (${who})"
+        echo "[${stem}] LINK-CONTACT ${name} -> ${state} (${who})"
         echo "           ${flag}  - bridges re-read within ~1 s; truth rows keep telling the truth"
     done
 }
@@ -578,12 +578,12 @@ case "$command" in
             done
         fi
         ;;
-    link-gate)
-        link_gate "$@"
+    link-contact)
+        link_contact "$@"
         ;;
     *)
         echo "usage: fleet.sh up|run <scenario.toml> [--port-base N] | wait|down|status [scenario.toml]" >&2
-        echo "       or: fleet.sh link-gate <vehicle|all> <enforce|force-link> [note]" >&2
+        echo "       or: fleet.sh link-contact <vehicle|all> <enforce|force-link> [note]" >&2
         exit 2
         ;;
 esac

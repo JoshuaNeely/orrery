@@ -13,7 +13,7 @@ import re
 import sys
 from pathlib import Path
 
-from codegen.emit_startup import AppRow, StartupDoorError, load_apps, select_apps
+from codegen.emit_startup import AppRow, StartupTableError, load_apps, select_apps
 from sim.parts import REPO, Part, load_registry
 
 DEFS = REPO / "cfs_mission" / "mission" / "orrery_defs"
@@ -26,7 +26,7 @@ _VEHICLE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 def checked_vehicle(vehicle: str) -> str:
     """Return the vehicle name if it is safe as a file stem, else raise."""
     if not _VEHICLE_RE.match(vehicle):
-        raise StartupDoorError(
+        raise StartupTableError(
             f"vehicle name {vehicle!r} cannot name a build fragment "
             "(lowercase letters, digits, - and _; must start alphanumeric)"
         )
@@ -134,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--scenario needs --vehicle: every plane is cut for one bird")
     try:
         names = vehicle_apps(load_apps(), load_registry(), args.scenario, args.vehicle)
-    except StartupDoorError as exc:
+    except StartupTableError as exc:
         print(f"emit_applist: {exc}", file=sys.stderr)
         return 1
     dest = args.out if args.out is not None else fragment_path(args.vehicle)

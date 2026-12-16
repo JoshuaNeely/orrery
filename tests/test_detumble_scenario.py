@@ -144,7 +144,7 @@ def test_published_frames_are_eds_link_frames(tmp_path: object, link_ports: dict
     )
 
 
-def test_lockstep_gate_aborts_loudly_without_acks(link_ports: dict[str, str]) -> None:
+def test_lockstep_check_aborts_loudly_without_acks(link_ports: dict[str, str]) -> None:
     """Without a StepAck the run raises within the ack timeout, retransmitting the sensor frame.
 
     Retransmission covers a first frame ZMQ drops before the subscriber connects.

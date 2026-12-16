@@ -24,7 +24,7 @@ LINK_STRIDE = 20
 class Ports:
     """One vehicle's ports: ground, simulation link and truth."""
 
-    beacon: int
+    downlink: int
     uplink: int
     sensor: int
     link_cmd: int
@@ -65,7 +65,7 @@ def ports(instance: int) -> Ports:
     ground = GROUND_BASE + GROUND_STRIDE * instance
     link = LINK_BASE + LINK_STRIDE * instance
     return Ports(
-        beacon=ground,
+        downlink=ground,
         uplink=ground + 1,
         sensor=link,
         link_cmd=link + 1,
@@ -140,7 +140,7 @@ def add_link_args(parser: argparse.ArgumentParser) -> None:
         "--instance",
         type=int,
         default=0,
-        help="fleet port block: beacon 5050+2N, link farm 5580+20N",
+        help="fleet port block: downlink 5050+2N, link farm 5580+20N",
     )
     parser.add_argument(
         "--sensor-endpoint", default=None, help="default: this instance's sensor port"

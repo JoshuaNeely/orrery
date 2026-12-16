@@ -14,8 +14,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 FENCE = REPO / "scripts" / "store_stage.sh"
-BOOT_DOOR = REPO / "cfs_mission" / "mission" / "orrery_defs" / "cpu1" / "container-start"
-YARD_DOOR = REPO / "scripts" / "fleet.sh"
+BOOT_CHECK = REPO / "cfs_mission" / "mission" / "orrery_defs" / "cpu1" / "container-start"
+STACK_CHECK = REPO / "scripts" / "fleet.sh"
 WORLD = REPO / "sim" / "forge_scenario.py"
 
 
@@ -119,7 +119,7 @@ def test_a_craft_honors_the_marker_and_a_second_craft_honors_it_too(tmp_path: Pa
         tmp_path,
         "sweep",
         "--who",
-        "door",
+        "check",
         "--scenario",
         "sim/scenarios/camera_store.toml",
         fresh="0",
@@ -173,10 +173,10 @@ def test_the_inherited_bytes_that_broke_the_ladder_cannot_survive_a_boot(
     assert not (tmp_path / "img").exists()
 
 
-def test_both_doors_speak_the_rule_and_neither_invents_its_own() -> None:
+def test_both_checks_speak_the_rule_and_neither_invents_its_own() -> None:
     """container-start and fleet.sh both call store_stage.sh; neither deletes the store itself."""
-    boot = BOOT_DOOR.read_text(encoding="utf-8")
-    assert "store_stage.sh" in boot, "the craft's boot door no longer sweeps the store"
+    boot = BOOT_CHECK.read_text(encoding="utf-8")
+    assert "store_stage.sh" in boot, "the vehicle's boot script no longer sweeps the store"
     assert boot.index("store_stage.sh") < boot.index("./core-cpu1"), (
         "the sweep must run BEFORE the core: the store's inventory is a census "
         "published at ES boot, so a later sweep deletes the proof it is alive"
@@ -185,8 +185,8 @@ def test_both_doors_speak_the_rule_and_neither_invents_its_own() -> None:
         "a missing fence must stop the boot, not let the craft adopt whatever was there"
     )
 
-    yard = YARD_DOOR.read_text(encoding="utf-8")
-    assert "bash scripts/store_stage.sh sweep" in yard, "the yard door no longer sweeps on up"
+    yard = STACK_CHECK.read_text(encoding="utf-8")
+    assert "bash scripts/store_stage.sh sweep" in yard, "fleet.sh no longer sweeps on up"
     assert '--stage "cfs_mission/mission/build-$_v/exe/cpu1/cf"' in yard, (
         "the sweep is not aimed at each bird's own plane"
     )
@@ -209,4 +209,6 @@ def test_the_world_does_not_sweep_and_that_is_not_an_oversight() -> None:
     assert "store_stage.sh sweep" not in world, (
         "the world must not sweep the stage: it boots after the craft's census"
     )
-    assert "KEEP_STORE" not in world, "override knowledge belongs to the doors, not the physics"
+    assert "KEEP_STORE" not in world, (
+        "override knowledge belongs to the launch scripts, not the physics"
+    )

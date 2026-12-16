@@ -156,12 +156,12 @@ LADDER: dict[str, Rung] = {
             "load-bad",
             "load-bad",
             ("Successful load into working buffer",),
-            "verdict",
+            "result",
             "the table service said nothing about an image whose arrival CFDP already proved",
             "already in progress",
         ),
         Rung(
-            "verdict",
+            "result",
             "validate",
             ("Verify ATS Table error",),
             "abort",
@@ -251,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
     sc_hk = pkts["SC_HK_TLM"]
     fcs_hk = pkts["FCS_HK_TLM"]
 
-    client = GroundClient(tlm_port=block.beacon, cmd_port=block.uplink)
+    client = GroundClient(tlm_port=block.downlink, cmd_port=block.uplink)
     log = FrameLog(pkts)
     fcs_ctr: FcsCounters | None = None
     sc_base: ScHk | None = None
@@ -327,11 +327,11 @@ def main(argv: list[str] | None = None) -> int:
                         for name, data in images:
                             src = Path(ground) / name
                             src.write_bytes(data)
-                            verdict = cf_put.put(src, f"/cf/{name}", token=token)
+                            result = cf_put.put(src, f"/cf/{name}", token=token)
                             print(
-                                f"{name}: CFDP txn {verdict.get('transaction_id')} landed "
-                                f"{len(data)} bytes ({verdict.get('condition_code')}/"
-                                f"{verdict.get('file_status')}/{verdict.get('delivery_code')})"
+                                f"{name}: CFDP txn {result.get('transaction_id')} landed "
+                                f"{len(data)} bytes ({result.get('condition_code')}/"
+                                f"{result.get('file_status')}/{result.get('delivery_code')})"
                             )
                 except (cf_put.CfPutError, cf_put.CraftRefused) as held:
                     reason = f"the airgap held: {held}"
@@ -349,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
                 stuck = said(log, rung.stuck_word, lad.mark, app=None) if rung.stuck_word else None
                 if words:
                     print(f"{lad.stage}: {said(log, words, lad.mark)!r}")
-                    if lad.stage == "verdict":
+                    if lad.stage == "result":
                         bad_refused = True
                     climb(rung.after)
                 elif stuck and lad.reloads < 3:
@@ -517,14 +517,14 @@ def _verify(
 
     switch: int | None = None
     for frame in frames:
-        fits_default = _fits(frame, DEFAULT_KP)
-        fits_new = _fits(frame, NEW_KP)
-        if not fits_default and not fits_new:
+        equipment_default = _fits(frame, DEFAULT_KP)
+        equipment_new = _fits(frame, NEW_KP)
+        if not equipment_default and not equipment_new:
             omega = log.sensor_omega.get(frame)
             return f"frame {frame}: torque matches neither gain rule (omega={omega})"
-        if fits_default and fits_new:
+        if equipment_default and equipment_new:
             return f"frame {frame}: torque ambiguous between gains (model drift?)"
-        if fits_new and switch is None:
+        if equipment_new and switch is None:
             switch = frame
     if switch is None:
         return "the scheduled SET_GAIN never took effect on the torque stream"

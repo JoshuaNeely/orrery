@@ -22,24 +22,24 @@ LIST_ONLY=0
 ALLOW_DIRTY=0
 NO_RESTORE=0
 ONLY=""
-GATE_TIMEOUT="${GATE_TIMEOUT:-3600}"
+CHECK_TIMEOUT="${CHECK_TIMEOUT:-3600}"
 
 # A check killed by `timeout` must not lose buffered output.
 export PYTHONUNBUFFERED=1
 STATE_DIR="${STATE_DIR:-$REPO/state}"
-LOG_DIR="${GATE_LOG_DIR:-$STATE_DIR/checks/$(date -u +%Y%m%d-%H%M%SZ)}"
+LOG_DIR="${CHECK_LOG_DIR:-$STATE_DIR/checks/$(date -u +%Y%m%d-%H%M%SZ)}"
 PERPETUAL="${PERPETUAL_SCENARIO:-sim/scenarios/twin_ops.toml}"
 
 # tier | check | what it proves | command | tag
-GATES=(
-    "offline|pytest|mirrors, registry, policy, fit handshake|uv run pytest -q|"
+CHECKS=(
+    "offline|pytest|mirrors, registry, policy, equipment handshake|uv run pytest -q|"
     "offline|ruff|no lint debt|uv run ruff check .|"
     "offline|format|generated and hand-written surfaces are formatted|uv run ruff format --check .|"
     "offline|types|no untyped drift in the harness|uv run ty check .|"
     "build|cfs-pin|the core on disk IS the pinned core: right commit, pristine, complete|bash scripts/fetch_cfs.sh --verify|"
     "build|edslink|EDS database + binding: each container's REAL size, checked against struct.pack|bash edslink/build.sh all|"
-    "build|mission-build|the planes the live gates boot build from this tree and stamp themselves; chief's list is the whole shipped inventory|bash scripts/planes_build.sh|"
-    "live|mission|one satellite, ten features, one report: identity, the loop, the door, imaging, the store, a file down, the ladder, comms, scope, reboot|bash scripts/mission.sh|"
+    "build|mission-build|the planes the live checks boot build from this tree and stamp themselves; chief's list is the whole shipped inventory|bash scripts/planes_build.sh|"
+    "live|mission|one satellite, ten features, one report: identity, the loop, the command check, imaging, the store, a file down, the ladder, comms, scope, reboot|bash scripts/mission.sh|"
     "live|planes|two birds boot two binaries: each container's own compile list, stamp and wake table, read inside the container|bash scripts/planes_proof.sh|"
 )
 
@@ -94,7 +94,7 @@ wanted_by_name() {
 
 selected() {
     local entry tier name proves cmd tag rank
-    for entry in "${GATES[@]}"; do
+    for entry in "${CHECKS[@]}"; do
         IFS='|' read -r tier name proves cmd tag <<<"$entry"
         rank="${TIER_RANK[$tier]}"
         [ "$rank" -le "$WANTED_TIER" ] || continue
@@ -169,8 +169,8 @@ restore_fleet() {
     local code=$?
     if [ "$SWEPT" -eq 1 ] && [ "$NO_RESTORE" -eq 0 ] && [ "$FLEET_AT_START" -gt 0 ]; then
         echo "--- restoring the standing fleet ($PERPETUAL, perpetual) ---"
-        DURATION=inf bash scripts/fleet.sh up "$PERPETUAL" >"$STATE_DIR/gates_restore.log" 2>&1 || {
-            echo "verify.sh: RESTORE FAILED - see $STATE_DIR/gates_restore.log" >&2
+        DURATION=inf bash scripts/fleet.sh up "$PERPETUAL" >"$STATE_DIR/checks_restore.log" 2>&1 || {
+            echo "verify.sh: RESTORE FAILED - see $STATE_DIR/checks_restore.log" >&2
             echo "          the fleet is EMPTY until this succeeds; re-run:" >&2
             echo "          DURATION=inf bash scripts/fleet.sh up $PERPETUAL" >&2
         }
@@ -206,10 +206,10 @@ if [ "$WANTED_TIER" -ge 3 ]; then
 fi
 
 TIMEOUT_BIN=""
-command -v timeout >/dev/null 2>&1 && TIMEOUT_BIN="timeout ${GATE_TIMEOUT}s"
+command -v timeout >/dev/null 2>&1 && TIMEOUT_BIN="timeout ${CHECK_TIMEOUT}s"
 
 # Prints one line when a check starts and one when it ends.
-run_gate() {
+run_check() {
     local tier=$1 name=$2 proves=$3 cmd=$4 log="$LOG_DIR/$1-$2.log"
     local start rc dur status
     printf '%-7s %-13s running    %s\n' "$tier" "$name" "$proves"
@@ -222,7 +222,7 @@ run_gate() {
     if [ "$rc" -eq 0 ]; then
         status=PASS
     elif [ "$rc" -eq 124 ]; then
-        status="TIMEOUT (${GATE_TIMEOUT}s)"
+        status="TIMEOUT (${CHECK_TIMEOUT}s)"
     else
         status="FAIL (rc=$rc)"
     fi
@@ -275,7 +275,7 @@ while IFS='|' read -r tier name proves cmd tag; do
         fi
     fi
 
-    if ! run_gate "$tier" "$name" "$proves" "$cmd"; then
+    if ! run_check "$tier" "$name" "$proves" "$cmd"; then
         if [ "$tier" = build ]; then
             BUILD_BROKEN="$name"
         fi
@@ -287,26 +287,26 @@ while IFS='|' read -r tier name proves cmd tag; do
         STOPPED_AT="$name"
         break
     fi
-done < <(selected | tee "$LOG_DIR/gate-plan.txt")
+done < <(selected | tee "$LOG_DIR/check-plan.txt")
 
 # Fail if fewer checks ran than were planned.
-PLANNED=$(grep -c . "$LOG_DIR/gate-plan.txt" 2>/dev/null || echo 0)
+PLANNED=$(grep -c . "$LOG_DIR/check-plan.txt" 2>/dev/null || echo 0)
 if [ "$PLANNED" -ne "$RAN" ]; then
     if [ -n "$STOPPED_AT" ]; then
         echo "verify.sh: the ladder STOPPED at '$STOPPED_AT' with the plan short -"
-        echo "           plan had $PLANNED, $RAN ran, $((PLANNED - RAN)) gates never flew."
+        echo "           plan had $PLANNED, $RAN ran, $((PLANNED - RAN)) checks never flew."
     else
-        echo "verify.sh: the runner lost gates UNDECLARED - plan had $PLANNED, $RAN ran."
+        echo "verify.sh: the runner lost checks UNDECLARED - plan had $PLANNED, $RAN ran."
         echo "           planned:"
-        cut -d'|' -f2 "$LOG_DIR/gate-plan.txt" | sed 's/^/             /'
+        cut -d'|' -f2 "$LOG_DIR/check-plan.txt" | sed 's/^/             /'
     fi
-    echo "           the verdict above is INCOMPLETE, not green."
+    echo "           the result above is INCOMPLETE, not green."
     exit 1
 fi
 
-# --- verdict ----------------------------------------------------------------
+# --- result ----------------------------------------------------------------
 echo
-echo "=== verdict ==="
+echo "=== result ==="
 for result in "${RESULTS[@]}"; do
     printf '  %-14s %s\n' "${result%%|*}" "${result#*|}"
 done
@@ -323,4 +323,4 @@ if [ "$FAILURES" -gt 0 ]; then
     echo "FAILED: $FAILURES of $RAN check(s) did not pass"
     exit 1
 fi
-echo "ALL $RAN GATES PASS - tiers up to $TIER"
+echo "ALL $RAN CHECKS PASS - tiers up to $TIER"

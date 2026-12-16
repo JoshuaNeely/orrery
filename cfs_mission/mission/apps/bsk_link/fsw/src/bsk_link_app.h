@@ -22,7 +22,7 @@
 /** ZMQ topic of the sensor frame; observability frames are registry rows in orrery_frames.h. */
 #define BSK_LINK_SENSOR_TOPIC "SENSOR"
 /** Boot handshake with the sim's equipment manifest; it has no MsgId and stays onboard. */
-#define BSK_LINK_FIT_TOPIC "FIT"
+#define BSK_LINK_EQUIPMENT_TOPIC "EQUIPMENT"
 
 /** ZMQ topic of the commanded torque (egress). */
 #define BSK_LINK_CMD_TOPIC "CMD"
@@ -63,7 +63,7 @@
 #define BSK_LINK_SENSOR_TYPE EdsContainer_BSK_LINK_SensorFrame_DATADICTIONARY
 #define BSK_LINK_SENSOR_TYPE_NAME "BSK_LINK/SensorFrame"
 #define BSK_LINK_FIELD_SIMTIME "SimTimeS"
-#define BSK_LINK_FIT_TYPE_NAME "BSK_LINK/FitManifest"
+#define BSK_LINK_EQUIPMENT_TYPE_NAME "BSK_LINK/EquipmentManifest"
 #define BSK_LINK_FIELD_DECLARED_BITS "DeclaredBits"
 #define BSK_LINK_FIELD_REGISTRY_HASH "RegistryHash"
 #define BSK_LINK_FIELD_OMEGA "OmegaBnB"
@@ -98,7 +98,7 @@
 #define BSK_LINK_DRAIN_BUDGET 16
 
 /** Ticks to wait before reporting declared rows that have not streamed. */
-#define BSK_LINK_FIT_GRACE_TICKS 5
+#define BSK_LINK_EQUIPMENT_GRACE_TICKS 5
 
 /** \} */
 
@@ -119,12 +119,12 @@ typedef struct
  * Equipment check result; only STALE stops the mission. */
 typedef enum
 {
-    BSK_LINK_FIT_UNKNOWN = 0, /* no manifest heard (a world without the frame) */
-    BSK_LINK_FIT_MATCHED,     /* declared == built == streaming                */
-    BSK_LINK_FIT_SILENT,      /* the manifest declares rows the bus never sent */
-    BSK_LINK_FIT_DENIED,      /* the bus sends rows the manifest denies        */
-    BSK_LINK_FIT_STALE        /* registry digest disagrees: refuse to fly      */
-} BSK_Link_FitVerdict_t;
+    BSK_LINK_EQUIPMENT_UNKNOWN = 0, /* no manifest heard (a world without the frame) */
+    BSK_LINK_EQUIPMENT_MATCHED,     /* declared == built == streaming                */
+    BSK_LINK_EQUIPMENT_SILENT,      /* the manifest declares rows the bus never sent */
+    BSK_LINK_EQUIPMENT_DENIED,      /* the bus sends rows the manifest denies        */
+    BSK_LINK_EQUIPMENT_STALE        /* registry digest disagrees: refuse to fly      */
+} BSK_Link_EquipmentStatus_t;
 
 typedef struct
 {
@@ -185,23 +185,23 @@ typedef struct
     uint32 WorldFramePublishFail[BSK_LINK_FRAME_ROWS]; /* rejected, reported once */
 
     /* Equipment check: declared by the sim, built into this binary, and streaming on the bus. */
-    uint32 FitFrameCount;    /* manifests received since boot                  */
-    uint32 FitDeclaredBits;  /* last declared equipment mask                   */
-    uint32 FitStreamingBits; /* last derived streaming mask                    */
-    uint32 FitSilentBits;    /* declared, never seen                           */
-    uint32 FitDeniedBits;    /* seen, denied by the manifest                   */
+    uint32 EquipmentFrameCount;    /* manifests received since boot                  */
+    uint32 EquipmentDeclaredBits;  /* last declared equipment mask                   */
+    uint32 EquipmentStreamingBits; /* last derived streaming mask                    */
+    uint32 EquipmentSilentBits;    /* declared, never seen                           */
+    uint32 EquipmentDeniedBits;    /* seen, denied by the manifest                   */
     /* Per-instance ids: slot k covers the k-th id-carrying frame row. */
-    uint32 FitDeclaredIds[BSK_LINK_FIT_ID_SLOTS]; /* ids declared per slot   */
-    uint32 FitStreamedIds[BSK_LINK_FIT_ID_SLOTS]; /* ids seen in frames      */
-    uint8  FitIdSlot;        /* slot of the current id-level result            */
-    uint32 FitIdBits;        /* id mask of the current id-level result         */
-    bool   FitIdDenied;      /* the id-level result denies a stream            */
-    uint32 FitDeclaredHash;  /* registry digest the sim started with           */
-    uint64 FitDeclaredTypes; /* hardware presence mask; forwarded in
-                              * FitState, never checked against streams */
-    uint8  FitVerdict;       /* BSK_Link_FitVerdict_t, for transitions only    */
-    bool   FitAbort;         /* firmware/registry mismatch: refuse to fly       */
-    uint32 FitRefusedTicks;  /* step ticks refused because of that abort       */
+    uint32 EquipmentDeclaredIds[BSK_LINK_EQUIPMENT_ID_SLOTS]; /* ids declared per slot   */
+    uint32 EquipmentStreamedIds[BSK_LINK_EQUIPMENT_ID_SLOTS]; /* ids seen in frames      */
+    uint8  EquipmentIdSlot;        /* slot of the current id-level result            */
+    uint32 EquipmentIdBits;        /* id mask of the current id-level result         */
+    bool   EquipmentIdDenied;      /* the id-level result denies a stream            */
+    uint32 EquipmentDeclaredHash;  /* registry digest the sim started with           */
+    uint64 EquipmentDeclaredTypes; /* hardware presence mask; forwarded in
+                              * EquipmentState, never checked against streams */
+    uint8  EquipmentStatus;       /* BSK_Link_EquipmentStatus_t, for transitions only    */
+    bool   EquipmentAbort;         /* firmware/registry mismatch: refuse to fly       */
+    uint32 EquipmentRefusedTicks;  /* step ticks refused because of that abort       */
 
     /* Last decoded frame, for events, the sensor-frame MsgId and housekeeping. */
     double LastSimTimeS;
@@ -216,8 +216,8 @@ typedef struct
 
     /* Bus telemetry for fcs and the downlink; one raw EDS container per registry row. */
     BskSensorFrameTlm_t SensorFrameTlm;
-    BskFitStateTlm_t    FitStateTlm;   /* equipment report for obc_hk            */
-    uint32              FitStatePublishFail; /* rejected publishes (counted)    */
+    BskEquipmentStateTlm_t    EquipmentStateTlm;   /* equipment report for obc_hk            */
+    uint32              EquipmentStatePublishFail; /* rejected publishes (counted)    */
     BSK_Link_WorldFrameTlm_t WorldFrameTlm[BSK_LINK_FRAME_ROWS];
 } BSK_LinkAppData_t;
 

@@ -87,14 +87,14 @@ def test_the_resolver_is_the_only_root_and_its_chain_reaches_bash_whole() -> Non
 def test_ports_arrive_through_the_environment_with_stock_defaults() -> None:
     """fleet.sh exports the derived port numbers; the file defaults to twin_ops."""
     env = SERVICES["chief"]["environment"]
-    assert env["ORRERY_TLM_PORT"] == "${CHIEF_BEACON:-5050}"
+    assert env["ORRERY_TLM_PORT"] == "${CHIEF_TLM:-5050}"
     assert env["ORRERY_ZMQ_SENSOR_ENDPOINT"] == "tcp://127.0.0.1:${CHIEF_SENSOR:-5580}"
     env = SERVICES["deputy"]["environment"]
-    assert env["ORRERY_TLM_PORT"] == "${DEPUTY_BEACON:-5052}"
+    assert env["ORRERY_TLM_PORT"] == "${DEPUTY_TLM:-5052}"
     assert env["ORRERY_ZMQ_CMD_ENDPOINT"] == "tcp://127.0.0.1:${DEPUTY_CMD:-5601}"
 
 
-def test_the_world_takes_scenario_duration_and_fit_knobs_from_the_environment() -> None:
+def test_the_world_takes_scenario_duration_and_equipment_knobs_from_the_environment() -> None:
     """The world command takes scenario, duration, pace and equipment args from the environment."""
     cmd = SERVICES["world"]["command"]
     assert "${ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}" in cmd
@@ -102,7 +102,7 @@ def test_the_world_takes_scenario_duration_and_fit_knobs_from_the_environment() 
     # Unset means 1x pace; empty runs unpaced (scripts/mission.sh).
     # `${VAR:-x}` would treat empty as unset.
     assert "--zmq ${ORRERY_PACE_ARG---pace}" in cmd
-    assert "${ORRERY_FIT_ARGS:-}" in cmd
+    assert "${ORRERY_EQUIPMENT_ARGS:-}" in cmd
 
 
 def test_the_scene_generator_is_composed_from_the_pin() -> None:
@@ -111,7 +111,7 @@ def test_the_scene_generator_is_composed_from_the_pin() -> None:
     assert render["image"] == "orrery-render:dev"
     assert render["build"]["dockerfile"] == "render.Dockerfile"
     assert render["network_mode"] == "host"
-    assert "depends_on" not in render, "the door stages the generator; nothing waits on its bind"
+    assert "depends_on" not in render, "the fleet stages the generator; nothing waits on its bind"
     assert "profiles" not in render, (
         "a camera world asks for the service, it is not hidden behind one"
     )
@@ -167,13 +167,13 @@ def test_the_staged_renderer_is_swept_whatever_runs_it() -> None:
     assert "logs --tail" in script, "a generator that binds nothing says why in its own words"
     assert "org.opencontainers.image.revision" in script, "the record names the commit it drew from"
 
-    door = (REPO / "scripts" / "fleet.sh").read_text()
-    assert 'RENDERER="${RENDERER:-scryer}"' in door, "the scene socket has one answerer"
-    assert 'bash "$REPO/scripts/renderer.sh" stage' in door, (
+    fleet = (REPO / "scripts" / "fleet.sh").read_text()
+    assert 'RENDERER="${RENDERER:-scryer}"' in fleet, "the scene socket has one answerer"
+    assert 'bash "$REPO/scripts/renderer.sh" stage' in fleet, (
         "the launcher stages the scene generator with the world"
     )
-    assert 'bash "$REPO/scripts/renderer.sh" down' in door, "and takes it down with the world"
-    assert "COMPOSE_PROFILES" not in door, "there is no profile left to attach for a camera"
+    assert 'bash "$REPO/scripts/renderer.sh" down' in fleet, "and takes it down with the world"
+    assert "COMPOSE_PROFILES" not in fleet, "there is no profile left to attach for a camera"
 
 
 def test_volumes_are_declared_and_name_pinned() -> None:

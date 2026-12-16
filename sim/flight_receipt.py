@@ -104,7 +104,7 @@ def parse_closing(text: str) -> dict[str, Any]:
     return facts
 
 
-def verdict_for(exit_code: int | None, markers: list[str]) -> str:
+def result_for(exit_code: int | None, markers: list[str]) -> str:
     """Map the exit code to a result; a hung run is reported as `stalled`."""
     if exit_code == 0:
         return "ok"
@@ -113,14 +113,14 @@ def verdict_for(exit_code: int | None, markers: list[str]) -> str:
     return "failed"
 
 
-def healthy_for(verdict: str, link: dict[str, int] | None) -> bool | None:
+def healthy_for(result: str, link: dict[str, int] | None) -> bool | None:
     """Return True when the run exited ok with zero stale, foreign and bad lockstep frames.
 
     The world exits 0 regardless of these counters. None when no counters were printed.
     """
     if link is None:
         return None
-    return verdict == "ok" and link["stale"] == 0 and link["foreign"] == 0 and link["bad"] == 0
+    return result == "ok" and link["stale"] == 0 and link["foreign"] == 0 and link["bad"] == 0
 
 
 def copy_store(runtime: str, container: str, source: str, parent: Path) -> dict[str, Any]:
@@ -173,7 +173,7 @@ def collect(
             stores.append({**entry, "camera": store["camera"]})
         else:
             stores.append(dict(store))
-    verdict = verdict_for(facts["exit_code"], closing["markers"])
+    result = result_for(facts["exit_code"], closing["markers"])
     payload: dict[str, Any] = {
         "flight": {
             "sim": str(scenario),
@@ -183,8 +183,8 @@ def collect(
             "world_id": facts["id"],
             "exit_code": facts["exit_code"],
             "finished_utc": facts["finished_utc"],
-            "verdict": verdict,
-            "healthy": healthy_for(verdict, closing["link"]),
+            "result": result,
+            "healthy": healthy_for(result, closing["link"]),
             "stamp_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         },
         "world": closing,
@@ -201,7 +201,7 @@ def summary_line(payload: dict[str, Any]) -> str:
     frames = sum(int(store.get("files", 0)) for store in payload["store"])
     size = sum(int(store.get("bytes", 0)) for store in payload["store"])
     link = payload["world"]["link"] or {}
-    parts = [f"rc={flight['exit_code']}", f"verdict={flight['verdict']}"]
+    parts = [f"rc={flight['exit_code']}", f"result={flight['result']}"]
     if flight.get("healthy") is False:
         parts.append("UNHEALTHY")
     if flight["sim_time_s"] is not None:

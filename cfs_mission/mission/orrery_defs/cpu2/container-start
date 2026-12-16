@@ -7,7 +7,7 @@ if [ -n "${ORRERY_VEHICLE:-}" ] && [ -f "cf/cfe_es_startup.${ORRERY_VEHICLE}.scr
         echo "container-start: cannot land the ${ORRERY_VEHICLE} startup table" >&2
         exit 1
     }
-    echo "container-start: startup table: scenario door (${ORRERY_VEHICLE})"
+    echo "container-start: startup table: scenario table (${ORRERY_VEHICLE})"
 else
     echo "container-start: startup table: build default"
 fi

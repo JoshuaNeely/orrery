@@ -105,7 +105,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
     ),
     # Equipment manifest: installed-type mask, registry digest, and four uint32
     # instance slots (bit n is id n+1). The digest value here is a placeholder.
-    "FitManifest": (
+    "EquipmentManifest": (
         "<dQII4IQ",
         {
             "SimTimeS": 8.5,
@@ -119,13 +119,13 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "DeclaredTypes": 0x2A,
         },
     ),
-    # Equipment report written by bsk_link's BskFitState_Payload_t (52 B); u8 result + 3 pad bytes.
-    "FitState": (
+    # Equipment report from bsk_link's BskEquipmentState_Payload_t (52 B); u8 status + 3 pad bytes.
+    "EquipmentState": (
         "<dQB3x6IQ",
         {
             "SimTimeS": 9.5,
             "Frame": 19,
-            "Verdict": 1,
+            "Result": 1,
             "DeclaredBits": 0x27,
             "StreamedBits": 0x27,
             "SilentBits": 0x0,

@@ -24,7 +24,7 @@ GRANDFATHERED = frozenset(
         "camera_snap.toml",
         "chief.toml",
         "chief_contact.toml",
-        "contact_door.toml",
+        "contact_window.toml",
         "detumble_forge.toml",
         "formation_eye.toml",
         "fuel.toml",

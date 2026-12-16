@@ -19,19 +19,19 @@ from sim import forge_scenario as fz
 
 SHIPPED = fz.DEFAULT_SCENARIO.parent / "downlink_probe.toml"
 
-SITE = "gate"
+SITE = "site"
 DRAIN = "hold"
 
 # Values declared in downlink_probe.toml.
 QUEUE_BITS = 2.0e6
 RATE_BPS = 1.0e6
-DOOR_ELEV_DEG = 75.0
+MIN_ELEV_DEG = 75.0
 # Expected pass geometry for the declared orbit and station.
 MIN_CONTACT_S = 40.0
 MAX_CONTACT_S = 55.0
 MIN_PEAK_ELEV_DEG = 85.0
 # The access check is a dynamics-rate event, so the rate request may lag access by one step.
-MAX_GATE_LAG_S = 0.1
+MAX_LINK_STATE_LAG_S = 0.1
 
 # Wall-clock and duration limits for a scenario test.
 WALL_BUDGET_S = 60.0
@@ -122,7 +122,7 @@ def flight() -> Flight:
 def test_the_pass_this_file_declares_fits_inside_its_horizon(flight: Flight) -> None:
     """The run covers one full pass: no access, access, then no access."""
     assert not flight.visible[0], (
-        "the site is in view at t=0: the door no longer hides the craft, so this bench "
+        "the site is in view at t=0: the elevation mask no longer hides the craft, so this bench "
         "cannot show a queue waiting on a horizon"
     )
     assert not flight.visible[-1], (
@@ -131,8 +131,8 @@ def test_the_pass_this_file_declares_fits_inside_its_horizon(flight: Flight) -> 
     )
     peak = max(flight.elevation_deg)
     assert peak >= MIN_PEAK_ELEV_DEG, (
-        f"the best elevation all flight was {peak:.2f} deg, under the {DOOR_ELEV_DEG} deg "
-        "door: the pass no longer opens, it merely knocks"
+        f"the best elevation all flight was {peak:.2f} deg, under the {MIN_ELEV_DEG} deg "
+        "mask: the pass no longer opens, it merely knocks"
     )
     contact = sum(1 for seen in flight.visible if seen) * flight.dt_s
     assert MIN_CONTACT_S <= contact <= MAX_CONTACT_S, (
@@ -147,11 +147,11 @@ def test_the_drain_asks_for_nothing_while_the_site_is_dark(flight: Flight) -> No
     dark = range(flight.first_up)
     assert all(flight.ask_bps[i] == 0.0 for i in dark), (
         f"the drain asked for {max(flight.ask_bps[i] for i in dark):.6g} bit/s while the "
-        f"site was below its {DOOR_ELEV_DEG} deg door"
+        f"site was below its {MIN_ELEV_DEG} deg mask"
     )
     assert all(flight.delivered_rate_bps[i] == 0.0 for i in dark), (
         f"{max(flight.delivered_rate_bps[i] for i in dark):.6g} bit/s landed at a site whose "
-        "verdict was false on every one of those steps"
+        "result was false on every one of those steps"
     )
     assert all(flight.queued_bits[i] == pytest.approx(QUEUE_BITS, rel=1.0e-12) for i in dark), (
         "bytes left the queue before the site could see the craft"
@@ -162,9 +162,9 @@ def test_the_drain_asks_for_nothing_while_the_site_is_dark(flight: Flight) -> No
     )
     assert opened is not None, "the site came up and the drain never asked for anything"
     lag = flight.times[opened] - flight.times[flight.first_up]
-    assert 0.0 <= lag <= MAX_GATE_LAG_S, (
-        f"the ask opened {lag:.3f} s after the verdict - more than one dynamics step, so the "
-        "gate no longer rides the scan the verdict arrives on"
+    assert 0.0 <= lag <= MAX_LINK_STATE_LAG_S, (
+        f"the ask opened {lag:.3f} s after the result - more than one dynamics step, so the "
+        "contact no longer rides the scan the result arrives on"
     )
 
 

@@ -19,12 +19,12 @@ from dataclasses import dataclass
 
 from codegen.eds2cosmos import (
     TRUTH_CONTACT_PACKET_ID,
-    TRUTH_GATE_PACKET_ID,
+    TRUTH_LINK_PACKET_ID,
     TRUTH_PACKET_ID,
 )
 from sim.eds_link import _lib, entry
 from sim.fleet import ports, scenario_vehicles
-from sim.truth_gateway import GATE_FMT
+from sim.truth_gateway import LINK_STATE_FMT
 
 _HEADER = struct.Struct(">BBH")
 
@@ -59,18 +59,18 @@ def read_frames(sock: socket.socket, want: int, timeout_s: float) -> list[Frame]
     whether a contact-state frame was seen.
     """
     frames: list[Frame] = []
-    gate_seen: dict[str, object] | None = None
+    link_seen: dict[str, object] | None = None
     buf = bytearray()
     deadline = time.monotonic() + timeout_s
     while len(_truth(frames)) < want and time.monotonic() < deadline:
         try:
             chunk = sock.recv(65536)
         except TimeoutError as exc:
-            raise _silence_error(frames, gate_seen, want, timeout_s) from exc
+            raise _silence_error(frames, link_seen, want, timeout_s) from exc
         except OSError as exc:
             raise TruthClientError(f"read failed mid-stream: {exc}") from exc
         if not chunk:
-            raise _silence_error(frames, gate_seen, want, timeout_s)
+            raise _silence_error(frames, link_seen, want, timeout_s)
         buf += chunk
         while len(buf) >= _HEADER.size:
             packet_id, _reserved, length = _HEADER.unpack(buf[: _HEADER.size])
@@ -78,14 +78,14 @@ def read_frames(sock: socket.socket, want: int, timeout_s: float) -> list[Frame]
                 break  # wait for the whole payload
             payload = bytes(buf[_HEADER.size : _HEADER.size + length])
             del buf[: _HEADER.size + length]
-            if packet_id == TRUTH_GATE_PACKET_ID:
-                gate_seen = decode_gate(payload)
+            if packet_id == TRUTH_LINK_PACKET_ID:
+                link_seen = decode_link_state(payload)
                 continue  # contact-state frames are not truth rows
             frames.append(Frame(packet_id=packet_id, payload=payload))
             if packet_id == TRUTH_PACKET_ID and len(_truth(frames)) >= want:
                 break
     if len(_truth(frames)) < want:
-        raise _silence_error(frames, gate_seen, want, timeout_s)
+        raise _silence_error(frames, link_seen, want, timeout_s)
     return frames
 
 
@@ -94,21 +94,21 @@ def _truth(frames: list[Frame]) -> list[Frame]:
 
 
 def _silence_error(
-    frames: list[Frame], gate: dict[str, object] | None, want: int, timeout_s: float
+    frames: list[Frame], link: dict[str, object] | None, want: int, timeout_s: float
 ) -> TruthClientError:
     have = len(_truth(frames))
     named = f"got {have}/{want} truth frames in {timeout_s:.0f} s;"
-    if gate is not None:
+    if link is not None:
         named += (
-            f" the gate reports force_linked={gate['force_linked']} "
-            f"last_visible={gate['last_visible']} (rows_seen={gate['rows_seen']}, "
-            f"dropped_at_closed_gate={gate['frames_dropped']}) - if the door is "
+            f" the link reports force_linked={link['force_linked']} "
+            f"last_visible={link['last_visible']} (rows_seen={link['rows_seen']}, "
+            f"dropped_out_of_contact={link['frames_dropped']}) - if the link is "
             "shut, truth opens only with contact (yard benches boot with "
-            "ORRERY_LINK_GATE=force-link)"
+            "ORRERY_LINK_CONTACT=force-link)"
         )
     elif have == 0:
         named += (
-            " no gate frame either: the world is up but quiet, or this port is "
+            " no link frame either: the world is up but quiet, or this port is "
             "not the vehicle you meant (check 'bash scripts/fleet.sh status')"
         )
     else:
@@ -144,14 +144,14 @@ def decode_truth(payload: bytes) -> TruthRow:
     )
 
 
-def decode_gate(payload: bytes) -> dict[str, object]:
-    """Decode the gateway's GateState frame (GATE_FMT)."""
-    force, source, visible, verdict_t, rows, dropped = struct.unpack(GATE_FMT, payload)
+def decode_link_state(payload: bytes) -> dict[str, object]:
+    """Decode the gateway's LinkState frame (LINK_STATE_FMT)."""
+    force, source, visible, contact_t, rows, dropped = struct.unpack(LINK_STATE_FMT, payload)
     return {
         "force_linked": bool(force),
         "source": source,
         "last_visible": bool(visible),
-        "verdict_sim_time_s": verdict_t,
+        "result_sim_time_s": contact_t,
         "rows_seen": rows,
         "frames_dropped": dropped,
     }

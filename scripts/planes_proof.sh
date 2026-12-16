@@ -69,8 +69,8 @@ check $? "the two craft booted two different builds" \
 # 3. Each vehicle booted from its own scenario startup table.
 for bird in "$WITH" "$WITHOUT"; do
     log="$($RUNTIME logs "orrery-$bird" 2>&1 || true)"
-    if grep -q "startup table: scenario door ($bird)" <<<"$log"; then
-        check 0 "orrery-$bird booted on its own wake list" "scenario door ($bird)"
+    if grep -q "startup table: scenario table ($bird)" <<<"$log"; then
+        check 0 "orrery-$bird booted on its own wake list" "scenario table ($bird)"
     else
         check 1 "orrery-$bird booted on its own wake list" "no such line in its log"
     fi

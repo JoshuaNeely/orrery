@@ -41,13 +41,13 @@ static void OBC_HK_SendHk(void)
     {
         Watermark = OBC_HK_AppData.LastFrameOnboard;
     }
-    if (OBC_HK_AppData.LastFrameFit > Watermark)
+    if (OBC_HK_AppData.LastFrameEquipment > Watermark)
     {
-        Watermark = OBC_HK_AppData.LastFrameFit;
+        Watermark = OBC_HK_AppData.LastFrameEquipment;
     }
     OBC_HK_AppData.HkTlm.Payload.AgeSensorTicks  = OBC_HK_Age(Watermark, OBC_HK_AppData.LastFrameSensor);
     OBC_HK_AppData.HkTlm.Payload.AgeOnboardTicks = OBC_HK_Age(Watermark, OBC_HK_AppData.LastFrameOnboard);
-    OBC_HK_AppData.HkTlm.Payload.AgeFitTicks     = OBC_HK_Age(Watermark, OBC_HK_AppData.LastFrameFit);
+    OBC_HK_AppData.HkTlm.Payload.AgeEquipmentTicks     = OBC_HK_Age(Watermark, OBC_HK_AppData.LastFrameEquipment);
     OBC_HK_AppData.HkTlm.Payload.AgeMaxFrame     = (uint32)Watermark;
 
     CFE_SB_TimeStampMsg(CFE_MSG_PTR(OBC_HK_AppData.HkTlm.TelemetryHeader));
@@ -128,7 +128,7 @@ static int32 OBC_HK_AppInit(void)
         {BSK_LINK_SENSOR_FRAME_TLM_MID, "sensor frame"},
         {BSK_LINK_ONBOARD_STATE_TLM_MID, "onboard state"},
         {BSK_LINK_TORQUE_COMMAND_TLM_MID, "torque command"},
-        {BSK_LINK_FIT_STATE_TLM_MID, "fit report"},
+        {BSK_LINK_EQUIPMENT_STATE_TLM_MID, "equipment report"},
         {FCS_HK_TLM_MID, "fcs housekeeping"},
         {OBC_HK_CMD_MID, "commands"},
         {OBC_HK_SEND_HK_MID, "housekeeping request"},
@@ -149,16 +149,16 @@ static int32 OBC_HK_AppInit(void)
                  sizeof(OBC_HK_AppData.HkTlm));
 
     /* Installed-equipment bytes read 255 (unknown) until the first report. */
-    OBC_HK_AppData.HkTlm.Payload.FittedCamera           = 255;
-    OBC_HK_AppData.HkTlm.Payload.FittedCoarseSunSensor  = 255;
-    OBC_HK_AppData.HkTlm.Payload.FittedFuelTank         = 255;
-    OBC_HK_AppData.HkTlm.Payload.FittedGpsReceiver      = 255;
-    OBC_HK_AppData.HkTlm.Payload.FittedHinge            = 255;
-    OBC_HK_AppData.HkTlm.Payload.FittedMagnetometer     = 255;
-    OBC_HK_AppData.HkTlm.Payload.FittedPower            = 255;
-    OBC_HK_AppData.HkTlm.Payload.FittedReactionWheels   = 255;
-    OBC_HK_AppData.HkTlm.Payload.FittedStarTracker      = 255;
-    OBC_HK_AppData.HkTlm.Payload.FittedThermal          = 255;
+    OBC_HK_AppData.HkTlm.Payload.InstalledCamera           = 255;
+    OBC_HK_AppData.HkTlm.Payload.InstalledCoarseSunSensor  = 255;
+    OBC_HK_AppData.HkTlm.Payload.InstalledFuelTank         = 255;
+    OBC_HK_AppData.HkTlm.Payload.InstalledGpsReceiver      = 255;
+    OBC_HK_AppData.HkTlm.Payload.InstalledHinge            = 255;
+    OBC_HK_AppData.HkTlm.Payload.InstalledMagnetometer     = 255;
+    OBC_HK_AppData.HkTlm.Payload.InstalledPower            = 255;
+    OBC_HK_AppData.HkTlm.Payload.InstalledReactionWheels   = 255;
+    OBC_HK_AppData.HkTlm.Payload.InstalledStarTracker      = 255;
+    OBC_HK_AppData.HkTlm.Payload.InstalledThermal          = 255;
 
     CFE_EVS_SendEvent(OBC_HK_INIT_INF_EID, CFE_EVS_EventType_INFORMATION,
                       "OBC HK App Initialized. Version %u.%u.%u, listening on 7 MsgIds", OBC_HK_APP_VERSION,
@@ -267,44 +267,44 @@ void OBC_HK_AppMain(void)
                     }
                     break;
 
-                case BSK_LINK_FIT_STATE_TLM_MID:
-                    /* Copy the `FitState` equipment report. It is sent only on change, so a
-                     * climbing AgeFitTicks is normal. */
-                    if (Size == sizeof(BskFitStateTlm_t))
+                case BSK_LINK_EQUIPMENT_STATE_TLM_MID:
+                    /* Copy the `EquipmentState` equipment report. It is sent only on change, so a
+                     * climbing AgeEquipmentTicks is normal. */
+                    if (Size == sizeof(BskEquipmentStateTlm_t))
                     {
-                        const BskFitStateTlm_t *Fit = (const BskFitStateTlm_t *)BufPtr;
-                        uint64                  Types = Fit->Payload.DeclaredTypes;
+                        const BskEquipmentStateTlm_t *Equipment = (const BskEquipmentStateTlm_t *)BufPtr;
+                        uint64                  Types = Equipment->Payload.DeclaredTypes;
 
-                        OBC_HK_AppData.LastFrameFit                 = Fit->Payload.Frame;
-                        OBC_HK_AppData.HkTlm.Payload.FitVerdict     = Fit->Payload.Verdict;
-                        OBC_HK_AppData.HkTlm.Payload.FitDeclaredBits = Fit->Payload.DeclaredBits;
-                        OBC_HK_AppData.HkTlm.Payload.FitStreamedBits = Fit->Payload.StreamedBits;
-                        OBC_HK_AppData.HkTlm.Payload.FitSilentBits   = Fit->Payload.SilentBits;
-                        OBC_HK_AppData.HkTlm.Payload.FitDeniedBits   = Fit->Payload.DeniedBits;
-                        OBC_HK_AppData.HkTlm.Payload.FitBuiltHash    = Fit->Payload.BuiltHash;
-                        OBC_HK_AppData.HkTlm.Payload.FitWorldHash    = Fit->Payload.WorldHash;
-                        /* Leave presence unknown until a report has a nonzero Verdict. */
-                        if (Fit->Payload.Verdict != 0)
+                        OBC_HK_AppData.LastFrameEquipment                 = Equipment->Payload.Frame;
+                        OBC_HK_AppData.HkTlm.Payload.EquipmentStatus     = Equipment->Payload.Result;
+                        OBC_HK_AppData.HkTlm.Payload.EquipmentDeclaredBits = Equipment->Payload.DeclaredBits;
+                        OBC_HK_AppData.HkTlm.Payload.EquipmentStreamedBits = Equipment->Payload.StreamedBits;
+                        OBC_HK_AppData.HkTlm.Payload.EquipmentSilentBits   = Equipment->Payload.SilentBits;
+                        OBC_HK_AppData.HkTlm.Payload.EquipmentDeniedBits   = Equipment->Payload.DeniedBits;
+                        OBC_HK_AppData.HkTlm.Payload.EquipmentBuiltHash    = Equipment->Payload.BuiltHash;
+                        OBC_HK_AppData.HkTlm.Payload.EquipmentWorldHash    = Equipment->Payload.WorldHash;
+                        /* Leave presence unknown until a report has a nonzero Result. */
+                        if (Equipment->Payload.Result != 0)
                         {
-                            OBC_HK_AppData.HkTlm.Payload.FittedCamera = (uint8)((Types >> BSK_FIT_TYPE_CAMERA) & 1u);
-                            OBC_HK_AppData.HkTlm.Payload.FittedCoarseSunSensor =
-                                (uint8)((Types >> BSK_FIT_TYPE_COARSE_SUN_SENSOR) & 1u);
-                            OBC_HK_AppData.HkTlm.Payload.FittedFuelTank =
-                                (uint8)((Types >> BSK_FIT_TYPE_FUEL_TANK) & 1u);
-                            OBC_HK_AppData.HkTlm.Payload.FittedGpsReceiver =
-                                (uint8)((Types >> BSK_FIT_TYPE_GPS_RECEIVER) & 1u);
-                            OBC_HK_AppData.HkTlm.Payload.FittedHinge =
-                                (uint8)((Types >> BSK_FIT_TYPE_HINGE) & 1u);
-                            OBC_HK_AppData.HkTlm.Payload.FittedMagnetometer =
-                                (uint8)((Types >> BSK_FIT_TYPE_MAGNETOMETER) & 1u);
-                            OBC_HK_AppData.HkTlm.Payload.FittedPower =
-                                (uint8)((Types >> BSK_FIT_TYPE_POWER) & 1u);
-                            OBC_HK_AppData.HkTlm.Payload.FittedReactionWheels =
-                                (uint8)((Types >> BSK_FIT_TYPE_REACTION_WHEELS) & 1u);
-                            OBC_HK_AppData.HkTlm.Payload.FittedStarTracker =
-                                (uint8)((Types >> BSK_FIT_TYPE_STAR_TRACKER) & 1u);
-                            OBC_HK_AppData.HkTlm.Payload.FittedThermal     =
-                                (uint8)((Types >> BSK_FIT_TYPE_THERMAL) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.InstalledCamera = (uint8)((Types >> BSK_EQUIPMENT_TYPE_CAMERA) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.InstalledCoarseSunSensor =
+                                (uint8)((Types >> BSK_EQUIPMENT_TYPE_COARSE_SUN_SENSOR) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.InstalledFuelTank =
+                                (uint8)((Types >> BSK_EQUIPMENT_TYPE_FUEL_TANK) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.InstalledGpsReceiver =
+                                (uint8)((Types >> BSK_EQUIPMENT_TYPE_GPS_RECEIVER) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.InstalledHinge =
+                                (uint8)((Types >> BSK_EQUIPMENT_TYPE_HINGE) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.InstalledMagnetometer =
+                                (uint8)((Types >> BSK_EQUIPMENT_TYPE_MAGNETOMETER) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.InstalledPower =
+                                (uint8)((Types >> BSK_EQUIPMENT_TYPE_POWER) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.InstalledReactionWheels =
+                                (uint8)((Types >> BSK_EQUIPMENT_TYPE_REACTION_WHEELS) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.InstalledStarTracker =
+                                (uint8)((Types >> BSK_EQUIPMENT_TYPE_STAR_TRACKER) & 1u);
+                            OBC_HK_AppData.HkTlm.Payload.InstalledThermal     =
+                                (uint8)((Types >> BSK_EQUIPMENT_TYPE_THERMAL) & 1u);
                         }
                     }
                     else

@@ -27,7 +27,7 @@
 /* part: fuel - Fuel tank state (the thermodynamic books, on the bus) */
 #define CFE_MISSION_BSK_LINK_FUEL_STATE_TLM_TOPICID 216
 
-/* part: contact - Ground access verdict (the horizon's opinion, on the bus) */
+/* part: contact - Ground access result (the horizon's opinion, on the bus) */
 #define CFE_MISSION_BSK_LINK_CONTACT_STATE_TLM_TOPICID 218
 
 /* part: sunaspect - sun aspect (coarse sun sensor cosines, on the bus) */

@@ -2,7 +2,7 @@ deputy truth-vs-knowledge comparison. Hand-written operator UI -
 # screens are not wire definitions; the generated-defs rule governs cmd/tlm.
 # Provenance (docs/data_provenance.md): LEFT column = Basilisk truth, via
 # the ground gateway, never through the satellite. RIGHT column = what the
-# satellite itself senses (0x08C8 SensorFrame via the cFS beacon): the same
+# satellite itself senses (0x08C8 SensorFrame via the cFS downlink): the same
 # rates, biased and noisy, because gyro knowledge is not the world.
 
 SCREEN AUTO AUTO 1.0

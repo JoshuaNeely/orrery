@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from codegen.emit_store import StoreDoorError, render, store_rows, write_header
+from codegen.emit_store import StoreConfigError, render, store_rows, write_header
 
 REPO = Path(__file__).resolve().parents[1]
 SCENARIOS = REPO / "sim" / "scenarios"
@@ -46,37 +46,37 @@ def test_two_eyes_share_the_one_row_they_declare(tmp_path: Path) -> None:
 
 
 def test_an_outlet_with_no_recorder_is_refused(tmp_path: Path) -> None:
-    """A recording camera with no store raises `StoreDoorError`."""
-    with pytest.raises(StoreDoorError, match="no sized recorder"):
+    """A recording camera with no store raises `StoreConfigError`."""
+    with pytest.raises(StoreConfigError, match="no sized recorder"):
         store_rows(without_store(FORMATION_EYE, tmp_path))
 
 
 def test_an_undersized_recorder_is_refused(tmp_path: Path) -> None:
-    """A store with zero capacity raises `StoreDoorError`."""
+    """A store with zero capacity raises `StoreConfigError`."""
     broken = tmp_path / "zero.toml"
     broken.write_text(
         FORMATION_EYE.read_text().replace("capacity_bytes = 67108864", "capacity_bytes = 0")
     )
-    with pytest.raises(StoreDoorError, match="not sized"):
+    with pytest.raises(StoreConfigError, match="not sized"):
         store_rows(broken)
 
 
 def test_one_recorder_per_vehicle(tmp_path: Path) -> None:
-    """Two store rows for one vehicle raise `StoreDoorError`."""
+    """Two store rows for one vehicle raise `StoreConfigError`."""
     text = FORMATION_EYE.read_text()
     broken = tmp_path / "two_rows.toml"
     broken.write_text(text + "\n" + text[text.index("[[store]]") :])
-    with pytest.raises(StoreDoorError, match="two truths"):
+    with pytest.raises(StoreConfigError, match="two truths"):
         store_rows(broken)
 
 
 def test_a_recorder_beyond_the_logs_reach_is_refused(tmp_path: Path) -> None:
-    """A file capacity beyond the onboard index raises `StoreDoorError`."""
+    """A file capacity beyond the onboard index raises `StoreConfigError`."""
     broken = tmp_path / "wide.toml"
     broken.write_text(
         FORMATION_EYE.read_text().replace("capacity_files = 512", "capacity_files = 4096")
     )
-    with pytest.raises(StoreDoorError, match="cannot honor its bounds"):
+    with pytest.raises(StoreConfigError, match="cannot honor its bounds"):
         store_rows(broken)
 
 
@@ -87,13 +87,13 @@ def test_the_union_default_claims_no_recorder() -> None:
     assert "no vehicle claims a recorder" in header
 
 
-def test_the_yard_door_lands_the_sizes_and_clears_them_on_the_way_down() -> None:
+def test_the_yard_check_lands_the_sizes_and_clears_them_on_the_way_down() -> None:
     """fleet.sh writes the header on `up` and rewrites it empty on `down`.
 
     `down` keeps the file so a direct cmake build has `orrery_store.h` to include.
     """
-    door = FLEET.read_text()
-    assert "codegen.emit_store --scenario" in door, "the door builds without the sizes"
-    down = door[door.index("fleet_down() {") : door.index("scenario_status() {")]
+    fleet = FLEET.read_text()
+    assert "codegen.emit_store --scenario" in fleet, "the fleet builds without the sizes"
+    down = fleet[fleet.index("fleet_down() {") : fleet.index("scenario_status() {")]
     assert "codegen.emit_store --sweep" not in down, "a deleted header strands a hand-run cmake"
     assert "codegen.emit_store >/dev/null" in down, "a dead scenario's sizes survive"

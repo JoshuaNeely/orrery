@@ -60,14 +60,14 @@ def test_one_toml_line_adds_the_registered_part(tmp_path: Path) -> None:
     assert not bare.body.has_sim_attitude
     assert "ATTSTATE" not in bare._driver.channels[0].observers
 
-    fitted = fz.ForgeScenario(_write(tmp_path, "st.toml", _STAR_TAIL))
-    assert fitted.body.has_sim_attitude
-    observers = fitted._driver.channels[0].observers
+    installed = fz.ForgeScenario(_write(tmp_path, "st.toml", _STAR_TAIL))
+    assert installed.body.has_sim_attitude
+    observers = installed._driver.channels[0].observers
     # One installed sensor feeds the onboard bundle and its own registry frame, in insertion order.
     assert list(observers) == ["ONBOARD", "ATTSTATE"]
 
 
-def test_an_undeclared_sigma_stops_the_truth_gate(tmp_path: Path) -> None:
+def test_an_undeclared_sigma_stops_the_truth_check(tmp_path: Path) -> None:
     """declared_sigmas raises for a sensor with no or zero noise and reports None if absent."""
     from sim.truth_exhibits import declared_sigmas
 

@@ -93,7 +93,7 @@ def test_truth_gateway_gets_the_block_index(tmp_path: Path) -> None:
 def test_the_overlay_names_the_env_the_launcher_exports(tmp_path: Path) -> None:
     """The overlay reads the per-vehicle port variables fleet.sh exports."""
     text = overlay_text(scenario_vehicles(_scenario(tmp_path, "sparrow")))
-    for var in ("SPARROW_BEACON", "SPARROW_UPLINK", "SPARROW_SENSOR", "SPARROW_CMD"):
+    for var in ("SPARROW_TLM", "SPARROW_UPLINK", "SPARROW_SENSOR", "SPARROW_CMD"):
         assert f"${{{var}:-}}" in text, f"overlay lost the launcher's {var}"
     assert "ORRERY_PLANE_SPARROW" in text  # per-vehicle build mount, as for chief
 
@@ -105,8 +105,8 @@ def test_the_overlay_names_the_env_the_launcher_exports(tmp_path: Path) -> None:
         ("truth-sparrow", "machinery"),
         ("mission", "machinery"),
         ("Sparrow", "legal service name"),
-        ("deputy-shadow", "beacon"),
-        ("chief_two", "beacon"),
+        ("deputy-shadow", "downlink"),
+        ("chief_two", "downlink"),
     ],
 )
 def test_bad_names_refuse_with_a_sentence(tmp_path: Path, name: str, phrase: str) -> None:
@@ -122,7 +122,7 @@ def test_a_digit_first_name_is_a_legal_bird(tmp_path: Path) -> None:
     assert [v.name for v in strangers] == ["9lives"]
 
 
-def test_the_cli_is_a_door_not_a_crash(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+def test_the_cli_is_a_check_not_a_crash(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     """The CLI exits REFUSE and prints the reason on stderr."""
     scen = _scenario(tmp_path, "world")
     assert main(["--scenario", str(scen)]) == REFUSE

@@ -19,9 +19,9 @@
 #define BSK_LINK_ONBOARD_INF_EID     14 /* basilisk onboard state (throttled)*/
 #define BSK_LINK_NAV_INF_EID         15 /* basilisk GNSS fix (throttled)      */
 #define BSK_LINK_ATTSTATE_INF_EID    16 /* basilisk ST attitude (throttled)      */
-#define BSK_LINK_FIT_INF_EID           17 /* equipment check result (on change) */
-#define BSK_LINK_FIT_ERR_EID           18 /* firmware/manifest mismatch: aborts */
-#define BSK_LINK_FIT_REPORT_EID        19 /* installed and missing rows, named  */
+#define BSK_LINK_EQUIPMENT_INF_EID           17 /* equipment check result (on change) */
+#define BSK_LINK_EQUIPMENT_ERR_EID           18 /* firmware/manifest mismatch: aborts */
+#define BSK_LINK_EQUIPMENT_REPORT_EID        19 /* installed and missing rows, named  */
 #define BSK_LINK_OPNAV_INF_EID         20 /* basilisk OpNav knowledge (CAM)     */
 #define BSK_LINK_CAM_STATE_INF_EID     21 /* basilisk CamState row               */
 #define BSK_LINK_FUEL_INF_EID          22 /* basilisk fuel state (throttled)     */

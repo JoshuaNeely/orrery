@@ -47,7 +47,7 @@ def test_the_ladder_is_a_path_that_ends_at_start() -> None:
     """Each rung names a command, waits on words, and leads to a successor, ending at START."""
     assert set(LADDER) == {
         "load-bad",
-        "verdict",
+        "result",
         "abort",
         "load-good",
         "verified",

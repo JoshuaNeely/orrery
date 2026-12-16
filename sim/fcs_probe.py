@@ -187,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         "--start-frame",
         type=int,
         default=0,
-        help="hold ENABLE until the beacon shows this ABSOLUTE sim frame (a "
+        help="hold ENABLE until the downlink shows this ABSOLUTE sim frame (a "
         "sequential fleet client otherwise anchors its whole count-driven stage "
         "sequence on its own launch time, which inherits the previous vehicle's "
         "test duration jitter - an absolute frame makes the trajectory repeat)",
@@ -215,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     default_kp = pkts["FCS_HK_TLM"]  # only for byte offsets; values are live
     del default_kp
 
-    client = GroundClient(tlm_port=block.beacon, cmd_port=block.uplink)
+    client = GroundClient(tlm_port=block.downlink, cmd_port=block.uplink)
     log = FrameLog(pkts)
     echo = EchoWatcher(block.echo_dial)
     print(f"connected; FCS_CMD=0x{fcs_cmd.msgid:04X} SET_GAIN=0x{fcs_gain.msgid:04X}")
@@ -246,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
                 nonzero = [f for f, t in log.torque_by_frame.items() if any(t)]
                 if nonzero:
                     raise AssertionError(
-                        f"nonzero torque {nonzero[0]} on the beacon before ENABLE "
+                        f"nonzero torque {nonzero[0]} on the downlink before ENABLE "
                         "- disabled loop is not inert"
                     )
                 if echo.applied_nonzero:
@@ -277,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
                                 "started too late and its digest would not repeat"
                             )
                         print(
-                            f"ENABLE staged: beacon {log.max_frame}, "
+                            f"ENABLE staged: downlink {log.max_frame}, "
                             f"authority from frame {args.start_frame}"
                         )
                         client.send_packet(
@@ -323,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
                     stage = "verify"
                     print(
                         f"loop live from frame {min(live_now)}: "
-                        f"{len(log.torque_by_frame)} torque packets on the beacon"
+                        f"{len(log.torque_by_frame)} torque packets on the downlink"
                     )
                 continue
 
@@ -371,7 +371,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     raise AssertionError(
                         f"frames unanswered by flight software: {unanswered[:5]} - "
-                        f"beacon showed {len(sensor_ids)} sensor frames "
+                        f"downlink showed {len(sensor_ids)} sensor frames "
                         f"({sensor_ids[0]}..{sensor_ids[-1]}) and {len(torque_ids)} torque rows"
                         f"{f' ({torque_ids[0]}..{torque_ids[-1]})' if torque_ids else ''}"
                         f"{f', duplicated frame ids {dupes}' if dupes else ''}; "
@@ -412,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
                     if anchor_ready:
                         payload = struct.pack("<3dQ", *NEW_KP, args.gain_frame)
                         print(
-                            f"SET_GAIN staged: beacon {log.max_frame}, "
+                            f"SET_GAIN staged: downlink {log.max_frame}, "
                             f"applies from frame {args.gain_frame}"
                         )
                     else:

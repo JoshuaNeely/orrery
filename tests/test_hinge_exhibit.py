@@ -14,7 +14,7 @@ from bskforge import load_scenario
 
 from sim import eds_link
 from sim import forge_scenario as fz
-from sim.parts import fit_bit
+from sim.parts import equipment_bit
 
 BURN_TOML = fz.DEFAULT_SCENARIO.parent / "burn.toml"
 
@@ -121,8 +121,10 @@ def test_the_frames_rate_reaches_the_swing_its_numbers_promise(tmp_path: Path) -
 def test_the_declared_joint_claims_its_presence_bit(tmp_path: Path) -> None:
     """A declared joint sets the hinge equipment bit and streams a frame."""
     driver = _Driver(tmp_path, "claim", _joint_block("array", ANGLE_DEG))
-    assert driver.body.declared_fit() & fit_bit("hinge"), "a declared joint is not in the mask"
-    assert "hinge" in driver.body.fitted_types, "a declared joint is not declared hardware"
+    assert driver.body.declared_equipment() & equipment_bit("hinge"), (
+        "a declared joint is not in the mask"
+    )
+    assert "hinge" in driver.body.installed_types, "a declared joint is not declared hardware"
     assert driver.hinge_frames(), "the presence claim is not backed by a frame"
 
 
@@ -155,8 +157,10 @@ def test_a_rigid_vehicle_ships_no_hinge_frame_and_claims_no_bit(tmp_path: Path) 
     """A vehicle without a hinge streams no HINGESTATE and clears the hinge bit."""
     driver = _Driver(tmp_path, "rigid", "")
     assert "HINGESTATE" not in driver.frames, "a rigid vehicle packed a hinge frame"
-    assert not driver.body.declared_fit() & fit_bit("hinge"), "a rigid vehicle claimed a joint"
-    assert "hinge" not in driver.body.fitted_types
+    assert not driver.body.declared_equipment() & equipment_bit("hinge"), (
+        "a rigid vehicle claimed a joint"
+    )
+    assert "hinge" not in driver.body.installed_types
 
 
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")

@@ -17,14 +17,14 @@ REPO = Path(__file__).resolve().parent.parent
 REGISTRY = REPO / "registry" / "parts.toml"
 
 # The per-frame-row equipment mask is a uint32.
-FIT_BIT_CAPACITY = 32
+EQUIPMENT_BIT_CAPACITY = 32
 
-# Declared-id slots in BSK_LINK/FitManifest, one per id row; each mask covers ids 1..32.
-FIT_ID_SLOT_CAPACITY = 4
+# Declared-id slots in BSK_LINK/EquipmentManifest, one per id row; each mask covers ids 1..32.
+EQUIPMENT_ID_SLOT_CAPACITY = 4
 
-# The per-hardware-type mask over ``fit_type_list`` is a uint64; it sees instruments
+# The per-hardware-type mask over ``equipment_type_list`` is a uint64; it sees instruments
 # inside bundle rows that the row mask cannot.
-FIT_TYPE_CAPACITY = 64
+EQUIPMENT_TYPE_CAPACITY = 64
 
 
 @dataclass(frozen=True)
@@ -199,14 +199,14 @@ def _validate_instance_fields(parts: list[Part], path: str | Path) -> None:
             raise ValueError(
                 f"{p.name}: instance_field counts ids on a frame firmware never carries ({path})"
             )
-    cap = FIT_ID_SLOT_CAPACITY
+    cap = EQUIPMENT_ID_SLOT_CAPACITY
     if len(id_rows(parts)) > cap:
         raise ValueError(f"{path}: id rows exceed the manifest's {cap} slots")
-    types = fit_type_list(parts)
-    if len(types) > FIT_TYPE_CAPACITY:
+    types = equipment_type_list(parts)
+    if len(types) > EQUIPMENT_TYPE_CAPACITY:
         raise ValueError(
             f"{path}: {len(types)} hardware types exceed the manifest's "
-            f"{FIT_TYPE_CAPACITY}-bit presence mask"
+            f"{EQUIPMENT_TYPE_CAPACITY}-bit presence mask"
         )
 
 
@@ -310,7 +310,7 @@ def id_rows(parts: list[Part]) -> list[Part]:
     return [p for p in frame_rows(parts) if p.instance_field]
 
 
-def fit_type_list(parts: list[Part] | None = None) -> list[str]:
+def equipment_type_list(parts: list[Part] | None = None) -> list[str]:
     """Sorted union of all rows' ``bskforge_types``; index i is bit i of the type mask.
 
     Adding a type shifts later bits, so the list is part of the registry digest.
@@ -319,40 +319,42 @@ def fit_type_list(parts: list[Part] | None = None) -> list[str]:
     return sorted({t for row in rows for t in row.bskforge_types})
 
 
-def hk_fit_entry(type_name: str) -> str:
+def hk_equipment_entry(type_name: str) -> str:
     """The OBC HK entry name for a type's installed state.
 
-    ``fuel_tank`` -> FittedFuelTank, ``gpsReceiver`` -> FittedGpsReceiver; ``obc.xml`` must
-    list them in ``fit_type_list`` order.
+    ``fuel_tank`` -> InstalledFuelTank, ``gpsReceiver`` -> InstalledGpsReceiver; ``obc.xml`` must
+    list them in ``equipment_type_list`` order.
     """
-    return "Fitted" + "".join(word[:1].upper() + word[1:] for word in type_name.split("_"))
+    return "Installed" + "".join(word[:1].upper() + word[1:] for word in type_name.split("_"))
 
 
 def declared_types_mask(
     bskforge_types: Iterable[str],
     rows: list[Part] | None = None,
 ) -> int:
-    """Mask over ``fit_type_list`` of the declared types; types not in the registry are ignored."""
-    order = fit_type_list(rows)
+    """Mask over ``equipment_type_list`` of the declared types; unregistered types are ignored."""
+    order = equipment_type_list(rows)
     declared = set(bskforge_types)
     return sum(1 << bit for bit, name in enumerate(order) if name in declared)
 
 
-def fit_bit(name: str) -> int:
+def equipment_bit(name: str) -> int:
     """The part's bit in the equipment mask (``frame_rows`` order)."""
     names = [row.name for row in frame_rows(load_registry())]
-    if len(names) > FIT_BIT_CAPACITY:
-        raise ValueError(f"{len(names)} frame rows exceed the {FIT_BIT_CAPACITY}-bit fit mask")
+    if len(names) > EQUIPMENT_BIT_CAPACITY:
+        raise ValueError(
+            f"{len(names)} frame rows exceed the {EQUIPMENT_BIT_CAPACITY}-bit equipment mask"
+        )
     if name not in names:
-        raise ValueError(f"{name}: no fit bit (a row must be landed with consumer=bsk_link)")
+        raise ValueError(f"{name}: no equipment bit (a row must be landed with consumer=bsk_link)")
     return 1 << names.index(name)
 
 
-def fit_mask(names: Iterable[str]) -> int:
+def equipment_mask(names: Iterable[str]) -> int:
     """The equipment mask for a set of part names."""
     mask = 0
     for name in names:
-        mask |= fit_bit(name)
+        mask |= equipment_bit(name)
     return mask
 
 
@@ -376,7 +378,7 @@ def declared_mask(
         if override and row.name in override:
             claimed = override[row.name]
         if claimed:
-            mask |= fit_bit(row.name)
+            mask |= equipment_bit(row.name)
     return mask
 
 
@@ -433,7 +435,7 @@ def registry_digest(parts: list[Part]) -> str:
                 for row in frame_rows(parts)
             ),
             # the type mask's bit order is part of the wire contract
-            "types|" + ",".join(fit_type_list(parts)),
+            "types|" + ",".join(equipment_type_list(parts)),
         )
     )
     return hashlib.sha256(payload.encode()).hexdigest()[:8]

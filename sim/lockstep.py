@@ -53,7 +53,7 @@ TOPIC_TRUTH = b"TRUTH"
 TOPIC_TRUTH_CONTACT = b"TRUTH_CONTACT"
 # Equipment manifest, sent every tick on the sensor socket; link control, not telemetry,
 # so its EDS container has no TopicId.
-TOPIC_FIT = b"FIT"
+TOPIC_EQUIPMENT = b"EQUIPMENT"
 # Telemetry topics a channel may publish: the implemented bsk_link rows of
 # registry/parts.toml, the same table the FSW reads.
 OBSERVER_TOPICS = frozenset(
@@ -191,7 +191,7 @@ class LockstepChannel:
     # one payload per instance. Keys must be registry topics (see __post_init__).
     observers: dict[str, Callable[[], bytes | list[bytes]]] = field(default_factory=dict)
     # Equipment manifest, sent every tick; None means the FSW reports no equipment check.
-    fit_provider: Callable[[], bytes] | None = None
+    equipment_provider: Callable[[], bytes] | None = None
     # Command handlers, called on receipt between ticks. When None, the frame is
     # decoded, counted and dropped.
     cam_sink: Callable[[CamConfig], None] | None = None
@@ -244,7 +244,7 @@ class LockstepDriver:
         ack_retry_s: float = ACK_RETRY_S,
         pace: float = 0.0,
         observers: dict[str, Callable[[], bytes | list[bytes]]] | None = None,
-        fit_provider: Callable[[], bytes] | None = None,
+        equipment_provider: Callable[[], bytes] | None = None,
         cam_sink: Callable[[CamConfig], None] | None = None,
         burn_sink: Callable[[BurnCommand], None] | None = None,
         mode_sink: Callable[[ControlModeCommand], str] | None = None,
@@ -280,7 +280,7 @@ class LockstepDriver:
                     truth_provider=truth_provider,
                     kp=np.asarray(kp, dtype=float),
                     observers=observers or {},
-                    fit_provider=fit_provider,
+                    equipment_provider=equipment_provider,
                     cam_sink=cam_sink,
                     burn_sink=burn_sink,
                     mode_sink=mode_sink,
@@ -423,7 +423,7 @@ class LockstepDriver:
             sensor = ch.sockets.get("sensor")
             if sensor is None:
                 continue
-            endpoint = f"inproc://orrery-peer-gate-{id(ch)}"
+            endpoint = f"inproc://orrery-peer-check-{id(ch)}"
             monitor = sensor.get_monitor_socket(events=zmq.EVENT_ACCEPTED, addr=endpoint)
             deadline = time.monotonic() + timeout_s
             accepted = False
@@ -565,9 +565,9 @@ class LockstepDriver:
         for ch, omega_meas, _ in samples:
             sensor_bytes = b""
             if ch.sockets:
-                if ch.fit_provider is not None:
+                if ch.equipment_provider is not None:
                     # Manifest first: ZeroMQ preserves order on one socket.
-                    ch.sockets["sensor"].send_multipart([TOPIC_FIT, ch.fit_provider()])
+                    ch.sockets["sensor"].send_multipart([TOPIC_EQUIPMENT, ch.equipment_provider()])
                 sensor_bytes = bytes(encode_sensor_frame(sim_time_s, _vec3(omega_meas), self.frame))
                 ch.sockets["sensor"].send_multipart([TOPIC_SENSOR, sensor_bytes])
                 ch.sockets["truth"].send_multipart([TOPIC_TRUTH, ch.truth_provider()])

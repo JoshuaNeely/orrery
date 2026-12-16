@@ -124,7 +124,7 @@ class Bench:
     """A built simulation plus the external torque message written for each vehicle."""
 
     ctx: Any
-    doors: dict[str, Any]
+    inlets: dict[str, Any]
 
     def state(self, name: str) -> dict[str, list[float]]:
         """Return one vehicle's hub state as plain lists."""
@@ -151,13 +151,13 @@ class Bench:
 def build(path: Path) -> Bench:
     """Build a scenario, attach a torque command message to every vehicle and initialize."""
     ctx = ScenarioRunner(load_scenario(path)).build().context
-    doors: dict[str, Any] = {}
+    inlets: dict[str, Any] = {}
     for name in ctx.bundles:
         msg = messaging.CmdTorqueBodyMsg()
         ctx.bundles[name].ext_ft.cmdTorqueInMsg.subscribeTo(msg)
-        doors[name] = msg
+        inlets[name] = msg
     ctx.sim.InitializeSimulation()
-    return Bench(ctx=ctx, doors=doors)
+    return Bench(ctx=ctx, inlets=inlets)
 
 
 def propagate(
@@ -183,7 +183,7 @@ def propagate(
             u = gaze_torque(
                 deputy["sigma"], deputy["omega"], deputy["r"], deputy["v"], chief["r"], chief["v"]
             )
-            bench.doors["deputy"].write(
+            bench.inlets["deputy"].write(
                 messaging.CmdTorqueBodyMsgPayload(torqueRequestBody=[float(c) for c in u])
             )
         total.SingleStepProcesses()

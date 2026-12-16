@@ -49,14 +49,14 @@ static union
  *
  * A vehicle with no ground station never sends a contact row, so both links
  * stay open. A debug bypass keeps the link open regardless; precedence is
- * flag file (re-read at 1 Hz) > boot env ORRERY_LINK_GATE > enforce. A missing
+ * flag file (re-read at 1 Hz) > boot env ORRERY_LINK_CONTACT > enforce. A missing
  * file defers to the env; an unparsable file means enforce.
  */
 
 /* In contact if no contact row has arrived yet, DarkCode is 0 (LINK), or bypass is set. */
-static bool GS_TCP_GateOpen(void)
+static bool GS_TCP_InContact(void)
 {
-    return !GS_TCP_AppData.ContactSeen || GS_TCP_AppData.VerdictDark == 0 ||
+    return !GS_TCP_AppData.ContactSeen || GS_TCP_AppData.ContactDark == 0 ||
            GS_TCP_AppData.Bypass;
 }
 
@@ -118,17 +118,17 @@ static void GS_TCP_SetBypass(bool Bypass, uint8 Source, const char *Why)
     }
     GS_TCP_AppData.Bypass       = Bypass;
     GS_TCP_AppData.BypassSource = (Source != 0) ? Source : GS_TCP_AppData.BypassSource;
-    if (!GS_TCP_GateOpen())
+    if (!GS_TCP_InContact())
     {
         GS_TCP_AppData.LastBlackout = 0; /* re-arm the uplink refusal event */
     }
-    CFE_EVS_SendEvent(GS_TCP_GATE_FLAG_EID, CFE_EVS_EventType_INFORMATION,
-                      "LINK GATE bypass %s (%s): %s", Bypass ? "ENGAGED" : "released",
+    CFE_EVS_SendEvent(GS_TCP_CONTACT_FLAG_EID, CFE_EVS_EventType_INFORMATION,
+                      "CONTACT bypass %s (%s): %s", Bypass ? "ENGAGED" : "released",
                       GS_TCP_AppData.BypassSource == 2 ? "flag file" : "boot env", Why);
 }
 
 /* Re-read the bypass flag file at most once per second. */
-static void GS_TCP_ServiceGateFlag(void)
+static void GS_TCP_ServiceContactFlag(void)
 {
     time_t Now    = time(NULL);
     bool   Absent = true;
@@ -145,7 +145,7 @@ static void GS_TCP_ServiceGateFlag(void)
         return; /* boot env setting stands */
     }
     GS_TCP_SetBypass(Force, 2, Force ? "comms forced while the horizon may disagree"
-                                     : "back to the verdict");
+                                     : "back to the result");
 }
 
 static void GS_TCP_ClearAllTxFifos(void);
@@ -155,7 +155,7 @@ static void GS_TCP_ClearAllTxFifos(void);
  * so the row reporting loss of signal is dropped and the one reporting
  * acquisition is sent.
  */
-static void GS_TCP_ServiceGateVerdict(const CFE_SB_Buffer_t *BufPtr, CFE_MSG_Size_t Size)
+static void GS_TCP_ServiceContactState(const CFE_SB_Buffer_t *BufPtr, CFE_MSG_Size_t Size)
 {
     const BskContactStateTlm_t *Row;
     CFE_SB_MsgId_t              MsgId;
@@ -173,35 +173,35 @@ static void GS_TCP_ServiceGateVerdict(const CFE_SB_Buffer_t *BufPtr, CFE_MSG_Siz
     }
     Row = (const BskContactStateTlm_t *)BufPtr;
 
-    WasOpen            = GS_TCP_GateOpen();
+    WasOpen            = GS_TCP_InContact();
     GS_TCP_AppData.ContactRows++;
-    if (GS_TCP_AppData.ContactSeen && (GS_TCP_AppData.VerdictDark != 0) &&
+    if (GS_TCP_AppData.ContactSeen && (GS_TCP_AppData.ContactDark != 0) &&
         (Row->Payload.DarkCode != 0) &&
-        (GS_TCP_AppData.VerdictDark != Row->Payload.DarkCode))
+        (GS_TCP_AppData.ContactDark != Row->Payload.DarkCode))
     {
         /* Still out of contact, but the reason changed: report it only. */
         CFE_EVS_SendEvent(GS_TCP_DARK_NOTE_EID, CFE_EVS_EventType_INFORMATION,
-                          "LINK GATE dark REASON %s -> %s (cnr=%.1f dB, margin=%.1f dB)",
-                          GS_TCP_DarkWord(GS_TCP_AppData.VerdictDark),
+                          "CONTACT dark REASON %s -> %s (cnr=%.1f dB, margin=%.1f dB)",
+                          GS_TCP_DarkWord(GS_TCP_AppData.ContactDark),
                           GS_TCP_DarkWord(Row->Payload.DarkCode), Row->Payload.CnrDb,
                           Row->Payload.MarginDb);
     }
-    GS_TCP_AppData.VerdictVisible = (Row->Payload.Visible != 0);
-    GS_TCP_AppData.VerdictDark    = Row->Payload.DarkCode;
+    GS_TCP_AppData.ContactVisible = (Row->Payload.Visible != 0);
+    GS_TCP_AppData.ContactDark    = Row->Payload.DarkCode;
     if (!GS_TCP_AppData.ContactSeen)
     {
         GS_TCP_AppData.ContactSeen = true;
-        CFE_EVS_SendEvent(GS_TCP_GATE_OPEN_EID, CFE_EVS_EventType_INFORMATION,
-                          "LINK GATE armed: the bus now speaks of the horizon");
+        CFE_EVS_SendEvent(GS_TCP_CONTACT_OPEN_EID, CFE_EVS_EventType_INFORMATION,
+                          "CONTACT armed: the bus now speaks of the horizon");
     }
-    NowOpen = GS_TCP_GateOpen();
+    NowOpen = GS_TCP_InContact();
     if (WasOpen && !NowOpen)
     {
         GS_TCP_AppData.BlackoutCount++;
         GS_TCP_AppData.LastBlackout = 0; /* re-arm the uplink refusal event */
         GS_TCP_ClearAllTxFifos();        /* drop queued downlink too */
-        CFE_EVS_SendEvent(GS_TCP_GATE_CUT_EID, CFE_EVS_EventType_INFORMATION,
-                          "LINK GATE OUT OF CONTACT (%s): beacon silenced, uplink refused "
+        CFE_EVS_SendEvent(GS_TCP_CONTACT_CUT_EID, CFE_EVS_EventType_INFORMATION,
+                          "CONTACT LOST (%s): downlink silenced, uplink refused "
                           "(cnr=%.1f dB, margin=%.1f dB, el=%.2f deg, range=%.0f km, "
                           "row=%lu)",
                           GS_TCP_DarkWord(Row->Payload.DarkCode), Row->Payload.CnrDb,
@@ -211,8 +211,8 @@ static void GS_TCP_ServiceGateVerdict(const CFE_SB_Buffer_t *BufPtr, CFE_MSG_Siz
     }
     else if (!WasOpen && NowOpen)
     {
-        CFE_EVS_SendEvent(GS_TCP_GATE_OPEN_EID, CFE_EVS_EventType_INFORMATION,
-                          "LINK GATE IN CONTACT: beacon and uplink restored (cnr=%.1f dB, "
+        CFE_EVS_SendEvent(GS_TCP_CONTACT_OPEN_EID, CFE_EVS_EventType_INFORMATION,
+                          "CONTACT ACQUIRED: downlink and uplink restored (cnr=%.1f dB, "
                           "el=%.2f deg, blackouts=%lu)",
                           Row->Payload.CnrDb, Row->Payload.BestElevationDeg,
                           (unsigned long)GS_TCP_AppData.BlackoutCount);
@@ -408,7 +408,7 @@ static void GS_TCP_ServiceDownlinkRx(GS_TCP_Client_t *Client)
         if (GS_TCP_AppData.StrayDownlinkRxBytes == (uint32)Got)
         {
             CFE_EVS_SendEvent(GS_TCP_STRAY_RX_ERR_EID, CFE_EVS_EventType_ERROR,
-                              "command bytes on the beacon port :%u are ignored; uplink is :%u",
+                              "command bytes on the downlink port :%u are ignored; uplink is :%u",
                               (unsigned int)GS_TCP_AppData.TlmPort, (unsigned int)GS_TCP_AppData.CmdPort);
         }
         return;
@@ -617,7 +617,7 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
         GS_TCP_AppData.StationNext =
             (GS_TCP_AppData.StationNext + 1u) & GS_TCP_GCC_MAX;
 
-        if (!GS_TCP_GateOpen())
+        if (!GS_TCP_InContact())
         {
             /* Out of contact: consume the frame silently (RESYNC included), with one
              * event per loss of signal. The count rule does not apply. */
@@ -626,10 +626,10 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
             {
                 GS_TCP_AppData.LastBlackout = time(NULL);
                 CFE_EVS_SendEvent(GS_TCP_UPLINK_REFUSED_EID, CFE_EVS_EventType_INFORMATION,
-                                  "LINK GATE refused an uplink frame (msgid=%04X): out of "
+                                  "CONTACT refused an uplink frame (msgid=%04X): out of "
                                   "contact, %s (refused=%lu)",
                                   (unsigned int)((Client->Partial[0] << 8) | Client->Partial[1]),
-                                  GS_TCP_DarkWord(GS_TCP_AppData.VerdictDark),
+                                  GS_TCP_DarkWord(GS_TCP_AppData.ContactDark),
                                   (unsigned long)GS_TCP_AppData.UplinkRefused);
             }
         }
@@ -747,7 +747,7 @@ static void GS_TCP_ServiceTcp(void)
 {
     size_t Slot;
 
-    GS_TCP_ServiceGateFlag();
+    GS_TCP_ServiceContactFlag();
 
     GS_TCP_AcquireClients(GS_TCP_AppData.TlmListenFd, GS_TCP_AppData.TlmClients, "downlink",
                           &GS_TCP_AppData.TlmClientCount);
@@ -950,11 +950,11 @@ static int32 GS_TCP_AppInit(void)
     GS_TCP_AppData.CmdPort = GS_TCP_ResolvePort("ORRERY_CMD_PORT", GS_TCP_CMD_PORT);
 
     /* Contact bypass: the env sets the boot value; the flag file, if configured, overrides it. */
-    GS_TCP_AppData.Bypass = (getenv("ORRERY_LINK_GATE") != NULL &&
-                             strcmp(getenv("ORRERY_LINK_GATE"), "force-link") == 0);
+    GS_TCP_AppData.Bypass = (getenv("ORRERY_LINK_CONTACT") != NULL &&
+                             strcmp(getenv("ORRERY_LINK_CONTACT"), "force-link") == 0);
     GS_TCP_AppData.BypassSource = GS_TCP_AppData.Bypass ? 1 : 0;
     {
-        const char *Flag = getenv("ORRERY_LINK_GATE_FILE");
+        const char *Flag = getenv("ORRERY_LINK_CONTACT_FILE");
         if (Flag != NULL && Flag[0] != '\0')
         {
             strncpy(GS_TCP_AppData.FlagPath, Flag, sizeof(GS_TCP_AppData.FlagPath) - 1);
@@ -976,8 +976,8 @@ static int32 GS_TCP_AppInit(void)
                       (unsigned long)Subscribed, (unsigned int)ORRERY_MID_COUNT);
 
     /* Separate event so EVS text truncation cannot cut off the flag path. */
-    CFE_EVS_SendEvent(GS_TCP_GATE_BOOT_EID, CFE_EVS_EventType_INFORMATION,
-                      "LINK GATE boot: %s; flag %s", GS_TCP_AppData.Bypass ? "FORCE-LINK" : "enforce",
+    CFE_EVS_SendEvent(GS_TCP_CONTACT_BOOT_EID, CFE_EVS_EventType_INFORMATION,
+                      "CONTACT boot: %s; flag %s", GS_TCP_AppData.Bypass ? "FORCE-LINK" : "enforce",
                       GS_TCP_AppData.FlagPath[0] != '\0' ? GS_TCP_AppData.FlagPath : "unset");
 
     return CFE_SUCCESS;
@@ -1017,7 +1017,7 @@ static int GS_TCP_ServicePipe(CFE_SB_PipeId_t Pipe, int Timeout, uint64 *Empty, 
                 if (*Odd == 1)
                 {
                     CFE_EVS_SendEvent(GS_TCP_PACE_INF_EID, CFE_EVS_EventType_ERROR,
-                                      "beacon drain stopped on status %08X after %d rows: neither a "
+                                      "downlink drain stopped on status %08X after %d rows: neither a "
                                       "wait timeout nor an empty poll, so the queue may still hold "
                                       "rows, and a full queue drops them without asking",
                                       (unsigned int)Status, Rows);
@@ -1035,14 +1035,14 @@ static int GS_TCP_ServicePipe(CFE_SB_PipeId_t Pipe, int Timeout, uint64 *Empty, 
             }
 
             /* update contact state first: this row may change it */
-            GS_TCP_ServiceGateVerdict(BufPtr, PacketSize);
-            if (GS_TCP_GateOpen())
+            GS_TCP_ServiceContactState(BufPtr, PacketSize);
+            if (GS_TCP_InContact())
             {
                 GS_TCP_Broadcast((const uint8 *)&BufPtr->Msg, (size_t)PacketSize);
             }
             else
             {
-                GS_TCP_AppData.GateDrops++;
+                GS_TCP_AppData.ContactDrops++;
             }
         }
         Rows++;
@@ -1102,7 +1102,7 @@ void GS_TCP_AppMain(void)
                 {
                     GapWarned = 1;
                     CFE_EVS_SendEvent(GS_TCP_PACE_INF_EID, CFE_EVS_EventType_INFORMATION,
-                                      "beacon was away from its pipe for %u ms (threshold %u, burst "
+                                      "downlink was away from its pipe for %u ms (threshold %u, burst "
                                       "peak %u rows): rows piled up while something else held the "
                                       "process, not while this app worked",
                                       (unsigned int)Away, (unsigned int)GS_TCP_GAP_WRN_MS,
@@ -1176,7 +1176,7 @@ void GS_TCP_AppMain(void)
                 {
                     BurstWarned = 1;
                     CFE_EVS_SendEvent(GS_TCP_PACE_INF_EID, CFE_EVS_EventType_INFORMATION,
-                                      "beacon took %u rows from one queue in one wake (threshold %u, "
+                                      "downlink took %u rows from one queue in one wake (threshold %u, "
                                       "work peak %u ms): arrivals outran that queue's %u slots while "
                                       "the loop was healthy",
                                       (unsigned int)Rows, (unsigned int)GS_TCP_BURST_WRN,
@@ -1196,7 +1196,7 @@ void GS_TCP_AppMain(void)
                 else if (Now >= WitnessAt)
                 {
                     CFE_EVS_SendEvent(GS_TCP_PACE_INF_EID, CFE_EVS_EventType_INFORMATION,
-                                      "beacon witness: +%llu rows in %us (evt %llu, tlm %llu, burst %u, "
+                                      "downlink witness: +%llu rows in %us (evt %llu, tlm %llu, burst %u, "
                                       "away peak %u ms, span peak %u ms, work peak %u ms, room %u, "
                                       "drains empty=%llu "
                                       "odd=%llu)",
@@ -1214,8 +1214,8 @@ void GS_TCP_AppMain(void)
         }
     }
 
-    CFE_ES_WriteToSysLog("GS_TCP exit: connects=%lu injected=%lu bad=%lu stray_beacon=%lu "
-                         "gate[rows=%lu drops=%lu refused=%lu blackouts=%lu] "
+    CFE_ES_WriteToSysLog("GS_TCP exit: connects=%lu injected=%lu bad=%lu stray_downlink=%lu "
+                         "link[rows=%lu drops=%lu refused=%lu blackouts=%lu] "
                          "loop[drained=%llu burst=%u away_peak_ms=%u span_peak_ms=%u "
                          "work_peak_ms=%u]\n",
                          (unsigned long)GS_TCP_AppData.ConnectCount,
@@ -1223,7 +1223,7 @@ void GS_TCP_AppMain(void)
                          (unsigned long)GS_TCP_AppData.RxBadTotal,
                          (unsigned long)GS_TCP_AppData.StrayDownlinkRxBytes,
                          (unsigned long)GS_TCP_AppData.ContactRows,
-                         (unsigned long)GS_TCP_AppData.GateDrops,
+                         (unsigned long)GS_TCP_AppData.ContactDrops,
                          (unsigned long)GS_TCP_AppData.UplinkRefused,
                          (unsigned long)GS_TCP_AppData.BlackoutCount,
                          (unsigned long long)RowsDrained, (unsigned int)BurstPeak,

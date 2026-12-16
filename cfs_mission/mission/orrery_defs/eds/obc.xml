@@ -49,9 +49,9 @@
           <Entry name="SunCosine" type="BSK_LINK/float64" shortDescription="largest CSS cosine seen (0 = no sun in any eye)" />
           <Entry name="MagFieldNormT" type="BSK_LINK/float64" shortDescription="|B| from the magnetometer [T]" />
           <Entry name="MissionClockS" type="BSK_LINK/float64" shortDescription="mission clock as CFE_TIME reads it, taken in a sensor frame's wake [s]" />
-          <!-- Installed-equipment report, mirrored from BSK_LINK/FitState. Masks are frame rows; the
-               Fitted bytes are per hardware type. UNKNOWN means no report yet. -->
-          <Entry name="FitVerdict" type="BASE_TYPES/uint8" shortDescription="last fit verdict from bsk_link">
+          <!-- Installed-equipment report, mirrored from BSK_LINK/EquipmentState. Masks are frame rows; the
+               Installed bytes are per hardware type. UNKNOWN means no report yet. -->
+          <Entry name="EquipmentStatus" type="BASE_TYPES/uint8" shortDescription="last equipment result from bsk_link">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
@@ -64,132 +64,132 @@
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FitPad0" type="BASE_TYPES/uint8" shortDescription="EDS pad (1 of 3)" />
-          <Entry name="FitPad1" type="BASE_TYPES/uint8" shortDescription="EDS pad (2 of 3)" />
-          <Entry name="FitPad2" type="BASE_TYPES/uint8" shortDescription="EDS pad (3 of 3)" />
-          <Entry name="FitDeclaredBits" type="BASE_TYPES/uint32" shortDescription="frame rows the world declares" />
-          <Entry name="FitStreamedBits" type="BASE_TYPES/uint32" shortDescription="frame rows the bus streamed" />
-          <Entry name="FitSilentBits" type="BASE_TYPES/uint32" shortDescription="claimed and never streamed (absence, named)" />
-          <Entry name="FitDeniedBits" type="BASE_TYPES/uint32" shortDescription="streamed and denied (alarm)" />
-          <Entry name="FitBuiltHash" type="BASE_TYPES/uint32" shortDescription="registry digest the firmware was built with" />
-          <Entry name="FitWorldHash" type="BASE_TYPES/uint32" shortDescription="registry digest the world runs" />
-          <!-- Presence bytes in sim/parts.py fit_type_list order; a test checks this list against it. -->
-          <Entry name="FittedCamera" type="BASE_TYPES/uint8" shortDescription="camera hardware presence">
+          <Entry name="EquipmentPad0" type="BASE_TYPES/uint8" shortDescription="EDS pad (1 of 3)" />
+          <Entry name="EquipmentPad1" type="BASE_TYPES/uint8" shortDescription="EDS pad (2 of 3)" />
+          <Entry name="EquipmentPad2" type="BASE_TYPES/uint8" shortDescription="EDS pad (3 of 3)" />
+          <Entry name="EquipmentDeclaredBits" type="BASE_TYPES/uint32" shortDescription="frame rows the world declares" />
+          <Entry name="EquipmentStreamedBits" type="BASE_TYPES/uint32" shortDescription="frame rows the bus streamed" />
+          <Entry name="EquipmentSilentBits" type="BASE_TYPES/uint32" shortDescription="claimed and never streamed (absence, named)" />
+          <Entry name="EquipmentDeniedBits" type="BASE_TYPES/uint32" shortDescription="streamed and denied (alarm)" />
+          <Entry name="EquipmentBuiltHash" type="BASE_TYPES/uint32" shortDescription="registry digest the firmware was built with" />
+          <Entry name="EquipmentWorldHash" type="BASE_TYPES/uint32" shortDescription="registry digest the world runs" />
+          <!-- Presence bytes in sim/parts.py equipment_type_list order; a test checks this list against it. -->
+          <Entry name="InstalledCamera" type="BASE_TYPES/uint8" shortDescription="camera hardware presence">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
-                  <Enumeration label="UNFITTED" value="0" />
-                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="NOT_INSTALLED" value="0" />
+                  <Enumeration label="INSTALLED" value="1" />
                   <Enumeration label="UNKNOWN" value="255" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FittedCoarseSunSensor" type="BASE_TYPES/uint8" shortDescription="coarse sun sensor presence">
+          <Entry name="InstalledCoarseSunSensor" type="BASE_TYPES/uint8" shortDescription="coarse sun sensor presence">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
-                  <Enumeration label="UNFITTED" value="0" />
-                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="NOT_INSTALLED" value="0" />
+                  <Enumeration label="INSTALLED" value="1" />
                   <Enumeration label="UNKNOWN" value="255" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FittedFuelTank" type="BASE_TYPES/uint8" shortDescription="fuel tank presence">
+          <Entry name="InstalledFuelTank" type="BASE_TYPES/uint8" shortDescription="fuel tank presence">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
-                  <Enumeration label="UNFITTED" value="0" />
-                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="NOT_INSTALLED" value="0" />
+                  <Enumeration label="INSTALLED" value="1" />
                   <Enumeration label="UNKNOWN" value="255" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FittedGpsReceiver" type="BASE_TYPES/uint8" shortDescription="GNSS receiver presence">
+          <Entry name="InstalledGpsReceiver" type="BASE_TYPES/uint8" shortDescription="GNSS receiver presence">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
-                  <Enumeration label="UNFITTED" value="0" />
-                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="NOT_INSTALLED" value="0" />
+                  <Enumeration label="INSTALLED" value="1" />
                   <Enumeration label="UNKNOWN" value="255" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FittedHinge" type="BASE_TYPES/uint8" shortDescription="hinged appendage presence">
+          <Entry name="InstalledHinge" type="BASE_TYPES/uint8" shortDescription="hinged appendage presence">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
-                  <Enumeration label="UNFITTED" value="0" />
-                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="NOT_INSTALLED" value="0" />
+                  <Enumeration label="INSTALLED" value="1" />
                   <Enumeration label="UNKNOWN" value="255" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FittedMagnetometer" type="BASE_TYPES/uint8" shortDescription="magnetometer presence (the rung's exit instrument)" >
+          <Entry name="InstalledMagnetometer" type="BASE_TYPES/uint8" shortDescription="magnetometer presence (the rung's exit instrument)" >
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
-                  <Enumeration label="UNFITTED" value="0" />
-                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="NOT_INSTALLED" value="0" />
+                  <Enumeration label="INSTALLED" value="1" />
                   <Enumeration label="UNKNOWN" value="255" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FittedPower" type="BASE_TYPES/uint8" shortDescription="electrical sim presence (battery/array/loads)">
+          <Entry name="InstalledPower" type="BASE_TYPES/uint8" shortDescription="electrical sim presence (battery/array/loads)">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
-                  <Enumeration label="UNFITTED" value="0" />
-                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="NOT_INSTALLED" value="0" />
+                  <Enumeration label="INSTALLED" value="1" />
                   <Enumeration label="UNKNOWN" value="255" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FittedReactionWheels" type="BASE_TYPES/uint8" shortDescription="reaction wheel presence">
+          <Entry name="InstalledReactionWheels" type="BASE_TYPES/uint8" shortDescription="reaction wheel presence">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
-                  <Enumeration label="UNFITTED" value="0" />
-                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="NOT_INSTALLED" value="0" />
+                  <Enumeration label="INSTALLED" value="1" />
                   <Enumeration label="UNKNOWN" value="255" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FittedStarTracker" type="BASE_TYPES/uint8" shortDescription="star tracker presence">
+          <Entry name="InstalledStarTracker" type="BASE_TYPES/uint8" shortDescription="star tracker presence">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
-                  <Enumeration label="UNFITTED" value="0" />
-                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="NOT_INSTALLED" value="0" />
+                  <Enumeration label="INSTALLED" value="1" />
                   <Enumeration label="UNKNOWN" value="255" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FittedThermal" type="BASE_TYPES/uint8" shortDescription="temperature gauge presence">
+          <Entry name="InstalledThermal" type="BASE_TYPES/uint8" shortDescription="temperature gauge presence">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
-                  <Enumeration label="UNFITTED" value="0" />
-                  <Enumeration label="FITTED" value="1" />
+                  <Enumeration label="NOT_INSTALLED" value="0" />
+                  <Enumeration label="INSTALLED" value="1" />
                   <Enumeration label="UNKNOWN" value="255" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FittedPad" type="BASE_TYPES/uint8" shortDescription="EDS pad before the ages" />
+          <Entry name="InstalledPad" type="BASE_TYPES/uint8" shortDescription="EDS pad before the ages" />
           <!-- Ages in frames against AgeMaxFrame, computed on the 1 Hz HK wakeup. One age rising means one
                source stopped; all ages frozen while HK flows means the simulation stopped. Never seen = sentinel. -->
           <Entry name="AgeSensorTicks" type="BASE_TYPES/uint32" shortDescription="rate frames: ticks since last sensor frame [world frames]" />
           <Entry name="AgeOnboardTicks" type="BASE_TYPES/uint32" shortDescription="onboard bundle: ticks since last frame [world frames]" />
-          <Entry name="AgeFitTicks" type="BASE_TYPES/uint32" shortDescription="fit report: ticks since last re-announcement [world frames]" />
+          <Entry name="AgeEquipmentTicks" type="BASE_TYPES/uint32" shortDescription="equipment report: ticks since last re-announcement [world frames]" />
           <Entry name="AgeMaxFrame" type="BASE_TYPES/uint32" shortDescription="world frame the ages were measured against (low32)" />
         </EntryList>
       </ContainerDataType>

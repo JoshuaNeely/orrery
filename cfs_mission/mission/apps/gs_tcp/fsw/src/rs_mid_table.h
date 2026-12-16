@@ -12,7 +12,7 @@ typedef struct {
 
 /* Every SB *telemetry* message the ground knows how to interpret;
  * gs_tcp subscribes to all of them and streams raw packets on the
- * beacon. Command MsgIds are excluded: they are not telemetry. */
+ * downlink. Command MsgIds are excluded: they are not telemetry. */
 static const RsMidEntry_t ORRERY_MID_TABLE[] = {
     {0x0800, "CFE_ES_HK_TLM"},
     {0x0801, "CFE_EVS_HK_TLM"},

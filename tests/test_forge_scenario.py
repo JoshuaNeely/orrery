@@ -241,7 +241,7 @@ def test_wheeled_sim_detumbles_through_the_wheels() -> None:
     speeds = first.wheel_speeds
 
     assert ratio < dz.CONVERGENCE_RATIO, f"wheeled detumble only fell to {ratio:.3%}"
-    assert speeds is not None and speeds.shape == (3,), "one speed per fitted wheel"
+    assert speeds is not None and speeds.shape == (3,), "one speed per installed wheel"
     assert np.all(np.abs(speeds) > 10.0), f"wheels barely moved: {speeds}"
 
     second = fz.ForgeScenario(ORRERY_TOML)
@@ -266,7 +266,7 @@ def test_wheel_effector_runs_before_the_spacecraft() -> None:
     )
 
 
-def test_sim_imu_is_the_rate_knowledge_when_fitted() -> None:
+def test_sim_imu_is_the_rate_knowledge_when_installed() -> None:
     """With an IMU in the TOML, the gyro reading is the Basilisk IMU output (truth plus bias)."""
     config = load_scenario(ORRERY_TOML)
     imu = next(s for s in config.spacecraft[0].sensors if s.type == "imuSensor")

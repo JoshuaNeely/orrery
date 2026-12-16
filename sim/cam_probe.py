@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         pkts["BSK_LINK_CAM_STORAGE_TLM"],
     )
 
-    client = GroundClient(tlm_port=block.beacon, cmd_port=block.uplink)
+    client = GroundClient(tlm_port=block.downlink, cmd_port=block.uplink)
     print(
         f"connected; CAM_SET_CONFIG=0x{cfg_model.msgid:04X} CAM_HK=0x{hk_model.msgid:04X} "
         f"CamState=0x{cs_model.msgid:04X} CamStorage=0x{store_model.msgid:04X} mode={args.mode}"
@@ -301,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
             reasons.append(
                 f"eye never streamed: captured={last_cs.captured} after {args.duration:g}s"
             )
-        verdict = "CAM CONTROL OK" if not reasons else "CAM CONTROL FAILED"
+        result = "CAM CONTROL OK" if not reasons else "CAM CONTROL FAILED"
     elif args.mode == "record":
         # No commands: recording is configured by record_rate in the scenario TOML.
         # CamState.recorded, CamStorage and CAM_HK must all show it.
@@ -329,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
                 reasons.append(
                     "FramesTransferred moved without a transfer: that is a lie, not a feature"
                 )
-        verdict = "CAM RECORD OK" if not reasons else "CAM RECORD FAILED"
+        result = "CAM RECORD OK" if not reasons else "CAM RECORD FAILED"
     elif args.mode == "store":
         # The scenario sizes a tiny recorder: files must be stored, the capacity
         # must refuse captures, and with no transfers nothing may be evicted or acked.
@@ -397,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
                         f"CapturesLost={last_store.captures_lost} exceeds the recorded-vs-stored "
                         f"divergence {diverged}: the loss is counted twice"
                     )
-        verdict = "CAM STORE OK" if not reasons else "CAM STORE FAILED"
+        result = "CAM STORE OK" if not reasons else "CAM STORE FAILED"
     elif args.mode == "snap":
         # Two triggers sent, two captures delivered, two files stored, and nothing else.
         # A trigger on a closed shutter must leave it closed.
@@ -420,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
                 reasons.append(
                     "the closed-leg pulse left the shutter open: the restore is required"
                 )
-        verdict = "CAM SNAP OK" if not reasons else "CAM SNAP FAILED"
+        result = "CAM SNAP OK" if not reasons else "CAM SNAP FAILED"
     elif args.mode == "twins":
         # Both cameras report independently and a command to one never changes the other.
         if not {1, 2} <= set(by_id):
@@ -450,7 +450,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"per-eye divergence: CAM_HK commands {last_hk.shutter}/"
                     f"{last_hk.rate_cmd:g} while eye 2 confirms {eye2.key()}"
                 )
-        verdict = "CAM TWINS OK" if not reasons else "CAM TWINS FAILED"
+        result = "CAM TWINS OK" if not reasons else "CAM TWINS FAILED"
     else:
         if last_hk is None:
             reasons.append("no CAM_HK ever arrived: the commanded view is deaf")
@@ -490,13 +490,13 @@ def main(argv: list[str] | None = None) -> int:
                 )
         else:
             reasons.append("the close window never reached the device view at all")
-        verdict = "CAM COMMAND OK" if not reasons else "CAM COMMAND FAILED"
+        result = "CAM COMMAND OK" if not reasons else "CAM COMMAND FAILED"
 
     states_txt = keys if args.mode == "spam" else "watched"
     print(f"camstate frames={cs_seen} hk frames={hk_seen} states={states_txt}")
     for why in reasons:
         print(f"  reason: {why}")
-    print(verdict)
+    print(result)
     return 0 if not reasons else 1
 
 

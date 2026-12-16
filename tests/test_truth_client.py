@@ -13,7 +13,7 @@ import time
 import pytest
 import zmq
 
-from codegen.eds2cosmos import TRUTH_GATE_PACKET_ID, TRUTH_PACKET_ID
+from codegen.eds2cosmos import TRUTH_LINK_PACKET_ID, TRUTH_PACKET_ID
 from sim.eds_link import encode_truth_state
 from sim.fleet import ports
 from sim.lockstep import TOPIC_TRUTH
@@ -28,7 +28,7 @@ from sim.truth_client import (
 from sim.truth_gateway import (
     TruthGateway,
     build_frame,
-    pack_gate_state,
+    pack_link_state,
 )
 
 TRUTH_BYTES = 176  # BSK_LINK/TruthState payload length
@@ -123,7 +123,7 @@ def test_slow_peer_is_dropped_not_desynchronized() -> None:
         _stop(gw)
 
 
-def test_silence_names_the_gate() -> None:
+def test_silence_names_the_check() -> None:
     """A reader that gets only a closed-contact state frame raises with the contact details."""
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.bind(("127.0.0.1", 0))
@@ -132,15 +132,15 @@ def test_silence_names_the_gate() -> None:
 
     def speak_then_silence() -> None:
         client, _ = server.accept()
-        gate = pack_gate_state(
+        link = pack_link_state(
             force_linked=False,
             source=0,
             last_visible=False,
-            verdict_sim_time_s=42.0,
+            result_sim_time_s=42.0,
             rows_seen=7,
             frames_dropped=3,
         )
-        client.sendall(build_frame(gate, packet_id=TRUTH_GATE_PACKET_ID))
+        client.sendall(build_frame(link, packet_id=TRUTH_LINK_PACKET_ID))
         time.sleep(3.0)
         client.close()
         server.close()
@@ -152,7 +152,7 @@ def test_silence_names_the_gate() -> None:
     message = str(refused.value)
     assert "force_linked=False" in message
     assert "last_visible=False" in message
-    assert "dropped_at_closed_gate=3" in message
+    assert "dropped_out_of_contact=3" in message
 
 
 def test_separation_math_is_frame_matched() -> None:

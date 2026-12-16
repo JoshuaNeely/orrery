@@ -59,7 +59,7 @@ def _write(tmp_path: Path, name: str, body: str) -> Path:
     return path
 
 
-def test_fleet_manifests_fit_receivers() -> None:
+def test_fleet_manifests_equipment_receivers() -> None:
     """Both fleet scenarios declare receivers with the schema's default sigmas."""
     chief = declared_sigmas(CHIEF_TOML)
     assert chief == {"chief": {"gnss": (15.0, 0.01), "attitude": (1.0e-4,), "opnav": None}}
@@ -75,7 +75,7 @@ def test_fleet_manifests_fit_receivers() -> None:
     assert (gps.pos_sigma_m, gps.vel_sigma_m_s) == twin["chief"]["gnss"]
 
 
-def test_sim_receiver_is_the_nav_source_when_fitted(tmp_path: Path) -> None:
+def test_sim_receiver_is_the_nav_source_when_installed(tmp_path: Path) -> None:
     """With a declared receiver, NAVSTATE is the SimpleNav output, noisy but within its clamp."""
     scenario = fz.ForgeScenario(_write(tmp_path, "rx.toml", _receiver_toml("sc1")))
     assert scenario.body.has_sim_nav

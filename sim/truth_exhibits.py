@@ -114,7 +114,7 @@ def _sigma(block: object, field: str, vehicle: str, part: str) -> float:
     if value is None or float(value) <= 0.0:
         raise ValueError(
             f"{vehicle}/{part}: the device block declares {field} = {value!r}, but the "
-            f"registered exhibit bounds both of its verdicts in units of {field} - "
+            f"registered exhibit bounds both of its results in units of {field} - "
             "declare a positive sigma or the part is not judgeable from this manifest"
         )
     return float(value)
@@ -384,7 +384,7 @@ def sample(token: str, target: str, packet: str) -> dict[str, object]:
     return vals
 
 
-def door_row(token: str, target: str) -> dict[str, object]:
+def command_count_row(token: str, target: str) -> dict[str, object]:
     """The GS_TCP_VCC_TLM uplink counters; ``sample`` cannot read it as it has no ``SIM_TIME_S``."""
     rows = cast("list", rpc(token, "get_tlm_packet", target, "GS_TCP_VCC_TLM"))
     return {str(name): v for name, v, _ in rows}
@@ -496,7 +496,7 @@ def check_vehicle(
     index_deadline = time.monotonic() + 90.0
     while True:
         try:
-            accepted_before = int(str(door_row(token, flight)["ACCEPTED"]))
+            accepted_before = int(str(command_count_row(token, flight)["ACCEPTED"]))
             break
         except KeyError:
             if time.monotonic() >= index_deadline:
@@ -509,16 +509,16 @@ def check_vehicle(
     armed = time.monotonic() + 30.0
     obeyed = accepted_before
     while time.monotonic() < armed:
-        obeyed = int(str(door_row(token, flight)["ACCEPTED"]))
+        obeyed = int(str(command_count_row(token, flight)["ACCEPTED"]))
         if obeyed > accepted_before:
             break
         time.sleep(1)
     assert obeyed > accepted_before, (
-        f"{name}: the door never obeyed the FCS enable - accepted stayed {accepted_before} "
-        f"while refused-tagged reads {door_row(token, flight)['REJECTED_TAGGED']} "
+        f"{name}: fcs never obeyed the enable - accepted stayed {accepted_before} "
+        f"while refused-tagged reads {command_count_row(token, flight)['REJECTED_TAGGED']} "
         "(a command that never arrived is not the world refusing to obey)"
     )
-    print(f"[{name}] door obeyed the enable: accepted {accepted_before} -> {obeyed}")
+    print(f"[{name}] fcs obeyed the enable: accepted {accepted_before} -> {obeyed}")
     start = omega_norm(sample(token, truth, "TRUTH_STATE_TLM"))
     if declared_omega_norm(name) <= 1e-9:
         # With zero initial rate the damping check would pass vacuously.

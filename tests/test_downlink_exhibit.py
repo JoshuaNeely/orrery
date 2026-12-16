@@ -24,7 +24,7 @@ from bskforge.build.context import SimContext
 from sim import eds_link
 from sim import forge_scenario as fz
 
-DOOR_BENCH = fz.DEFAULT_SCENARIO.parent / "contact_door.toml"
+CHECK_BENCH = fz.DEFAULT_SCENARIO.parent / "contact_window.toml"
 SCENARIO_DIR = fz.DEFAULT_SCENARIO.parent
 
 CRAFT = "chief"
@@ -38,7 +38,7 @@ DT = 0.1
 STEPS = 1200
 
 # Station minimum elevation, and link-budget CNR overhead and with the station behind Earth.
-DOOR_ELEV_DEG = 75.0
+MIN_ELEV_DEG = 75.0
 CNR_OVERHEAD_DB = 51.40
 CNR_ANTIPODAL_DB = 24.757
 
@@ -75,8 +75,8 @@ def _variant(
     rate: float = RATE_BPS,
     remove_on: str = "attempted",
 ) -> Path:
-    """Copy contact_door.toml with one ``[[downlinks]]`` entry and optional overrides."""
-    text = DOOR_BENCH.read_text()
+    """Copy contact_window.toml with one ``[[downlinks]]`` entry and optional overrides."""
+    text = CHECK_BENCH.read_text()
     if station_long is not None:
         text = text.replace("long = 2.5", f"long = {station_long}")
     if tx_power_w is not None:
@@ -256,20 +256,20 @@ def test_the_dropped_field_counts_attempts_when_the_radio_keeps_failed_packets(
     )
 
 
-def test_no_byte_leaves_before_the_site_clears_its_door(tmp_path: Path) -> None:
+def test_no_byte_leaves_before_the_site_clears_its_check(tmp_path: Path) -> None:
     """Delivery starts no earlier than the first step with station access."""
-    log = _fly(_variant(tmp_path, "door"))
+    log = _fly(_variant(tmp_path, "check"))
     assert log.first_access_step > 0, (
         f"the site was in view from step {log.first_access_step}: the bench no longer "
-        "opens its door mid-run, so this seat proves nothing"
+        "opens its contact window mid-run, so this seat proves nothing"
     )
-    assert log.elevation_at_first_access >= DOOR_ELEV_DEG, (
+    assert log.elevation_at_first_access >= MIN_ELEV_DEG, (
         f"access was granted at {log.elevation_at_first_access:+.2f} deg, under the "
-        f"declared {DOOR_ELEV_DEG} deg door"
+        f"declared {MIN_ELEV_DEG} deg mask"
     )
     assert log.first_rate_step >= log.first_access_step, (
         f"the drain delivered from step {log.first_rate_step}, before the site cleared "
-        f"its door at step {log.first_access_step}"
+        f"its contact window at step {log.first_access_step}"
     )
     assert log.delivered == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
         f"the site was up for {log.access_steps} steps and the channel landed only "
@@ -290,7 +290,7 @@ def test_a_site_that_never_rises_receives_nothing_and_keeps_every_bit(tmp_path: 
     )
     assert log.delivered == 0.0 and log.removed == 0.0, (
         f"the channel moved {log.removed:.6g} bits out of storage for a site whose "
-        "access verdict was false on every step"
+        "access result was false on every step"
     )
     assert log.queue_left == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
         "a site that never saw the craft left the vehicle lighter by "
@@ -333,7 +333,7 @@ def test_the_contact_rf_tail_is_a_free_space_ratio_not_an_access_prediction(
     )
 
 
-def test_only_the_probe_hands_the_gate_a_job() -> None:
+def test_only_the_probe_hands_the_check_a_job() -> None:
     """Only downlink_probe.toml declares ``[[downlinks]]``; other scenarios have no Basilisk events.
 
     Committed trajectory digests depend on that.
@@ -344,7 +344,7 @@ def test_only_the_probe_hands_the_gate_a_job() -> None:
         if "downlinks" in tomllib.loads(path.read_text(encoding="utf-8"))
     ]
     assert declaring == ["downlink_probe.toml"], (
-        f"these benches declare finite traffic and so carry a gate: re-derive their "
+        f"these benches declare finite traffic and so carry a contact window: re-derive their "
         f"trajectory digests before quoting them again {declaring}"
     )
     context = fz.ScenarioRunner(load_scenario(fz.DEFAULT_SCENARIO)).build().context

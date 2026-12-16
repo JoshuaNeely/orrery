@@ -6,7 +6,7 @@ they disturb the spacecraft: read-only first, the reboot last.
     boot identity        FSW boots, the simulation publishes, housekeeping answers
     attitude control     torque appears only after the controller is enabled, with
                          the expected gain
-    command door         a numbered command is accepted; unnumbered, replayed and
+    command check         a numbered command is accepted; unnumbered, replayed and
                          skipped numbers are rejected
     commanded imaging    a snapshot command is counted and a frame is recorded
     store inventory      the store manifest agrees with the frame counters
@@ -306,11 +306,11 @@ class Mission:
                     "state": w[3],
                     "txn_stat": w[4],
                     "fsize": w[7],
-                    **self.ground_verdict(dst),
+                    **self.ground_result(dst),
                 }
-        return {"error": "no end-of-transfer verdict", **self.ground_verdict(dst)}
+        return {"error": "no end-of-transfer result", **self.ground_result(dst)}
 
-    def ground_verdict(self, dst: str, tries: int = 5, wait_s: float = 1.5) -> dict[str, object]:
+    def ground_result(self, dst: str, tries: int = 5, wait_s: float = 1.5) -> dict[str, object]:
         """Return the ground CFDP engine's status for one destination file.
 
         FINISHED: written. ACTIVE: all bytes arrived but no close. No row: refused (wrong
@@ -372,7 +372,7 @@ class Mission:
         self.results.append(
             {
                 "feature": feature,
-                "verdict": "PASS" if ok else "FAIL",
+                "result": "PASS" if ok else "FAIL",
                 "evidence": evidence,
                 "why": why,
             }
@@ -381,7 +381,7 @@ class Mission:
 
     def report(self) -> int:
         """Print the report, write the evidence bundle and history, return the exit code."""
-        failed = [r for r in self.results if r["verdict"] == "FAIL"]
+        failed = [r for r in self.results if r["result"] == "FAIL"]
         wall = time.monotonic() - self.started
         print("\n" + "=" * 78)
         n_ok, n_all = len(self.results) - len(failed), len(self.results)
@@ -391,7 +391,7 @@ class Mission:
         )
         print("=" * 78)
         for r in self.results:
-            mark = "ok  " if r["verdict"] == "PASS" else "FAIL"
+            mark = "ok  " if r["result"] == "PASS" else "FAIL"
             print(f"  {mark} {r['feature']:<20} {r['evidence']}")
             if r["why"]:
                 print(f"       └─ {r['why']}")
@@ -442,7 +442,7 @@ def f_boot_identity(m: Mission) -> None:
     )
 
 
-def f_command_door(m: Mission) -> None:
+def f_command_check(m: Mission) -> None:
     """Check the next command number is accepted; unnumbered, replayed, skipped ones are refused."""
     m.session()
     m.ask_vcc()
@@ -450,7 +450,7 @@ def f_command_door(m: Mission) -> None:
     base = m.vcc_row()
     if not base:
         m.record(
-            "command door",
+            "command check",
             False,
             "the craft never answered with its count log",
             "without a baseline row nothing here can be graded",
@@ -500,10 +500,10 @@ def f_command_door(m: Mission) -> None:
     replay_ok = after_replay["RejectedTagged"] >= after_bare["RejectedTagged"] + 1
     resync_ok = after_resync["Resyncs"] >= base["Resyncs"] + 1
     ok = bare_ok and replay_ok and tag_ok and resync_ok and obeyed
-    # A gate that rejected everything would otherwise pass.
+    # A check that rejected everything would otherwise pass.
     ok = ok and enabled["Accepted"] > base["Accepted"]
     m.record(
-        "command door",
+        "command check",
         ok,
         f"accepted {base['Accepted']}->{after_resync['Accepted']}, bare refused "
         f"{base['RejectedBare']}->{after_bare['RejectedBare']}, tagged refused "
@@ -583,7 +583,7 @@ def f_file_downlink(m: Mission) -> None:
     dst = f"{m.prefix}{Path(src).name}"
     eot = m.request(src, dst)
     if "error" in eot:
-        m.record("file downlink", False, str(eot), "the craft never gave a transfer verdict")
+        m.record("file downlink", False, str(eot), "the craft never gave a transfer result")
         return
     landed = m.bucket("sha256sum", f"{BUCKET_DIR}/{dst}").split()
     ok = bool(landed) and bool(source_hash) and eot["txn_stat"] == 0 and landed[0] == source_hash
@@ -630,7 +630,7 @@ def f_comms_recovery(m: Mission) -> None:
         ok,
         f"link re-dialled={back}, next request txn_stat={eot.get('txn_stat')}, "
         f"craft restarted={'no' if 'shutdown' not in m.console()[-2000:].lower() else 'yes'}",
-        "" if ok else f"recovery verdict: {eot}",
+        "" if ok else f"recovery result: {eot}",
     )
 
 
@@ -692,9 +692,9 @@ def f_reboot_recovery(m: Mission) -> None:
 
 FEATURES = [
     ("boot identity", f_boot_identity),
-    # Before "command door", which enables the controller: this check expects no torque yet.
+    # Before "command check", which enables the controller: this check expects no torque yet.
     ("attitude control", mission_chapters.f_attitude),
-    ("command door", f_command_door),
+    ("command check", f_command_check),
     ("commanded imaging", f_commanded_imaging),
     ("store inventory", f_store_inventory),
     ("file downlink", f_file_downlink),
@@ -729,8 +729,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"MISSION REPORT (re-read of {bundle})   wall {data['wall_s']:.0f}s")
         bad = 0
         for r in data["results"]:
-            mark = "ok  " if r["verdict"] == "PASS" else "FAIL"
-            bad += r["verdict"] == "FAIL"
+            mark = "ok  " if r["result"] == "PASS" else "FAIL"
+            bad += r["result"] == "FAIL"
             print(f"  {mark} {r['feature']:<20} {r['evidence']}")
             if r["why"]:
                 print(f"       └─ {r['why']}")

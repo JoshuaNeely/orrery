@@ -120,14 +120,14 @@ services:
       ORRERY_VEHICLE: chief
       # container-start matches it against a FRESH_STORE=0 marker
       ORRERY_SCENARIO: "${ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}"
-      ORRERY_TLM_PORT: "${CHIEF_BEACON:-5050}"
+      ORRERY_TLM_PORT: "${CHIEF_TLM:-5050}"
       ORRERY_CMD_PORT: "${CHIEF_UPLINK:-5051}"
       ORRERY_ZMQ_SENSOR_ENDPOINT: "tcp://127.0.0.1:${CHIEF_SENSOR:-5580}"
       ORRERY_ZMQ_CMD_ENDPOINT: "tcp://127.0.0.1:${CHIEF_CMD:-5581}"
-      # Contact gate: `fleet.sh link-gate` writes the flag file, gs_tcp re-reads
+      # Contact: `fleet.sh link-contact` writes the flag file, gs_tcp re-reads
       # it about once a second, and `down` removes it. Unset disables gating.
-      ORRERY_LINK_GATE: "${ORRERY_LINK_GATE:-}"
-      ORRERY_LINK_GATE_FILE: "${CHIEF_LINK_GATE_FILE:-}"
+      ORRERY_LINK_CONTACT: "${ORRERY_LINK_CONTACT:-}"
+      ORRERY_LINK_CONTACT_FILE: "${CHIEF_LINK_CONTACT_FILE:-}"
     depends_on:
       mission:
         condition: service_completed_successfully
@@ -143,9 +143,9 @@ services:
     volumes: *engine-volumes
     environment:
       <<: *engine-env
-      # the truth gateway reads the same contact-gate flag file
-      ORRERY_LINK_GATE: "${ORRERY_LINK_GATE:-}"
-      ORRERY_LINK_GATE_FILE: "${CHIEF_LINK_GATE_FILE:-}"
+      # the truth gateway reads the same contact flag file
+      ORRERY_LINK_CONTACT: "${ORRERY_LINK_CONTACT:-}"
+      ORRERY_LINK_CONTACT_FILE: "${CHIEF_LINK_CONTACT_FILE:-}"
     depends_on:
       sync:
         condition: service_completed_successfully
@@ -164,12 +164,12 @@ services:
       HOME: /tmp
       ORRERY_VEHICLE: deputy
       ORRERY_SCENARIO: "${ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}"
-      ORRERY_TLM_PORT: "${DEPUTY_BEACON:-5052}"
+      ORRERY_TLM_PORT: "${DEPUTY_TLM:-5052}"
       ORRERY_CMD_PORT: "${DEPUTY_UPLINK:-5053}"
       ORRERY_ZMQ_SENSOR_ENDPOINT: "tcp://127.0.0.1:${DEPUTY_SENSOR:-5600}"
       ORRERY_ZMQ_CMD_ENDPOINT: "tcp://127.0.0.1:${DEPUTY_CMD:-5601}"
-      ORRERY_LINK_GATE: "${ORRERY_LINK_GATE:-}"
-      ORRERY_LINK_GATE_FILE: "${DEPUTY_LINK_GATE_FILE:-}"
+      ORRERY_LINK_CONTACT: "${ORRERY_LINK_CONTACT:-}"
+      ORRERY_LINK_CONTACT_FILE: "${DEPUTY_LINK_CONTACT_FILE:-}"
     depends_on:
       mission:
         condition: service_completed_successfully
@@ -184,8 +184,8 @@ services:
     volumes: *engine-volumes
     environment:
       <<: *engine-env
-      ORRERY_LINK_GATE: "${ORRERY_LINK_GATE:-}"
-      ORRERY_LINK_GATE_FILE: "${DEPUTY_LINK_GATE_FILE:-}"
+      ORRERY_LINK_CONTACT: "${ORRERY_LINK_CONTACT:-}"
+      ORRERY_LINK_CONTACT_FILE: "${DEPUTY_LINK_CONTACT_FILE:-}"
     depends_on:
       sync:
         condition: service_completed_successfully
@@ -214,5 +214,5 @@ services:
       /opt/engine/venv/bin/python -m sim.forge_scenario
       --scenario ${ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}
       --duration ${ORRERY_DURATION:-600} --zmq ${ORRERY_PACE_ARG---pace}
-      ${ORRERY_SIM_EXTRA:-} ${ORRERY_FIT_ARGS:-}
+      ${ORRERY_SIM_EXTRA:-} ${ORRERY_EQUIPMENT_ARGS:-}
     stop_grace_period: 30s # SIGTERM ends the world at its tick boundary

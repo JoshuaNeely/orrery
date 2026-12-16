@@ -148,7 +148,7 @@ def test_the_ground_holds_the_nozzles_and_a_burn_moves_the_formation(
         arrived = _hold_error_m(chief, deputy)
         stats = deputy.burn_stats
         assert stats["applied"] == 1, f"the ground's burn was not flown: {stats}"
-        assert stats["refused_hold_controller"] == 0, "the closed door stayed shut after the grant"
+        assert stats["refused_hold_controller"] == 0, "the refusal held after the grant"
         assert arrived < born - 1.0, f"the burn moved the pair {born - arrived:.3f} m, not 1.5 m"
         assert tank - deputy._fuel_remaining() > 0.0, "a flown burn spent no propellant"
     finally:
@@ -261,7 +261,7 @@ def test_a_vehicle_with_no_controller_boots_with_the_ground_in_charge(tmp_path: 
         world.close()
 
 
-def test_a_rule_that_commands_another_port_leaves_the_door_shut(tmp_path: Path) -> None:
+def test_a_rule_that_commands_another_port_leaves_the_check_shut(tmp_path: Path) -> None:
     """An ``ideal`` hold controller writes the force port, so nozzle grants are `unsupported`.
 
     The wheels hand over normally.
@@ -299,7 +299,7 @@ def test_a_fleet_nobody_switches_flies_its_declared_formation(tmp_path: Path) ->
         world.run_to(180.0)
         for name in ("chief", "deputy"):
             assert trajectory_sha256(world.rate_history(name)) == trajectory_sha256(whole[name]), (
-                f"{name}'s trajectory changed because the fleet grew an authority door"
+                f"{name}'s trajectory changed because the fleet grew an authority check"
             )
         for body in world.bodies:
             assert body.mode_stats["handovers"] == 0, f"{body.name} handed over unprompted"
@@ -456,7 +456,7 @@ def _await_index_frame(
 
 
 @NEEDS_EDS
-def test_the_log_frame_ships_the_door_books(tmp_path: Path) -> None:
+def test_the_log_frame_ships_the_check_books(tmp_path: Path) -> None:
     """AUTHORITYSTATE reports each effector's owner and request counts.
 
     An absent effector reports owner 0 and its requests count under RefusedNoEffector.
@@ -477,14 +477,14 @@ def test_the_log_frame_ships_the_door_books(tmp_path: Path) -> None:
             assert frame["WheelsAsks"] == 0, f"{name}: books were open before anyone asked"
             assert frame["RefusedNoEffector"] == 0
 
-        verdicts = [
+        results = [
             world.request_authority("chief", "wheels", fz.AUTHORITY_GROUND),
             world.request_authority("deputy", "wheels", fz.AUTHORITY_GROUND),
             world.request_authority("deputy", "nozzles", fz.AUTHORITY_GROUND),
             world.request_authority("deputy", "wheels", fz.AUTHORITY_GROUND),  # a re-assert
             world.request_authority("chief", "nozzles", fz.AUTHORITY_ONBOARD),  # no such hardware
         ]
-        assert verdicts == ["granted", "granted", "granted", "same", "no_hardware"], verdicts
+        assert results == ["granted", "granted", "granted", "same", "no_hardware"], results
         world.run_to(24.0)
 
         after = [_await_index_frame(sub, world.driver.frame) for sub in subs]

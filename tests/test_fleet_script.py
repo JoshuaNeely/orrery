@@ -6,7 +6,7 @@ import re
 
 from sim.parts import REPO
 
-DOOR = REPO / "scripts" / "fleet.sh"
+FLEET_SH = REPO / "scripts" / "fleet.sh"
 
 
 def _body(text: str, start: str, stop: str) -> str:
@@ -15,30 +15,30 @@ def _body(text: str, start: str, stop: str) -> str:
     return text[at : text.index(stop, at)]
 
 
-def test_the_door_lands_evidence_before_it_teardowns() -> None:
+def test_the_check_lands_evidence_before_it_teardowns() -> None:
     """`run` writes the run report before teardown, since frames live in the world container."""
-    door = DOOR.read_text(encoding="utf-8")
-    run = _body(door, "scenario_run() {", 'command="${1:-}"')
+    fleet = FLEET_SH.read_text(encoding="utf-8")
+    run = _body(fleet, "scenario_run() {", 'command="${1:-}"')
     assert "scenario_wait" in run and "fleet_down" in run
     assert run.index("scenario_wait") < run.index("fleet_down"), "teardown beats the copy"
-    wait = _body(door, "scenario_wait() {", "scenario_run() {")
+    wait = _body(fleet, "scenario_wait() {", "scenario_run() {")
     assert "sim/flight_receipt" in wait, "wait no longer lands a receipt"
 
 
 def test_a_perpetual_flight_is_not_asked_to_end_itself() -> None:
     """`run` refuses DURATION=inf, since it waits for the run to end."""
-    door = DOOR.read_text(encoding="utf-8")
-    run = _body(door, "scenario_run() {", "\n}\n")
+    fleet = FLEET_SH.read_text(encoding="utf-8")
+    run = _body(fleet, "scenario_run() {", "\n}\n")
     assert '"$DURATION" = inf' in run and "exit 2" in run
 
 
-def test_every_door_that_raises_craft_passes_the_provenance_gate() -> None:
+def test_every_check_that_raises_craft_passes_the_provenance_check() -> None:
     """The firmware check lives in scenario_up, so both `up` and `run` perform it per vehicle."""
-    door = DOOR.read_text(encoding="utf-8")
-    up_case = _body(door, "    up)\n", "    down)\n")
-    assert "firmware.sh" not in up_case, "a gate inside one case label is a gate `run` walks past"
-    up = _body(door, "scenario_up() {", "legacy_pids_down() {")
-    assert "plane_inventory" in up, "the raising door no longer asks what this tree built"
+    fleet = FLEET_SH.read_text(encoding="utf-8")
+    up_case = _body(fleet, "    up)\n", "    down)\n")
+    assert "firmware.sh" not in up_case, "a check inside one case label is a check `run` walks past"
+    up = _body(fleet, "scenario_up() {", "legacy_pids_down() {")
+    assert "plane_inventory" in up, "the raising fleet no longer asks what this tree built"
     assert 'ORRERY_VEHICLE="$_v" bash "$REPO/scripts/firmware.sh" check' in up, (
         "a craft is no longer graded against its own plane's stamp"
     )
@@ -46,26 +46,26 @@ def test_every_door_that_raises_craft_passes_the_provenance_gate() -> None:
 
 def test_a_teardown_sweeps_every_cut_and_reinstalls_no_binary() -> None:
     """Teardown removes per-scenario app lists and store headers and rebuilds nothing."""
-    door = DOOR.read_text(encoding="utf-8")
-    down = _body(door, "fleet_down() {", "scenario_status() {")
+    fleet = FLEET_SH.read_text(encoding="utf-8")
+    down = _body(fleet, "fleet_down() {", "scenario_status() {")
     assert "emit_applist --sweep-all" in down, "a quiet tree kept a scenario's build list"
     assert "codegen.emit_store >/dev/null" in down, "a dead scenario's sizes survive"
     assert "mission_build.sh" not in down, "a teardown restored a binary no face asked for"
     assert 'inc/orrery_store.h" ]' not in down, "a build re-lands the header: it can be no trigger"
 
 
-def test_the_door_names_no_shared_plane() -> None:
+def test_the_check_names_no_shared_plane() -> None:
     """fleet.sh only uses per-vehicle build directories, never the shared `mission/build`."""
-    door = DOOR.read_text(encoding="utf-8")
-    assert "mission/build/" not in door, "the launcher reaches the all-parts plane"
-    assert "ORRERY_VEHICLES=" in door, "the init is no longer told which planes to build"
-    assert "--vehicle" in door, "a wake table or fragment is no longer landed per bird"
+    fleet = FLEET_SH.read_text(encoding="utf-8")
+    assert "mission/build/" not in fleet, "the launcher reaches the all-parts plane"
+    assert "ORRERY_VEHICLES=" in fleet, "the init is no longer told which planes to build"
+    assert "--vehicle" in fleet, "a wake table or fragment is no longer landed per bird"
 
 
 def test_a_teardown_says_which_planes_it_left_behind() -> None:
     """Teardown lists the per-vehicle build directories it keeps on disk."""
-    door = DOOR.read_text(encoding="utf-8")
-    down = _body(door, "fleet_down() {", "scenario_status() {")
+    fleet = FLEET_SH.read_text(encoding="utf-8")
+    down = _body(fleet, "fleet_down() {", "scenario_status() {")
     assert "planes on disk:" in down, "the teardown stopped naming what it kept"
 
 

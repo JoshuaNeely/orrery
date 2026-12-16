@@ -116,7 +116,7 @@ class GroundClient:
         """Send a command frame with no ground command count; tests only."""
         self.cmd.sendall(data)
 
-    def send_on_beacon(self, data: bytes) -> None:
+    def send_on_downlink(self, data: bytes) -> None:
         """Send a command frame to the telemetry port, which must refuse it."""
         self.tlm.sendall(data)
 
@@ -180,8 +180,8 @@ def main() -> int:
     stray_complaint = False
     stray_freeze_checked = False
     if counter_after is not None:
-        client.send_on_beacon(build_cmd(obc_cmd.msgid, OBC_NOOP_FC, seq=1))
-        print("sent OBC NOOP via beacon :5050 (must be refused)")
+        client.send_on_downlink(build_cmd(obc_cmd.msgid, OBC_NOOP_FC, seq=1))
+        print("sent OBC NOOP via downlink :5050 (must be refused)")
         stray_deadline = time.monotonic() + 30.0
         while time.monotonic() < stray_deadline and not (stray_complaint and stray_freeze_checked):
             pkt = client.recv_packet(min(stray_deadline, time.monotonic() + 1.0))
@@ -192,7 +192,7 @@ def main() -> int:
                 value = obc_tlm.wire_get(pkt, ".CommandCounter")
                 stray_freeze_checked = True
                 if value > counter_after:
-                    print(f"BEACON INJECTED A COMMAND: counter {counter_after} -> {value}")
+                    print(f"DOWNLINK INJECTED A COMMAND: counter {counter_after} -> {value}")
                     counter_after = value  # fail below
             if msgid == evs_evt.msgid:
                 app = pkt[app_off : app_off + 20].split(b"\x00")[0].decode(errors="replace")
@@ -219,7 +219,7 @@ def main() -> int:
         and stray_freeze_checked
     )
     print(f"counter {counter_before} -> {counter_after}; noop event packet received: {noop_event}")
-    print(f"beacon-port command refused with EVS complaint: {stray_complaint}")
+    print(f"downlink-port command refused with EVS complaint: {stray_complaint}")
     print("GROUND ROUND TRIP OK" if ok else "GROUND ROUND TRIP FAILED")
     return 0 if ok else 1
 

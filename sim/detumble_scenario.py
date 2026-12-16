@@ -254,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     ap.add_argument(
-        "--ack-timeout", type=float, default=ACK_TIMEOUT_S, help="lockstep gate timeout [s]"
+        "--ack-timeout", type=float, default=ACK_TIMEOUT_S, help="lockstep barrier timeout [s]"
     )
     add_link_args(ap)
     ap.add_argument("--quiet", action="store_true")

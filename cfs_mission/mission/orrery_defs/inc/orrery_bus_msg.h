@@ -75,13 +75,13 @@ typedef struct
     BskStepAck_Payload_t      Payload;
 } BskStepAckTlm_t;
 
-/* BSK_LINK/FitState: installed-equipment report, published by bsk_link when the
+/* BSK_LINK/EquipmentState: installed-equipment report, published by bsk_link when the
  * handshake result changes so obc_hk can mirror it into housekeeping. */
 typedef struct
 {
     double   SimTimeS;      /* sim time of the tick that carried it [s]   */
     uint64   Frame;         /* sim frame counter (ages measure in these)  */
-    uint8    Verdict;       /* BSK_Link_FitVerdict_t (0..4)               */
+    uint8    Result;       /* BSK_Link_EquipmentStatus_t (0..4)               */
     uint8    AlignPad[3];   /* explicit EDS pad, not a compiler pad       */
     uint32   DeclaredBits;  /* frame rows the world declares              */
     uint32   StreamedBits;  /* frame rows the bus actually streamed       */
@@ -89,14 +89,14 @@ typedef struct
     uint32   DeniedBits;    /* streamed but not declared (alarm)          */
     uint32   BuiltHash;     /* registry digest this firmware was built with */
     uint32   WorldHash;     /* registry digest the simulation started with */
-    uint64   DeclaredTypes; /* hardware presence mask (fit_type_list order) */
-} __attribute__((packed)) BskFitState_Payload_t;
+    uint64   DeclaredTypes; /* hardware presence mask (equipment_type_list order) */
+} __attribute__((packed)) BskEquipmentState_Payload_t;
 
 typedef struct
 {
     CFE_MSG_TelemetryHeader_t TelemetryHeader;
-    BskFitState_Payload_t     Payload;
-} BskFitStateTlm_t;
+    BskEquipmentState_Payload_t     Payload;
+} BskEquipmentStateTlm_t;
 
 typedef struct
 {
@@ -539,33 +539,33 @@ typedef struct
     double SunCosine;         /* max CSS cosine seen [-]                     */
     double MagFieldNormT;     /* |B| from the magnetometer [T]               */
     double MissionClockS;     /* CFE_TIME when a sensor frame was handled [s] */
-    /* Installed-equipment report, mirrored from BSK_LINK/FitState. */
-    uint8  FitVerdict;      /* 0 no-manifest, 1 matched, 2 silent, 3 denied, 4 stale */
-    uint8  FitPad0[3];        /* explicit EDS pad before the masks          */
-    uint32 FitDeclaredBits;   /* frame rows the world declares              */
-    uint32 FitStreamedBits;   /* frame rows the bus streamed                */
-    uint32 FitSilentBits;     /* declared and never streamed                */
-    uint32 FitDeniedBits;     /* streamed but not declared (alarm)          */
-    uint32 FitBuiltHash;      /* registry digest the firmware was built with*/
-    uint32 FitWorldHash;      /* registry digest the simulation runs        */
-    /* Presence bytes in sim/parts.py fit_type_list order: 0 not installed, 1 installed,
+    /* Installed-equipment report, mirrored from BSK_LINK/EquipmentState. */
+    uint8  EquipmentStatus;      /* 0 no-manifest, 1 matched, 2 silent, 3 denied, 4 stale */
+    uint8  EquipmentPad0[3];        /* explicit EDS pad before the masks          */
+    uint32 EquipmentDeclaredBits;   /* frame rows the world declares              */
+    uint32 EquipmentStreamedBits;   /* frame rows the bus streamed                */
+    uint32 EquipmentSilentBits;     /* declared and never streamed                */
+    uint32 EquipmentDeniedBits;     /* streamed but not declared (alarm)          */
+    uint32 EquipmentBuiltHash;      /* registry digest the firmware was built with*/
+    uint32 EquipmentWorldHash;      /* registry digest the simulation runs        */
+    /* Presence bytes in sim/parts.py equipment_type_list order: 0 not installed, 1 installed,
      * 255 unknown (no report yet). */
-    uint8  FittedCamera;
-    uint8  FittedCoarseSunSensor;
-    uint8  FittedFuelTank;
-    uint8  FittedGpsReceiver;
-    uint8  FittedHinge;       /* hinged appendage presence                  */
-    uint8  FittedMagnetometer;
-    uint8  FittedPower;
-    uint8  FittedReactionWheels;
-    uint8  FittedStarTracker;
-    uint8  FittedThermal;     /* thermal gauge presence                     */
-    uint8  FittedPad;         /* explicit EDS pad before the ages           */
+    uint8  InstalledCamera;
+    uint8  InstalledCoarseSunSensor;
+    uint8  InstalledFuelTank;
+    uint8  InstalledGpsReceiver;
+    uint8  InstalledHinge;       /* hinged appendage presence                  */
+    uint8  InstalledMagnetometer;
+    uint8  InstalledPower;
+    uint8  InstalledReactionWheels;
+    uint8  InstalledStarTracker;
+    uint8  InstalledThermal;     /* thermal gauge presence                     */
+    uint8  InstalledPad;         /* explicit EDS pad before the ages           */
     /* Per-source age in frames (AgeMaxFrame minus the source's last frame), computed on the 1 Hz HK
      * wakeup. All ages frozen while HK flows means the simulation stopped. Never seen = 0xFFFFFFFF. */
     uint32 AgeSensorTicks;
     uint32 AgeOnboardTicks;
-    uint32 AgeFitTicks;
+    uint32 AgeEquipmentTicks;
     uint32 AgeMaxFrame;       /* the frame the ages were measured against   */
 } __attribute__((packed)) ObcHk_Payload_t;
 
@@ -627,7 +627,7 @@ _Static_assert(sizeof(BskContactState_Payload_t) == 80, "ContactState payload dr
 _Static_assert(sizeof(BskPowerState_Payload_t) == 56, "PowerState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskTorqueCmd_Payload_t) == 40, "TorqueCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskStepAck_Payload_t) == 24, "StepAck payload drift vs bsk_link.xml");
-_Static_assert(sizeof(BskFitState_Payload_t) == 52, "FitState payload drift vs bsk_link.xml");
+_Static_assert(sizeof(BskEquipmentState_Payload_t) == 52, "EquipmentState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(FcsSetGain_Payload_t) == 32, "SetGain payload drift vs fcs.xml");
 /* SetGain without ApplyFrame, applied on arrival; see FCS_HandleSetGain. */
 #define FCS_SET_GAIN_LEGACY_LEN 24

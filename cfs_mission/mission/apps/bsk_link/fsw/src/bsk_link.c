@@ -55,9 +55,9 @@ static EdsLib_Id_t BSK_LinkSensorTypeId = EDSLIB_ID_INVALID;
 static EdsLib_Binding_Buffer_Content_t *BSK_LinkFrameBuffer = NULL;
 
 /* Equipment manifest handshake: not a registry row, so it has its own id and buffer. */
-static EdsLib_Id_t                      BSK_LinkFitTypeId = EDSLIB_ID_INVALID;
-static EdsLib_Binding_Buffer_Content_t *BSK_LinkFitBuffer = NULL;
-static size_t                           BSK_LinkFitFrameSize = 0;
+static EdsLib_Id_t                      BSK_LinkEquipmentTypeId = EDSLIB_ID_INVALID;
+static EdsLib_Binding_Buffer_Content_t *BSK_LinkEquipmentBuffer = NULL;
+static size_t                           BSK_LinkEquipmentFrameSize = 0;
 
 /* Wire length of one SensorFrame from the schema; other lengths are rejected before decode. */
 static size_t BSK_LinkSensorFrameSize = 0;
@@ -239,28 +239,28 @@ static void BSK_Link_PublishSensorFrame(void)
 
 /**
  * Publish the equipment state on the bus for obc_hk. */
-static void BSK_Link_AnnounceFitState(void)
+static void BSK_Link_AnnounceEquipmentState(void)
 {
-    static BskFitState_Payload_t Last;
+    static BskEquipmentState_Payload_t Last;
     static bool                  HaveLast = false;
 
     BSK_LinkAppData_t     *App = &BSK_LinkAppData;
-    BskFitState_Payload_t  Now;
+    BskEquipmentState_Payload_t  Now;
     CFE_Status_t           Status;
 
     Now.SimTimeS      = App->LastSimTimeS;
     Now.Frame         = App->LastFrame;
-    Now.Verdict       = App->FitVerdict;
-    Now.DeclaredBits  = App->FitDeclaredBits;
-    Now.StreamedBits  = App->FitStreamingBits;
-    Now.SilentBits    = App->FitSilentBits;
-    Now.DeniedBits    = App->FitDeniedBits;
-    Now.BuiltHash     = BSK_LINK_FIT_REGISTRY_HASH;
-    Now.WorldHash     = App->FitFrameCount ? App->FitDeclaredHash : 0u;
-    Now.DeclaredTypes = App->FitDeclaredTypes;
+    Now.Result       = App->EquipmentStatus;
+    Now.DeclaredBits  = App->EquipmentDeclaredBits;
+    Now.StreamedBits  = App->EquipmentStreamingBits;
+    Now.SilentBits    = App->EquipmentSilentBits;
+    Now.DeniedBits    = App->EquipmentDeniedBits;
+    Now.BuiltHash     = BSK_LINK_EQUIPMENT_REGISTRY_HASH;
+    Now.WorldHash     = App->EquipmentFrameCount ? App->EquipmentDeclaredHash : 0u;
+    Now.DeclaredTypes = App->EquipmentDeclaredTypes;
 
     /* Publish only on change; obc_hk republishes the last state at 1 Hz. */
-    if (HaveLast && Last.Verdict == Now.Verdict && Last.DeclaredBits == Now.DeclaredBits &&
+    if (HaveLast && Last.Result == Now.Result && Last.DeclaredBits == Now.DeclaredBits &&
         Last.StreamedBits == Now.StreamedBits && Last.SilentBits == Now.SilentBits &&
         Last.DeniedBits == Now.DeniedBits && Last.BuiltHash == Now.BuiltHash &&
         Last.WorldHash == Now.WorldHash && Last.DeclaredTypes == Now.DeclaredTypes)
@@ -268,13 +268,13 @@ static void BSK_Link_AnnounceFitState(void)
         return;
     }
 
-    App->FitStateTlm.Payload = Now;
-    CFE_SB_TimeStampMsg(CFE_MSG_PTR(App->FitStateTlm.TelemetryHeader));
-    Status = CFE_SB_TransmitMsg(CFE_MSG_PTR(App->FitStateTlm.TelemetryHeader), true);
+    App->EquipmentStateTlm.Payload = Now;
+    CFE_SB_TimeStampMsg(CFE_MSG_PTR(App->EquipmentStateTlm.TelemetryHeader));
+    Status = CFE_SB_TransmitMsg(CFE_MSG_PTR(App->EquipmentStateTlm.TelemetryHeader), true);
     if (Status != CFE_SUCCESS)
     {
         /* Counted, not evented: a stale report shows on the ground through OBC_HK. */
-        App->FitStatePublishFail++;
+        App->EquipmentStatePublishFail++;
     }
     else
     {
@@ -414,7 +414,7 @@ static bool BSK_Link_WorldFrame(unsigned RowIndex, const void *Payload, size_t S
         double Id = 0.0;
         if (BSK_Link_ReadScalar(&Frame, Row->IdField, &Id) != EDSLIB_BASICTYPE_NONE && Id >= 1.0 && Id <= 32.0)
         {
-            BSK_LinkAppData.FitStreamedIds[Row->IdSlot] |= 1u << ((unsigned)Id - 1u);
+            BSK_LinkAppData.EquipmentStreamedIds[Row->IdSlot] |= 1u << ((unsigned)Id - 1u);
         }
     }
     if ((BSK_LinkAppData.WorldFrameCounts[RowIndex] == 1) ||
@@ -779,7 +779,7 @@ static void BSK_Link_ForwardStepAck(const CFE_SB_Buffer_t *BufPtr)
         if (BSK_LinkAppData.AckDropCount == 0)
         {
             CFE_EVS_SendEvent(BSK_LINK_ACK_ERR_EID, CFE_EVS_EventType_ERROR,
-                              "step ack dropped: no egress capacity (%s); sim will stall at its gate",
+                              "step ack dropped: no egress capacity (%s); sim will stall at its barrier",
                               BSK_LinkCmdEndpoint);
         }
         BSK_LinkAppData.AckDropCount++;
@@ -919,7 +919,7 @@ static void BSK_Link_ForwardBurn(const CFE_SB_Buffer_t *BufPtr)
 
 /**
  * Name the rows a mask selects, for an event line. */
-static void BSK_Link_FitMaskNames(uint32 Mask, char *Out, size_t Size)
+static void BSK_Link_EquipmentMaskNames(uint32 Mask, char *Out, size_t Size)
 {
     size_t Used = 0;
 
@@ -946,7 +946,7 @@ static void BSK_Link_FitMaskNames(uint32 Mask, char *Out, size_t Size)
 
 /**
  * Compare declared (manifest), built (registry digest) and streaming equipment. */
-static const char *BSK_Link_FitSlotLabel(uint8 Slot)
+static const char *BSK_Link_EquipmentSlotLabel(uint8 Slot)
 {
     for (unsigned Index = 0; Index < BSK_LINK_FRAME_ROWS; ++Index)
     {
@@ -958,7 +958,7 @@ static const char *BSK_Link_FitSlotLabel(uint8 Slot)
     return "instance";
 }
 
-static unsigned BSK_Link_FitFirstId(uint32 Mask)
+static unsigned BSK_Link_EquipmentFirstId(uint32 Mask)
 {
     for (unsigned Bit = 0; Bit < 32; ++Bit)
     {
@@ -970,141 +970,141 @@ static unsigned BSK_Link_FitFirstId(uint32 Mask)
     return 0;
 }
 
-static void BSK_Link_EvaluateFit(void)
+static void BSK_Link_EvaluateEquipment(void)
 {
     BSK_LinkAppData_t *App = &BSK_LinkAppData;
     char               Claimed[96];
     char               Denied[96];
-    uint8              Verdict;
+    uint8              Result;
 
-    App->FitStreamingBits = 0;
+    App->EquipmentStreamingBits = 0;
     for (unsigned Index = 0; Index < BSK_LINK_FRAME_ROWS; ++Index)
     {
         if (App->WorldFrameCounts[Index] > 0)
         {
-            App->FitStreamingBits |= (1u << Index);
+            App->EquipmentStreamingBits |= (1u << Index);
         }
     }
 
-    if (App->FitDeclaredHash != BSK_LINK_FIT_REGISTRY_HASH)
+    if (App->EquipmentDeclaredHash != BSK_LINK_EQUIPMENT_REGISTRY_HASH)
     {
-        App->FitSilentBits = 0;
-        App->FitDeniedBits = 0;
-        App->FitIdBits     = 0;
-        Verdict            = BSK_LINK_FIT_STALE;
+        App->EquipmentSilentBits = 0;
+        App->EquipmentDeniedBits = 0;
+        App->EquipmentIdBits     = 0;
+        Result            = BSK_LINK_EQUIPMENT_STALE;
     }
-    else if (App->FitFrameCount <= BSK_LINK_FIT_GRACE_TICKS)
+    else if (App->EquipmentFrameCount <= BSK_LINK_EQUIPMENT_GRACE_TICKS)
     {
-        /* No result until every declared part has had BSK_LINK_FIT_GRACE_TICKS to arrive. */
-        App->FitSilentBits = 0;
-        App->FitDeniedBits = 0;
-        App->FitIdBits     = 0;
-        App->FitVerdict    = BSK_LINK_FIT_UNKNOWN;
+        /* No result until every declared part has had BSK_LINK_EQUIPMENT_GRACE_TICKS to arrive. */
+        App->EquipmentSilentBits = 0;
+        App->EquipmentDeniedBits = 0;
+        App->EquipmentIdBits     = 0;
+        App->EquipmentStatus    = BSK_LINK_EQUIPMENT_UNKNOWN;
         return;
     }
     else
     {
-        App->FitSilentBits = App->FitDeclaredBits & ~App->FitStreamingBits;
-        App->FitDeniedBits = App->FitStreamingBits & ~App->FitDeclaredBits;
-        App->FitIdBits     = 0;
-        App->FitIdDenied   = false;
-        if (App->FitSilentBits != 0)
+        App->EquipmentSilentBits = App->EquipmentDeclaredBits & ~App->EquipmentStreamingBits;
+        App->EquipmentDeniedBits = App->EquipmentStreamingBits & ~App->EquipmentDeclaredBits;
+        App->EquipmentIdBits     = 0;
+        App->EquipmentIdDenied   = false;
+        if (App->EquipmentSilentBits != 0)
         {
-            Verdict = BSK_LINK_FIT_SILENT;
+            Result = BSK_LINK_EQUIPMENT_SILENT;
         }
-        else if (App->FitDeniedBits != 0)
+        else if (App->EquipmentDeniedBits != 0)
         {
-            Verdict = BSK_LINK_FIT_DENIED;
+            Result = BSK_LINK_EQUIPMENT_DENIED;
         }
         else
         {
             /* Rows agree; now compare per-instance ids declared vs. streamed. */
-            Verdict = BSK_LINK_FIT_MATCHED;
-            for (uint8 Slot = 0; Slot < BSK_LINK_FIT_ID_SLOTS; ++Slot)
+            Result = BSK_LINK_EQUIPMENT_MATCHED;
+            for (uint8 Slot = 0; Slot < BSK_LINK_EQUIPMENT_ID_SLOTS; ++Slot)
             {
-                uint32 IdSilent = App->FitDeclaredIds[Slot] & ~App->FitStreamedIds[Slot];
-                uint32 IdDenied = App->FitStreamedIds[Slot] & ~App->FitDeclaredIds[Slot];
+                uint32 IdSilent = App->EquipmentDeclaredIds[Slot] & ~App->EquipmentStreamedIds[Slot];
+                uint32 IdDenied = App->EquipmentStreamedIds[Slot] & ~App->EquipmentDeclaredIds[Slot];
                 if (IdSilent != 0)
                 {
-                    App->FitIdBits     = IdSilent;
-                    App->FitIdSlot     = Slot;
-                    App->FitIdDenied   = false;
-                    Verdict            = BSK_LINK_FIT_SILENT;
+                    App->EquipmentIdBits     = IdSilent;
+                    App->EquipmentIdSlot     = Slot;
+                    App->EquipmentIdDenied   = false;
+                    Result            = BSK_LINK_EQUIPMENT_SILENT;
                     break;
                 }
                 if (IdDenied != 0)
                 {
-                    App->FitIdBits   = IdDenied;
-                    App->FitIdSlot   = Slot;
-                    App->FitIdDenied = true;
-                    Verdict          = BSK_LINK_FIT_DENIED;
+                    App->EquipmentIdBits   = IdDenied;
+                    App->EquipmentIdSlot   = Slot;
+                    App->EquipmentIdDenied = true;
+                    Result          = BSK_LINK_EQUIPMENT_DENIED;
                     break;
                 }
             }
         }
     }
 
-    if (Verdict == App->FitVerdict)
+    if (Result == App->EquipmentStatus)
     {
         return;
     }
-    App->FitVerdict = Verdict;
+    App->EquipmentStatus = Result;
 
-    switch (Verdict)
+    switch (Result)
     {
-        case BSK_LINK_FIT_STALE:
-            App->FitAbort = true;
-            CFE_EVS_SendEvent(BSK_LINK_FIT_ERR_EID, CFE_EVS_EventType_CRITICAL,
-                              "FIT ABORT: firmware built from registry %08x, world runs %08x - declared=%08x. "
+        case BSK_LINK_EQUIPMENT_STALE:
+            App->EquipmentAbort = true;
+            CFE_EVS_SendEvent(BSK_LINK_EQUIPMENT_ERR_EID, CFE_EVS_EventType_CRITICAL,
+                              "EQUIPMENT ABORT: firmware built from registry %08x, world runs %08x - declared=%08x. "
                               "Rebuild (cfs_mission/build.sh) or match the scenario; refusing the barrier.",
-                              (unsigned int)BSK_LINK_FIT_REGISTRY_HASH, (unsigned int)App->FitDeclaredHash,
-                              (unsigned int)App->FitDeclaredBits);
+                              (unsigned int)BSK_LINK_EQUIPMENT_REGISTRY_HASH, (unsigned int)App->EquipmentDeclaredHash,
+                              (unsigned int)App->EquipmentDeclaredBits);
             break;
-        case BSK_LINK_FIT_SILENT:
-            if (App->FitIdBits != 0)
+        case BSK_LINK_EQUIPMENT_SILENT:
+            if (App->EquipmentIdBits != 0)
             {
-                CFE_EVS_SendEvent(BSK_LINK_FIT_REPORT_EID, CFE_EVS_EventType_ERROR,
-                                  "FIT SILENT: manifest claims %s id %u but no frame carried it - "
+                CFE_EVS_SendEvent(BSK_LINK_EQUIPMENT_REPORT_EID, CFE_EVS_EventType_ERROR,
+                                  "EQUIPMENT SILENT: manifest claims %s id %u but no frame carried it - "
                                   "ids declared=%08x streamed=%08x",
-                                  BSK_Link_FitSlotLabel(App->FitIdSlot), BSK_Link_FitFirstId(App->FitIdBits),
-                                  (unsigned int)App->FitDeclaredIds[App->FitIdSlot],
-                                  (unsigned int)App->FitStreamedIds[App->FitIdSlot]);
+                                  BSK_Link_EquipmentSlotLabel(App->EquipmentIdSlot), BSK_Link_EquipmentFirstId(App->EquipmentIdBits),
+                                  (unsigned int)App->EquipmentDeclaredIds[App->EquipmentIdSlot],
+                                  (unsigned int)App->EquipmentStreamedIds[App->EquipmentIdSlot]);
             }
             else
             {
-                BSK_Link_FitMaskNames(App->FitSilentBits, Claimed, sizeof(Claimed));
-                CFE_EVS_SendEvent(BSK_LINK_FIT_REPORT_EID, CFE_EVS_EventType_ERROR,
-                                  "FIT SILENT: manifest claims %s (%08x) but the bus never streamed it - "
+                BSK_Link_EquipmentMaskNames(App->EquipmentSilentBits, Claimed, sizeof(Claimed));
+                CFE_EVS_SendEvent(BSK_LINK_EQUIPMENT_REPORT_EID, CFE_EVS_EventType_ERROR,
+                                  "EQUIPMENT SILENT: manifest claims %s (%08x) but the bus never streamed it - "
                                   "channel stays off, declared=%08x streamed=%08x",
-                                  Claimed, (unsigned int)App->FitSilentBits, (unsigned int)App->FitDeclaredBits,
-                                  (unsigned int)App->FitStreamingBits);
+                                  Claimed, (unsigned int)App->EquipmentSilentBits, (unsigned int)App->EquipmentDeclaredBits,
+                                  (unsigned int)App->EquipmentStreamingBits);
             }
             break;
-        case BSK_LINK_FIT_DENIED:
-            if (App->FitIdBits != 0)
+        case BSK_LINK_EQUIPMENT_DENIED:
+            if (App->EquipmentIdBits != 0)
             {
-                CFE_EVS_SendEvent(BSK_LINK_FIT_REPORT_EID, CFE_EVS_EventType_ERROR,
-                                  "FIT DENIED: bus streams %s id %u that the manifest denies - "
+                CFE_EVS_SendEvent(BSK_LINK_EQUIPMENT_REPORT_EID, CFE_EVS_EventType_ERROR,
+                                  "EQUIPMENT DENIED: bus streams %s id %u that the manifest denies - "
                                   "ids declared=%08x streamed=%08x",
-                                  BSK_Link_FitSlotLabel(App->FitIdSlot), BSK_Link_FitFirstId(App->FitIdBits),
-                                  (unsigned int)App->FitDeclaredIds[App->FitIdSlot],
-                                  (unsigned int)App->FitStreamedIds[App->FitIdSlot]);
+                                  BSK_Link_EquipmentSlotLabel(App->EquipmentIdSlot), BSK_Link_EquipmentFirstId(App->EquipmentIdBits),
+                                  (unsigned int)App->EquipmentDeclaredIds[App->EquipmentIdSlot],
+                                  (unsigned int)App->EquipmentStreamedIds[App->EquipmentIdSlot]);
             }
             else
             {
-                BSK_Link_FitMaskNames(App->FitDeniedBits, Denied, sizeof(Denied));
-                CFE_EVS_SendEvent(BSK_LINK_FIT_REPORT_EID, CFE_EVS_EventType_ERROR,
-                                  "FIT DENIED: bus streams %s (%08x) that the manifest denies - "
+                BSK_Link_EquipmentMaskNames(App->EquipmentDeniedBits, Denied, sizeof(Denied));
+                CFE_EVS_SendEvent(BSK_LINK_EQUIPMENT_REPORT_EID, CFE_EVS_EventType_ERROR,
+                                  "EQUIPMENT DENIED: bus streams %s (%08x) that the manifest denies - "
                                   "declared=%08x streamed=%08x",
-                                  Denied, (unsigned int)App->FitDeniedBits, (unsigned int)App->FitDeclaredBits,
-                                  (unsigned int)App->FitStreamingBits);
+                                  Denied, (unsigned int)App->EquipmentDeniedBits, (unsigned int)App->EquipmentDeclaredBits,
+                                  (unsigned int)App->EquipmentStreamingBits);
             }
             break;
-        case BSK_LINK_FIT_MATCHED:
-            CFE_EVS_SendEvent(BSK_LINK_FIT_INF_EID, CFE_EVS_EventType_INFORMATION,
-                              "FIT MATCHED: declared=%08x streamed=%08x registry=%08x - manifest, build, and bus agree",
-                              (unsigned int)App->FitDeclaredBits, (unsigned int)App->FitStreamingBits,
-                              (unsigned int)BSK_LINK_FIT_REGISTRY_HASH);
+        case BSK_LINK_EQUIPMENT_MATCHED:
+            CFE_EVS_SendEvent(BSK_LINK_EQUIPMENT_INF_EID, CFE_EVS_EventType_INFORMATION,
+                              "EQUIPMENT MATCHED: declared=%08x streamed=%08x registry=%08x - manifest, build, and bus agree",
+                              (unsigned int)App->EquipmentDeclaredBits, (unsigned int)App->EquipmentStreamingBits,
+                              (unsigned int)BSK_LINK_EQUIPMENT_REGISTRY_HASH);
             break;
         default:
             break;
@@ -1112,69 +1112,69 @@ static void BSK_Link_EvaluateFit(void)
 }
 
 /**
- * Decode and check one BSK_LINK/FitManifest (declared mask, registry digest, instance ids). */
-static bool BSK_Link_DecodeFitFrame(const void *Payload, size_t Size)
+ * Decode and check one BSK_LINK/EquipmentManifest (declared mask, registry digest, instance ids). */
+static bool BSK_Link_DecodeEquipmentFrame(const void *Payload, size_t Size)
 {
     EdsLib_Binding_DescriptorObject_t Frame;
     double                            Bits = 0.0;
     double                            Hash = 0.0;
 
-    if (!EdsLib_Is_Valid(BSK_LinkFitTypeId))
+    if (!EdsLib_Is_Valid(BSK_LinkEquipmentTypeId))
     {
         return false; /* init already reported the unresolved schema */
     }
 
-    EdsLib_Binding_InitDescriptor(&Frame, &ORRERY_DATABASE, BSK_LinkFitTypeId);
-    EdsLib_Binding_SetDescBuffer(&Frame, BSK_LinkFitBuffer);
+    EdsLib_Binding_InitDescriptor(&Frame, &ORRERY_DATABASE, BSK_LinkEquipmentTypeId);
+    EdsLib_Binding_SetDescBuffer(&Frame, BSK_LinkEquipmentBuffer);
     EdsLib_Binding_InitStaticFields(&Frame);
 
-    if (Size != BSK_LinkFitFrameSize)
+    if (Size != BSK_LinkEquipmentFrameSize)
     {
-        BSK_Link_ReportDecodeFailure("fit size", Size, BSK_LinkFitFrameSize);
+        BSK_Link_ReportDecodeFailure("equipment size", Size, BSK_LinkEquipmentFrameSize);
         return false;
     }
     if (EdsLib_Binding_InitFromPackedBuffer(&Frame, Payload, Size) != EDSLIB_SUCCESS)
     {
-        BSK_Link_ReportDecodeFailure("fit unpack", Size, BSK_LinkFitFrameSize);
+        BSK_Link_ReportDecodeFailure("equipment unpack", Size, BSK_LinkEquipmentFrameSize);
         return false;
     }
     if (BSK_Link_ReadScalar(&Frame, BSK_LINK_FIELD_DECLARED_BITS, &Bits) == EDSLIB_BASICTYPE_NONE)
     {
-        BSK_Link_ReportDecodeFailure(BSK_LINK_FIELD_DECLARED_BITS, Size, BSK_LinkFitFrameSize);
+        BSK_Link_ReportDecodeFailure(BSK_LINK_FIELD_DECLARED_BITS, Size, BSK_LinkEquipmentFrameSize);
         return false;
     }
     if (BSK_Link_ReadScalar(&Frame, BSK_LINK_FIELD_REGISTRY_HASH, &Hash) == EDSLIB_BASICTYPE_NONE)
     {
-        BSK_Link_ReportDecodeFailure(BSK_LINK_FIELD_REGISTRY_HASH, Size, BSK_LinkFitFrameSize);
+        BSK_Link_ReportDecodeFailure(BSK_LINK_FIELD_REGISTRY_HASH, Size, BSK_LinkEquipmentFrameSize);
         return false;
     }
-    for (unsigned Slot = 0; Slot < BSK_LINK_FIT_ID_SLOTS; ++Slot)
+    for (unsigned Slot = 0; Slot < BSK_LINK_EQUIPMENT_ID_SLOTS; ++Slot)
     {
         char   Field[16];
         double Mask = 0.0;
         snprintf(Field, sizeof(Field), "DeclaredIds%u", Slot);
         if (BSK_Link_ReadScalar(&Frame, Field, &Mask) == EDSLIB_BASICTYPE_NONE)
         {
-            BSK_Link_ReportDecodeFailure(Field, Size, BSK_LinkFitFrameSize);
+            BSK_Link_ReportDecodeFailure(Field, Size, BSK_LinkEquipmentFrameSize);
             return false;
         }
-        BSK_LinkAppData.FitDeclaredIds[Slot] = (uint32)Mask;
+        BSK_LinkAppData.EquipmentDeclaredIds[Slot] = (uint32)Mask;
     }
     {
         /* Hardware presence mask, read as a double like Frame; stored and forwarded, never checked. */
         double Types = 0.0;
         if (BSK_Link_ReadScalar(&Frame, "DeclaredTypes", &Types) == EDSLIB_BASICTYPE_NONE)
         {
-            BSK_Link_ReportDecodeFailure("DeclaredTypes", Size, BSK_LinkFitFrameSize);
+            BSK_Link_ReportDecodeFailure("DeclaredTypes", Size, BSK_LinkEquipmentFrameSize);
             return false;
         }
-        BSK_LinkAppData.FitDeclaredTypes = (uint64)Types;
+        BSK_LinkAppData.EquipmentDeclaredTypes = (uint64)Types;
     }
 
-    BSK_LinkAppData.FitDeclaredBits = (uint32)Bits;
-    BSK_LinkAppData.FitDeclaredHash = (uint32)Hash;
-    BSK_LinkAppData.FitFrameCount++;
-    BSK_Link_EvaluateFit();
+    BSK_LinkAppData.EquipmentDeclaredBits = (uint32)Bits;
+    BSK_LinkAppData.EquipmentDeclaredHash = (uint32)Hash;
+    BSK_LinkAppData.EquipmentFrameCount++;
+    BSK_Link_EvaluateEquipment();
     return true;
 }
 
@@ -2203,10 +2203,10 @@ static void BSK_Link_DrainOneFrame(void)
 
     BSK_LinkAppData.MsgRecvCount++;
 
-    if (strcmp(TopicText, BSK_LINK_FIT_TOPIC) == 0)
+    if (strcmp(TopicText, BSK_LINK_EQUIPMENT_TOPIC) == 0)
     {
         /* Keep decoding while aborted for the console; the abort latches until restart. */
-        if (!BSK_Link_DecodeFitFrame(zmq_msg_data(&Body), zmq_msg_size(&Body)))
+        if (!BSK_Link_DecodeEquipmentFrame(zmq_msg_data(&Body), zmq_msg_size(&Body)))
         {
             BSK_LinkAppData.MalformedMsgCount++;
         }
@@ -2216,10 +2216,10 @@ static void BSK_Link_DrainOneFrame(void)
 
     if (strcmp(TopicText, BSK_LINK_SENSOR_TOPIC) == 0)
     {
-        if (BSK_LinkAppData.FitAbort)
+        if (BSK_LinkAppData.EquipmentAbort)
         {
             /* Refuse the tick; the lockstep driver reports the stall. */
-            BSK_LinkAppData.FitRefusedTicks++;
+            BSK_LinkAppData.EquipmentRefusedTicks++;
             zmq_msg_close(&Body);
             return;
         }
@@ -2241,7 +2241,7 @@ static void BSK_Link_DrainOneFrame(void)
         /* Publish the decoded frame; fcs and the downlink consume it. */
         BSK_Link_PublishSensorFrame();
 
-        /* The equipment report is published on change only (BSK_Link_AnnounceFitState). */
+        /* The equipment report is published on change only (BSK_Link_AnnounceEquipmentState). */
 
         /* Wake the sequencer on the same frame so ATS tags resolve against this frame's time. */
         BSK_Link_WakeSequencer();
@@ -2333,8 +2333,8 @@ static int32 BSK_Link_AppInit(void)
     /* bsk_link is fcs's only path to the sim; a failed subscribe fails init. */
     CFE_MSG_Init(CFE_MSG_PTR(BSK_LinkAppData.SensorFrameTlm.TelemetryHeader),
                  CFE_SB_ValueToMsgId(BSK_LINK_SENSOR_FRAME_TLM_MID), sizeof(BSK_LinkAppData.SensorFrameTlm));
-    CFE_MSG_Init(CFE_MSG_PTR(BSK_LinkAppData.FitStateTlm.TelemetryHeader),
-                 CFE_SB_ValueToMsgId(BSK_LINK_FIT_STATE_TLM_MID), sizeof(BSK_LinkAppData.FitStateTlm));
+    CFE_MSG_Init(CFE_MSG_PTR(BSK_LinkAppData.EquipmentStateTlm.TelemetryHeader),
+                 CFE_SB_ValueToMsgId(BSK_LINK_EQUIPMENT_STATE_TLM_MID), sizeof(BSK_LinkAppData.EquipmentStateTlm));
     CFE_MSG_Init(CFE_MSG_PTR(BSK_LinkAppData.CamStorageTlm.TelemetryHeader),
                  CFE_SB_ValueToMsgId(BSK_LINK_CAM_STORAGE_TLM_MID), sizeof(BSK_LinkAppData.CamStorageTlm));
     /* Create the store directory (EEXIST is fine); errors surface on the first chunk. */
@@ -2358,7 +2358,7 @@ static int32 BSK_Link_AppInit(void)
     if (Status != CFE_SUCCESS)
     {
         CFE_EVS_SendEvent(BSK_LINK_SUBSCRIBE_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "step ack subscribe failed, status=%08x; lockstep gate DEAD", (unsigned int)Status);
+                          "step ack subscribe failed, status=%08x; lockstep barrier DEAD", (unsigned int)Status);
     }
     /* Camera config egress: reported, not fatal. */
     Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(BSK_LINK_CAM_CONFIG_TLM_MID), BSK_LinkAppData.CmdPipe);
@@ -2464,30 +2464,30 @@ static int32 BSK_Link_AppInit(void)
         BSK_LinkSensorTypeId = EDSLIB_ID_INVALID;
     }
 
-    /* Resolve the FitManifest schema; if absent, report once and skip the equipment check. */
-    BSK_LinkFitTypeId = EdsLib_DisplayDB_LookupTypeName(&ORRERY_DATABASE, BSK_LINK_FIT_TYPE_NAME);
-    if (EdsLib_Is_DataType(BSK_LinkFitTypeId))
+    /* Resolve the EquipmentManifest schema; if absent, report once and skip the equipment check. */
+    BSK_LinkEquipmentTypeId = EdsLib_DisplayDB_LookupTypeName(&ORRERY_DATABASE, BSK_LINK_EQUIPMENT_TYPE_NAME);
+    if (EdsLib_Is_DataType(BSK_LinkEquipmentTypeId))
     {
-        EdsLib_DataTypeDB_DerivedTypeInfo_t FitInfo;
+        EdsLib_DataTypeDB_DerivedTypeInfo_t EquipmentInfo;
 
-        if (EdsLib_DataTypeDB_GetDerivedInfo(&ORRERY_DATABASE, BSK_LinkFitTypeId, &FitInfo) == EDSLIB_SUCCESS)
+        if (EdsLib_DataTypeDB_GetDerivedInfo(&ORRERY_DATABASE, BSK_LinkEquipmentTypeId, &EquipmentInfo) == EDSLIB_SUCCESS)
         {
-            BSK_LinkFitFrameSize = FitInfo.MaxSize.Bytes;
-            BSK_LinkFitBuffer    = EdsLib_Binding_AllocManagedBuffer(FitInfo.MaxSize.Bytes);
+            BSK_LinkEquipmentFrameSize = EquipmentInfo.MaxSize.Bytes;
+            BSK_LinkEquipmentBuffer    = EdsLib_Binding_AllocManagedBuffer(EquipmentInfo.MaxSize.Bytes);
         }
-        if (BSK_LinkFitBuffer == NULL)
+        if (BSK_LinkEquipmentBuffer == NULL)
         {
-            BSK_LinkFitTypeId = EDSLIB_ID_INVALID;
+            BSK_LinkEquipmentTypeId = EDSLIB_ID_INVALID;
             CFE_EVS_SendEvent(BSK_LINK_INIT_ERR_EID, CFE_EVS_EventType_ERROR,
-                              "no memory for a %u byte fit manifest; handshake disabled",
-                              (unsigned int)BSK_LinkFitFrameSize);
+                              "no memory for a %u byte equipment manifest; handshake disabled",
+                              (unsigned int)BSK_LinkEquipmentFrameSize);
         }
     }
     else
     {
-        BSK_LinkFitTypeId = EDSLIB_ID_INVALID;
+        BSK_LinkEquipmentTypeId = EDSLIB_ID_INVALID;
         CFE_EVS_SendEvent(BSK_LINK_INIT_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "EDS database has no %s; fit handshake disabled", BSK_LINK_FIT_TYPE_NAME);
+                          "EDS database has no %s; equipment handshake disabled", BSK_LINK_EQUIPMENT_TYPE_NAME);
     }
 
     /* Resolve each registry row against the schema and disable, by name, any row whose
@@ -2675,7 +2675,7 @@ static void BSK_Link_ReaderTask(void)
         if (OS_MutSemTake(BSK_LinkDataMutex) == OS_SUCCESS)
         {
             BSK_Link_DrainZmq();
-            BSK_Link_AnnounceFitState();
+            BSK_Link_AnnounceEquipmentState();
             OS_MutSemGive(BSK_LinkDataMutex);
         }
     }

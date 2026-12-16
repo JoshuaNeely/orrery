@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from codegen.emit_startup import (
-    StartupDoorError,
+    StartupTableError,
     check_yard,
     load_apps,
     render_rows,
@@ -132,12 +132,12 @@ def test_an_unmounted_authority_is_a_refused_vehicle_not_a_broken_one() -> None:
         assert plumbing in names, plumbing
 
 
-def test_unknown_vehicle_names_the_door_not_a_stack_trace(tmp_path: Path) -> None:
-    """A vehicle not in the scenario raises `StartupDoorError`."""
+def test_unknown_vehicle_names_the_check_not_a_stack_trace(tmp_path: Path) -> None:
+    """A vehicle not in the scenario raises `StartupTableError`."""
     scenario = tmp_path / "solo.toml"
     scenario.write_text('[[spacecraft]]\nname = "chief"\n', encoding="utf-8")
     apps, parts = load_apps(), load_registry()
-    with pytest.raises(StartupDoorError, match="no \\[\\[spacecraft\\]\\]"):
+    with pytest.raises(StartupTableError, match="no \\[\\[spacecraft\\]\\]"):
         startup_table(apps, parts, scenario, "ghost")
 
 
@@ -216,10 +216,10 @@ def _synthetic(tmp_path: Path) -> tuple[Path, Path, Path]:
 
 
 def test_entailments_refuse_with_a_sentence(tmp_path: Path) -> None:
-    """Declaring an app without the app it requires raises `StartupDoorError`."""
+    """Declaring an app without the app it requires raises `StartupTableError`."""
     apps_path, parts_path, scenario = _synthetic(tmp_path)
     apps, parts = load_apps(apps_path, load_registry(parts_path)), load_registry(parts_path)
-    with pytest.raises(StartupDoorError, match=r"bee.*requires.*crow"):
+    with pytest.raises(StartupTableError, match=r"bee.*requires.*crow"):
         startup_table(apps, parts, scenario, "chief")
 
 
@@ -242,14 +242,14 @@ def test_inventory_hygiene_catches_the_lying_registries(tmp_path: Path) -> None:
     lonely.write_text(
         SYNTHETIC_PARTS.replace('fsw_apps = ["crow"]', "fsw_apps = []"), encoding="utf-8"
     )
-    with pytest.raises(StartupDoorError, match="no part brings"):
+    with pytest.raises(StartupTableError, match="no part brings"):
         load_apps(apps_path, load_registry(lonely))
     invented = parts_path.with_name("parts_invent.toml")
     invented.write_text(
         SYNTHETIC_PARTS.replace('fsw_apps = ["crow"]', 'fsw_apps = ["crow", "dragon"]'),
         encoding="utf-8",
     )
-    with pytest.raises(StartupDoorError, match="inventory lacks"):
+    with pytest.raises(StartupTableError, match="inventory lacks"):
         load_apps(apps_path, load_registry(invented))
 
 
@@ -261,7 +261,7 @@ def test_reserved_grammar_characters_are_refused_by_the_inventory(tmp_path: Path
         SYNTHETIC_APPS.replace('short = "BEE"', 'short = "BEE; EVIL"'),
         encoding="utf-8",
     )
-    with pytest.raises(StartupDoorError, match="reserved"):
+    with pytest.raises(StartupTableError, match="reserved"):
         load_apps(broken, load_registry(parts_path))
 
 
@@ -315,14 +315,14 @@ def test_check_yard_refuses_a_vehicle_booting_the_fallback(tmp_path: Path) -> No
 # --- fleet.sh integration -----------------------------------------------------
 
 
-def test_the_yard_door_lands_tables_and_waits_for_the_sentence() -> None:
+def test_the_yard_check_lands_tables_and_waits_for_the_sentence() -> None:
     """fleet.sh writes the tables before `up` and waits for the startup-table boot line.
 
     The mission run's ``scope`` stage verifies this live.
     """
-    door = (REPO / "scripts" / "fleet.sh").read_text(encoding="utf-8")
-    assert "codegen.emit_startup" in door and "--write" in door
-    assert "startup table: scenario door" in door
+    fleet = (REPO / "scripts" / "fleet.sh").read_text(encoding="utf-8")
+    assert "codegen.emit_startup" in fleet and "--write" in fleet
+    assert "startup table: scenario table" in fleet
     boot = (REPO / "cfs_mission/mission/orrery_defs/cpu1/container-start").read_text(
         encoding="utf-8"
     )
@@ -347,6 +347,6 @@ def test_write_yard_scoped_to_one_bird_lands_only_its_table(tmp_path: Path) -> N
 
 
 def test_write_yard_refuses_a_vehicle_the_world_never_wrote(tmp_path: Path) -> None:
-    """Scoping to a vehicle not in the scenario raises `StartupDoorError`."""
-    with pytest.raises(StartupDoorError, match=r"no \[\[spacecraft\]\]"):
+    """Scoping to a vehicle not in the scenario raises `StartupTableError`."""
+    with pytest.raises(StartupTableError, match=r"no \[\[spacecraft\]\]"):
         write_yard(tmp_path, REAL_SCENARIO, ["ghost"])

@@ -124,9 +124,9 @@ inbound bytes are counted, refused and logged. See
 link gated by that station's horizon, and, with a `[[spacecraft.link]]`, by
 Basilisk's `LinkBudget` margin. Out of contact, `gs_tcp` sends no telemetry and
 refuses uplink, and the flight software is not told. The truth stream keeps
-reporting contact state. `scripts/fleet.sh link-gate <vehicle|all>
-<enforce|force-link>` bypasses the gate with a flag file re-read about once a
-second; `fleet.sh down` removes it, and COSMOS shows it as `GATE_STATE_TLM` on
+reporting contact state. `scripts/fleet.sh link-contact <vehicle|all>
+<enforce|force-link>` bypasses contact with a flag file re-read about once a
+second; `fleet.sh down` removes it, and COSMOS shows it as `LINK_STATE_TLM` on
 the truth target. A spacecraft with no station is always in contact. The
 horizon cycle is not covered by a live check, only by offline tests.
 
@@ -147,7 +147,7 @@ ports and `20N` to the link ports (`sim/fleet.py`).
 | `5581` | ZMQ PULL (cFS → sim) | effector commands into the simulation (`bsk_link`): wheel torques, burns |
 | `5590` | ZMQ PUB (sim → ground) | truth state → truth gateway → `TRUTH_<vehicle>` |
 | `5591` | ZMQ PUB (sim) | echo of the applied torque, frame-matched |
-| `5150` | TCP (ground) | truth gateway server: telemetry only, inbound refused; carries state, contact state and gate state; silent out of contact |
+| `5150` | TCP (ground) | truth gateway server: telemetry only, inbound refused; carries state, contact state and link state; silent out of contact |
 | `5556` | TCP (sim ↔ renderer) | vizInterface scene socket: scryer binds, the world connects and receives rendered camera views |
 | `2900` | HTTP | COSMOS web UI and JSON-RPC API |
 
@@ -185,7 +185,7 @@ report (`state/mission/bundle.json`). It takes about 4.5 minutes.
 | --- | --- |
 | `boot identity` | boot markers, sensor frames on the link, camera housekeeping |
 | `attitude control` | no torque before enable, torque after; gains inferred from 24 frames |
-| `command door` | accepted commands, both rejection modes, a resync, then an obeyed command |
+| `command check` | accepted commands, both rejection modes, a resync, then an obeyed command |
 | `commanded imaging` | trigger pulses and recorded frames; both counters moved |
 | `store inventory` | the manifest's file count matches the spacecraft's counters |
 | `file downlink` | one frame downlinked: size, `txn_stat=0`, and a hash taken onboard before the request |
@@ -228,7 +228,7 @@ type.
 
 | Path | Contents |
 | --- | --- |
-| `sim/` | Basilisk simulation and lockstep loop: `forge_scenario.py` builds the world from `scenarios/*.toml`, `lockstep.py` is the tick barrier and contact gate, `truth_gateway.py` serves truth per spacecraft |
+| `sim/` | Basilisk simulation and lockstep loop: `forge_scenario.py` builds the world from `scenarios/*.toml`, `lockstep.py` is the tick barrier and contact link, `truth_gateway.py` serves truth per spacecraft |
 | `sim/scenarios/` | example scenarios: `twin_ops.toml` (two spacecraft), `chief.toml` (one), `burn.toml`, `fuel.toml`, `hohmann.toml` (thrust and fuel), and more |
 | `cfs_mission/` | cFS mission: orrery apps (`fcs`, `bsk_link`, `gs_tcp`, …), mission defs, and config for unmodified upstream apps (`sc`, `cf`, `sch_lab`); the cFS core is fetched to `cfs.lock`'s pin |
 | `registry/` | `parts.toml` (parts: byte layout, identity, required app, acceptance check) and `apps.toml` (apps cFE can start) |

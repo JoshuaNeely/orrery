@@ -2,7 +2,7 @@
 # Boot this vehicle's cFS core on its own startup table.
 #
 # With ORRERY_VEHICLE set (compose.yml sets it), copy cf/cfe_es_startup.<vehicle>.scr
-# over the default table and log "scenario door", which scripts/fleet.sh waits for.
+# over the default table and log "scenario table", which scripts/fleet.sh waits for.
 # Otherwise boot the build's all-parts table.
 
 TABLE="cf/cfe_es_startup.scr"
@@ -11,7 +11,7 @@ if [ -n "${ORRERY_VEHICLE:-}" ] && [ -f "cf/cfe_es_startup.${ORRERY_VEHICLE}.scr
         echo "container-start: cannot land the ${ORRERY_VEHICLE} startup table" >&2
         exit 1
     }
-    echo "container-start: startup table: scenario door (${ORRERY_VEHICLE})"
+    echo "container-start: startup table: scenario table (${ORRERY_VEHICLE})"
 else
     echo "container-start: startup table: build default"
 fi

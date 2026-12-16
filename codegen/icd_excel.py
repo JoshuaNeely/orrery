@@ -29,8 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from codegen.eds2cosmos import (
-    BEACON_EXCLUSIONS,
     MODEL_DRIFT_EXCLUSIONS,
+    TLM_EXCLUSIONS,
     _def_digest_view,  # same digest as the COSMOS defs
     _fc_packet_name,
     build_eds,
@@ -296,7 +296,7 @@ def _readme_lines(
         (False, ""),
         (False, "Not documented here, deliberately - the same exclusions the defs make:"),
     ]
-    for name, why in {**MODEL_DRIFT_EXCLUSIONS, **BEACON_EXCLUSIONS}.items():
+    for name, why in {**MODEL_DRIFT_EXCLUSIONS, **TLM_EXCLUSIONS}.items():
         lines.append((False, f"    {name}: {why}"))
     return lines
 

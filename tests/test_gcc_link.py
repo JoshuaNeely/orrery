@@ -14,7 +14,7 @@ from sim.ground_probe import build_cmd
 
 REPO = Path(__file__).resolve().parent.parent
 APP_H = REPO / "cfs_mission/mission/apps/gs_tcp/fsw/src/gs_tcp_app.h"
-GATE_C = REPO / "cfs_mission/mission/apps/gs_tcp/fsw/src/gs_tcp.c"
+CONTACT_C = REPO / "cfs_mission/mission/apps/gs_tcp/fsw/src/gs_tcp.c"
 
 
 def _define(header: str, name: str) -> int:
@@ -64,7 +64,7 @@ def test_the_craft_reads_the_same_wire_the_ground_writes() -> None:
         "the craft's tag nibble is not the ground's: one of the two moved"
     )
 
-    source = GATE_C.read_text(encoding="utf-8")
+    source = CONTACT_C.read_text(encoding="utf-8")
     match = re.search(r"GccLast\s*=\s*(.*?);", source, re.DOTALL)
     assert match, "gs_tcp.c no longer assembles GccLast: the read moved, and this pin moves with it"
     read = " ".join(match.group(1).split())
@@ -94,7 +94,7 @@ def test_the_cost_model_is_the_same_rule_in_both_languages() -> None:
     assert _define(header, "GS_TCP_GCC_MAX") == gcc_link.GCC_MAX, (
         "the craft's window and the ground's are not the same width"
     )
-    source = GATE_C.read_text(encoding="utf-8")
+    source = CONTACT_C.read_text(encoding="utf-8")
     assert source.count("GS_TCP_AppData.StationNext =") == 2, (
         "the shadow advances at exactly ONE place (a frame read) and re-anchors "
         "at exactly ONE place (a resync): per-branch arithmetic is how this "
@@ -116,7 +116,7 @@ def test_the_bench_grades_events_the_craft_owns() -> None:
     header = (REPO / "cfs_mission/mission/apps/gs_tcp/fsw/src/gs_tcp_events.h").read_text(
         encoding="utf-8"
     )
-    source = GATE_C.read_text(encoding="utf-8")
+    source = CONTACT_C.read_text(encoding="utf-8")
     bench = (REPO / "sim/command_count.py").read_text(encoding="utf-8")
     for symbol, want, needle, bench_name in (
         ("GS_TCP_GCC_STAMP_EID", 17, "ground command count", "EID_STAMP"),

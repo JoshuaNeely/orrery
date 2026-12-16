@@ -210,7 +210,7 @@ def test_every_channel_blocks_one_world_tick(tmp_path: Path) -> None:
         driver.close()
 
 
-def test_each_gate_books_its_own_torque(tmp_path: Path) -> None:
+def test_each_check_books_its_own_torque(tmp_path: Path) -> None:
     """Each channel applies only its own commanded torque."""
     sink_a: list[np.ndarray] = []
     sink_b: list[np.ndarray] = []

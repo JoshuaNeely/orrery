@@ -265,8 +265,8 @@ def test_the_retired_sequencer_leaves_every_surface(packets: list[Packet]) -> No
     assert not [p.name for p in packets if p.name.startswith("SPS")]
     cmd_text, tlm_text = emit_cosmos(mission_packets(packets))
     assert "SPS" not in cmd_text and "SPS" not in tlm_text
-    beacon = emit_c_table(mission_packets(packets), "088b2fa")
-    assert "SPS" not in beacon
+    downlink = emit_c_table(mission_packets(packets), "088b2fa")
+    assert "SPS" not in downlink
 
 
 def test_the_prebaked_apps_stay_purged(packets: list[Packet]) -> None:
@@ -304,8 +304,8 @@ def test_sc_revival_is_on_the_wire(packets: list[Packet]) -> None:
     assert byname["SC_HK_TLM"].msgid == 0x08AA
     assert byname["SC_CMD"].msgid == 0x18A9
     cmd_text, tlm_text = emit_cosmos(mission_packets(packets))
-    beacon = emit_c_table(mission_packets(packets), "088b2fa")
-    assert "SC_HK_TLM" in tlm_text and '{0x08AA, "SC_HK_TLM"}' in beacon
+    downlink = emit_c_table(mission_packets(packets), "088b2fa")
+    assert "SC_HK_TLM" in tlm_text and '{0x08AA, "SC_HK_TLM"}' in downlink
     assert "SC_CMD" in cmd_text
 
 
@@ -315,7 +315,7 @@ def test_custom_app_packets(packets: list[Packet]) -> None:
     assert _pkt(packets, "BSK_LINK_TORQUE_COMMAND_TLM").msgid == 0x08C9
     assert _pkt(packets, "FCS_HK_TLM").msgid == 0x08CA
     assert _pkt(packets, "BSK_LINK_STEP_ACK_TLM").msgid == 0x08CB
-    assert _pkt(packets, "BSK_LINK_FIT_STATE_TLM").msgid == 0x08D9
+    assert _pkt(packets, "BSK_LINK_EQUIPMENT_STATE_TLM").msgid == 0x08D9
     assert _pkt(packets, "FCS_CMD").msgid == 0x18C8
     assert _pkt(packets, "FCS_SEND_HK").msgid == 0x18C9
     assert _pkt(packets, "FCS_SET_GAIN").msgid == 0x18CA
@@ -384,7 +384,7 @@ def test_bus_struct_header_matches_model(packets: list[Packet]) -> None:
         "BSK_LINK_ONBOARD_STATE_TLM": pinned["BskOnboardState_Payload_t"],
         "BSK_LINK_TORQUE_COMMAND_TLM": pinned["BskTorqueCmd_Payload_t"],
         "BSK_LINK_STEP_ACK_TLM": pinned["BskStepAck_Payload_t"],
-        "BSK_LINK_FIT_STATE_TLM": pinned["BskFitState_Payload_t"],
+        "BSK_LINK_EQUIPMENT_STATE_TLM": pinned["BskEquipmentState_Payload_t"],
         "BSK_LINK_BURN_COMMAND_TLM": pinned["BskBurnCmd_Payload_t"],
         "FCS_HK_TLM": pinned["FcsHkTlm_Payload_t"],
         "OBC_HK_TLM": pinned["ObcHk_Payload_t"],
@@ -546,7 +546,7 @@ def test_the_wake_is_scs_own_message_not_the_frame() -> None:
     assert "CFE_SB_ValueToMsgId(ORRERY_SC_WAKEUP_MID)" in link
 
 
-def test_beacon_table_streams_the_control_loop(packets: list[Packet]) -> None:
+def test_downlink_table_streams_the_control_loop(packets: list[Packet]) -> None:
     """The downlink table carries the sensor frame, torque command and FCS HK, but no commands."""
     text = emit_c_table(packets, "088b2fa")
     assert '{0x08C8, "BSK_LINK_SENSOR_FRAME_TLM"}' in text
@@ -557,11 +557,11 @@ def test_beacon_table_streams_the_control_loop(packets: list[Packet]) -> None:
 
 def test_step_ack_never_reaches_ground(packets: list[Packet]) -> None:
     """``BSK_LINK_STEP_ACK_TLM`` is a bus packet excluded from the defs and downlink table."""
-    from codegen.eds2cosmos import BEACON_EXCLUSIONS, mission_packets
+    from codegen.eds2cosmos import TLM_EXCLUSIONS, mission_packets
 
     ack = _pkt(packets, "BSK_LINK_STEP_ACK_TLM")
     assert ack.msgid == 0x08CB
-    assert "BSK_LINK_STEP_ACK_TLM" in BEACON_EXCLUSIONS
+    assert "BSK_LINK_STEP_ACK_TLM" in TLM_EXCLUSIONS
     kept = mission_packets(packets)
     assert not any(p.name == "BSK_LINK_STEP_ACK_TLM" for p in kept)
     _, tlm_text = emit_cosmos(kept)
@@ -569,20 +569,20 @@ def test_step_ack_never_reaches_ground(packets: list[Packet]) -> None:
     assert "STEP_ACK" not in emit_c_table(kept, "088b2fa")
 
 
-def test_fit_report_never_reaches_ground(packets: list[Packet]) -> None:
-    """``BSK_LINK_FIT_STATE_TLM`` is a bus packet excluded from the ground defs and downlink table.
+def test_equipment_report_never_reaches_ground(packets: list[Packet]) -> None:
+    """``BSK_LINK_EQUIPMENT_STATE_TLM`` is bus-only: absent from the ground defs and downlink table.
 
     Operators read the equipment state from OBC_HK.
     """
-    from codegen.eds2cosmos import BEACON_EXCLUSIONS, mission_packets
+    from codegen.eds2cosmos import TLM_EXCLUSIONS, mission_packets
 
-    fit = _pkt(packets, "BSK_LINK_FIT_STATE_TLM")
-    assert "BSK_LINK_FIT_STATE_TLM" in BEACON_EXCLUSIONS
+    fit = _pkt(packets, "BSK_LINK_EQUIPMENT_STATE_TLM")
+    assert "BSK_LINK_EQUIPMENT_STATE_TLM" in TLM_EXCLUSIONS
     kept = mission_packets(packets)
-    assert not any(p.name == "BSK_LINK_FIT_STATE_TLM" for p in kept)
+    assert not any(p.name == "BSK_LINK_EQUIPMENT_STATE_TLM" for p in kept)
     _, tlm_text = emit_cosmos(kept)
-    assert "FIT_STATE" not in tlm_text
-    assert "FIT_STATE" not in emit_c_table(kept, "088b2fa")
+    assert "EQUIPMENT_STATE" not in tlm_text
+    assert "EQUIPMENT_STATE" not in emit_c_table(kept, "088b2fa")
     assert fit.msgid == 0x08D9
 
 
@@ -611,19 +611,19 @@ def test_seds_states_reach_the_generated_def(eds: Eds) -> None:
     from codegen.eds2cosmos import (
         TRUTH_CONTACT_CONTAINER,
         TRUTH_CONTAINER,
-        TRUTH_GATE_CONTAINER,
+        TRUTH_LINK_CONTAINER,
         emit_cosmos_truth,
     )
 
-    gate = {
+    link = {
         i.name.rsplit(".", 1)[-1]: i
-        for i in eds.leaf(TRUTH_GATE_CONTAINER, "BSK_LINK")
+        for i in eds.leaf(TRUTH_LINK_CONTAINER, "BSK_LINK")
         if isinstance(i, Leaf)
     }
-    assert gate["ForceLinked"].states == {0: "ENFORCE", 1: "FORCE-LINK"}
-    assert gate["GateSource"].states == {0: "DEFAULT", 1: "BOOT ENV", 2: "FLAG FILE"}
-    assert gate["LastVisible"].states == {0: "OUT OF CONTACT", 1: "IN CONTACT"}
-    assert gate["RowsSeen"].states == {}, "counters carry no words"
+    assert link["ForceLinked"].states == {0: "ENFORCE", 1: "FORCE-LINK"}
+    assert link["ContactSource"].states == {0: "DEFAULT", 1: "BOOT ENV", 2: "FLAG FILE"}
+    assert link["LastVisible"].states == {0: "OUT OF CONTACT", 1: "IN CONTACT"}
+    assert link["RowsSeen"].states == {}, "counters carry no words"
 
     contact = {
         i.name.rsplit(".", 1)[-1]: i
@@ -641,7 +641,7 @@ def test_seds_states_reach_the_generated_def(eds: Eds) -> None:
         eds.leaf(TRUTH_CONTAINER, "BSK_LINK"),
         target="TRUTH_CHIEF",
         contact_items=eds.leaf(TRUTH_CONTACT_CONTAINER, "BSK_LINK"),
-        gate_items=eds.leaf(TRUTH_GATE_CONTAINER, "BSK_LINK"),
+        link_items=eds.leaf(TRUTH_LINK_CONTAINER, "BSK_LINK"),
     )
     for line in (
         'STATE "FORCE-LINK" 1',
@@ -653,18 +653,18 @@ def test_seds_states_reach_the_generated_def(eds: Eds) -> None:
 
 
 def test_link_state_writer_packs_the_eds_layout_field_for_field(eds: Eds) -> None:
-    """`pack_gate_state` matches the EDS GateState layout field for field."""
-    from sim.truth_gateway import pack_gate_state
+    """`pack_link_state` matches the EDS LinkState layout field for field."""
+    from sim.truth_gateway import pack_link_state
 
-    items = [i for i in eds.leaf("BSK_LINK/GateState", "BSK_LINK") if isinstance(i, Leaf)]
+    items = [i for i in eds.leaf("BSK_LINK/LinkState", "BSK_LINK") if isinstance(i, Leaf)]
     assert len(items) == 6
-    blob = pack_gate_state(True, 2, False, 42.5, 111, 23)
+    blob = pack_link_state(True, 2, False, 42.5, 111, 23)
     assert len(blob) == 48
     expected = {
         "ForceLinked": 1,
-        "GateSource": 2,
+        "ContactSource": 2,
         "LastVisible": 0,
-        "VerdictSimTimeS": 42.5,
+        "ResultSimTimeS": 42.5,
         "RowsSeen": 111,
         "FramesDropped": 23,
     }
@@ -673,7 +673,7 @@ def test_link_state_writer_packs_the_eds_layout_field_for_field(eds: Eds) -> Non
         assert item.bits == 64, f"{item.name} is not an 8-byte scalar"
         assert bit_off % 8 == 0
         short = item.name.rsplit(".", 1)[-1]
-        fmt = "<d" if short == "VerdictSimTimeS" else "<Q"
+        fmt = "<d" if short == "ResultSimTimeS" else "<Q"
         got = struct.unpack_from(fmt, blob, bit_off // 8)[0]
         assert got == expected[short], item.name
         bit_off += item.bits
@@ -687,19 +687,17 @@ def test_truth_defs_generated_from_the_bare_containers(eds: Eds) -> None:
     items = eds.leaf("BSK_LINK/TruthState", "BSK_LINK")
     assert len(items) == 22, "TruthState is 22 float64s (176 B: 14 orbit + burn + fuel)"
     contact_items = eds.leaf("BSK_LINK/ContactState", "BSK_LINK")
-    assert len(contact_items) == 10, (
-        "ContactState is 10 scalars (80 B: verdict five + RF tail five)"
-    )
-    gate_items = eds.leaf("BSK_LINK/GateState", "BSK_LINK")
-    assert len(gate_items) == 6, "GateState is 6 scalars (48 B, the door's own row)"
+    assert len(contact_items) == 10, "ContactState is 10 scalars (80 B: result five + RF tail five)"
+    link_items = eds.leaf("BSK_LINK/LinkState", "BSK_LINK")
+    assert len(link_items) == 6, "LinkState is 6 scalars (48 B, the link's own row)"
     text = emit_cosmos_truth(
-        items, target="TRUTH_CHIEF", contact_items=contact_items, gate_items=gate_items
+        items, target="TRUTH_CHIEF", contact_items=contact_items, link_items=link_items
     )
     assert "APPEND_ID_ITEM PACKET_ID 8 UINT 1" in text
     assert "APPEND_ID_ITEM PACKET_ID 8 UINT 2" in text
     assert "APPEND_ID_ITEM PACKET_ID 8 UINT 3" in text
     assert "APPEND_ITEM PACKET_LENGTH 16 UINT" in text
     assert text.count("APPEND_ITEM") == 3 * 2 + 22 + 10 + 6  # per packet: reserved + length
-    for item in items + contact_items + gate_items:
+    for item in items + contact_items + link_items:
         assert f"APPEND_ITEM {_cosmos_name(item.name)}" in text
     assert "COMMAND" not in text

@@ -38,13 +38,13 @@ writes to the truth port and expects the refusal to be logged.
 | **Fuel tank state** | `BSK_LINK_FUEL_STATE_TLM` (0x08D8) | the simulation's `FuelTank` output message each tick, the same value truth reports. No app subscribes: the spacecraft has no fuel sensor | identical to the TRUTH rows; starved and throttled tick counts included; no tank means no frame |
 | **Ground contact** | `BSK_LINK_CONTACT_STATE_TLM` (0x08DA) | one Basilisk `groundLocation` per referenced `[[ground_station]]`, sampled each tick and combined per spacecraft (visible if any station sees it). With a `[[spacecraft.link]]`, the best station's `LinkBudget` adds `CNR_DB`, `MARGIN_DB` (against the declared floor, which is not transmitted), `RX_POWER_DBW`, `FSPL_DB`, and `DARK_CODE` (LINK / BELOW HORIZON / BELOW MARGIN). Not hardware: no bskforge type, no subscriber | computed every tick in and out of contact; no station means no frame; a station without a link sends zeros in the RF fields (Basilisk's "no RF declared" value). `NaN` is never sent, because the two streams are compared for equality |
 | **Power** | `BSK_LINK_POWER_STATE_TLM` (0x08DC) | the Basilisk power modules' outputs each tick (battery `batPowerOutMsg`, panel and load `nodePowerOutMsg`) for a spacecraft with `[spacecraft.power]`; loads plus array sum to the battery net | Basilisk's sign convention (loads negative); before the first step the level is the declared capacity and initial charge; no power section means no frame; no subscriber, and digests are unchanged with or without the section |
-| **Contact-gate state** (ground only) | `GATE_STATE_TLM` (truth stream id 3, `BSK_LINK/GateState`) | produced by the **truth gateway**: whether contact is forced, which source set it (default, boot env, flag file), the last contact state seen, rows seen, frames suppressed | sent only while the link is up, so it is absent during a blackout. Under `force-link` it shows `FORCE-LINK` while `LAST_VISIBLE` still shows `OUT OF CONTACT` |
+| **Link state** (ground only) | `LINK_STATE_TLM` (truth stream id 3, `BSK_LINK/LinkState`) | produced by the **truth gateway**: whether contact is forced, which source set it (default, boot env, flag file), the last contact state seen, rows seen, frames suppressed | sent only while the link is up, so it is absent during a blackout. Under `force-link` it shows `FORCE-LINK` while `LAST_VISIBLE` still shows `OUT OF CONTACT` |
 
 The contact state also **controls both links**: `gs_tcp` and the truth gateway
 stop telemetry and refuse uplink while the spacecraft is out of contact,
 logging to the mission console and nothing onboard. It is the only packet field
 either bridge reads. The bypass is a flag file written by
-`scripts/fleet.sh link-gate`, not a command, because uplink is what is blocked.
+`scripts/fleet.sh link-contact`, not a command, because uplink is what is blocked.
 
 Each sensor reading is a row in `registry/parts.toml` (container, MsgId, event
 id, check). Its acceptance bound is read from the scenario block that built the
@@ -54,7 +54,7 @@ the device sends nothing for it, and a device with no declared sigma stops the
 check.
 
 The **fuel row is a degenerate check**: one value seen on two streams. The
-stored-ATS Hohmann check selects its source with `HOHMANN_VERDICTS`: `truth`
+stored-ATS Hohmann check selects its source with `HOHMANN_SOURCE`: `truth`
 (default) uses the truth stream; `bus` uses only operator-visible packets
 (position and velocity from GNSS, the tank from `FUEL_STATE`, `BurnId` from the
 spacecraft's `LAST_BURN_ID`). In `bus` mode the two fuel values must agree
@@ -62,22 +62,22 @@ exactly. Applied impulse has no bus row and is reported, not checked.
 
 ### The equipment manifest
 
-`BSK_LINK/FitManifest` crosses the sensor link each tick but never reaches the
+`BSK_LINK/EquipmentManifest` crosses the sensor link each tick but never reaches the
 bus. It carries the parts the scenario declares and the digest of the registry
 the simulation loaded. `bsk_link` compares the scenario's declaration, the
 firmware's build and what the bus streams, and reports on the event bus
-(`FIT MATCHED`, `SILENT`, `DENIED`, or `FIT ABORT`, which stops the lockstep when
+(`EQUIPMENT MATCHED`, `SILENT`, `DENIED`, or `EQUIPMENT ABORT`, which stops the lockstep when
 the digests differ). It has no TopicId, so no ground copy can exist
-(`tests/test_fit_handshake.py`).
+(`tests/test_equipment_handshake.py`).
 
-`BSK_LINK/FitState` (0x08D9) restates the result (verdict, four masks, both
-digests, and a per-type hardware presence mask from `sim/parts.fit_type_list`,
-generated as `orrery_fit_types.h`). It is published only when the result
+`BSK_LINK/EquipmentState` (0x08D9) restates the result (result, four masks, both
+digests, and a per-type hardware presence mask from `sim/parts.equipment_type_list`,
+generated as `orrery_equipment_types.h`). It is published only when the result
 changes and is excluded from telemetry, like the step ack, because a packet
 published inside the sensor-frame wake moves the digests.
 
-`obc_hk` mirrors it to the operator (`fit_report.txt` on each SAT target):
-verdict, masks, one `Fitted*` byte per hardware type (`UNKNOWN` until a manifest
+`obc_hk` mirrors it to the operator (`equipment_report.txt` on each SAT target):
+result, masks, one `Installed*` byte per hardware type (`UNKNOWN` until a manifest
 arrives), and per-source ages measured on the housekeeping wake. Presence matters
 because one bundle row covers four instruments: removing the magnetometer
 changes no row bit, but its presence byte shows it. One age climbing points to an

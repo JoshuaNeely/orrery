@@ -84,11 +84,11 @@ def test_the_image_is_the_default_generator_and_the_host_build_is_named() -> Non
         "the default backend must be the one the image carries"
     )
     assert 'RENDER_IMAGE="${RENDER_IMAGE:-orrery-render:dev}"' in renderer
-    assert "up -d render" in renderer, "the door starts the generator as the composed service"
+    assert "up -d render" in renderer, "the fleet starts the generator as the composed service"
     assert '"backend":"container"' in renderer and '"device":"%s"' in renderer, (
         "a flight record says which generator and which device drew it"
     )
 
-    door = FLEET_SH.read_text(encoding="utf-8")
-    assert "scryer | scryer-host)" in door, "a seat's own build is a named choice, not a fallback"
-    assert "export RENDERER_BACKEND=host" in door, "and it reaches the stage through the backend"
+    fleet = FLEET_SH.read_text(encoding="utf-8")
+    assert "scryer | scryer-host)" in fleet, "a seat's own build is a named choice, not a fallback"
+    assert "export RENDERER_BACKEND=host" in fleet, "and it reaches the stage through the backend"

@@ -5,7 +5,7 @@
 # sim/mission.py (which holds every check), then takes the fleet down.
 #
 #    bash scripts/mission.sh                         run every feature, then stop the fleet
-#    bash scripts/mission.sh --only "command door"   run matching features (repeatable)
+#    bash scripts/mission.sh --only "command check"   run matching features (repeatable)
 #    bash scripts/mission.sh --keep-going            leave the fleet running afterwards
 #
 # ORRERY_CFDP_GROUND_ENTITY sets the ground CFDP entity id; otherwise it is read

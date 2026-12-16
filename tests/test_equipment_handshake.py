@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 
 from sim.eds_link import available
-from sim.forge_scenario import resolve_fit_knobs
-from sim.lockstep import OBSERVER_TOPICS, TOPIC_FIT
+from sim.forge_scenario import resolve_equipment_knobs
+from sim.lockstep import OBSERVER_TOPICS, TOPIC_EQUIPMENT
 from sim.parts import (
     REPO,
     frame_rows,
@@ -53,7 +53,9 @@ def test_bit_order_is_the_generated_table_order() -> None:
 
 def test_baked_digest_matches_the_catalog_the_world_loads() -> None:
     """The digest in orrery_frames.h equals the registry's digest; re-run ``emit_frames`` if not."""
-    baked = re.search(r"#define BSK_LINK_FIT_REGISTRY_HASH 0x([0-9a-f]{8})u", FRAMES_H.read_text())
+    baked = re.search(
+        r"#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0x([0-9a-f]{8})u", FRAMES_H.read_text()
+    )
     assert baked is not None, "no baked registry digest in orrery_frames.h"
     assert baked.group(1) == registry_digest(load_registry())
 
@@ -153,55 +155,55 @@ def test_infrastructure_rows_are_assigned_directly_never_by_type() -> None:
 
 
 def test_injections_misreport_bits_and_never_the_digest() -> None:
-    """`resolve_fit_knobs` validates bit, instance-id and digest overrides independently."""
-    override, id_inject, digest = resolve_fit_knobs(["attitude"], ["gnss"], "deadbeef", [])
+    """`resolve_equipment_knobs` validates bit, instance-id and digest overrides independently."""
+    override, id_inject, digest = resolve_equipment_knobs(["attitude"], ["gnss"], "deadbeef", [])
     assert override == {"attitude": True, "gnss": False}
     assert id_inject == {}
     assert digest == "deadbeef"
 
     # Instance ids apply only to rows with ids, within the mask width.
-    assert resolve_fit_knobs([], [], None, ["camstate=2"])[1] == {"camstate": {2}}
+    assert resolve_equipment_knobs([], [], None, ["camstate=2"])[1] == {"camstate": {2}}
     with pytest.raises(ValueError, match="pick one per part"):
-        resolve_fit_knobs(["attitude"], ["attitude"], None, [])
+        resolve_equipment_knobs(["attitude"], ["attitude"], None, [])
     with pytest.raises(ValueError, match="no such registered part"):
-        resolve_fit_knobs(["fluxCapacitor"], [], None, [])
+        resolve_equipment_knobs(["fluxCapacitor"], [], None, [])
     with pytest.raises(ValueError, match="wants ROW=ID"):
-        resolve_fit_knobs([], [], None, ["attitude=2"])
+        resolve_equipment_knobs([], [], None, ["attitude=2"])
     with pytest.raises(ValueError, match="does not fit"):
-        resolve_fit_knobs([], [], None, ["camstate=33"])
+        resolve_equipment_knobs([], [], None, ["camstate=33"])
     with pytest.raises(ValueError, match="8 hex digits"):
-        resolve_fit_knobs([], [], "not-hex", [])
-    assert resolve_fit_knobs([], [], "0x0", [])[2] == "00000000"
+        resolve_equipment_knobs([], [], "not-hex", [])
+    assert resolve_equipment_knobs([], [], "0x0", [])[2] == "00000000"
 
 
 def test_handshake_never_reaches_the_ground() -> None:
-    """FitManifest has no TopicId and appears in no COSMOS definition."""
+    """EquipmentManifest has no TopicId and appears in no COSMOS definition."""
     eds = BSK_LINK_EDS.read_text()
-    assert 'ContainerDataType name="FitManifest"' in eds
-    block = eds.split('ContainerDataType name="FitManifest"', 1)[1]
+    assert 'ContainerDataType name="EquipmentManifest"' in eds
+    block = eds.split('ContainerDataType name="EquipmentManifest"', 1)[1]
     block = block.split("</ContainerDataType>", 1)[0]
     for field in ("SimTimeS", "Frame", "DeclaredBits", "RegistryHash", "DeclaredTypes"):
         assert f'name="{field}"' in block
     for slot in range(4):
         assert f'name="DeclaredIds{slot}"' in block
 
-    assert "FitManifest" not in TOPICIDS_XML.read_text()
+    assert "EquipmentManifest" not in TOPICIDS_XML.read_text()
     leaked = [
         path
         for path in PLUGIN.rglob("*")
-        if path.is_file() and "FitManifest" in path.read_text(errors="ignore")
+        if path.is_file() and "EquipmentManifest" in path.read_text(errors="ignore")
     ]
     assert leaked == [], f"handshake leaked into the ground defs: {leaked}"
 
 
 @pytest.mark.skipif(not available(), reason="EdsLib database not built")
 def test_the_handshake_round_trips_through_the_mission_schema() -> None:
-    """FitManifest round-trips through the EDS codec without truncating any field."""
-    from sim.eds_link import decode_fit_manifest, encode_fit_manifest
+    """EquipmentManifest round-trips through the EDS codec without truncating any field."""
+    from sim.eds_link import decode_equipment_manifest, encode_equipment_manifest
 
-    packed = bytes(encode_fit_manifest(12.5, 7, 0b101, "f0b0bfb6", [0b1, 0, 0, 0], 0x2A))
+    packed = bytes(encode_equipment_manifest(12.5, 7, 0b101, "f0b0bfb6", [0b1, 0, 0, 0], 0x2A))
     assert len(packed) == 48
-    frame = decode_fit_manifest(packed)
+    frame = decode_equipment_manifest(packed)
     assert frame.sim_time_s == 12.5
     assert frame.frame == 7
     assert frame.declared_bits == 0b101
@@ -209,50 +211,56 @@ def test_the_handshake_round_trips_through_the_mission_schema() -> None:
     assert frame.declared_ids == (0b1, 0, 0, 0)
     # DeclaredTypes is 64-bit.
     assert frame.declared_types == 0x2A
-    wide = decode_fit_manifest(bytes(encode_fit_manifest(1.0, 2, 0, "f0b0bfb6", [], 1 << 40)))
+    wide = decode_equipment_manifest(
+        bytes(encode_equipment_manifest(1.0, 2, 0, "f0b0bfb6", [], 1 << 40))
+    )
     assert wide.declared_types == 1 << 40
 
     # One camera: slot 0 (camstate) carries id 1.
-    honest = decode_fit_manifest(bytes(encode_fit_manifest(1.0, 2, 0b1, "f0b0bfb6", [0b1])))
+    honest = decode_equipment_manifest(
+        bytes(encode_equipment_manifest(1.0, 2, 0b1, "f0b0bfb6", [0b1]))
+    )
     assert honest.declared_ids == (0b1, 0, 0, 0)
     with pytest.raises(ValueError, match="4 slots"):
-        encode_fit_manifest(1.0, 2, 0, "f0b0bfb6", [1, 2, 3, 4, 5])
+        encode_equipment_manifest(1.0, 2, 0, "f0b0bfb6", [1, 2, 3, 4, 5])
 
 
 def test_the_handshake_is_not_a_part() -> None:
-    """FIT is a control topic, not a registry observer topic."""
-    assert TOPIC_FIT == b"FIT"
-    assert TOPIC_FIT.decode() not in OBSERVER_TOPICS
-    assert all(row.zmq_topic != TOPIC_FIT.decode() for row in ROWS)
+    """EQUIPMENT is a control topic, not a registry observer topic."""
+    assert TOPIC_EQUIPMENT == b"EQUIPMENT"
+    assert TOPIC_EQUIPMENT.decode() not in OBSERVER_TOPICS
+    assert all(row.zmq_topic != TOPIC_EQUIPMENT.decode() for row in ROWS)
 
 
-def test_the_fit_report_is_bus_internal_like_the_barrier_ack() -> None:
-    """``BSK_LINK/FitState`` is a bus packet for ``obc_hk``, excluded from downlink and defs."""
-    from codegen.eds2cosmos import BEACON_EXCLUSIONS
+def test_the_equipment_report_is_bus_internal_like_the_barrier_ack() -> None:
+    """``BSK_LINK/EquipmentState`` is a bus packet for ``obc_hk``, absent from downlink and defs."""
+    from codegen.eds2cosmos import TLM_EXCLUSIONS
 
     eds = BSK_LINK_EDS.read_text()
-    assert 'ContainerDataType name="FitState"' in eds
-    assert 'Interface name="FIT_STATE_TLM"' in eds
-    assert "BSK_LINK_FIT_STATE_TLM_TOPICID" in TOPICIDS_XML.read_text()
-    assert "BSK_LINK_FIT_STATE_TLM" in BEACON_EXCLUSIONS
+    assert 'ContainerDataType name="EquipmentState"' in eds
+    assert 'Interface name="EQUIPMENT_STATE_TLM"' in eds
+    assert "BSK_LINK_EQUIPMENT_STATE_TLM_TOPICID" in TOPICIDS_XML.read_text()
+    assert "BSK_LINK_EQUIPMENT_STATE_TLM" in TLM_EXCLUSIONS
     leaked = [
         path
         for path in PLUGIN.rglob("*")
-        if path.is_file() and "FitState" in path.read_text(errors="ignore")
+        if path.is_file() and "EquipmentState" in path.read_text(errors="ignore")
     ]
-    assert leaked == [], f"fit report leaked into the ground defs: {leaked}"
+    assert leaked == [], f"equipment report leaked into the ground defs: {leaked}"
 
 
-def test_the_fit_report_crosses_only_on_change() -> None:
-    """bsk_link publishes FitState only on change, never per frame, and obc_hk mirrors it.
+def test_the_equipment_report_crosses_only_on_change() -> None:
+    """bsk_link publishes EquipmentState only on change, never per frame, and obc_hk mirrors it.
 
     A periodic publish can land inside the physics tick and change trajectory digests.
     """
     bsk = (REPO / "cfs_mission/mission/apps/bsk_link/fsw/src/bsk_link.c").read_text()
-    assert "BSK_Link_AnnounceFitState();" in bsk
+    assert "BSK_Link_AnnounceEquipmentState();" in bsk
     assert "REANNOUNCE" not in bsk, "a cadence returned: cadence is collision"
     frame_wake = bsk.split("BSK_Link_PublishSensorFrame();")[1].split("}")[0]
-    assert "AnnounceFitState(" not in frame_wake, "the fit report rode the tick: digests will move"
+    assert "AnnounceEquipmentState(" not in frame_wake, (
+        "the equipment report rode the tick: digests will move"
+    )
     hk_dir = REPO / "cfs_mission/mission/apps/obc_hk/fsw/src"
-    assert "BSK_LINK_FIT_STATE_TLM_MID" in (hk_dir / "obc_hk_app.c").read_text()
-    assert "orrery_fit_types.h" in (hk_dir / "obc_hk_app.h").read_text()
+    assert "BSK_LINK_EQUIPMENT_STATE_TLM_MID" in (hk_dir / "obc_hk_app.c").read_text()
+    assert "orrery_equipment_types.h" in (hk_dir / "obc_hk_app.h").read_text()

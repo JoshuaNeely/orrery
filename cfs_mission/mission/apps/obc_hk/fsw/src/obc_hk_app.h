@@ -11,7 +11,7 @@
 
 #include "cfe.h"
 #include "orrery_bus_msg.h"
-#include "orrery_fit_types.h" /* installed-equipment bit numbers (generated) */
+#include "orrery_equipment_types.h" /* installed-equipment bit numbers (generated) */
 #include "orrery_msgids.h"
 
 /** Subscription pipe depth (1 Hz frames on several MsgIds + commands). */
@@ -45,7 +45,7 @@ typedef struct
     /* Latest frame per source; HK ages are (newest - this source), 0 = never seen. */
     uint64 LastFrameSensor;
     uint64 LastFrameOnboard;
-    uint64 LastFrameFit;
+    uint64 LastFrameEquipment;
 
     ObcHkTlm_t HkTlm;
 } OBC_HK_AppData_t;

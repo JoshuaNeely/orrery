@@ -263,7 +263,7 @@ class Watch:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the rendezvous scenario and check it; returns the process exit code."""
-    ap = argparse.ArgumentParser(description="ground plan and verdicts for the RENDEZVOUS rung")
+    ap = argparse.ArgumentParser(description="ground plan and results for the RENDEZVOUS rung")
     ap.add_argument("--instance", type=int, default=0, help="the chaser's fleet port block")
     ap.add_argument("--target-instance", type=int, default=1, help="the deputy's truth block")
     ap.add_argument(
@@ -293,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
 
     block = ports(args.instance)
     tgt = ports(args.target_instance)
-    client = GroundClient(tlm_port=block.beacon, cmd_port=block.uplink)
+    client = GroundClient(tlm_port=block.downlink, cmd_port=block.uplink)
     log = BurnLog(pkts)
     truth = TruthWatcher(f"tcp://127.0.0.1:{block.truth}")
     deputy = TruthWatcher(f"tcp://127.0.0.1:{tgt.truth}")
@@ -307,13 +307,13 @@ def main(argv: list[str] | None = None) -> int:
     fails: list[str] = []
     w = Watch()
 
-    def require(cond: bool, verdict: str) -> None:
+    def require(cond: bool, result: str) -> None:
         """Print the result and record a failure without stopping the run."""
         if cond:
-            print(verdict)
+            print(result)
         else:
-            fails.append(verdict)
-            print(f"FAIL: {verdict}")
+            fails.append(result)
+            print(f"FAIL: {result}")
 
     def go(next_stage: str, wait: float = RUNG_WAIT) -> None:
         """Enter a stage: reset the event mark, send its command and set its deadline."""
@@ -359,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
                         and int(hk_field(log, "burn_state")) == 0
                         and e_now < 1.0e-4
                         and 180e3 < sep0 < 260e3,
-                        f"sense: door idle, chaser born circular 80 km low (e={e_now:.1e}), "
+                        f"sense: burn idle, chaser born circular 80 km low (e={e_now:.1e}), "
                         f"tank OPEN at {latest[FUEL_REMAINING]:.3f} kg, birth separation "
                         f"{sep0 / 1e3:.1f} km - the whole rendezvous budget",
                     )
@@ -368,14 +368,14 @@ def main(argv: list[str] | None = None) -> int:
                         with tempfile.TemporaryDirectory(prefix="ats_rendz_") as ground:
                             src = Path(ground) / ATS_FILE
                             src.write_bytes(image)
-                            verdict = cf_put.put(src, f"/cf/{ATS_FILE}", token=token)
+                            result = cf_put.put(src, f"/cf/{ATS_FILE}", token=token)
                     except (cf_put.CfPutError, cf_put.CraftRefused) as held:
                         print(f"the airgap held: {held}")
                         return 1
                     print(
-                        f"{ATS_FILE}: CFDP txn {verdict.get('transaction_id')} landed "
-                        f"{len(image)} bytes ({verdict.get('condition_code')}/"
-                        f"{verdict.get('file_status')}/{verdict.get('delivery_code')})"
+                        f"{ATS_FILE}: CFDP txn {result.get('transaction_id')} landed "
+                        f"{len(image)} bytes ({result.get('condition_code')}/"
+                        f"{result.get('file_status')}/{result.get('delivery_code')})"
                     )
                     go("load")
                 continue
@@ -547,9 +547,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Pass requires reaching 'done': a dead simulation produces no failures.
     if fails or w.stage != "done":
-        print(
-            f"the flight ended at stage {w.stage!r} - never 'done'; verdicts failed: {len(fails)}"
-        )
+        print(f"the flight ended at stage {w.stage!r} - never 'done'; results failed: {len(fails)}")
         for line in fails:
             print(f"  - {line}")
         print("RENDEZVOUS CHECK FAILED")

@@ -17,7 +17,7 @@ from sim.cf_put import (
     name_rules,
     page_continuation,
     page_records,
-    refusal_verdict,
+    refusal_result,
     shipped,
 )
 
@@ -60,7 +60,7 @@ def test_the_rules_come_from_the_mission_config() -> None:
 @pytest.mark.parametrize(("dest", "want"), REFUSAL_CASES)
 def test_every_measured_shape_refuses_as_measured(dest: str, want: str) -> None:
     """Each destination shape in the refusal table gets its expected result."""
-    assert refusal_verdict(dest) == want
+    assert refusal_result(dest) == want
 
 
 def test_the_craft_keeps_exactly_nineteen_characters() -> None:
@@ -103,17 +103,17 @@ def test_only_the_landing_combination_is_a_success() -> None:
     """Success requires all three result fields to indicate success."""
     assert is_good(LANDED)
     starved: tuple[dict[str, object], ...] = (STORE_REFUSED, STARVED, ABANDONED_WITHOUT_ERROR)
-    for verdict in starved:
-        assert not is_good(verdict)
+    for result in starved:
+        assert not is_good(result)
 
 
-def test_condition_code_alone_is_not_a_verdict() -> None:
+def test_condition_code_alone_is_not_a_result() -> None:
     """An abandoned transfer reports NO_ERROR, so condition_code alone is not success."""
     assert ABANDONED_WITHOUT_ERROR["condition_code"] == "NO_ERROR"
     assert not is_good(ABANDONED_WITHOUT_ERROR)
 
 
-def test_a_perfect_verdict_can_describe_an_empty_file() -> None:
+def test_a_perfect_result_can_describe_an_empty_file() -> None:
     """`shipped` checks the byte count, since an empty transfer can report full success."""
     empty_transfer: dict[str, object] = {
         "id": "23__34",
