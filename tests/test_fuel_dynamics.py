@@ -38,9 +38,11 @@ def _tank_scenario(tmp_path: Path, fuel_kg: float | None) -> Path:
     )
     assert text != BURN_TOML.read_text(), "the quiet variant must actually edit the attitude block"
     if fuel_kg is not None:
-        marker = "# --- sensing: the suite the FSW gets to know the universe through -----------"
-        tank = f"[spacecraft.effectors.fuel_tank]\nfuel_mass = {fuel_kg}\n\n"
-        text = text.replace(marker, tank + marker)
+        # The tank attaches to the last [[spacecraft.effectors]] entry, the thruster group.
+        sensors = "\n[[spacecraft.sensors]]\n"
+        assert sensors in text, "burn.toml has no [[spacecraft.sensors]] table to insert before"
+        tank = f"\n[spacecraft.effectors.fuel_tank]\nfuel_mass = {fuel_kg}\n"
+        text = text.replace(sensors, tank + sensors, 1)
     path = tmp_path / ("burn_fuel.toml" if fuel_kg else "burn_quiet_notank.toml")
     path.write_text(text)
     return path

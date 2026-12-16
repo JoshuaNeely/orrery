@@ -442,8 +442,6 @@ SHARED_TOPIC_ALIASES: dict[str, set[frozenset[str]]] = {
 
 def test_no_two_packets_share_a_topic() -> None:
     """No two packets share a topic id except the listed upstream alias pairs."""
-    import re
-
     xml = (MISSION_DEFS / "cfe-topicids.xml").read_text()
     per_base: dict[str, dict[int, list[str]]] = {}
     for name, base, value in re.findall(
@@ -465,8 +463,6 @@ def test_no_two_packets_share_a_topic() -> None:
 
 def test_topicids_header_mirrors_xml() -> None:
     """orrery_topicids.h == the topic <Define> values in cfe-topicids.xml."""
-    import re
-
     xml = (MISSION_DEFS / "cfe-topicids.xml").read_text()
     xml_topics = {
         f"{pkg}_{topic}": int(value)
@@ -498,8 +494,6 @@ def test_time_cmd_mid_derives_from_topicids() -> None:
 
     bsk_link sends SET_MET on it; no EDS packet describes it.
     """
-    import re
-
     topicids = (REPO / "cfs_mission/mission/orrery_defs/inc/orrery_topicids.h").read_text()
     msgids = (REPO / "cfs_mission/mission/orrery_defs/inc/orrery_msgids.h").read_text()
     assert re.search(r"#define ORRERY_TIME_CMD_TOPICID 5\b", topicids), (
@@ -514,8 +508,6 @@ def test_the_wake_is_scs_own_message_not_the_frame() -> None:
 
     SC rejects any wakeup that is not its own 8-byte message, so it cannot share a MsgId.
     """
-    import re
-
     xml = (MISSION_DEFS / "cfe-topicids.xml").read_text()
     seat = re.search(
         r'Define name="SC_WAKEUP_TOPICID"\s+value="\$\{CFE_MISSION/'

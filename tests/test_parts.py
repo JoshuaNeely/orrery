@@ -392,7 +392,7 @@ def test_declared_types_mask_is_catalog_order_and_blind_to_uncataloged_types() -
     assert declared_types_mask([], PARTS) == 0
 
 
-def test_two_rows_may_legislate_the_same_cap(tmp_path: Path) -> None:
+def test_two_rows_may_legislate_the_same_cap() -> None:
     """Two rows may set the same instance limit; only differing limits are rejected."""
     from sim.parts import _validate_mount_rules
 

@@ -27,17 +27,6 @@ pytestmark = [
 ORRERY_TOML = fz.DEFAULT_SCENARIO.parent / "chief.toml"
 
 
-@pytest.fixture()
-def forge_ports() -> dict[str, str]:
-    """Loopback endpoints that do not collide with the detumble test ports."""
-    return {
-        "sensor": "tcp://127.0.0.1:17680",
-        "cmd": "tcp://127.0.0.1:17681",
-        "truth": "tcp://127.0.0.1:17690",
-        "echo": "tcp://127.0.0.1:17691",
-    }
-
-
 _MINIMAL_TOML = """\
 [simulation]
 duration = 10.0
@@ -194,17 +183,17 @@ def test_multi_vehicle_scenario_is_rejected(tmp_path: Path) -> None:
         fz.ForgeScenario(path)
 
 
-def test_fake_fsw_closes_the_barrier_on_the_forge_sim(forge_ports: dict[str, str]) -> None:
+def test_fake_fsw_closes_the_barrier_on_the_forge_sim(link_ports: dict[str, str]) -> None:
     """The lockstep barrier on ForgeScenario applies torque N on frame N and zero on ack alone."""
     context = zmq.Context.instance()
     scenario = fz.ForgeScenario(lockstep=True, ack_timeout_s=2.0)
     scenario.attach_link(
         fz.bind_link(
-            forge_ports["sensor"], forge_ports["cmd"], forge_ports["truth"], forge_ports["echo"]
+            link_ports["sensor"], link_ports["cmd"], link_ports["truth"], link_ports["echo"]
         )
     )
     push = context.socket(zmq.PUSH)
-    push.connect(forge_ports["cmd"])
+    push.connect(link_ports["cmd"])
     time.sleep(0.5)  # settle the PUSH handshake
 
     scenario.flush_link()

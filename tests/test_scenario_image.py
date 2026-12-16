@@ -283,7 +283,7 @@ def test_the_camera_is_compiled_only_for_the_vehicle_that_mounted_it() -> None:
     assert set(deputy) < set(chief), "the bare vehicle must be a subset, not a different story"
 
 
-def test_a_build_list_is_the_boot_list_minus_core(tmp_path: Path) -> None:
+def test_a_build_list_is_the_boot_list_minus_core() -> None:
     """Each vehicle's build list equals its non-core startup list."""
     apps, parts = load_apps(), load_registry()
     world = SCENARIOS / "pair_cam.toml"
@@ -293,14 +293,14 @@ def test_a_build_list_is_the_boot_list_minus_core(tmp_path: Path) -> None:
         assert set(vehicle_apps(apps, parts, world, vehicle)) == boots
 
 
-def test_a_build_header_names_the_rule_that_governs_it(tmp_path: Path) -> None:
+def test_a_build_header_names_the_rule_that_governs_it() -> None:
     """A per-vehicle fragment header states that the build fails when it is absent."""
     header = render(["fcs"], vehicle="chief")
     assert "REFUSES when it is absent" in header
     assert "all-parts list" in header
 
 
-def test_fragment_names_are_checked_before_any_path(tmp_path: Path) -> None:
+def test_fragment_names_are_checked_before_any_path() -> None:
     """Invalid vehicle names are rejected before forming a fragment path."""
     for bad in ("Chief", "chief vehicle", "chief/", "", "-chief"):
         with pytest.raises(StartupTableError):
@@ -309,7 +309,7 @@ def test_fragment_names_are_checked_before_any_path(tmp_path: Path) -> None:
     assert fragment_path("chief").name == "mission_applist_chief.cmake"
 
 
-def test_a_vehicle_the_world_never_wrote_refuses(tmp_path: Path) -> None:
+def test_a_vehicle_the_world_never_wrote_refuses() -> None:
     """A vehicle not in the scenario raises the same error as startup selection."""
     with pytest.raises(StartupTableError, match=r"no \[\[spacecraft\]\]"):
         vehicle_apps(load_apps(), load_registry(), SCENARIOS / "pair_cam.toml", "ghost")

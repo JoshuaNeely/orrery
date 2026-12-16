@@ -321,19 +321,16 @@ def test_world_waits_then_stalls_when_nobody_dials(
 def test_legacy_single_channel_entry_is_unchanged(tmp_path: Path) -> None:
     """The single-channel constructor with loose callbacks runs as channel 0."""
     applied: list[np.ndarray] = []
-    driver, _ = (
-        LockstepDriver(
-            _FakeSim(),
-            control_period_s=1.0,
-            gyro=lambda: np.array([0.1, 0.0, 0.0]),
-            apply_torque=lambda torque: applied.append(torque.copy()),
-            truth_provider=lambda: b"truth",
-            kp=np.zeros(3),
-            lockstep=True,
-            ack_timeout_s=2.0,
-            ack_retry_s=0.1,
-        ),
-        None,
+    driver = LockstepDriver(
+        _FakeSim(),
+        control_period_s=1.0,
+        gyro=lambda: np.array([0.1, 0.0, 0.0]),
+        apply_torque=lambda torque: applied.append(torque.copy()),
+        truth_provider=lambda: b"truth",
+        kp=np.zeros(3),
+        lockstep=True,
+        ack_timeout_s=2.0,
+        ack_retry_s=0.1,
     )
     sockets = bind_link(
         f"ipc://{tmp_path}/sensor",
@@ -364,7 +361,7 @@ def test_driver_refuses_an_empty_fleet_and_a_bare_single() -> None:
         LockstepDriver(_FakeSim(), control_period_s=1.0, kp=np.zeros(3))
 
 
-def test_ack_decodes_what_fcs_would_answer(tmp_path: Path) -> None:
+def test_ack_decodes_what_fcs_would_answer() -> None:
     """StepAck round-trips through the EDS codec."""
     encoded = bytes(encode_step_ack(3.5, 7, 1, 2))
     ack = decode_step_ack(encoded)

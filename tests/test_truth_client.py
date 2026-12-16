@@ -1,21 +1,22 @@
 """Truth gateway broadcast and the operator truth reader, over loopback TCP.
 
-Uses a real gateway and a fake simulation publishing real EDS truth frames. Instance slots 9 and
-10 avoid the ports of the operational fleet (0, 1).
+Uses a real gateway on free loopback ports and a fake simulation publishing real EDS truth frames.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import socket
 import threading
 import time
+from collections.abc import Callable
 
 import pytest
 import zmq
 
 from codegen.eds2cosmos import TRUTH_LINK_PACKET_ID, TRUTH_PACKET_ID
 from sim.eds_link import encode_truth_state
-from sim.fleet import ports
+from sim.fleet import Ports, ports
 from sim.lockstep import TOPIC_TRUTH
 from sim.truth_client import (
     TruthClientError,
@@ -30,6 +31,8 @@ from sim.truth_gateway import (
     build_frame,
     pack_link_state,
 )
+
+FreePorts = Callable[[int], list[int]]
 
 TRUTH_BYTES = 176  # BSK_LINK/TruthState payload length
 
@@ -46,11 +49,11 @@ def _truth_payload(t: float, x: float = 7.0e6) -> bytes:
     )
 
 
-def test_live_stream_is_frame_aligned_and_decodable() -> None:
+def test_live_stream_is_frame_aligned_and_decodable(free_ports: FreePorts) -> None:
     """A healthy reader receives whole truth frames in time order."""
-    gw, pub = _start(9)
+    gw, pub, block = _start(9, free_ports)
     try:
-        sock = connect("127.0.0.1", ports(9).truth_tcp, timeout_s=5.0)
+        sock = connect("127.0.0.1", block.truth_tcp, timeout_s=5.0)
         stop = threading.Event()
 
         def feed() -> None:
@@ -76,17 +79,17 @@ def test_live_stream_is_frame_aligned_and_decodable() -> None:
         _stop(gw)
 
 
-def test_slow_peer_is_dropped_not_desynchronized() -> None:
+def test_slow_peer_is_dropped_not_desynchronized(free_ports: FreePorts) -> None:
     """A peer whose buffer fills is dropped while other peers stay frame-aligned.
 
     The slow client sets a small receive buffer and never reads.
     """
-    gw, pub = _start(10)
+    gw, pub, block = _start(10, free_ports)
     try:
         slow = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        slow.connect(("127.0.0.1", ports(10).truth_tcp))
-        good = connect("127.0.0.1", ports(10).truth_tcp, timeout_s=5.0)
+        slow.connect(("127.0.0.1", block.truth_tcp))
+        good = connect("127.0.0.1", block.truth_tcp, timeout_s=5.0)
 
         n = 0
         deadline = time.monotonic() + 25.0
@@ -180,15 +183,18 @@ def test_separation_math_is_frame_matched() -> None:
 # --- helpers
 
 
-def _start(instance: int) -> tuple[TruthGateway, zmq.Socket]:
+def _start(instance: int, free_ports: FreePorts) -> tuple[TruthGateway, zmq.Socket, Ports]:
+    """Start a gateway on free loopback ports; returns it, its truth PUB and its ports."""
+    truth, truth_tcp = free_ports(2)
+    block = dataclasses.replace(ports(instance), truth=truth, truth_tcp=truth_tcp)
     context = zmq.Context.instance()
     pub = context.socket(zmq.PUB)
-    pub.bind(f"tcp://127.0.0.1:{ports(instance).truth}")
-    gw = TruthGateway(instance=instance, name=f"test{instance}")
+    pub.bind(f"tcp://127.0.0.1:{block.truth}")
+    gw = TruthGateway(instance=instance, name=f"test{instance}", block=block)
     thread = threading.Thread(target=gw.run, daemon=True)
     thread.start()
     time.sleep(0.4)  # ZMQ slow-joiner grace
-    return gw, pub
+    return gw, pub, block
 
 
 def _stop(gw: TruthGateway) -> None:

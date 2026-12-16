@@ -70,9 +70,10 @@ def _fake_tables(tmp_path: Path, *, with_binary: bool = True) -> dict[str, str]:
     return {"EXE_DIR": str(exe), "STAMP_FILE": str(tmp_path / "orrery_firmware.sha")}
 
 
-def _run(verb: str, cwd: Path, env: dict[str, str] | None = None) -> str:
+def _run(verb: str, cwd: Path, env: dict[str, str] | None = None, guard: Path = GUARD) -> str:
+    """Run ``guard`` with ``verb`` from ``cwd``; stdout on success, else an ERROR line."""
     result = subprocess.run(
-        ["bash", str(GUARD), verb],
+        ["bash", str(guard), verb],
         cwd=cwd,
         env={**os.environ, **(env or {})},
         capture_output=True,
@@ -109,21 +110,27 @@ def test_the_guard_hash_is_cheap_and_stable() -> None:
     assert len(first.stdout.strip()) == 64
 
 
-def test_a_missing_input_fails_instead_of_hashing_what_remains(tmp_path: Path) -> None:
-    """A tracked input missing from disk makes hash fail with no digest on stdout."""
+def _scratch_repo(tmp_path: Path) -> Path:
+    """A git repo holding the guard, the cFS pin and one tracked mission source."""
     repo = tmp_path / "repo"
     (repo / "cfs_mission" / "mission").mkdir(parents=True)
     (repo / "scripts").mkdir()
     shutil.copy(GUARD, repo / "scripts" / "firmware.sh")
     shutil.copy(REPO / "cfs_mission" / "cfs.lock", repo / "cfs_mission" / "cfs.lock")
-    source = repo / "cfs_mission" / "mission" / "app.c"
-    source.write_text("void app(void) {}\n", encoding="utf-8")
+    (repo / "cfs_mission" / "mission" / "app.c").write_text("void app(void) {}\n", encoding="utf-8")
     for args in (
         ["init", "-q"],
-        ["-c", "user.email=t@.invalid", "-c", "user.name=test", "add", "-A"],
+        ["-c", "user.email=t@invalid", "-c", "user.name=test", "add", "-A"],
         ["-c", "user.email=t@invalid", "-c", "user.name=test", "commit", "-qm", "fixture"],
     ):
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    return repo
+
+
+def test_a_missing_input_fails_instead_of_hashing_what_remains(tmp_path: Path) -> None:
+    """A tracked input missing from disk makes hash fail with no digest on stdout."""
+    repo = _scratch_repo(tmp_path)
+    source = repo / "cfs_mission" / "mission" / "app.c"
 
     assert _run("hash", repo).strip(), "the fixture cannot hash its own tracked file"
 
@@ -243,24 +250,20 @@ def test_the_hash_covers_the_inputs_that_change_the_binary() -> None:
         assert path in tracked, f"{path} is no longer tracked - the stamp cannot see it"
 
 
-def test_the_recorder_sizes_are_a_stamp_input() -> None:
+def test_the_recorder_sizes_are_a_stamp_input(tmp_path: Path) -> None:
     """The generated `orrery_store.h` is a hash input, so `[[store]]` capacities move the stamp."""
     from codegen.emit_store import write_header
 
+    repo = _scratch_repo(tmp_path)
+    guard = repo / "scripts" / "firmware.sh"
     header = "cfs_mission/mission/orrery_defs/inc/orrery_store.h"
-    assert header in _guard("inputs").stdout.split(), "the recorder table left the input set"
-
-    had = (REPO / header).read_text(encoding="utf-8") if (REPO / header).exists() else None
-    try:
-        write_header(None)  # default: no vehicle has a recorder
-        quiet = _guard("hash").stdout.strip()
-        write_header(REPO / "sim" / "scenarios" / "camera_record.toml")
-        assert _guard("hash").stdout.strip() != quiet, "the stamp ignored a recorder size"
-    finally:
-        if had is not None:
-            (REPO / header).write_text(had, encoding="utf-8")
-        else:
-            (REPO / header).unlink(missing_ok=True)
+    write_header(None, repo / header)  # default: no vehicle has a recorder
+    assert header in _run("inputs", repo, guard=guard).split(), (
+        "the recorder table left the input set"
+    )
+    quiet = _run("hash", repo, guard=guard).strip()
+    write_header(REPO / "sim" / "scenarios" / "camera_record.toml", repo / header)
+    assert _run("hash", repo, guard=guard).strip() != quiet, "the stamp ignored a recorder size"
 
 
 def test_an_unstamped_tree_is_refused(tmp_path: Path) -> None:
@@ -409,28 +412,30 @@ def test_the_eds_archive_is_rebuilt_when_the_xml_moves(tmp_path: Path) -> None:
 
 def test_a_vehicle_stamp_hashes_its_own_fragment(tmp_path: Path) -> None:
     """With ORRERY_VEHICLE set, the hash covers that vehicle's app list, not the all-parts one."""
-    frag = REPO / "cfs_mission" / "mission" / "orrery_defs" / "mission_applist_testveh.cmake"
+    repo = _scratch_repo(tmp_path)
+    guard = repo / "scripts" / "firmware.sh"
+    defs = repo / "cfs_mission" / "mission" / "orrery_defs"
+    defs.mkdir(parents=True, exist_ok=True)
+    (defs / "mission_applist.cmake").write_text("set(ORRERY_SCENARIO_APPLIST)\n", encoding="utf-8")
+    frag = defs / "mission_applist_testveh.cmake"
     env = {"ORRERY_VEHICLE": "testveh"}
-    try:
-        frag.write_text("set(ORRERY_SCENARIO_APPLIST fcs)\n", encoding="utf-8")
-        listed = _guard("inputs", env).stdout.split()
-        assert any(p.endswith("mission_applist_testveh.cmake") for p in listed)
-        assert not any(p.endswith("defs/mission_applist.cmake") for p in listed)
-        first = _guard("hash", env).stdout
-        frag.write_text("set(ORRERY_SCENARIO_APPLIST fcs cam)\n", encoding="utf-8")
-        assert _guard("hash", env).stdout != first, "the stamp ignored a changed app list"
-    finally:
-        frag.unlink(missing_ok=True)
+    frag.write_text("set(ORRERY_SCENARIO_APPLIST fcs)\n", encoding="utf-8")
+    listed = _run("inputs", repo, env, guard).split()
+    assert any(p.endswith("mission_applist_testveh.cmake") for p in listed), listed
+    assert not any(p.endswith("defs/mission_applist.cmake") for p in listed), listed
+    first = _run("hash", repo, env, guard)
+    frag.write_text("set(ORRERY_SCENARIO_APPLIST fcs cam)\n", encoding="utf-8")
+    assert _run("hash", repo, env, guard) != first, "the stamp ignored a changed app list"
 
 
-def test_a_vehicle_stamp_without_its_fragment_refuses(tmp_path: Path) -> None:
+def test_a_vehicle_stamp_without_its_fragment_refuses() -> None:
     """A named vehicle with no app list fragment is refused."""
     missing = _guard("inputs", {"ORRERY_VEHICLE": "testveh"})
     assert missing.returncode != 0
     assert "needs its fragment" in missing.stderr
 
 
-def test_a_vehicle_name_that_names_no_build_is_refused(tmp_path: Path) -> None:
+def test_a_vehicle_name_that_names_no_build_is_refused() -> None:
     """Vehicle names that are not safe path components are refused."""
     for bad in ("Bad Name", "../outside", "chief/../deputy"):
         result = _guard("inputs", {"ORRERY_VEHICLE": bad})

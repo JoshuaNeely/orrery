@@ -40,7 +40,7 @@ def test_start_and_the_app_names_are_not_invented(haystack: str) -> None:
     """The terminal step's event text and the CFE_TBL app name exist in the cFS source."""
     assert "Execution Started" in haystack  # sc_atsrq.c: "ATS %c Execution Started"
     assert "Not Loaded" in haystack
-    assert "CFE_TBL" in haystack or "CFE_TBL" in ATS_NAME
+    assert "CFE_TBL" in haystack
 
 
 def test_the_sequence_is_a_path_that_ends_at_start() -> None:

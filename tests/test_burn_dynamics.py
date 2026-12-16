@@ -225,14 +225,9 @@ def test_truth_frame_carries_the_applied_log() -> None:
     assert float(obj["BurnId"]()) == 3.0
 
 
-def test_burn_frame_rides_the_cmd_socket_and_never_blocks() -> None:
+def test_burn_frame_rides_the_cmd_socket_and_never_blocks(link_ports: dict[str, str]) -> None:
     """A BURN frame on the cmd socket applies for exactly one tick and does not block the step."""
-    ports = {
-        "sensor": "tcp://127.0.0.1:17640",
-        "cmd": "tcp://127.0.0.1:17641",
-        "truth": "tcp://127.0.0.1:17650",
-        "echo": "tcp://127.0.0.1:17651",
-    }
+    ports = link_ports
     context = zmq.Context.instance()
     scenario = fz.ForgeScenario(BURN_TOML, lockstep=True, ack_timeout_s=2.0)
     scenario.attach_link(fz.bind_link(ports["sensor"], ports["cmd"], ports["truth"], ports["echo"]))

@@ -55,7 +55,7 @@ def test_the_real_registry_declares_exactly_the_cam_outlet() -> None:
     assert caps["cam"].rate_field == "record_rate"
 
 
-def test_real_scenarios_keep_their_rows_exact(tmp_path: Path) -> None:
+def test_real_scenarios_keep_their_rows_exact() -> None:
     """Shipped scenarios produce their expected store rows."""
     golden = {
         "camera_record.toml": [("chief", "cam", 67108864, 512)],

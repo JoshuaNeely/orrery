@@ -37,7 +37,7 @@ def test_a_recording_vehicle_lands_its_recorder(tmp_path: Path) -> None:
     assert "Written for formation_camera.toml: 1 recorder row(s)" in header
 
 
-def test_two_cameras_share_the_one_row_they_declare(tmp_path: Path) -> None:
+def test_two_cameras_share_the_one_row_they_declare() -> None:
     """Two recording cameras on one vehicle share one store row."""
     rows = store_rows(TWO_CAMERAS)
     assert [(vehicle, payload) for vehicle, payload, _, _ in rows] == [("chief", "cam")]

@@ -46,7 +46,6 @@ def test_the_header_wire_shape_is_the_v2_identity() -> None:
     assert "uint32 TimeTag_Secs" in body, "the leading half must be the WIDENED seconds"
     assert "uint16 Pad" not in body, "v1's Pad must not return: the widened seconds consumed it"
     assert "_Static_assert(sizeof(SC_AtsEntryHeader_t) == 8" in src
-    assert "_Static_assert(sizeof(SC_AtsEntryHeader_t) == 8" in src
 
 
 def test_the_sentinel_and_the_two_bus_fields_widened_with_the_rule() -> None:
@@ -116,7 +115,7 @@ def test_the_dictionary_describes_the_same_wire() -> None:
     assert hit, "AtsEntryHeader vanished from sc.xml"
     entry = hit.group(0)
     names = re.findall(r'name="(\w+)" type="([\w/]+)"', entry)
-    assert names[:1] == [("TimeTag_Secs", "BASE_TYPES/uint32")] or names[0][0] == "TimeTag_Secs"
+    assert names[:1] == [("TimeTag_Secs", "BASE_TYPES/uint32")], f"leading field: {names[:1]}"
     assert [n for n, _ in names] == ["TimeTag_Secs", "CmdNumber", "TimeTag_Frac"]
     # BASE_TYPES/uint64: edstool emits typedefs in file order, so the later atom cannot be used.
     assert 'type="BASE_TYPES/uint64" name="NextAtsTime"' in xml

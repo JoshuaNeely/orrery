@@ -65,6 +65,13 @@ class Log:
     active_rates: tuple[float, ...]
 
 
+def _replace_once(text: str, old: str, new: str) -> str:
+    """``text`` with its single ``old`` replaced; fails if ``old`` is absent or repeated."""
+    hits = text.count(old)
+    assert hits == 1, f"expected one {old!r} in {CHECK_BENCH.name}, found {hits}"
+    return text.replace(old, new)
+
+
 def _variant(
     tmp_path: Path,
     label: str,
@@ -78,9 +85,9 @@ def _variant(
     """Copy contact_window.toml with one ``[[downlinks]]`` entry and optional overrides."""
     text = CHECK_BENCH.read_text()
     if station_long is not None:
-        text = text.replace("long = 2.5", f"long = {station_long}")
+        text = _replace_once(text, "long = 2.5", f"long = {station_long}")
     if tx_power_w is not None:
-        text = text.replace("tx_power = 100.0", f"tx_power = {tx_power_w}")
+        text = _replace_once(text, "tx_power = 100.0", f"tx_power = {tx_power_w}")
     text += (
         "\n[[downlinks]]\n"
         'name = "feed"\n'

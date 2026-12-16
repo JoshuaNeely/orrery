@@ -101,7 +101,7 @@ direction_B = [0.0, -1.0, 0.0]
 position_B = [0.0, 0.0, 0.0]
 max_thrust = 5.0
 
-# --- sensing: the suite the FSW gets to know the universe through -----------
+# --- sensors -----------------------------------------------------------------
 # Gyro bias matches sim/detumble_scenario.GYRO_BIAS_RADS; bskforge seeds noise
 # from each ModelTag, so runs are deterministic.
 

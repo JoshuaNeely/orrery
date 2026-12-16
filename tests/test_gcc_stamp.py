@@ -71,7 +71,7 @@ def test_the_constants_are_one_rule_in_three_languages() -> None:
     def _define(text: str, name: str) -> int:
         found = re.search(rf"#define {name}\s+(0x[0-9A-Fa-f]+|\d+)", text)
         assert found, f"{name} is no longer a plain #define"
-        return int(found.group(1), 16)
+        return int(found.group(1), 0)
 
     header = APP_H.read_text(encoding="utf-8")
     mod = _plugin_module()

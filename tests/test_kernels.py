@@ -27,9 +27,7 @@ def test_the_report_covers_basilisks_own_default_set() -> None:
         assert error in ("", "absent"), f"{name}: unexpected {error!r}"
 
 
-def test_a_failed_fetch_is_a_line_not_a_traceback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_failed_fetch_is_a_line_not_a_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
     """A failed fetch is reported per kernel without raising."""
 
     def boom(member: object) -> Path:

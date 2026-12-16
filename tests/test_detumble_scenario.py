@@ -29,17 +29,6 @@ pytestmark = [
 ]
 
 
-@pytest.fixture()
-def link_ports() -> dict[str, str]:
-    """Loopback endpoints that do not collide with a running mission's link ports."""
-    return {
-        "sensor": "tcp://127.0.0.1:17580",
-        "cmd": "tcp://127.0.0.1:17581",
-        "truth": "tcp://127.0.0.1:17590",
-        "echo": "tcp://127.0.0.1:17591",
-    }
-
-
 def _subscribe(context: zmq.Context, endpoint: str, topic: str) -> zmq.Socket:
     sock = context.socket(zmq.SUB)
     sock.connect(endpoint)
@@ -88,7 +77,7 @@ def test_sensor_frame_reports_the_gyro_not_the_truth() -> None:
     assert np.linalg.norm(residual) > 0.0
 
 
-def test_published_frames_are_eds_link_frames(tmp_path: object, link_ports: dict[str, str]) -> None:
+def test_published_frames_are_eds_link_frames(link_ports: dict[str, str]) -> None:
     """SENSOR/CMD/TRUTH carry BSK_LINK containers, decodable by the EdsLib database."""
     scenario = dz.DetumbleScenario(control_period_s=0.2)
     scenario.attach_link(

@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
@@ -19,6 +21,21 @@ ENGINE = {"sync", "truth-chief", "truth-deputy", "world"}
 # compose.yml requires the host ids, so real-parser calls pass them as scripts/fleet.sh does.
 IDS = {**os.environ, "ORRERY_UID": str(os.getuid()), "ORRERY_GID": str(os.getgid())}
 NO_IDS = {k: v for k, v in os.environ.items() if k not in ("ORRERY_UID", "ORRERY_GID")}
+
+
+def _compose_available() -> bool:
+    """Whether ``docker compose`` runs on this host."""
+    if shutil.which("docker") is None:
+        return False
+    probe = subprocess.run(
+        ["docker", "compose", "version"], capture_output=True, check=False, timeout=30
+    )
+    return probe.returncode == 0
+
+
+needs_compose = pytest.mark.skipif(
+    not _compose_available(), reason="docker compose is not available on this host"
+)
 
 
 def requires_host_ids(user: str) -> bool:
@@ -218,6 +235,7 @@ def test_cosmos_is_absent_from_the_stack_document() -> None:
     assert "image:" in text  # sanity: services exist to inspect
 
 
+@needs_compose
 def test_compose_itself_accepts_the_document() -> None:
     """Docker compose accepts compose.yml with host ids set and refuses it without them."""
     subprocess.run(
@@ -238,6 +256,7 @@ def test_compose_itself_accepts_the_document() -> None:
     assert "ORRERY_UID" in refused.stderr + refused.stdout
 
 
+@needs_compose
 def test_bash_actually_sees_the_loop_compose_does_not_eat_it() -> None:
     """The mission loop variable survives compose interpolation as `$$v`."""
     out = subprocess.run(
@@ -275,6 +294,7 @@ def test_the_init_builds_named_fleet_firmware_and_each_vehicle_mounts_its_own() 
         ), f"{vehicle} would mount a build no one built for it"
 
 
+@needs_compose
 def test_an_unnamed_vehicle_list_refuses_instead_of_building_the_all_parts_build() -> None:
     """An empty ORRERY_VEHICLES makes the mission init fail and point at scripts/fleet.sh."""
     out = subprocess.run(

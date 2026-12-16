@@ -15,8 +15,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 REPO = Path(__file__).resolve().parents[1]
 BXML = REPO / "cfs_mission" / "mission" / "orrery_defs" / "eds" / "bsk_link.xml"
 CXML = REPO / "cfs_mission" / "mission" / "orrery_defs" / "eds" / "cam.xml"
@@ -198,7 +196,3 @@ def test_the_snap_scenario_declares_its_own_check() -> None:
     assert any(row["parent"] == cams[0]["parent"] for row in facts["store"]), (
         "an open outlet with no sized recorder"
     )
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q"]))

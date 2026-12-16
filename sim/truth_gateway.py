@@ -24,7 +24,7 @@ from codegen.eds2cosmos import (
     TRUTH_LINK_PACKET_ID,
     TRUTH_PACKET_ID,
 )
-from sim.fleet import ports
+from sim.fleet import Ports, ports
 from sim.lockstep import TOPIC_TRUTH, TOPIC_TRUTH_CONTACT
 
 assert TRUTH_HEADER_BYTES == 4  # length field counts octets after the 4-byte header
@@ -94,9 +94,9 @@ def build_frame(payload: bytes, packet_id: int = TRUTH_PACKET_ID) -> bytes:
 class TruthGateway:
     """One ZMQ subscriber in, N TCP clients out, per vehicle."""
 
-    def __init__(self, instance: int, name: str = "") -> None:
-        """Bind the truth TCP port and connect this instance's ZMQ truth PUB."""
-        block = ports(instance)
+    def __init__(self, instance: int, name: str = "", block: Ports | None = None) -> None:
+        """Bind the truth TCP port and connect the ZMQ truth PUB of ``block`` or the instance."""
+        block = block or ports(instance)
         self.label = name or f"instance{instance}"
         self.frames = 0
         self.stray_bytes = 0
