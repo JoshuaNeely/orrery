@@ -21,6 +21,7 @@ def test_spacecraft_fly_in_block_order_on_their_slot_s_ports() -> None:
         env = v.core_env("world")
         assert env["ORRERY_TLM_PORT"] == str(ports(v.slot).downlink)
         assert env["ORRERY_CMD_PORT"] == str(ports(v.slot).uplink)
+        assert env["ORRERY_CF_PORT"] == str(ports(v.slot).cfdp)
         assert env["ORRERY_ZMQ_SENSOR_ENDPOINT"] == f"tcp://world:{ports(v.slot).sensor}"
 
 

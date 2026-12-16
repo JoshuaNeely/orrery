@@ -1,7 +1,8 @@
 """Fleet addressing: port blocks and derived identity.
 
 Instance N = ``[[spacecraft]]`` block index. Ground: telemetry 5050+2N, uplink
-5051+2N, truth TCP 5150+2N. Link: sensor 5580+20N, cmd 5581+20N, truth 5590+20N,
+5051+2N, skipping 5060-5061 (slot 0's CFDP port), truth TCP 5150+2N. CFDP: 5060 for
+instance 0, 5300+N for the rest. Link: sensor 5580+20N, cmd 5581+20N, truth 5590+20N,
 echo 5591+20N. COSMOS targets: SAT_<NAME>, TRUTH_<SUFFIX>.
 """
 
@@ -13,8 +14,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 GROUND_BASE = 5050
+# cf_tcp on instance 0, which COSMOS's CFDP interface dials; no ground port uses it.
+CFDP_GROUND_PORT = 5060
+# cf_tcp on every other instance, unique so cores sharing a flight computer never clash.
+CFDP_BASE = 5300
 LINK_BASE = 5580
-# Above the highest flight ground port (5113 for 32 vehicles).
+# Above the highest flight ground port (5115 for 32 vehicles).
 TRUTH_GROUND_BASE = 5150
 GROUND_STRIDE = 2
 LINK_STRIDE = 20
@@ -31,6 +36,7 @@ class Ports:
     truth: int
     echo: int
     truth_tcp: int
+    cfdp: int
 
     @property
     def sensor_endpoint(self) -> str:
@@ -63,6 +69,8 @@ def ports(instance: int) -> Ports:
     if instance < 0:
         raise ValueError(f"instance must be >= 0, got {instance}")
     ground = GROUND_BASE + GROUND_STRIDE * instance
+    if ground >= CFDP_GROUND_PORT:
+        ground += GROUND_STRIDE
     link = LINK_BASE + LINK_STRIDE * instance
     return Ports(
         downlink=ground,
@@ -73,6 +81,7 @@ def ports(instance: int) -> Ports:
         echo=link + 11,
         # Separate block so a truth port never collides with a flight port.
         truth_tcp=TRUTH_GROUND_BASE + GROUND_STRIDE * instance,
+        cfdp=CFDP_GROUND_PORT if instance == 0 else CFDP_BASE + instance,
     )
 
 
@@ -140,7 +149,7 @@ def add_link_args(parser: argparse.ArgumentParser) -> None:
         "--instance",
         type=int,
         default=0,
-        help="fleet port block: downlink 5050+2N, link farm 5580+20N",
+        help="fleet port block: downlink 5050+2N (skipping 5060), link farm 5580+20N",
     )
     parser.add_argument(
         "--sensor-endpoint", default=None, help="default: this instance's sensor port"

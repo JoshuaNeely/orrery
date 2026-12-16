@@ -17,9 +17,6 @@ import yaml
 
 from sim.fleet import ports
 
-# cf_tcp's default port (cf_tcp_app.h), which COSMOS's CFDP_INT dials on slot 0.
-CF_TCP_PORT = 5060
-
 REPO = Path(__file__).resolve().parents[1]
 DOC = yaml.safe_load((REPO / "compose.yml").read_text())
 SERVICES = DOC["services"]
@@ -86,7 +83,7 @@ def test_each_flight_computer_publishes_its_slots_ground_ports() -> None:
         for slot in range(index * slots, (index + 1) * slots):
             want |= {ports(slot).downlink, ports(slot).uplink}
             if slot == 0:
-                want.add(CF_TCP_PORT)
+                want.add(ports(slot).cfdp)
         assert _published(SERVICES[name]) == want, f"{name} publishes the wrong ground ports"
 
 

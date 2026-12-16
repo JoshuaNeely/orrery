@@ -1,0 +1,538 @@
+# Twenty satellites flying in one train, like a constellation batch shortly after
+# deployment: 550 km, 53 deg, ~1.8 km apart along-track. Semi-major axes step by
+# 10 m, so the train spreads by ~0.5 km per orbit, and node offsets give each
+# satellite up to ~450 m of cross-track motion. Every satellite runs its own cFS
+# core, so the deployment needs 20 flight slots (compose.yml offers 24).
+#
+#   uv run python -m control run sat_train
+
+[simulation]
+name = "orrery satellite train (20 spacecraft, LEO)"
+duration = 6000.0
+
+[simulation.dt]
+dynamics = 0.5
+fsw = 1.0
+
+[world]
+central_body = "earth"
+
+[[spacecraft]]
+name = "sat01"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928042.0
+e = 0.0
+i = 53.0
+raan = 29.9960
+omega = 0.0
+trueAnomaly = 0.2850
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat02"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928052.0
+e = 0.0
+i = 53.0
+raan = 30.0000
+omega = 0.0
+trueAnomaly = 0.2700
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat03"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928062.0
+e = 0.0
+i = 53.0
+raan = 30.0040
+omega = 0.0
+trueAnomaly = 0.2550
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat04"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928072.0
+e = 0.0
+i = 53.0
+raan = 29.9960
+omega = 0.0
+trueAnomaly = 0.2400
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat05"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928082.0
+e = 0.0
+i = 53.0
+raan = 30.0000
+omega = 0.0
+trueAnomaly = 0.2250
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat06"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928092.0
+e = 0.0
+i = 53.0
+raan = 30.0040
+omega = 0.0
+trueAnomaly = 0.2100
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat07"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928102.0
+e = 0.0
+i = 53.0
+raan = 29.9960
+omega = 0.0
+trueAnomaly = 0.1950
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat08"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928112.0
+e = 0.0
+i = 53.0
+raan = 30.0000
+omega = 0.0
+trueAnomaly = 0.1800
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat09"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928122.0
+e = 0.0
+i = 53.0
+raan = 30.0040
+omega = 0.0
+trueAnomaly = 0.1650
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat10"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928132.0
+e = 0.0
+i = 53.0
+raan = 29.9960
+omega = 0.0
+trueAnomaly = 0.1500
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat11"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928142.0
+e = 0.0
+i = 53.0
+raan = 30.0000
+omega = 0.0
+trueAnomaly = 0.1350
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat12"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928152.0
+e = 0.0
+i = 53.0
+raan = 30.0040
+omega = 0.0
+trueAnomaly = 0.1200
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat13"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928162.0
+e = 0.0
+i = 53.0
+raan = 29.9960
+omega = 0.0
+trueAnomaly = 0.1050
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat14"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928172.0
+e = 0.0
+i = 53.0
+raan = 30.0000
+omega = 0.0
+trueAnomaly = 0.0900
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat15"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928182.0
+e = 0.0
+i = 53.0
+raan = 30.0040
+omega = 0.0
+trueAnomaly = 0.0750
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat16"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928192.0
+e = 0.0
+i = 53.0
+raan = 29.9960
+omega = 0.0
+trueAnomaly = 0.0600
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat17"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928202.0
+e = 0.0
+i = 53.0
+raan = 30.0000
+omega = 0.0
+trueAnomaly = 0.0450
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat18"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928212.0
+e = 0.0
+i = 53.0
+raan = 30.0040
+omega = 0.0
+trueAnomaly = 0.0300
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat19"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928222.0
+e = 0.0
+i = 53.0
+raan = 29.9960
+omega = 0.0
+trueAnomaly = 0.0150
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft]]
+name = "sat20"
+
+[spacecraft.hub]
+mass = 260.0
+
+[spacecraft.hub.inertia]
+ixx = 120.0
+iyy = 180.0
+izz = 230.0
+
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6928232.0
+e = 0.0
+i = 53.0
+raan = 30.0000
+omega = 0.0
+trueAnomaly = 0.0000
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]

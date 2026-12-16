@@ -45,7 +45,9 @@ Spacecraft *n* of a scenario flies in slot *n*, so its ground ports are the ones
 *n* publishes them. One container per spacecraft is `K=1`; one container for
 every spacecraft is a single `fsw-0` with `K` at the fleet size. cFS cores share
 a container safely: OSAL names message queues by process id, and the PSP keys
-shared memory off files in the core's working directory.
+shared memory off files in the core's working directory, and each core's ports,
+CFDP included, are its own. The default deployment offers 24 slots, 12 on each of
+`fsw-0` and `fsw-1`.
 
 A scenario with more spacecraft than there are slots is refused before anything
 starts. One run flies at a time per deployment.

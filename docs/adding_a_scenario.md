@@ -42,8 +42,8 @@ New scenarios also need to:
   targets `SAT_CHIEF` and `TRUTH_CHIEF` and the startup table
   `cfe_es_startup.chief.scr`. Names must be unique.
 - The **block position** sets ports: block 0 uses telemetry `5050`, uplink
-  `5051` and sensor `5580`; block *N* uses `5050+2N` and `5580+20N`
-  (`sim/fleet.py`). Reordering blocks reassigns ports.
+  `5051` and sensor `5580`; block *N* uses `5050+2N` (skipping `5060`) and
+  `5580+20N` (`sim/fleet.py`). Reordering blocks reassigns ports.
 - The **file stem** names the run for `status` and `down`.
 
 ## 3. Mount hardware per spacecraft

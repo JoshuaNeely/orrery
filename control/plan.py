@@ -51,6 +51,7 @@ class VehiclePlan:
         return {
             "ORRERY_TLM_PORT": str(self.ports.downlink),
             "ORRERY_CMD_PORT": str(self.ports.uplink),
+            "ORRERY_CF_PORT": str(self.ports.cfdp),
             "ORRERY_ZMQ_SENSOR_ENDPOINT": f"tcp://{world_host}:{self.ports.sensor}",
             "ORRERY_ZMQ_CMD_ENDPOINT": f"tcp://{world_host}:{self.ports.link_cmd}",
         }

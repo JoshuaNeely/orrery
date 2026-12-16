@@ -19,8 +19,9 @@ name = "relay"          # -> COSMOS targets SAT_RELAY and TRUTH_RELAY
 # ... copy the deputy block's [spacecraft.*] sections
 ```
 
-Ports for block N (`sim/fleet.py`): telemetry `5050+2N`, uplink `5051+2N`,
-truth TCP `5150+2N`, sensor `5580+20N`, command `5581+20N`, truth ZMQ
+Ports for block N (`sim/fleet.py`): telemetry `5050+2N`, uplink `5051+2N`
+(from block 5 on, two higher: `5060` and `5061` belong to block 0's CFDP link),
+CFDP `5300+N` (block 0: `5060`), truth TCP `5150+2N`, sensor `5580+20N`, command `5581+20N`, truth ZMQ
 `5590+20N`. The third block (N=2) gets telemetry `5054`, uplink `5055`, truth
 TCP `5154`, sensor `5620` and command `5621`.
 

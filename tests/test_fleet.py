@@ -38,6 +38,7 @@ def test_instance_zero_is_the_legacy_port_set() -> None:
     assert p.echo_endpoint == "tcp://*:5591"
     assert p.echo_dial == "tcp://127.0.0.1:5591"
     assert p.truth_tcp == 5150
+    assert p.cfdp == 5060
 
 
 def test_port_blocks_never_collide_across_the_fleet() -> None:
@@ -53,6 +54,7 @@ def test_port_blocks_never_collide_across_the_fleet() -> None:
             "truth",
             "echo",
             "truth_tcp",
+            "cfdp",
         ):
             value = getattr(p, field)
             label = f"{field}@{n}"
