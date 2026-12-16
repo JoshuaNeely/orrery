@@ -174,15 +174,19 @@ class ForgeBody(CameraMixin, EffectorMixin, FrameMixin):
     def declared_equipment(self, override: dict[str, bool] | None = None) -> int:
         """Return this vehicle's installed-equipment bitmask.
 
-        A row is set when the scenario declares any bskforge type it covers; contact is set
-        by a ground-station reference. ``override`` forces rows on or off for acceptance tests.
+        A row is set when the scenario declares any bskforge type it covers; contact and
+        authority, which have no bskforge type, are set when the vehicle has them.
+        ``override`` forces rows on or off for acceptance tests.
         """
-        return declared_mask(
-            self.installed_types,
-            override,
-            EQUIPMENT_ROWS,
-            claims=("contact",) if self.has_sim_contact else (),
-        )
+        claims = [
+            name
+            for name, present in (
+                ("contact", self.has_sim_contact),
+                ("authority", self.has_authority_table),
+            )
+            if present
+        ]
+        return declared_mask(self.installed_types, override, EQUIPMENT_ROWS, claims=claims)
 
     def equipment_manifest_bytes(
         self,

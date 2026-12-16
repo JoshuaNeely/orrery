@@ -17,6 +17,7 @@ from sim.forge_scenario import resolve_equipment_knobs
 from sim.lockstep import OBSERVER_TOPICS, TOPIC_EQUIPMENT
 from sim.parts import (
     REPO,
+    equipment_bit,
     frame_rows,
     load_registry,
     registry_digest,
@@ -265,3 +266,23 @@ def test_the_equipment_report_crosses_only_on_change() -> None:
     hk_dir = REPO / "cfs_mission/mission/apps/obc_hk/fsw/src"
     assert "BSK_LINK_EQUIPMENT_STATE_TLM_MID" in (hk_dir / "obc_hk_app.c").read_text()
     assert "orrery_equipment_types.h" in (hk_dir / "obc_hk_app.h").read_text()
+
+
+@pytest.mark.parametrize("scenario", ["chief", "burn", "pair_ops"])
+def test_every_streamed_row_is_declared(scenario: str, tmp_path: Path) -> None:
+    """Each row a vehicle streams is set in the equipment mask it declares."""
+    from sim.forge_scenario import STREAM_FACTS, ForgeFleet
+
+    # no_display = true makes InitializeSimulation wait for a Vizard handshake.
+    text = (REPO / "sim" / "scenarios" / f"{scenario}.toml").read_text()
+    path = tmp_path / f"{scenario}.toml"
+    path.write_text(text.replace("no_display = true\n", ""))
+    world = ForgeFleet(path, lockstep=False)
+    for body in world.bodies:
+        declared = body.declared_equipment()
+        for row in ROWS:
+            if STREAM_FACTS[row.presence](body):
+                assert declared & equipment_bit(row.name), (
+                    f"{scenario}/{body.name}: streams {row.name!r} but declares "
+                    f"mask {declared:#x} without it"
+                )
