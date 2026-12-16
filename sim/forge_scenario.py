@@ -298,6 +298,42 @@ def restore_effector_order(sim: Any, ext_ft: Any) -> None:  # noqa: ANN401 - SWI
 PLANT_FSW_SECTIONS = frozenset({"estimator", "guidance", "control", "allocation", "translation"})
 
 
+#: Who commands an effector. The law a plant declares boots in charge of what it
+#: commands; a handover moves an effector between these two and nothing else.
+AUTHORITY_ONBOARD = "onboard"
+AUTHORITY_GROUND = "ground"
+
+#: The effectors a handover may name. Each row says which FSW section arms the
+#: effector, and which output of the built law chain commands it today: the
+#: pointing law hands its torque to the allocation module, the hold law to the
+#: firing logic. A plant whose law writes somewhere else - a hold law with force
+#: authority, an attitude law allocated to nozzles - verifies to nothing, and the
+#: door reports ``unsupported`` instead of guessing where to point.
+AUTHORITY_EFFECTORS = {
+    "wheels": ("control", "allocation", "rwMotorTorqueOutMsg"),
+    "nozzles": ("translation", "thruster_firing", "onTimeOutMsg"),
+}
+
+
+def _hill_error_m(station: Truth, other: Truth, hold_H: Iterable[float]) -> float:
+    """``other``'s distance from ``hold_H``, the point it means to keep in ``station``'s Hill frame.
+
+    Components in the order the hold law's own frame uses them: radial,
+    along-track, normal. The error and not the range: the pair sits 100 m apart
+    and the law's band is tens of centimetres, so a raw distance refuses every
+    grant.
+    """
+    radial = np.asarray(station.r_bn_n, dtype=float)
+    velocity = np.asarray(station.v_bn_n, dtype=float)
+    radial = radial / np.linalg.norm(radial)
+    normal = np.cross(radial, velocity)
+    normal = normal / np.linalg.norm(normal)
+    along = np.cross(normal, radial)
+    delta = np.asarray(other.r_bn_n, dtype=float) - np.asarray(station.r_bn_n, dtype=float)
+    offset_H = np.array([delta @ radial, delta @ along, delta @ normal])
+    return float(np.linalg.norm(offset_H - np.asarray(hold_H, dtype=float)))
+
+
 def _reject_fsw(sc_cfg: Any, scenario_path: str | Path) -> None:  # noqa: ANN401 - bskforge model
     """Per vehicle: a control law is flight software unless the plant names it.
 
@@ -426,7 +462,35 @@ class ForgeBody:
         fsw = sc_cfg.fsw
         self._attitude_law = fsw.control.type if fsw is not None and fsw.control else None
         self._hold_law = fsw.translation.type if fsw is not None and fsw.translation else None
-        self._torque_stats = {"refused_plant_law": 0}
+        self._torque_stats = {"refused_plant_law": 0, "honoured": 0}
+        # Who commands each effector, and what the ground has asked for since.
+        # The plant's declared law boots in charge of what it commands; a mode
+        # command moves an effector between the two owners, at a tick boundary.
+        # Only mounted effectors are listed: a vehicle with no nozzles reports
+        # nothing about nozzles, so the ground never reads "off" for hardware
+        # that is not there.
+        self._authority = {
+            group: AUTHORITY_ONBOARD if law is not None else AUTHORITY_GROUND
+            for group, law, mounted in (
+                ("wheels", self._attitude_law, bundle.rw is not None),
+                ("nozzles", self._hold_law, bundle.thruster is not None),
+            )
+            if mounted
+        }
+        self._hold_band_m = (
+            float(fsw.translation.outer_m) if fsw is not None and fsw.translation else None
+        )
+        self._mode_stats: dict[str, int] = {
+            "handovers": 0,
+            "refused_no_hardware": 0,
+            "refused_no_law": 0,
+            "refused_unsupported": 0,
+            "refused_out_of_band": 0,
+            "refused_same": 0,
+        }
+        # The error the last hold grant accepted, so the bench reads the number the
+        # door checked instead of re-arguing the band from memory.
+        self._offset_at_grant: float | None = None
         if self._attitude_law is not None:
             print(
                 f"{self.name}: wheels flown by [spacecraft.fsw.control] "
@@ -536,6 +600,21 @@ class ForgeBody:
             )
             if self._plumes is not None:
                 print(f"viz: {self.name} nozzle cluster registered with the recorder")
+
+        # A handover needs both owners of an effector's command input. The law's
+        # side is read back from the wiring bskforge already did - an input says
+        # whom it is subscribed to - so a plant whose law writes somewhere else
+        # records nothing and the door refuses with "unsupported" instead of
+        # pointing the effector at a message nobody publishes.
+        self._law_source: dict[str, Any] = {}
+        for group, (_, role, output) in AUTHORITY_EFFECTORS.items():
+            if self._authority.get(group) != AUTHORITY_ONBOARD:
+                continue
+            module = bundle.fsw.get(role)
+            source = getattr(module, output, None) if module is not None else None
+            inlet = self._effector_inlet(group)
+            if source is not None and inlet is not None and inlet.isSubscribedTo(source):
+                self._law_source[group] = source
 
         # Access verdicts (contact rung): the ground-station registry fits one
         # Basilisk groundLocation per referenced site, and the module's per-
@@ -1383,18 +1462,20 @@ class ForgeBody:
         axis-aligned sets this mission flies, the projection is the identity.
         """
         values = torque.astype(float).tolist()
-        if self._attitude_law is not None:
-            # The declared law commands the effector; the bus answer still
-            # gated this tick, it just moves nothing. Counted, never quietly
+        if self._authority.get("wheels") == AUTHORITY_ONBOARD:
+            # The plant's law commands the wheels; the bus answer still gated
+            # this tick, it just moves nothing. Counted, never quietly
             # dropped: a bench that cannot see the displacement reads a
             # law that holds as a law that never fires.
             self._torque_stats["refused_plant_law"] += 1
-        elif self._motor_msg is not None:
-            self._motor_msg.write(
-                messaging.ArrayMotorTorqueMsgPayload(motorTorque=[-v for v in values])
-            )
         else:
-            self._torque_msg.write(messaging.CmdTorqueBodyMsgPayload(torqueRequestBody=values))
+            if self._motor_msg is not None:
+                self._motor_msg.write(
+                    messaging.ArrayMotorTorqueMsgPayload(motorTorque=[-v for v in values])
+                )
+            else:
+                self._torque_msg.write(messaging.CmdTorqueBodyMsgPayload(torqueRequestBody=values))
+            self._torque_stats["honoured"] += 1
         if self._eyes:
             # The knowledge channel's attitude truth rides the same door:
             # every camera's horizonOpNav reads the LAST-written NavAttMsg on
@@ -1683,8 +1764,8 @@ class ForgeBody:
         never what was asked. The craft's claim is fcs HK's business; the
         difference between the two is a bench finding, not an input here.
         """
-        if self._hold_law is not None:
-            # The nozzles exist and the door is closed: a declared hold law
+        if self._authority.get("nozzles") == AUTHORITY_ONBOARD:
+            # The nozzles exist and the door is closed: a hold law in command
             # allocates them every decision interval, and a burn written over
             # the same message would fight it for one effector.
             self._burn_stats["refused_hold_law"] += 1
@@ -1772,9 +1853,109 @@ class ForgeBody:
             laws["nozzles"] = self._hold_law
         return laws
 
+    def _effector_inlet(self, group: str) -> Any:  # noqa: ANN401 - Basilisk message reader
+        """The effector's command input: the one wire a handover can re-point."""
+        if group == "wheels":
+            return self.bundle.rw.effector.rwMotorCmdInMsg if self.bundle.rw is not None else None
+        thruster = self.bundle.thruster
+        return thruster.effector.cmdsInMsg if thruster is not None else None
+
+    def _repoint(self, group: str, to_law: bool) -> None:
+        """Point one effector's command input at the plant's law or at the rig.
+
+        An input has one publisher, so this call is the whole handover: from the
+        next scan the effector obeys whoever this named. The law's own task keeps
+        running either way, which is what makes the hand-back warm - and what
+        keeps the law's recorders writing a demand that is not being flown.
+        """
+        inlet = self._effector_inlet(group)
+        assert inlet is not None  # the caller refused an unmounted effector
+        inlet.subscribeTo(self._law_source[group] if to_law else self._rig_command(group))
+
+    def _rig_command(self, group: str) -> Any:  # noqa: ANN401 - Basilisk message
+        """The message the ground writes for this effector."""
+        return self._motor_msg if group == "wheels" else self._burn_msg
+
+    def _zero_rig_command(self, group: str) -> None:
+        """Write a benign command on the rig's message before the effector reads it.
+
+        An input keeps its last payload, so a handover that did not zero first
+        inherits a stale demand: the last torque the rig sent before the law took
+        charge, or a nozzle firing on the law's final tick.
+        """
+        msg = self._rig_command(group)
+        assert msg is not None  # the caller refused an effector the vehicle does not mount
+        if group == "wheels":
+            msg.write(messaging.ArrayMotorTorqueMsgPayload(motorTorque=[0.0, 0.0, 0.0]))
+            return
+        devices = self._thruster_umax
+        assert devices is not None  # a nozzle message and its device count mount together
+        payload = messaging.THRArrayOnTimeCmdMsgPayload()  # ty: ignore[not-callable]
+        payload.OnTimeRequest = [0.0] * len(devices)
+        msg.write(payload, macros.sec2nano(self.sim_time_s))
+
+    def request_authority(self, group: str, wanted: str, *, offset_m: float | None = None) -> str:
+        """Hand one effector to the plant's law or to the ground; return the reason.
+
+        Only a hold grant carries a precondition: beyond the band its own
+        ``outer_m`` declares, the law fires at full authority and does not arrive,
+        so a grant there would order a burn the plant has no intention of closing.
+        A pointing grant is not refused on error size: measured over hand-backs from
+        0.03 to 0.61 deg of pointing error, the largest single-tick wheel change is
+        0.057 rad/s, so there the question is time and not authority.
+
+        Returns the verdict string; a grant is idempotent in effect and refused as
+        ``same``, so a bench that re-asserts a mode reads a no-op and not a second
+        handover.
+        """
+        if group not in AUTHORITY_EFFECTORS:
+            raise ForgeError(f"{self.name}: no effector group {group!r} to hand over")
+        if self._rig_command(group) is None:
+            self._mode_stats["refused_no_hardware"] += 1
+            return "no_hardware"
+        law = self._attitude_law if group == "wheels" else self._hold_law
+        if wanted == self._authority[group]:
+            self._mode_stats["refused_same"] += 1
+            return "same"
+        if law is None:
+            self._mode_stats["refused_no_law"] += 1
+            return "no_law"
+        # Either direction needs the law's own wire: a law that commands the
+        # effector somewhere else - a hold law with force authority, an attitude
+        # law allocated to nozzles - keeps pushing the vehicle while the effector
+        # answers the ground. Refusing is the only answer that moves nothing.
+        if group not in self._law_source:
+            self._mode_stats["refused_unsupported"] += 1
+            return "unsupported"
+        if (
+            wanted == AUTHORITY_ONBOARD
+            and group == "nozzles"
+            and (self._hold_band_m is None or offset_m is None or offset_m > self._hold_band_m)
+        ):
+            self._mode_stats["refused_out_of_band"] += 1
+            return "out_of_band"
+        if wanted == AUTHORITY_GROUND:
+            self._zero_rig_command(group)
+        self._repoint(group, to_law=wanted == AUTHORITY_ONBOARD)
+        self._authority[group] = wanted
+        self._mode_stats["handovers"] += 1
+        if group == "nozzles":
+            self._offset_at_grant = offset_m
+        return "granted"
+
+    @property
+    def authority(self) -> dict[str, str]:
+        """Which side commands each effector right now."""
+        return dict(self._authority)
+
+    @property
+    def mode_stats(self) -> dict[str, int | float | None]:
+        """Handovers and refusals by cause, plus the error the last hold grant accepted."""
+        return {**self._mode_stats, "offset_m_at_grant": self._offset_at_grant}
+
     @property
     def torque_stats(self) -> dict[str, int]:
-        """Ticks where a plant law held the effector and the bus answer moved nothing."""
+        """Bus torque ticks flown, and ticks a plant law held the effector instead."""
         return dict(self._torque_stats)
 
     @property
@@ -2377,6 +2558,25 @@ class ForgeFleet:
     def run_to(self, sim_time_s: float) -> None:
         """Advance the shared world, one check-everyone tick per control period."""
         self._rig.run_to(sim_time_s)
+
+    def request_authority(self, vehicle: str, group: str, wanted: str) -> str:
+        """Hand one of a vehicle's effectors to its law or to the ground.
+
+        The hold band is a distance in the target vehicle's Hill frame, and a
+        body sees only its own state: the fleet is who can measure it.
+        """
+        body = next((b for b in self.bodies if b.name == vehicle), None)
+        if body is None:
+            raise ForgeError(f"fleet has no vehicle {vehicle!r}")
+        offset_m: float | None = None
+        fsw_cfg = body.bundle.config.fsw
+        if group == "nozzles" and fsw_cfg is not None and fsw_cfg.translation is not None:
+            named = fsw_cfg.translation.target
+            sister = next((b for b in self.bodies if b.name == named), None)
+            if sister is None:
+                raise ForgeError(f"{vehicle}: hold target {named!r} is not in this fleet")
+            offset_m = _hill_error_m(sister.truth(), body.truth(), fsw_cfg.translation.hold_H)
+        return body.request_authority(group, wanted, offset_m=offset_m)
 
     @property
     def rig(self) -> LockstepRig:
