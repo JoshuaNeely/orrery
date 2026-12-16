@@ -46,7 +46,9 @@ own ports. Two init services run first:
    `cfs_mission/cfs.lock`, builds each spacecraft's firmware
    (`cfs_mission/mission/build-<vehicle>`) from the app list its scenario
    implies, and stamps it with a hash of its sources. Unchanged builds are
-   reused.
+   reused, and earlier builds are cached by stamp, so returning to a
+   scenario swaps its firmware back in instead of compiling
+   (`scripts/firmware_cache.sh`).
 2. **`sync`** builds the Basilisk image, installs `uv.lock` into the engine
    volume, and builds the EdsLib Python binding.
 

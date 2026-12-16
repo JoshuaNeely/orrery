@@ -28,7 +28,8 @@ DURATION="${DURATION:-600}"
 RENDERER="${RENDERER:-scryer}"
 export SCRYER_BIN="${SCRYER_BIN:-}"
 export SCRYER_ARGS="${SCRYER_ARGS:-}"
-# Each vehicle flies its own build at cfs_mission/mission/build-<vehicle>.
+# Each vehicle flies its own build at cfs_mission/mission/build-<vehicle>; earlier
+# builds wait in cfs_mission/mission/firmware-cache (scripts/firmware_cache.sh).
 FLEET=()
 STEM=""
 cd "$REPO"
@@ -221,22 +222,32 @@ scenario_up() {
     # remove host logs left by pre-compose launches
     rm -f "$STATE_DIR"/fleet_*_truth.log "$STATE_DIR/fleet_${STEM}_sim.log"
 
-    # One cFE startup table per vehicle, written into that vehicle's build
-    # (docs/what_the_scenario_rules.md); the boot wait below checks it was used.
-    local _fact _v
-    for _fact in "${FLEET[@]}"; do
-        _v="${_fact%% *}"
-        uv run python -m codegen.emit_startup --scenario "$SCENARIO" --vehicle "$_v" \
-            --write "cfs_mission/mission/build-$_v/exe/cpu1/cf" || return 1
-    done
-
     # Per-vehicle app list and store sizes; both are provenance stamp inputs.
+    local _fact _v _picked
     for _fact in "${FLEET[@]}"; do
         _v="${_fact%% *}"
         uv run python -m codegen.emit_applist --scenario "$SCENARIO" \
             --vehicle "$_v" || return 1
     done
     uv run python -m codegen.emit_store --scenario "$SCENARIO" || return 1
+
+    # Put each vehicle's cached build for these inputs in place, or keep the
+    # current one for an incremental rebuild (scripts/firmware_cache.sh).
+    for _fact in "${FLEET[@]}"; do
+        _v="${_fact%% *}"
+        _picked="$(bash scripts/firmware_cache.sh select "$_v")" || return 1
+        case "$_picked" in
+            cached*) echo "[${_v}] firmware: cached build ${_picked#cached } swapped in" ;;
+        esac
+    done
+
+    # One cFE startup table per vehicle, written into that vehicle's build
+    # (docs/what_the_scenario_rules.md); the boot wait below checks it was used.
+    for _fact in "${FLEET[@]}"; do
+        _v="${_fact%% *}"
+        uv run python -m codegen.emit_startup --scenario "$SCENARIO" --vehicle "$_v" \
+            --write "cfs_mission/mission/build-$_v/exe/cpu1/cf" || return 1
+    done
 
     # Empty each vehicle's onboard store before boot (scripts/store_stage.sh).
     # FRESH_STORE=0 becomes cf/KEEP_STORE, which container-start honours.
@@ -351,6 +362,15 @@ fleet_down() {
     if [ -n "$_builds" ]; then
         echo "[down] builds on disk:${_builds} (${_mb} MB) - a stale one rebuilds at"
         echo "         the next up; 'rm -rf cfs_mission/mission/build-<vehicle>' removes one"
+    fi
+    if [ -d cfs_mission/mission/firmware-cache ]; then
+        local _cached
+        _cached="$(find cfs_mission/mission/firmware-cache -mindepth 2 -maxdepth 2 -type d \
+            ! -name '.*' | wc -l)"
+        if [ "$_cached" -gt 0 ]; then
+            echo "[down] cached builds: ${_cached} ($(du -sm cfs_mission/mission/firmware-cache |
+                cut -f1) MB) - 'scripts/firmware_cache.sh list' names them"
+        fi
     fi
     # Remove per-vehicle startup tables so a later boot cannot pick up a stale one.
     rm -f cfs_mission/mission/build*/exe/cpu1/cf/cfe_es_startup.*.scr 2>/dev/null || true

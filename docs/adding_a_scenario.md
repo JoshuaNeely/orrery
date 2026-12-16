@@ -110,6 +110,16 @@ from inside the running containers.
 `down` removes the per-scenario build fragments and resets the store header.
 Builds are kept: the next `up` rebuilds only firmware whose inputs changed.
 
+A spacecraft name used by several scenarios often needs different firmware in
+each: a camera adds `cam`, and `[[store]]` rows (with the scenario file name)
+are compiled in. `up` therefore keeps every finished build in
+`cfs_mission/mission/firmware-cache/<vehicle>/<stamp>/`
+(`scripts/firmware_cache.sh`). When the build a scenario needs is cached, `up`
+swaps it into `build-<vehicle>` instead of compiling; otherwise it caches a copy
+of the current build and rebuilds in place. Each spacecraft keeps its newest
+eight cached builds (`ORRERY_FIRMWARE_CACHE_KEEP`);
+`scripts/firmware_cache.sh list` names them and their sizes.
+
 ## 5. Acceptance
 
 At least one record must come from outside the scenario file. Listen to the

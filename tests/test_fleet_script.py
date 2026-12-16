@@ -91,3 +91,13 @@ def test_an_echoed_command_is_never_a_backtick() -> None:
         if re.match(r"\s*(echo|printf)\b", line) and "`" in line
     ]
     assert not offenders, f"an echoed backtick is a command that runs: {offenders}"
+
+
+def test_a_launch_selects_each_build_between_its_inputs_and_its_startup_table() -> None:
+    """Stamp inputs land first, then the cached build is chosen, then its startup table."""
+    fleet = FLEET_SH.read_text(encoding="utf-8")
+    up = _body(fleet, "scenario_up() {", "legacy_pids_down() {")
+    store = up.index("codegen.emit_store --scenario")
+    select = up.index("scripts/firmware_cache.sh select")
+    startup = up.index("codegen.emit_startup --scenario")
+    assert store < select < startup, "a build was chosen before its inputs, or after its table"
