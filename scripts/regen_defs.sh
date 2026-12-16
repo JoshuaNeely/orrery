@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerate COSMOS defs for a scenario's fleet.
 #
-#   scripts/regen_defs.sh [scenario.toml ...]   default: sim/scenarios/twin_ops.toml
+#   scripts/regen_defs.sh [scenario.toml ...]   default: sim/scenarios/pair_ops.toml
 #
 # Each vehicle gets SAT_<NAME> and TRUTH_<NAME> defs under
 # cosmos_plugin/targets/<TARGET>/cmd_tlm/, generated from the one EDS source.
@@ -12,7 +12,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 
-SCENARIOS=("${@:-sim/scenarios/twin_ops.toml}")
+SCENARIOS=("${@:-sim/scenarios/pair_ops.toml}")
 targets="$(uv run python - "${SCENARIOS[@]}" <<'EOF'
 import sys
 

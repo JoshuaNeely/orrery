@@ -5,19 +5,19 @@
 # provenance stamp, and the startup table used at boot. Reading from the host
 # would miss a wrong mount.
 #
-#   scripts/planes_proof.sh                       # twin_cam: chief has a camera, deputy does not
+#   scripts/planes_proof.sh                       # pair_cam: chief has a camera, deputy does not
 #   PLANES_SCENARIO=... scripts/planes_proof.sh   # any two-vehicle scenario whose apps differ
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 RUNTIME="${RUNTIME:-docker}"
-SCENARIO="${PLANES_SCENARIO:-sim/scenarios/twin_cam.toml}"
+SCENARIO="${PLANES_SCENARIO:-sim/scenarios/pair_cam.toml}"
 # The app present on WITH and absent on WITHOUT.
-EYE_APP="${PLANES_EYE_APP:-cam}"
+CHECK_APP="${FIRMWARE_CHECK_APP:-cam}"
 WITH="${PLANES_WITH:-chief}"
 WITHOUT="${PLANES_WITHOUT:-deputy}"
-SO_PATH="/work/cfs_mission/mission/build/native/default_cpu1/apps/${EYE_APP}/${EYE_APP}.so"
+SO_PATH="/work/cfs_mission/mission/build/native/default_cpu1/apps/${CHECK_APP}/${CHECK_APP}.so"
 STAMP_PATH="/work/cfs_mission/mission/build/orrery_firmware.sha"
 FAILED=0
 
@@ -42,10 +42,10 @@ bash "$REPO/scripts/fleet.sh" up "$SCENARIO" || exit 1
 
 # 1. The camera app is compiled for one vehicle and not the other.
 inside "$WITH" "test -e '$SO_PATH'"
-check $? "orrery-$WITH flew a plane that compiled ${EYE_APP}.so" "read through its own mount"
+check $? "orrery-$WITH flew a plane that compiled ${CHECK_APP}.so" "read through its own mount"
 inside "$WITHOUT" "test -e '$SO_PATH'"
 [ $? -ne 0 ]
-check $? "orrery-$WITHOUT flew a plane that compiled NO ${EYE_APP}.so" \
+check $? "orrery-$WITHOUT flew a plane that compiled NO ${CHECK_APP}.so" \
     "absent, as its bird never mounted the organ"
 
 # 2. Each container's stamp matches this tree, and the two stamps differ.

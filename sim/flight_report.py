@@ -1,7 +1,7 @@
 """Collect a finished run's results out of its containers into a run summary.
 
 `fleet.sh wait` calls this after the world container exits: it copies the exit
-code, world log and camera store to the host and writes ``receipt.json`` last.
+code, world log and camera store to the host and writes ``report.json`` last.
 The result follows the exit code; the log's closing lines are kept as context.
 Camera store paths come from ``mkdtemp`` and may contain uppercase letters.
 """
@@ -30,7 +30,7 @@ _MARKERS = ("FLEET RUN OK", "DETUMBLE OK", "DETUMBLE FAILED", "LOCKSTEP STALL")
 _LINK_KEYS = ("stale", "foreign", "bad", "retransmits")
 
 
-class ReceiptError(RuntimeError):
+class ReportError(RuntimeError):
     """Raised when run results cannot be read; no summary is written."""
 
 
@@ -43,7 +43,7 @@ def container_facts(runtime: str, container: str) -> dict[str, Any]:
     """Inspect a container: exit code, finish time, id and run labels."""
     proc = sh(runtime, "inspect", "--format", "{{json .}}", container)
     if proc.returncode != 0:
-        raise ReceiptError(f"{runtime} cannot inspect {container}: {proc.stderr.strip()}")
+        raise ReportError(f"{runtime} cannot inspect {container}: {proc.stderr.strip()}")
     return facts_from_inspect(container, json.loads(proc.stdout))
 
 
@@ -67,7 +67,7 @@ def read_log(runtime: str, container: str) -> str:
     """Return the world container's full log, stdout and stderr combined."""
     proc = sh(runtime, "logs", container)
     if proc.returncode != 0:
-        raise ReceiptError(f"{runtime} cannot read {container}'s log: {proc.stderr.strip()}")
+        raise ReportError(f"{runtime} cannot read {container}'s log: {proc.stderr.strip()}")
     return proc.stdout + proc.stderr
 
 
@@ -144,10 +144,10 @@ def sim_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def write_receipt(out: Path, payload: dict[str, Any]) -> Path:
-    """Write receipt.json; written last, so its presence means collection finished."""
+def write_report(out: Path, payload: dict[str, Any]) -> Path:
+    """Write report.json; written last, so its presence means collection finished."""
     out.mkdir(parents=True, exist_ok=True)
-    side = out / "receipt.json"
+    side = out / "report.json"
     side.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return side
 
@@ -191,7 +191,7 @@ def collect(
         "store": stores,
         "craft": [container_facts(runtime, name) for name in craft],
     }
-    write_receipt(out, payload)
+    write_report(out, payload)
     return payload
 
 
@@ -215,9 +215,9 @@ def summary_line(payload: dict[str, Any]) -> str:
 
 def show(out: Path) -> int:
     """Print the one-line summary `fleet.sh status` shows for a finished run."""
-    side = out / "receipt.json"
+    side = out / "report.json"
     if not side.is_file():
-        print(f"flight_receipt: no receipt.json under {out}", file=sys.stderr)
+        print(f"flight_report: no report.json under {out}", file=sys.stderr)
         return 2
     payload: dict[str, Any] = json.loads(side.read_text(encoding="utf-8"))
     ended = str(payload["flight"].get("finished_utc", ""))[:19].replace("T", " ")
@@ -227,12 +227,12 @@ def show(out: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point: collect one finished run's results into `--out`."""
-    ap = argparse.ArgumentParser(prog="flight_receipt", description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(prog="flight_report", description=__doc__.splitlines()[0])
     ap.add_argument("--runtime", default="docker")
     ap.add_argument("--container", default="orrery-world")
     ap.add_argument("--scenario", type=Path, help="the simulation that flew")
     ap.add_argument("--out", type=Path, help="where this flight's evidence lands")
-    ap.add_argument("--show", type=Path, metavar="DIR", help="print a flight from its receipt")
+    ap.add_argument("--show", type=Path, metavar="DIR", help="print a flight from its report")
     ap.add_argument("--craft", action="append", default=[], help="craft container (repeatable)")
     ap.add_argument("--no-store", action="store_true", help="name the frame store, do not copy it")
     args = ap.parse_args(argv)
@@ -249,10 +249,10 @@ def main(argv: list[str] | None = None) -> int:
             craft=tuple(args.craft),
             keep_store=not args.no_store,
         )
-    except (ReceiptError, OSError) as exc:
-        print(f"flight_receipt: {exc}", file=sys.stderr)
+    except (ReportError, OSError) as exc:
+        print(f"flight_report: {exc}", file=sys.stderr)
         return 2
-    print(f"[{args.scenario.stem}] receipt: {summary_line(payload)}")
+    print(f"[{args.scenario.stem}] report: {summary_line(payload)}")
     return 0
 
 

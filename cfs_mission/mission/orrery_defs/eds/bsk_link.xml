@@ -291,7 +291,7 @@
       <!-- cFS -> Basilisk: one accepted CAM_SET_CONFIG, forwarded by cam on its own ZeroMQ topic and not
            acknowledged. A dropped frame shows as CAM_HK.RenderRateCmd differing from CamState.RenderRateS.
            RenderRateS is in seconds and must be > 0; vizInterface divides by it. -->
-      <ContainerDataType name="CamConfig" shortDescription="Camera payload command for the sim's eye (never gated)">
+      <ContainerDataType name="CamConfig" shortDescription="Camera payload command for the sim's camera (never gated)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time at the command [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame the command rode" />

@@ -13,8 +13,8 @@
 #   The Sun is also the renderer's light source.
 # - The epoch sets power: here the Sun is 1.35 deg off inertial -X and the run
 #   is eclipse-free (both arrays ~756 W); other dates put the arc in shadow.
-# - deputy's camera tracks chief: scripts/fleet.sh adds --gaze deputy:chief:0
-#   for this scenario (sim/gaze.py), because the bearing turns 0.064 deg/s
+# - deputy's camera tracks chief: scripts/fleet.sh adds --pointing deputy:chief:0
+#   for this scenario (sim/pointing.py), because the bearing turns 0.064 deg/s
 #   against a 0.286 deg half-field. The first two captures are sky.
 # - Optics: chief's 2.0 m bus through 0.01 rad on 512 px is about
 #   2.0 / range / 0.01 * 512 px wide (37 px at 2.8 km, 18 px at 5.6 km). Image
@@ -61,7 +61,7 @@ position = [-1.501336e11, 3.251692e9, 1.410326e9]
 type = "centered_dipole"
 
 # --- ground station -----------------------------------------------------------
-# Same hardware as twin_ops's hq, on the equator under chief's start, so the run
+# Same hardware as pair_ops's hq, on the equator under chief's start, so the run
 # begins in view and then loses contact.
 [[ground_station]]
 name = "hq"
@@ -233,9 +233,9 @@ position = [0.0, 6997200.0, 0.0]
 velocity = [-7549.072278, 0.0, 0.754907]
 
 [spacecraft.attitude.initial]
-# Initial attitude: -Z_B along the line of sight to chief (sim/gaze.desired_q),
+# Initial attitude: -Z_B along the line of sight to chief (sim/pointing.desired_q),
 # a 90 deg rotation about +X (MRP magnitude tan(theta/4) = 0.41421356). Body +X
-# stays near the Sun line, so the array stays lit. --gaze holds it afterwards.
+# stays near the Sun line, so the array stays lit. --pointing holds it afterwards.
 sigma_BN = [0.41421356, 0.00002071, -0.00002071]
 omega_BN_B = [0.0, 0.0, 0.0]
 
@@ -356,7 +356,7 @@ camera_id = 2                      # unique across the world
 render_rate = 2.0
 resolution = [512, 512]
 field_of_view = 0.01               # rad, full angle (half-field 0.286 deg)
-sigma_CB = [1.0, 0.0, 0.0]         # 180 deg about body +X: camera axis along -Z_B, which --gaze steers
+sigma_CB = [1.0, 0.0, 0.0]         # 180 deg about body +X: camera axis along -Z_B, which --pointing steers
 camera_pos_B = [0.0, 0.0, 0.0]     # hub-mounted
 sky_box = "black"
 record_rate = 10                   # record every 10th capture: 135 records per run

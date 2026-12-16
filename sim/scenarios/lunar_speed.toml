@@ -49,7 +49,7 @@ type = "centered_dipole"
 [[ground_station]]
 
 # --- ground station -----------------------------------------------------------
-# Same hardware as twin_ops's hq, on the equator under chief's start, so the run
+# Same hardware as pair_ops's hq, on the equator under chief's start, so the run
 # begins in view and then loses contact.
 name = "hq"
 lat = 0.0
@@ -213,7 +213,7 @@ position = [0.0, 6997200.0, 0.0]
 velocity = [-7549.072278, 0.0, 0.754907]
 [spacecraft.attitude.initial]
 
-# Initial attitude: -Z_B along the line of sight to chief (sim/gaze.desired_q),
+# Initial attitude: -Z_B along the line of sight to chief (sim/pointing.desired_q),
 # a 90 deg rotation about +X (MRP magnitude tan(theta/4) = 0.41421356). Body +X
 # stays near the Sun line, so the array stays lit.
 sigma_BN = [0.41421356, 0.00002071, -0.00002071]

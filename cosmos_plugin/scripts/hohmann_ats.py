@@ -443,7 +443,7 @@ if SOURCE == "bus":
         fcs["BURN_IMPULSE_CLAIMED"] >= 15000
         and end["FUEL_TICKS_STARVED"] > 150
         and end["FUEL_TICKS_THROTTLED"] > 0,
-        f"exhibit stands on downlink bytes alone: {fcs['BURN_IMPULSE_CLAIMED']:.0f} N s claimed, "
+        f"check stands on downlink bytes alone: {fcs['BURN_IMPULSE_CLAIMED']:.0f} N s claimed, "
         f"{end['FUEL_TICKS_STARVED']:.0f} starved / {end['FUEL_TICKS_THROTTLED']:.0f} throttled "
         f"(applied {quote['BURN_IMPULSE_APPLIED_NS']:.0f} N s QUOTED from the bench, "
         f"not provable from the bus)",
@@ -458,7 +458,7 @@ if SOURCE == "bus":
 else:
     require(
         fcs["BURN_IMPULSE_CLAIMED"] >= 15000 > end["BURN_IMPULSE_APPLIED_NS"],
-        f"exhibit stands: {fcs['BURN_IMPULSE_CLAIMED']:.0f} N s claimed, "
+        f"check stands: {fcs['BURN_IMPULSE_CLAIMED']:.0f} N s claimed, "
         f"{end['BURN_IMPULSE_APPLIED_NS']:.0f} applied, "
         f"{end['FUEL_TICKS_STARVED']} starved / {end['FUEL_TICKS_THROTTLED']} throttled",
     )

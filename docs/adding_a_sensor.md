@@ -102,7 +102,7 @@ subscribers = []                   # other apps that read it; checked against th
 [part.declared]
 range_sigma = "range_noise"        # a field name in the device block, not a number
 
-[part.exhibit]
+[part.check]
 kind = "truth_pair"
 compare = "vector3"                # one of vector3, rotation_mrp, los_angle
 flight_packet = "BSK_LINK_ALTITUDE_STATE_TLM"
@@ -114,7 +114,7 @@ epoch = "strict"
 
 A scalar reading has no supported comparison. Either add one to the check first,
 or check it where both values exist: the thermal sensor is checked against the
-simulation in `tests/test_thermal_exhibit.py`, because no truth packet carries
+simulation in `tests/test_thermal_check.py`, because no truth packet carries
 temperatures.
 
 `bskforge_type` (or `bskforge_types` for a bundle) lists the hardware whose
@@ -208,13 +208,13 @@ exists, not a flag.
 
 `compare` must name a comparison the check can execute. A landed row whose
 `compare` is unsupported stops the run and names the row; add the comparison to
-`sim/truth_exhibits.py` in the same change.
+`sim/truth_checks.py` in the same change.
 
 ### 7. Build and regenerate ground definitions
 
 ```bash
 bash scripts/mission_build.sh                              # firmware and its provenance stamp
-bash scripts/regen_defs.sh sim/scenarios/twin_ops.toml     # COSMOS definitions per spacecraft
+bash scripts/regen_defs.sh sim/scenarios/pair_ops.toml     # COSMOS definitions per spacecraft
 ```
 
 If the plugin's set of files changed (a new packet or screen), bump
@@ -234,8 +234,8 @@ Or individually:
 
 ```bash
 uv run pytest -q && uv run ruff check && uv run ruff format --check && uv run ty check
-ORRERY_SCENARIO=sim/scenarios/twin_ops.toml uv run python -m sim.truth_exhibits
-bash scripts/fleet.sh up sim/scenarios/twin_ops.toml
+ORRERY_SCENARIO=sim/scenarios/pair_ops.toml uv run python -m sim.truth_checks
+bash scripts/fleet.sh up sim/scenarios/pair_ops.toml
 ```
 
 A new sensor must not change the trajectory digest, a hash of `(tick, |omega|)`
@@ -262,7 +262,7 @@ digest.
 | `instances` | per-spacecraft mount limit for the named hardware | the loader and simulation build |
 | `instance_field` | the container entry holding the instance id | the loader and the boot handshake |
 | `[part.declared]` | names of device-block fields that hold acceptance bounds | read from the scenario at run time |
-| `[part.exhibit]` | the acceptance check: what is compared, with what, within what bounds | the check rejects what it cannot run |
+| `[part.check]` | the acceptance check: what is compared, with what, within what bounds | the check rejects what it cannot run |
 
 ## What a landed part gets
 
@@ -298,8 +298,8 @@ Fault injection, always announced in the world log:
 ```bash
 # A report appears only when the injection disagrees with the scenario. For
 # EQUIPMENT SILENT, copy the scenario and delete the device's block first.
-EQUIPMENT_HIDE=gnss       bash scripts/fleet.sh up sim/scenarios/twin_ops.toml   # streams, manifest denies
-EQUIPMENT_DIGEST=deadbeef bash scripts/fleet.sh up sim/scenarios/twin_ops.toml   # wrong registry digest: EQUIPMENT ABORT
+EQUIPMENT_HIDE=gnss       bash scripts/fleet.sh up sim/scenarios/pair_ops.toml   # streams, manifest denies
+EQUIPMENT_DIGEST=deadbeef bash scripts/fleet.sh up sim/scenarios/pair_ops.toml   # wrong registry digest: EQUIPMENT ABORT
 ```
 
 ## Troubleshooting

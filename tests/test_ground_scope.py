@@ -39,7 +39,7 @@ def _scope(scenario: str, vehicle: str) -> tuple[str, str]:
 # --- camera-equipped vehicle -------------------------------------------------
 
 
-def test_a_declared_eye_scopes_to_exactly_the_shipped_dictionary() -> None:
+def test_a_declared_camera_scopes_to_exactly_the_shipped_dictionary() -> None:
     """Scoping a camera-equipped vehicle reproduces the committed COSMOS definitions exactly."""
     cmd_text, tlm_text = _scope("camera_ops.toml", "chief")
     assert cmd_text == (SHIPPED / "sat_chief_cmd_def.txt").read_text(encoding="utf-8")
@@ -69,10 +69,10 @@ def test_the_undeclared_vehicle_loses_exactly_the_camera_authority() -> None:
     assert "TELEMETRY SAT_CHIEF CAM_HK_TLM " in _scope("camera_record.toml", "chief")[1]
 
 
-def test_both_twin_vehicles_scope_alike_and_core_survives() -> None:
+def test_both_pair_vehicles_scope_alike_and_core_survives() -> None:
     """Both pair vehicles keep CAM and core cFE commands."""
     for vehicle in ("chief", "deputy"):
-        cmd_text, tlm_text = _scope("twin_ops.toml", vehicle)
+        cmd_text, tlm_text = _scope("pair_ops.toml", vehicle)
         target = f"SAT_{vehicle.upper()}"
         # Both GEO vehicles carry a camera.
         assert f"COMMAND {target} CAM_CMD " in cmd_text

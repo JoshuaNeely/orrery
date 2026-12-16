@@ -42,7 +42,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from codegen.eds2cosmos import build_eds  # noqa: E402
-from sim import gcc_link, mission_chapters  # noqa: E402
+from sim import gcc_link, mission_stages  # noqa: E402
 from sim.cam_probe import set_config as cam_set_config  # noqa: E402
 from sim.cam_probe import snap as cam_snap  # noqa: E402
 from sim.command_count import FCS_ENABLE_FC, FCS_NOOP_FC, FcsCounters  # noqa: E402
@@ -693,12 +693,12 @@ def f_reboot_recovery(m: Mission) -> None:
 FEATURES = [
     ("boot identity", f_boot_identity),
     # Before "command check", which enables the controller: this check expects no torque yet.
-    ("attitude control", mission_chapters.f_attitude),
+    ("attitude control", mission_stages.f_attitude),
     ("command check", f_command_check),
     ("commanded imaging", f_commanded_imaging),
     ("store inventory", f_store_inventory),
     ("file downlink", f_file_downlink),
-    ("scheduled actions", mission_chapters.f_scheduled_actions),
+    ("scheduled actions", mission_stages.f_scheduled_actions),
     ("comms recovery", f_comms_recovery),
     ("scope", f_scope),
     ("reboot recovery", f_reboot_recovery),

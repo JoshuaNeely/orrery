@@ -1,6 +1,6 @@
 # Rendezvous: chief starts 80 km below deputy, climbs with two ground-computed
 # burns stored in one ATS, then points its camera (body -Z) at deputy and holds
-# it from a 10 km stand-off. Pointing: sim/gaze.py; burn plan and phasing:
+# it from a 10 km stand-off. Pointing: sim/pointing.py; burn plan and phasing:
 # sim/rendezvous_ats.py. tests/test_rendezvous.py checks this file against the plan.
 #
 # No [spacecraft.fsw]: cFS commands both vehicles over the lockstep link. Both

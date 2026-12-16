@@ -30,8 +30,8 @@ git clone https://github.com/stephen-ritter/orrery && cd orrery
 ## Run an example first
 
 ```bash
-scripts/fleet.sh up sim/scenarios/twin_ops.toml       # build, launch, wait for both spacecraft to boot
-scripts/fleet.sh status sim/scenarios/twin_ops.toml   # containers, the world's latest log line, the last flight record
+scripts/fleet.sh up sim/scenarios/pair_ops.toml       # build, launch, wait for both spacecraft to boot
+scripts/fleet.sh status sim/scenarios/pair_ops.toml   # containers, the world's latest log line, the last flight record
 scripts/fleet.sh down                                 # stop; the world logs its trajectory digest
 ```
 
@@ -43,7 +43,7 @@ at http://localhost:2900 with targets `SAT_CHIEF` and `SAT_DEPUTY`.
 | Start from | What it is |
 | --- | --- |
 | `chief.toml` | one spacecraft: wheels and sensors, no camera |
-| `twin_ops.toml` | two spacecraft in one simulation, with different hardware |
+| `pair_ops.toml` | two spacecraft in one simulation, with different hardware |
 | `camera_ops.toml` | a spacecraft with a camera |
 | `camera_downlink.toml` | one spacecraft whose images are downlinked; the end-to-end mission scenario |
 | `lunar_pair.toml` | two spacecraft on a bound relative orbit, with ephemeris-placed Moon and Sun |

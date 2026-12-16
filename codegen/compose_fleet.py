@@ -114,7 +114,7 @@ def _bird_service(v: Vehicle) -> str:
     environment:
       HOME: /tmp
       ORRERY_VEHICLE: {v.name}
-      ORRERY_SCENARIO: "${{ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}}"
+      ORRERY_SCENARIO: "${{ORRERY_SCENARIO:-/work/sim/scenarios/pair_ops.toml}}"
       ORRERY_TLM_PORT: "${{{s}_TLM:-}}"
       ORRERY_CMD_PORT: "${{{s}_UPLINK:-}}"
       ORRERY_ZMQ_SENSOR_ENDPOINT: "tcp://127.0.0.1:${{{s}_SENSOR:-}}"

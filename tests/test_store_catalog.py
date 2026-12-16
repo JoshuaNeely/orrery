@@ -1,9 +1,9 @@
 """bsk_link's onboard store catalog (/cf/img/.catalog): hidden, verified, persisted before eviction.
 
 * The catalog is a dot name, so the boot walk and the ground inventory never list it.
-* Boot verifies each catalog line against the file on disk before keeping a delivery receipt.
-* A receipt is persisted before eviction, so a restart cannot lose it.
-The ground inventory CSV has three columns; the receipt column stays in the internal catalog.
+* Boot verifies each catalog line against the file on disk before keeping a delivery report.
+* A report is persisted before eviction, so a restart cannot lose it.
+The ground inventory CSV has three columns; the report column stays in the internal catalog.
 """
 
 from __future__ import annotations
@@ -39,18 +39,18 @@ def test_both_walks_skip_store_internals() -> None:
     )
 
 
-def test_the_receipt_is_written_before_the_delete() -> None:
+def test_the_report_is_written_before_the_delete() -> None:
     """The EOT handler writes the catalog before evicting a file."""
     text = LINK_C.read_text()
     start = text.index("static void BSK_Link_WitnessEot")
     body = text[start : text.index("\nstatic ", start + 10)]
     wrote = body.find("BSK_Link_CatalogWrite()")
     evicted = body.find("BSK_Link_StoreEvictOne()")
-    assert wrote != -1 and evicted != -1, "the EOT witness no longer persists or spends receipts"
-    assert wrote < evicted, "a receipt deleted before it was written can survive nothing"
+    assert wrote != -1 and evicted != -1, "the EOT witness no longer persists or spends reports"
+    assert wrote < evicted, "a report deleted before it was written can survive nothing"
 
 
-def test_the_inventory_speaks_no_receipts() -> None:
+def test_the_inventory_speaks_no_reports() -> None:
     """bsk_link writes the three-column inventory header and the four-column catalog header."""
     assert '"path,size_bytes,created_utc\\n"' in LINK_C.read_text()
     assert '"path,size_bytes,created_utc,proven\\n"' in LINK_C.read_text()

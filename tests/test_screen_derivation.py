@@ -158,28 +158,28 @@ def _ship_scratch(tmp_path: Path, *targets: str) -> Path:
 def test_pair_and_camera_scenarios_catalog_their_own_mounts(tmp_path: Path) -> None:
     """Each vehicle's screen lists its own camera rows and store sizing."""
     plugin = _ship_scratch(tmp_path, "SAT_CHIEF", "SAT_DEPUTY")
-    write_screens(SCENARIOS / "twin_ops.toml", plugin=plugin)
+    write_screens(SCENARIOS / "pair_ops.toml", plugin=plugin)
     chief = (plugin / "targets" / "SAT_CHIEF" / "screens" / "carries.txt").read_text()
     deputy = (plugin / "targets" / "SAT_DEPUTY" / "screens" / "carries.txt").read_text()
     # Both GEO vehicles carry a camera, sun sensors and a sized store.
     assert "[attitude]" in chief
     for name, text in (("chief", chief), ("deputy", deputy)):
-        assert "[opnav]" in text and "[camstate]" in text, f"{name} mounted an eye unseen"
+        assert "[opnav]" in text and "[camstate]" in text, f"{name} mounted an camera unseen"
         assert "[sunaspect]" in text, f"{name} sun cells missing from its carries"
         assert "recorder outlet: cam payload, 33554432 bytes / 256 files" in text, (
             f"{name} store not sized on its own screen"
         )
 
     write_screens(SCENARIOS / "camera_record.toml", plugin=plugin)
-    chief_eye = (plugin / "targets" / "SAT_CHIEF" / "screens" / "carries.txt").read_text()
-    assert "[opnav]" in chief_eye and "[camstate]" in chief_eye
-    assert "recorder outlet: cam payload, 67108864 bytes / 512 files" in chief_eye
+    chief_camera = (plugin / "targets" / "SAT_CHIEF" / "screens" / "carries.txt").read_text()
+    assert "[opnav]" in chief_camera and "[camstate]" in chief_camera
+    assert "recorder outlet: cam payload, 67108864 bytes / 512 files" in chief_camera
 
 
 def test_every_widget_references_a_real_item(tmp_path: Path) -> None:
     """Every LABELVALUE widget references a packet and item that exist in the defs."""
     plugin = _ship_scratch(tmp_path, "SAT_CHIEF", "SAT_DEPUTY")
-    for scen in (SCENARIOS / "twin_ops.toml", SCENARIOS / "camera_record.toml"):
+    for scen in (SCENARIOS / "pair_ops.toml", SCENARIOS / "camera_record.toml"):
         write_screens(scen, plugin=plugin)
     for target in ("SAT_CHIEF", "SAT_DEPUTY"):
         defs = read_tlm_packets(PLUGIN / "targets" / target / "cmd_tlm")

@@ -201,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m sim.truth_client",
         description="read the TRUTH wire (host debug): rows, or paired separation",
     )
-    parser.add_argument("--scenario", default="sim/scenarios/twin_ops.toml")
+    parser.add_argument("--scenario", default="sim/scenarios/pair_ops.toml")
     parser.add_argument("--vehicle", default="chief")
     parser.add_argument(
         "--peer",

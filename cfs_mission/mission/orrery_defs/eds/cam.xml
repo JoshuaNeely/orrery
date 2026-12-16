@@ -80,7 +80,7 @@
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="CameraId" type="BASE_TYPES/uint8" shortDescription="the eye this bird commands (0 = never configured)" />
+          <Entry name="CameraId" type="BASE_TYPES/uint8" shortDescription="the camera this bird commands (0 = never configured)" />
           <Entry name="ConfigFramesForwarded" type="BASE_TYPES/uint32" shortDescription="CAM_CONFIG frames egressed to the sim" />
           <PaddingEntry sizeInBits="32" shortDescription="64-bit alignment padding" />
           <Entry name="LastConfigSimTimeS" type="BSK_LINK/float64" shortDescription="sim time of the last config forwarded [s]" />

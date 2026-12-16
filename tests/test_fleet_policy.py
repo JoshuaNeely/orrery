@@ -137,7 +137,7 @@ def test_the_sim_refuses_before_it_builds_anything(
 
 def test_acceptance_refuses_to_grade_a_smuggled_world(tmp_path: Path) -> None:
     """`declared_sigmas` loads scenarios through the audited loader too."""
-    from sim.truth_exhibits import declared_sigmas
+    from sim.truth_checks import declared_sigmas
 
     path = _write(
         tmp_path,

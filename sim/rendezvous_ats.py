@@ -1,9 +1,9 @@
 """Rendezvous scenario: a stored-ATS Hohmann transfer to a 10 km stand-off, then pointing.
 
 The chief starts 80 km below the deputy, transfers up with two prograde burns, then
-points its camera boresight (-Z_B) at the deputy (``sim.gaze``). The burn plan, the
+points its camera boresight (-Z_B) at the deputy (``sim.pointing``). The burn plan, the
 deputy's initial phase and the pointing start time all come from ``plan()``; the
-scenario TOML and ``forge_scenario --gaze`` must match it (an offline test checks).
+scenario TOML and ``forge_scenario --pointing`` must match it (an offline test checks).
 Checks use the two truth streams: final eccentricity, fuel totals, separation band
 and pointing error within 80% of the camera half-FOV.
 """
@@ -36,9 +36,9 @@ from sim.burn_probe import (
     hk_field,
 )
 from sim.fleet import ports
-from sim.gaze import MU, pointing_angle_rad
 from sim.ground_probe import CFS, MISSION_DEFS, GroundClient, build_cmd
 from sim.hohmann_ats import GAP, RUNG_WAIT, said
+from sim.pointing import MU, pointing_angle_rad
 from sim.scheduled_flight import sc_start_ats, tbl_abort, tbl_activate, tbl_load, tbl_validate
 
 G0 = 9.80665  # m/s^2 - standard gravity
@@ -156,7 +156,7 @@ class Plan:
     axis1: tuple[float, float, float]
     axis2: tuple[float, float, float]
     theta_dep: float
-    t_gaze: int
+    t_pointing: int
 
 
 def plan() -> Plan:
@@ -207,13 +207,13 @@ def plan() -> Plan:
         axis1=axis1,
         axis2=axis2,
         theta_dep=theta_dep,
-        t_gaze=t2 + round(dt2) + 20,
+        t_pointing=t2 + round(dt2) + 20,
     )
 
 
-def gaze_engage_s() -> float:
+def pointing_engage_s() -> float:
     """Sim time at which the simulation starts pointing at the deputy."""
-    return float(plan().t_gaze)
+    return float(plan().t_pointing)
 
 
 # Initial states declared in sim/scenarios/rendezvous.toml; an offline test checks them.
@@ -269,11 +269,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--print-tag",
         action="store_true",
-        help="print the gaze engage second the world flag needs, and leave",
+        help="print the pointing engage second the world flag needs, and leave",
     )
     args = ap.parse_args(argv)
     if args.print_tag:
-        print(int(gaze_engage_s()))
+        print(int(pointing_engage_s()))
         return 0
 
     pl = plan()
@@ -301,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
         f"ground plan: dv1 {pl.dv1:.3f} m/s ({pl.dt1:.0f} s at {FORCE_N:.0f} N buys "
         f"{pl.dv1_bought:.3f}), coast {pl.t_coast:.1f} s, dv2 {pl.dv2:.3f} "
         f"({pl.dt2:.0f} s buys {pl.dv2_bought:.3f}); tags T1={T1} T2={pl.t2}; "
-        f"the stare at t={pl.t_gaze}; phased arrival arc {arrival_arc_m(pl) / 1e3:.2f} km"
+        f"the stare at t={pl.t_pointing}; phased arrival arc {arrival_arc_m(pl) / 1e3:.2f} km"
     )
 
     fails: list[str] = []
@@ -486,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             if stage == "stare-wait":
-                if sim_t < pl.t_gaze + STARE_SETTLE_S:
+                if sim_t < pl.t_pointing + STARE_SETTLE_S:
                     continue
                 require(
                     deputy.latest is not None and abs(deputy.latest[0] - latest[0]) < SAME_SECOND_S,

@@ -17,8 +17,8 @@ REPO = Path(__file__).resolve().parents[1]
 SCENARIOS = REPO / "sim" / "scenarios"
 FLEET = REPO / "scripts" / "fleet.sh"
 
-FORMATION_EYE = SCENARIOS / "formation_eye.toml"
-TWO_EYES = SCENARIOS / "two_eyes.toml"
+FORMATION_CAMERA = SCENARIOS / "formation_camera.toml"
+TWO_CAMERAS = SCENARIOS / "two_cameras.toml"
 
 
 def without_store(scenario: Path, tmp_path: Path) -> Path:
@@ -32,30 +32,30 @@ def without_store(scenario: Path, tmp_path: Path) -> Path:
 
 def test_a_recording_vehicle_lands_its_recorder(tmp_path: Path) -> None:
     """A recording scenario's header has a row with its vehicle and both bounds."""
-    header = write_header(FORMATION_EYE, tmp_path / "orrery_store.h").read_text()
+    header = write_header(FORMATION_CAMERA, tmp_path / "orrery_store.h").read_text()
     assert '{"chief", "cam", 67108864ULL, 512U}' in header
-    assert "Landed for formation_eye.toml: 1 recorder row(s)" in header
+    assert "Landed for formation_camera.toml: 1 recorder row(s)" in header
 
 
-def test_two_eyes_share_the_one_row_they_declare(tmp_path: Path) -> None:
+def test_two_cameras_share_the_one_row_they_declare(tmp_path: Path) -> None:
     """Two recording cameras on one vehicle share one store row."""
-    rows = store_rows(TWO_EYES)
+    rows = store_rows(TWO_CAMERAS)
     assert [(vehicle, payload) for vehicle, payload, _, _ in rows] == [("chief", "cam")]
     recording = 2  # [[camera]] blocks with record_rate > 0
-    assert len(rows) < recording, "two eyes declared two budgets: the rule regressed"
+    assert len(rows) < recording, "two cameras declared two budgets: the rule regressed"
 
 
 def test_an_outlet_with_no_recorder_is_refused(tmp_path: Path) -> None:
     """A recording camera with no store raises `StoreConfigError`."""
     with pytest.raises(StoreConfigError, match="no sized recorder"):
-        store_rows(without_store(FORMATION_EYE, tmp_path))
+        store_rows(without_store(FORMATION_CAMERA, tmp_path))
 
 
 def test_an_undersized_recorder_is_refused(tmp_path: Path) -> None:
     """A store with zero capacity raises `StoreConfigError`."""
     broken = tmp_path / "zero.toml"
     broken.write_text(
-        FORMATION_EYE.read_text().replace("capacity_bytes = 67108864", "capacity_bytes = 0")
+        FORMATION_CAMERA.read_text().replace("capacity_bytes = 67108864", "capacity_bytes = 0")
     )
     with pytest.raises(StoreConfigError, match="not sized"):
         store_rows(broken)
@@ -63,7 +63,7 @@ def test_an_undersized_recorder_is_refused(tmp_path: Path) -> None:
 
 def test_one_recorder_per_vehicle(tmp_path: Path) -> None:
     """Two store rows for one vehicle raise `StoreConfigError`."""
-    text = FORMATION_EYE.read_text()
+    text = FORMATION_CAMERA.read_text()
     broken = tmp_path / "two_rows.toml"
     broken.write_text(text + "\n" + text[text.index("[[store]]") :])
     with pytest.raises(StoreConfigError, match="two truths"):
@@ -74,7 +74,7 @@ def test_a_recorder_beyond_the_logs_reach_is_refused(tmp_path: Path) -> None:
     """A file capacity beyond the onboard index raises `StoreConfigError`."""
     broken = tmp_path / "wide.toml"
     broken.write_text(
-        FORMATION_EYE.read_text().replace("capacity_files = 512", "capacity_files = 4096")
+        FORMATION_CAMERA.read_text().replace("capacity_files = 512", "capacity_files = 4096")
     )
     with pytest.raises(StoreConfigError, match="cannot honor its bounds"):
         store_rows(broken)

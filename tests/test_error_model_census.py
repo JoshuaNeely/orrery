@@ -121,7 +121,7 @@ def test_only_one_declared_term_is_named_by_a_bound() -> None:
 def test_no_sim_declares_a_factor() -> None:
     """No scenario declares a scale factor, which has no registry bound.
 
-    Its effect depends on the maneuver (`tests/test_gyro_scale_exhibit.py`); document it in
+    Its effect depends on the maneuver (`tests/test_gyro_scale_check.py`); document it in
     `docs/data_provenance.md` or bound it before adding one.
     """
     factors = {term for term in _written_terms() if "scale" in term}

@@ -106,7 +106,7 @@ def test_the_cost_model_is_the_same_rule_in_both_languages() -> None:
     )
     assert "StationExpected" not in source and "StationRestarts" not in source, (
         "the vehicle must not carry drift machinery it can never fire: while "
-        "the station is bare the shadow and any twin of it move together by "
+        "the station is bare the shadow and any pair of it move together by "
         "construction - dead code in a flight app is a lie about what is watched"
     )
 

@@ -26,14 +26,14 @@ _COST = (
     "type is not a part, it is wiring, and nothing downstream can see it. No "
     "registry row names it; the equipment manifest never declares it, so the boot "
     "handshake cannot report a channel it was never told about; no ground defs "
-    "carry it; and the truth check has no exhibit that could judge its numbers."
+    "carry it; and the truth check has no check that could judge its numbers."
 )
 
 _ROUTE = (
     "Route it the way gpsReceiver came: grow the type in the bskforge repo "
     "(schema entry and builder, with its own tests), then land "
     "a row here - registry/parts.toml, the container's byte contract, a provider, "
-    "an exhibit (docs/adding_a_sensor.md has the commands in order). A "
+    "an check (docs/adding_a_sensor.md has the commands in order). A "
     "demonstration of the capability belongs upstream as an example; the fleet is "
     "the thing being audited."
 )

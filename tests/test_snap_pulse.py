@@ -58,7 +58,7 @@ def test_the_pulse_is_an_edge_with_exactly_one_source() -> None:
         "FC 2 is in the schema but not in the dispatcher"
     )
     assert "CameraId == 0" in c[c.index("static void CAM_HandleSnap") :], (
-        "SNAP does not refuse an uncommanded eye"
+        "SNAP does not refuse an uncommanded camera"
     )
     xml = CXML.read_text()
     snap = re.search(r'<ContainerDataType name="SnapCmd".*?</ContainerDataType>', xml, re.DOTALL)
@@ -96,8 +96,8 @@ def _body(tmp: Path, rate: int = 100, mode: str = "cadence") -> Any:  # noqa: AN
         "steady_shutter": 0,
     }
     module = SimpleNamespace(cameraIsOn=1, renderRate=1_000_000_000)
-    eye = (1, module, None, None, None, None, store)
-    return body, store, emitted, eye, captures
+    camera = (1, module, None, None, None, None, store)
+    return body, store, emitted, camera, captures
 
 
 def _sent_ordinals(emitted: list[bytes]) -> list[int]:
@@ -107,51 +107,51 @@ def _sent_ordinals(emitted: list[bytes]) -> list[int]:
 
 def test_a_pulse_pays_with_the_next_capture_then_restores(tmp_path: Path) -> None:
     """A request at baseline 2 sends capture 3, counts it and closes the shutter again."""
-    body, store, emitted, eye, captures = _body(tmp_path)
+    body, store, emitted, camera, captures = _body(tmp_path)
     store["snap"].append({"baseline": 2, "deadline_s": 999.0})
-    assert body._pump_snap(eye, captures, sim_time_s=10.0) == 1
+    assert body._pump_snap(camera, captures, sim_time_s=10.0) == 1
     assert _sent_ordinals(emitted) == [3], "the pulse took a frame other than the next capture"
     assert store["snap"] == [] and store["snaps"] == 1
-    assert eye[1].cameraIsOn == 0, "the pulse left the shutter it borrowed open"
+    assert camera[1].cameraIsOn == 0, "the pulse left the shutter it borrowed open"
 
 
 def test_a_pulse_waits_patiently_and_holds_the_shutter(tmp_path: Path) -> None:
     """A request whose capture is not on disk stays pending with the shutter open."""
-    body, store, emitted, eye, captures = _body(tmp_path)
+    body, store, emitted, camera, captures = _body(tmp_path)
     (tmp_path / "3.000000.png").unlink()
     store["steady_shutter"] = 0
-    eye[1].cameraIsOn = 0
+    camera[1].cameraIsOn = 0
     store["snap"].append({"baseline": 2, "deadline_s": 999.0})
-    assert body._pump_snap(eye, captures, sim_time_s=10.0) == 0
+    assert body._pump_snap(camera, captures, sim_time_s=10.0) == 0
     assert emitted == [] and store["snaps"] == 0
     assert len(store["snap"]) == 1, "the ask gave up before its deadline"
-    assert eye[1].cameraIsOn == 1, "the pulse closed the shutter before its frame could render"
+    assert camera[1].cameraIsOn == 1, "the pulse closed the shutter before its frame could render"
     # When the file appears, the pending request sends it on the next step.
     (tmp_path / "3.000000.png").write_bytes(b"late")
-    assert body._pump_snap(eye, captures, sim_time_s=11.0) == 1
-    assert _sent_ordinals(emitted) == [3] and eye[1].cameraIsOn == 0
+    assert body._pump_snap(camera, captures, sim_time_s=11.0) == 1
+    assert _sent_ordinals(emitted) == [3] and camera[1].cameraIsOn == 0
 
 
 def test_an_ask_never_buys_two_frames(tmp_path: Path) -> None:
     """A capture already sent satisfies the request without sending it again."""
-    body, store, emitted, eye, captures = _body(tmp_path)
+    body, store, emitted, camera, captures = _body(tmp_path)
     store["sent"].add("3.000000.png")
     store["snap"].append({"baseline": 2, "deadline_s": 999.0})
-    assert body._pump_snap(eye, captures, sim_time_s=10.0) == 1
+    assert body._pump_snap(camera, captures, sim_time_s=10.0) == 1
     assert emitted == [], "a standing send was re-sent for the same ask"
     assert store["snaps"] == 1 and store["snap"] == []
 
 
 def test_a_missed_deadline_drops_the_ask_uncounted(tmp_path: Path) -> None:
     """A request past its deadline is dropped uncounted and the shutter is restored."""
-    body, store, emitted, eye, captures = _body(tmp_path)
+    body, store, emitted, camera, captures = _body(tmp_path)
     (tmp_path / "3.000000.png").unlink()
     store["steady_shutter"] = 0
-    eye[1].cameraIsOn = 0
+    camera[1].cameraIsOn = 0
     store["snap"].append({"baseline": 2, "deadline_s": 9.0})
-    assert body._pump_snap(eye, captures, sim_time_s=10.0) == 0
+    assert body._pump_snap(camera, captures, sim_time_s=10.0) == 0
     assert store["snap"] == [] and store["snaps"] == 0 and emitted == []
-    assert eye[1].cameraIsOn == 0, "a dropped ask left the shutter commandeered"
+    assert camera[1].cameraIsOn == 0, "a dropped ask left the shutter commandeered"
 
 
 def test_the_config_frame_round_trips_with_its_edge() -> None:
@@ -174,14 +174,14 @@ def test_snap_mode_closes_the_cadence_check_by_declaration(tmp_path: Path) -> No
 
     rate 0 never reaches the modulo, and a delivered snapshot counts as recorded.
     """
-    body, store, emitted, eye, captures = _body(tmp_path, rate=0, mode="snap")
-    assert body._pump_store(eye, captures) == 0, "snap mode shipped a steady capture"
+    body, store, emitted, camera, captures = _body(tmp_path, rate=0, mode="snap")
+    assert body._pump_store(camera, captures) == 0, "snap mode shipped a steady capture"
     assert emitted == []
     store["snap"].append({"baseline": 2, "deadline_s": 999.0})
-    assert body._pump_snap(eye, captures, sim_time_s=10.0) == 1
+    assert body._pump_snap(camera, captures, sim_time_s=10.0) == 1
     assert _sent_ordinals(emitted) == [3]
-    assert body._pump_store(eye, captures) == 1, "a delivered pulse is not counted as recorded"
-    assert body._pump_store(eye, captures) == 1, "the steady outlet stays shut forever"
+    assert body._pump_store(camera, captures) == 1, "a delivered pulse is not counted as recorded"
+    assert body._pump_store(camera, captures) == 1, "the steady outlet stays shut forever"
 
 
 def test_the_snap_scenario_declares_its_own_check() -> None:

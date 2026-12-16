@@ -42,7 +42,7 @@ cfs_mission/mission/orrery_defs/inc/orrery_store.h
 cfs_mission/mission/last_build.log
 *.gem
 
-# local working journal: publication-scope decisions, receipts - never shipped
+# local working journal: publication-scope decisions, reports - never shipped
 ROADMAP.md
 logs/
 .rate-dump

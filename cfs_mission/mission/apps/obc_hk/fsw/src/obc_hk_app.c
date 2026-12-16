@@ -233,11 +233,11 @@ void OBC_HK_AppMain(void)
                             OBC_HK_AppData.WheelSpeeds[Axis] = State->Payload.WheelSpeeds[Axis];
                             Field += State->Payload.MagB[Axis] * State->Payload.MagB[Axis];
                         }
-                        for (uint8 Eye = 0; Eye < 4; ++Eye)
+                        for (uint8 Sensor = 0; Sensor < 4; ++Sensor)
                         {
-                            if (State->Payload.CssCos[Eye] > Sun)
+                            if (State->Payload.CssCos[Sensor] > Sun)
                             {
-                                Sun = State->Payload.CssCos[Eye];
+                                Sun = State->Payload.CssCos[Sensor];
                             }
                         }
                         OBC_HK_AppData.MagFieldNormT = sqrt(Field);

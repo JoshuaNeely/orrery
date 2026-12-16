@@ -4,7 +4,7 @@
 # Init services run first: `mission` fetches cFS and builds each vehicle's
 # firmware; `sync` installs the Python environment and the EDS binding.
 # scripts/fleet.sh is the normal entry point: it derives ports from the scenario
-# (sim/fleet.py); the defaults below are twin_ops's. A bare `docker compose up`
+# (sim/fleet.py); the defaults below are pair_ops's. A bare `docker compose up`
 # needs ORRERY_UID and ORRERY_GID exported, so builds do not run as root.
 # COSMOS runs separately (scripts/cosmos_stack.sh).
 
@@ -119,7 +119,7 @@ services:
       HOME: /tmp
       ORRERY_VEHICLE: chief
       # container-start matches it against a FRESH_STORE=0 marker
-      ORRERY_SCENARIO: "${ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}"
+      ORRERY_SCENARIO: "${ORRERY_SCENARIO:-/work/sim/scenarios/pair_ops.toml}"
       ORRERY_TLM_PORT: "${CHIEF_TLM:-5050}"
       ORRERY_CMD_PORT: "${CHIEF_UPLINK:-5051}"
       ORRERY_ZMQ_SENSOR_ENDPOINT: "tcp://127.0.0.1:${CHIEF_SENSOR:-5580}"
@@ -163,7 +163,7 @@ services:
     environment:
       HOME: /tmp
       ORRERY_VEHICLE: deputy
-      ORRERY_SCENARIO: "${ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}"
+      ORRERY_SCENARIO: "${ORRERY_SCENARIO:-/work/sim/scenarios/pair_ops.toml}"
       ORRERY_TLM_PORT: "${DEPUTY_TLM:-5052}"
       ORRERY_CMD_PORT: "${DEPUTY_UPLINK:-5053}"
       ORRERY_ZMQ_SENSOR_ENDPOINT: "tcp://127.0.0.1:${DEPUTY_SENSOR:-5600}"
@@ -212,7 +212,7 @@ services:
         condition: service_completed_successfully
     command: >-
       /opt/engine/venv/bin/python -m sim.forge_scenario
-      --scenario ${ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}
+      --scenario ${ORRERY_SCENARIO:-/work/sim/scenarios/pair_ops.toml}
       --duration ${ORRERY_DURATION:-600} --zmq ${ORRERY_PACE_ARG---pace}
       ${ORRERY_SIM_EXTRA:-} ${ORRERY_EQUIPMENT_ARGS:-}
     stop_grace_period: 30s # SIGTERM ends the world at its tick boundary

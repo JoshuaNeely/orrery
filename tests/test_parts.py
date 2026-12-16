@@ -37,7 +37,7 @@ def test_registry_loads_the_catalog() -> None:
     names = {p.name for p in PARTS}
     assert {"gnss", "onboard", "attitude"} <= names
     gnss = next(p for p in PARTS if p.name == "gnss")
-    assert gnss.exhibit is not None and gnss.exhibit.kind == "truth_pair"
+    assert gnss.check is not None and gnss.check.kind == "truth_pair"
     assert gnss.declared["pos_sigma"] == "pos_sigma_m"
 
 
@@ -48,15 +48,15 @@ def test_driver_topics_are_exactly_the_landed_rows() -> None:
     assert OBSERVER_TOPICS == {p.zmq_topic for p in LANDED if p.consumer == "bsk_link"}
 
 
-def test_every_landed_part_ships_its_exhibit() -> None:
+def test_every_landed_part_ships_its_check() -> None:
     """Every implemented row with a check appears in the truth checks and the pair's sigma map."""
     from sim.fleet import scenario_vehicles
-    from sim.truth_exhibits import SIGMAS, TRUTH_PAIR_ROWS
+    from sim.truth_checks import SIGMAS, TRUTH_PAIR_ROWS
 
-    promised = {p.name for p in PARTS if p.landed and p.exhibit is not None}
+    promised = {p.name for p in PARTS if p.landed and p.check is not None}
     assert {row.name for row in TRUTH_PAIR_ROWS} == promised
-    twin_fleet = scenario_vehicles(REPO / "sim/scenarios/twin_ops.toml")
-    assert set(SIGMAS) == {v.name for v in twin_fleet}
+    pair_fleet = scenario_vehicles(REPO / "sim/scenarios/pair_ops.toml")
+    assert set(SIGMAS) == {v.name for v in pair_fleet}
     for per_part in SIGMAS.values():
         assert per_part["gnss"] is not None
 
@@ -174,18 +174,18 @@ def test_container_exists_and_has_the_declared_size(part: Part) -> None:
     )
 
 
-@pytest.mark.parametrize("part", [p for p in LANDED if p.exhibit], ids=lambda p: p.name)
-def test_exhibit_packets_are_what_the_ground_reads(part: Part) -> None:
+@pytest.mark.parametrize("part", [p for p in LANDED if p.check], ids=lambda p: p.name)
+def test_check_packets_are_what_the_ground_reads(part: Part) -> None:
     """Each check's flight packet is an EDS interface and its truth packet is TRUTH_STATE_TLM."""
-    assert part.exhibit is not None
+    assert part.check is not None
     interfaces = (EDS_DIR / "bsk_link.xml").read_text()
-    iface = part.exhibit.flight_packet.removeprefix("BSK_LINK_")
+    iface = part.check.flight_packet.removeprefix("BSK_LINK_")
     assert f'Interface name="{iface}"' in interfaces, (
-        f"{part.name}: {part.exhibit.flight_packet} has no EDS interface - "
+        f"{part.name}: {part.check.flight_packet} has no EDS interface - "
         "no COSMOS def, no downlink slot, the acceptance check would sample a "
         "packet that cannot exist"
     )
-    assert part.exhibit.truth_packet == "TRUTH_STATE_TLM"
+    assert part.check.truth_packet == "TRUTH_STATE_TLM"
 
 
 @pytest.mark.parametrize("part", [p for p in LANDED if p.subscribers], ids=lambda p: p.name)

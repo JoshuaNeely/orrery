@@ -12,7 +12,7 @@ cd "$REPO"
 # "<scenario> <vehicle>": `mission` flies chief, `planes` flies chief and deputy.
 PLANES=(
     "sim/scenarios/camera_downlink.toml chief"
-    "sim/scenarios/twin_cam.toml deputy"
+    "sim/scenarios/pair_cam.toml deputy"
 )
 
 for spec in "${PLANES[@]}"; do

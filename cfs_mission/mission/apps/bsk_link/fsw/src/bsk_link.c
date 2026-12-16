@@ -1368,7 +1368,7 @@ static void BSK_Link_CatalogWrite(void)
                       OS_WRITE_ONLY) != OS_SUCCESS)
     {
         CFE_EVS_SendEvent(BSK_LINK_STORE_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "catalog unwriteable: receipts will not survive a restart");
+                          "catalog unwriteable: reports will not survive a restart");
         return;
     }
     Ok = true;
@@ -1391,7 +1391,7 @@ static void BSK_Link_CatalogWrite(void)
     {
         OS_remove(BSK_LINK_STORE_CATALOG_PART); /* the old catalog, if any, stays valid */
         CFE_EVS_SendEvent(BSK_LINK_STORE_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "catalog write failed: receipts stand for this boot only");
+                          "catalog write failed: reports stand for this boot only");
     }
     /* Rewrite the inventory with the catalog, even if the catalog write failed. */
     BSK_Link_ManifestWrite();

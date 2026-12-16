@@ -1,4 +1,4 @@
-"""`sim/flight_receipt.py`: parsing the world's closing log lines and writing the run report.
+"""`sim/flight_report.py`: parsing the world's closing log lines and writing the run report.
 
 The canned log matches ``sim.forge_scenario`` output. The copy step uses ``false`` as the
 container runtime to exercise a failed copy.
@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from sim.flight_receipt import (
+from sim.flight_report import (
     collect,
     copy_store,
     facts_from_inspect,
@@ -21,7 +21,7 @@ from sim.flight_receipt import (
     parse_closing,
     result_for,
     summary_line,
-    write_receipt,
+    write_report,
 )
 
 FLEET_LOG = """\
@@ -144,28 +144,28 @@ def test_the_summary_says_frames_only_when_there_are_frames() -> None:
 
 def test_show_reads_a_written_report_back(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     """`--show` prints the summary of a written report."""
-    side = write_receipt(tmp_path, _payload())
+    side = write_report(tmp_path, _payload())
     assert main(["--show", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "result=ok" in out and "stale=0" in out and str(side) in out
 
 
-def test_show_names_the_directory_when_the_receipt_is_missing(
+def test_show_names_the_directory_when_the_report_is_missing(
     tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
     """`--show` on a directory with no report exits 2 and names the missing file."""
     assert main(["--show", str(tmp_path)]) == 2
-    assert "no receipt.json" in capsys.readouterr().err
+    assert "no report.json" in capsys.readouterr().err
 
 
-def test_a_receipt_survives_a_frame_store_that_cannot_be_copied(
+def test_a_report_survives_a_frame_store_that_cannot_be_copied(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Collect writes the log and report even when every store copy fails."""
-    from sim import flight_receipt
+    from sim import flight_report
 
-    monkeypatch.setattr(flight_receipt, "read_log", lambda *a, **k: FLEET_LOG)
-    monkeypatch.setattr(flight_receipt, "container_facts", lambda runtime, container: _END)
+    monkeypatch.setattr(flight_report, "read_log", lambda *a, **k: FLEET_LOG)
+    monkeypatch.setattr(flight_report, "container_facts", lambda runtime, container: _END)
     sim = tmp_path / "sim.toml"
     sim.write_text('[[spacecraft]]\nname = "chief"\n', encoding="utf-8")
     out = tmp_path / "flights" / "sim-20261211T170512Z"
@@ -177,7 +177,7 @@ def test_a_receipt_survives_a_frame_store_that_cannot_be_copied(
     assert [s["camera"] for s in payload["store"]] == ["0", "1"]
     assert all("error" in s for s in payload["store"])
     assert (out / "world.log").is_file()
-    landed = json.loads((out / "receipt.json").read_text(encoding="utf-8"))
+    landed = json.loads((out / "report.json").read_text(encoding="utf-8"))
     assert landed["world"]["digests"]["chief"] == "1" * 64
     assert landed["craft"] == []
 
@@ -187,7 +187,7 @@ _END = {
     "id": "cafe1234beef",
     "exit_code": 0,
     "finished_utc": "2026-12-11T17:05:12.123456789Z",
-    "declared_scenario": "/work/sim/scenarios/twin_ops.toml",
+    "declared_scenario": "/work/sim/scenarios/pair_ops.toml",
     "declared_duration": "2700",
 }
 

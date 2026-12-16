@@ -108,7 +108,7 @@ def test_every_timer_target_is_an_organ_every_vehicle_grows() -> None:
         assert rows[app].baseline, f"{stem}: the timer may not speak to declared {app!r}"
 
 
-def test_the_eye_never_ticks_from_the_timer() -> None:
+def test_the_camera_never_ticks_from_the_timer() -> None:
     """No CAM message is scheduled; camera housekeeping is ground-polled."""
     assert "cam" not in LOG.values()
     assert not [stem for stem in scheduled_stems() if stem.startswith("CAM_")]

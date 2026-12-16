@@ -14,12 +14,12 @@ from sim.forge_scenario import ForgeError, _resolve_control_period
 
 SCENARIOS = Path(__file__).resolve().parents[1] / "sim" / "scenarios"
 CHIEF = SCENARIOS / "chief.toml"
-TWIN = SCENARIOS / "twin_ops.toml"
+PAIR = SCENARIOS / "pair_ops.toml"
 
 
 def test_shipped_scenarios_still_tick_at_one_second() -> None:
-    """The chief and twin_ops scenarios resolve to a 1.0 s control period."""
-    for path in (CHIEF, TWIN):
+    """The chief and pair_ops scenarios resolve to a 1.0 s control period."""
+    for path in (CHIEF, PAIR):
         assert _resolve_control_period(load_fleet(path), None, path) == 1.0
 
 

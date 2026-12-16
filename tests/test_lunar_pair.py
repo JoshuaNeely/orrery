@@ -23,11 +23,11 @@ from Basilisk.architecture import messaging
 from bskforge import ScenarioRunner, load_scenario
 from bskforge.errors import ConfigError
 
-from sim.gaze import (
+from sim.pointing import (
     TORQUE_MAX,
-    gaze_torque,
     mrp_to_q,
     pointing_angle_rad,
+    pointing_torque,
     q_to_matrix,
 )
 
@@ -164,7 +164,7 @@ def propagate(
     bench: Bench,
     span_s: float,
     *,
-    gaze: bool = False,
+    pointing: bool = False,
     engage_s: float = 10.0,
     sample_every_s: float = 0.0,
 ) -> list[tuple[float, dict]]:
@@ -179,8 +179,8 @@ def propagate(
         if sample_every_s and t_s >= mark:
             rows.append((t_s, {"chief": chief, "deputy": deputy}))
             mark += sample_every_s
-        if gaze and t_s >= engage_s:
-            u = gaze_torque(
+        if pointing and t_s >= engage_s:
+            u = pointing_torque(
                 deputy["sigma"], deputy["omega"], deputy["r"], deputy["v"], chief["r"], chief["v"]
             )
             bench.inlets["deputy"].write(
@@ -331,7 +331,7 @@ def test_the_stare_holds_the_other_vehicle_once_its_rate_is_built(tmp_path: Path
     Deputy starts at zero rate, so the error peaks near 0.3 deg at t=12 s and recovers by t=16 s.
     """
     bench = build(variant(tmp_path, rate=FSW_S))
-    rows = propagate(bench, 2700.0, gaze=True, engage_s=0.0, sample_every_s=1.0)
+    rows = propagate(bench, 2700.0, pointing=True, engage_s=0.0, sample_every_s=1.0)
     errs = [(t, pointing_deg(s["chief"], s["deputy"])) for t, s in rows]
     assert len(errs) > 2000, f"the flight sampled {len(errs)} rows, not every second"
     outside = [t for t, e in errs if e > HALF_FIELD_DEG]
@@ -409,7 +409,7 @@ def test_the_declared_epoch_keeps_the_pair_in_sunlight_and_earning(tmp_path: Pat
 
 
 def test_the_lens_looks_where_the_rule_points() -> None:
-    """The camera's ``sigma_CB`` aligns its +Z boresight with -Z_B, the axis `sim.gaze` points.
+    """The camera's ``sigma_CB`` aligns its +Z boresight with -Z_B, the axis `sim.pointing` points.
 
     Checked on the axis rather than the MRP literal, so an equivalent rotation passes.
     """
@@ -420,7 +420,7 @@ def test_the_lens_looks_where_the_rule_points() -> None:
     assert cam["parent"] == "deputy", "the camera must ride the vehicle the rule steers"
     view = q_to_matrix(mrp_to_q(cam["sigma_CB"])) @ np.array([0.0, 0.0, 1.0])
     assert np.allclose(view, [0.0, 0.0, -1.0], atol=1e-9), (
-        f"the lens axis is {view}, not -Z_B: --gaze holds the sister off-camera"
+        f"the lens axis is {view}, not -Z_B: --pointing holds the sister off-camera"
     )
 
 

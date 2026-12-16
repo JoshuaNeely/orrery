@@ -30,7 +30,7 @@ from sim.eds_link import (
 from sim.lockstep import trajectory_sha256
 
 REPO = Path(__file__).resolve().parents[1]
-TWIN_OPS = REPO / "sim" / "scenarios" / "twin_ops.toml"
+PAIR_OPS = REPO / "sim" / "scenarios" / "pair_ops.toml"
 BURN = REPO / "sim" / "scenarios" / "burn.toml"
 
 HOLD_H = np.array([0.0, 100.0, 0.0])  # [spacecraft.fsw.translation] hold_H, along-track
@@ -67,7 +67,7 @@ def _hold_error_m(station: fz.ForgeBody, other: fz.ForgeBody) -> float:
     return float(np.linalg.norm(offset_H - HOLD_H))
 
 
-def _gaze_deg(body: fz.ForgeBody, sister: fz.ForgeBody) -> float:
+def _pointing_deg(body: fz.ForgeBody, sister: fz.ForgeBody) -> float:
     """Angle between the declared boresight and the other spacecraft, degrees."""
     sight = _sight_unit(body, sister)
     axis = rbk.MRP2C(np.array(body.truth().sigma_bn, dtype=float)) @ BORESIGHT
@@ -90,7 +90,7 @@ def _burn(sim_time_s: float, burn_id: int) -> BurnCommand:
 
 def test_a_declared_controller_boots_in_charge_of_what_it_named(tmp_path: Path) -> None:
     """Declared onboard controllers boot owning their effectors; absent hardware has no mode."""
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "boot.toml"), lockstep=False)
+    world = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "boot.toml"), lockstep=False)
     try:
         chief, deputy = world.bodies
         assert chief.authority == {"wheels": fz.AUTHORITY_ONBOARD}, (
@@ -109,7 +109,7 @@ def test_a_declared_controller_boots_in_charge_of_what_it_named(tmp_path: Path) 
 
 def test_a_mode_already_in_force_is_refused_as_no_work(tmp_path: Path) -> None:
     """Re-requesting the current mode is refused as `same`, not counted as a handover."""
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "asserted.toml"), lockstep=False)
+    world = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "asserted.toml"), lockstep=False)
     try:
         deputy = world.bodies[1]
         for _ in range(3):
@@ -122,7 +122,7 @@ def test_a_mode_already_in_force_is_refused_as_no_work(tmp_path: Path) -> None:
 
 def test_a_group_the_vehicle_has_not_got_raises(tmp_path: Path) -> None:
     """An unknown effector group raises and names the group."""
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "typo.toml"), lockstep=False)
+    world = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "typo.toml"), lockstep=False)
     try:
         with pytest.raises(fz.ForgeError, match="no effector group 'solar_sails'"):
             world.request_authority("deputy", "solar_sails", "ground")
@@ -134,7 +134,7 @@ def test_the_ground_holds_the_nozzles_and_a_burn_moves_the_formation(
     tmp_path: Path,
 ) -> None:
     """With ground nozzle authority, a ground burn is flown and closes the hold error."""
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "nozzles.toml"), lockstep=False)
+    world = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "nozzles.toml"), lockstep=False)
     try:
         chief, deputy = world.bodies
         world.run_to(HANDOVER_S)
@@ -160,7 +160,7 @@ def test_a_hold_grant_waits_for_the_controllers_own_band(tmp_path: Path) -> None
 
     After the grant, ground burns are refused again.
     """
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "band.toml"), lockstep=False)
+    world = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "band.toml"), lockstep=False)
     try:
         chief, deputy = world.bodies
         world.run_to(HANDOVER_S)
@@ -195,20 +195,20 @@ def test_a_pointing_grant_drifts_off_the_other_vehicle_and_the_controller_reacqu
     tmp_path: Path,
 ) -> None:
     """Ground wheel authority lets pointing drift; returning it re-acquires the target gently."""
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "pointing.toml"), lockstep=False)
+    world = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "pointing.toml"), lockstep=False)
     try:
         chief, deputy = world.bodies
         world.run_to(HANDOVER_S)
-        held = _gaze_deg(deputy, chief)
+        held = _pointing_deg(deputy, chief)
         assert world.request_authority("deputy", "wheels", fz.AUTHORITY_GROUND) == "granted"
         world.run_to(150.0)
-        drifted = _gaze_deg(deputy, chief)
+        drifted = _pointing_deg(deputy, chief)
         assert drifted > held + 0.02, (
             f"the sightline moved {held:.4f} to {drifted:.4f} deg with the mode off the wheels"
         )
         assert world.request_authority("deputy", "wheels", fz.AUTHORITY_ONBOARD) == "granted"
         world.run_to(240.0)
-        back = _gaze_deg(deputy, chief)
+        back = _pointing_deg(deputy, chief)
         assert back < 0.05, f"the mode left the bird {back:.4f} deg off the sister after 90 s"
         assert back < 0.1, f"{back:.4f} deg is outside the camera's frame centre"
         wheels = deputy.wheel_speeds
@@ -221,7 +221,7 @@ def test_a_pointing_grant_drifts_off_the_other_vehicle_and_the_controller_reacqu
 
 def test_the_bus_log_moves_when_authority_moves(tmp_path: Path) -> None:
     """Bus torque is counted once per tick as refused or honoured, following the current owner."""
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "log.toml"), lockstep=False)
+    world = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "log.toml"), lockstep=False)
     try:
         deputy = world.bodies[1]
         world.run_to(HANDOVER_S)
@@ -267,7 +267,7 @@ def test_a_rule_that_commands_another_port_leaves_the_check_shut(tmp_path: Path)
     The wheels hand over normally.
     """
     edits = {'authority = "pulses"': 'authority = "ideal"'}
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "ideal.toml", edits), lockstep=False)
+    world = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "ideal.toml", edits), lockstep=False)
     try:
         deputy = world.bodies[1]
         assert deputy.authority["nozzles"] == fz.AUTHORITY_ONBOARD, "an ideal mode still holds"
@@ -285,14 +285,14 @@ def test_a_rule_that_commands_another_port_leaves_the_check_shut(tmp_path: Path)
 
 def test_a_fleet_nobody_switches_flies_its_declared_formation(tmp_path: Path) -> None:
     """Refused authority requests leave both trajectories bit-identical to an untouched run."""
-    control = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "control.toml"), lockstep=False)
+    control = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "control.toml"), lockstep=False)
     try:
         control.run_to(180.0)
         whole = {name: control.rate_history(name) for name in ("chief", "deputy")}
     finally:
         control.close()
 
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "formation.toml"), lockstep=False)
+    world = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "formation.toml"), lockstep=False)
     try:
         world.request_authority("chief", "nozzles", fz.AUTHORITY_ONBOARD)
         world.request_authority("deputy", "wheels", fz.AUTHORITY_ONBOARD)
@@ -339,7 +339,7 @@ def test_a_handover_frame_moves_the_wire_and_never_blocks_the_tick(tmp_path: Pat
     """A MODE frame moves wheel authority without blocking the tick barrier."""
     context = zmq.Context.instance()
     world = fz.ForgeFleet(
-        _written(TWIN_OPS, tmp_path, "link.toml"), lockstep=True, ack_timeout_s=5.0
+        _written(PAIR_OPS, tmp_path, "link.toml"), lockstep=True, ack_timeout_s=5.0
     )
     world.attach_links([fz.bind_link(**_ipc(tmp_path, i)) for i in range(2)])
     world.flush_link()
@@ -463,7 +463,7 @@ def test_the_log_frame_ships_the_check_books(tmp_path: Path) -> None:
     """
     context = zmq.Context.instance()
     assert len(bytes(entry("BSK_LINK/AuthorityState")())) == 88, "the log frame resized"
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "log.toml"), lockstep=False)
+    world = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "log.toml"), lockstep=False)
     world.attach_links([fz.bind_link(**_ipc(tmp_path, i)) for i in range(2)])
     subs = [_subscribe(context, tmp_path, i) for i in range(2)]
     try:
@@ -541,7 +541,7 @@ def test_an_order_naming_no_mode_is_refused_on_the_wire(tmp_path: Path) -> None:
     """An unknown control mode in a MODE frame is refused and reported in AUTHORITYSTATE."""
     context = zmq.Context.instance()
     world = fz.ForgeFleet(
-        _written(TWIN_OPS, tmp_path, "bad_mode.toml"), lockstep=True, ack_timeout_s=5.0
+        _written(PAIR_OPS, tmp_path, "bad_mode.toml"), lockstep=True, ack_timeout_s=5.0
     )
     world.attach_links([fz.bind_link(**_ipc(tmp_path, i)) for i in range(2)])
     world.flush_link()

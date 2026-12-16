@@ -22,9 +22,9 @@ New to scenarios? Start with [docs/your_first_mission.md](docs/your_first_missio
 ```bash
 git clone https://github.com/stephen-ritter/orrery && cd orrery
 
-scripts/fleet.sh up sim/scenarios/twin_ops.toml       # build if needed, launch 2 spacecraft
-scripts/fleet.sh status sim/scenarios/twin_ops.toml   # containers, world log, last flight record
-scripts/fleet.sh run sim/scenarios/twin_ops.toml      # launch, fly the duration, save results, stop
+scripts/fleet.sh up sim/scenarios/pair_ops.toml       # build if needed, launch 2 spacecraft
+scripts/fleet.sh status sim/scenarios/pair_ops.toml   # containers, world log, last flight record
+scripts/fleet.sh run sim/scenarios/pair_ops.toml      # launch, fly the duration, save results, stop
 scripts/fleet.sh down                                 # stop; the world prints its trajectory digest
 ```
 
@@ -229,7 +229,7 @@ type.
 | Path | Contents |
 | --- | --- |
 | `sim/` | Basilisk simulation and lockstep loop: `forge_scenario.py` builds the world from `scenarios/*.toml`, `lockstep.py` is the tick barrier and contact link, `truth_gateway.py` serves truth per spacecraft |
-| `sim/scenarios/` | example scenarios: `twin_ops.toml` (two spacecraft), `chief.toml` (one), `burn.toml`, `fuel.toml`, `hohmann.toml` (thrust and fuel), and more |
+| `sim/scenarios/` | example scenarios: `pair_ops.toml` (two spacecraft), `chief.toml` (one), `burn.toml`, `fuel.toml`, `hohmann.toml` (thrust and fuel), and more |
 | `cfs_mission/` | cFS mission: orrery apps (`fcs`, `bsk_link`, `gs_tcp`, …), mission defs, and config for unmodified upstream apps (`sc`, `cf`, `sch_lab`); the cFS core is fetched to `cfs.lock`'s pin |
 | `registry/` | `parts.toml` (parts: byte layout, identity, required app, acceptance check) and `apps.toml` (apps cFE can start) |
 | `codegen/` | generators for COSMOS definitions, the ICD workbook, C tables, startup tables, app lists and compose overlays |

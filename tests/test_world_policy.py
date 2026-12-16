@@ -26,13 +26,13 @@ GRANDFATHERED = frozenset(
         "chief_contact.toml",
         "contact_window.toml",
         "detumble_forge.toml",
-        "formation_eye.toml",
+        "formation_camera.toml",
         "fuel.toml",
         "hohmann.toml",
         "rendezvous.toml",
         "subsecond.toml",
-        "twin_cam.toml",
-        "two_eyes.toml",
+        "pair_cam.toml",
+        "two_cameras.toml",
     }
 )
 
@@ -43,7 +43,7 @@ KERNELS_BODIES = {
     "lunar_pair.toml": ["earth", "moon", "sun"],
     "lunar_speed.toml": ["earth", "moon", "sun"],
     "thermal_probe.toml": ["earth", "moon", "sun"],
-    "twin_ops.toml": ["earth", "moon", "sun"],
+    "pair_ops.toml": ["earth", "moon", "sun"],
 }
 
 

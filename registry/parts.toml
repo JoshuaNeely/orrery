@@ -8,7 +8,7 @@
 #   stream_slot   unique publish order, dense from 1; `presence` and `provider` name
 #                 the simulation fact and function that produce the frame
 #   subscribers   bus consumers after bsk_link republishes ([] = ground only)
-#   [part.exhibit] truth-vs-flight check: truth_pair must differ at sensor scale
+#   [part.check] truth-vs-flight check: truth_pair must differ at sensor scale
 #                 and agree within bounds from the declared sigmas
 #   [part.declared] device-block field names the check reads its sigmas from;
 #                 a missing or zero sigma fails the check
@@ -42,7 +42,7 @@ subscribers = []
 pos_sigma = "pos_sigma_m"
 vel_sigma = "vel_sigma_m_s"
 
-[part.exhibit]
+[part.check]
 kind = "truth_pair"
 flight_packet = "BSK_LINK_NAV_STATE_TLM"
 truth_packet = "TRUTH_STATE_TLM"
@@ -110,7 +110,7 @@ subscribers = []
 # white_noise is the star tracker's per-axis attitude error sigma
 angle_sigma = "white_noise"
 
-[part.exhibit]
+[part.check]
 kind = "truth_pair"
 compare = "rotation_mrp"               # quaternion (scalar-first) vs MRP
 flight_packet = "BSK_LINK_ATTITUDE_STATE_TLM"
@@ -152,7 +152,7 @@ subscribers = []
 # the bound is the camera's field of view
 angle_sigma = "field_of_view"
 
-[part.exhibit]
+[part.check]
 kind = "truth_pair"
 compare = "los_angle"                  # flight vector vs truth rotated into body frame
 flight_packet = "BSK_LINK_OPNAV_STATE_TLM"
@@ -300,7 +300,7 @@ evs_label = "temperature gauge"
 consumer = "bsk_link"
 subscribers = []
 instances = { thermal = 4 }            # cap shared by container, screens and forge mount check
-# No [part.exhibit]: no truth packet carries temperature; tests/test_thermal_exhibit.py
+# No [part.check]: no truth packet carries temperature; tests/test_thermal_check.py
 # compares gauge and node inside the simulation.
 
 [[part]]
@@ -350,7 +350,7 @@ consumer = "bsk_link"
 subscribers = []
 # Removed == Delivered under DELIVERED ONLY; Removed >= Delivered under ATTEMPTED.
 # BitRateRequestBps is 0 while the station is below its elevation floor.
-# No [part.declared]: the queue is simulation state. tests/test_downlink_exhibit.py
+# No [part.declared]: the queue is simulation state. tests/test_downlink_check.py
 # checks bits removed = delivered + dropped, and no transfer while out of contact.
 
 [[part]]

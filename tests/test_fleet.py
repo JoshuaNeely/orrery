@@ -25,7 +25,7 @@ from sim.fleet import (
 )
 
 REPO = Path(__file__).resolve().parent.parent
-TWIN_OPS = REPO / "sim" / "scenarios" / "twin_ops.toml"
+PAIR_OPS = REPO / "sim" / "scenarios" / "pair_ops.toml"
 
 
 def test_instance_zero_is_the_legacy_port_set() -> None:
@@ -70,7 +70,7 @@ def test_truth_targets_derive_and_never_share_a_namespace() -> None:
     """Each flight target derives one truth target, and the two name sets are disjoint."""
     assert truth_target("SAT_CHIEF") == "TRUTH_CHIEF"
     assert truth_target("SAT_DEPUTY") == "TRUTH_DEPUTY"
-    flight = {v.cosmos_target for v in scenario_vehicles(TWIN_OPS)}
+    flight = {v.cosmos_target for v in scenario_vehicles(PAIR_OPS)}
     truth = {truth_target(t) for t in flight}
     assert flight.isdisjoint(truth), "a truth target must never BE a flight target"
 
@@ -104,8 +104,8 @@ def test_scenario_vehicles_derive_the_fleet_in_block_order() -> None:
 
 def test_port_base_shifts_slots_never_identities() -> None:
     """port_base shifts every vehicle's ports and keeps the names."""
-    base = scenario_vehicles(REPO / "sim" / "scenarios" / "twin_ops.toml")
-    shifted = scenario_vehicles(REPO / "sim" / "scenarios" / "twin_ops.toml", port_base=2)
+    base = scenario_vehicles(REPO / "sim" / "scenarios" / "pair_ops.toml")
+    shifted = scenario_vehicles(REPO / "sim" / "scenarios" / "pair_ops.toml", port_base=2)
     assert [(v.name, v.cosmos_target) for v in shifted] == [(v.name, v.cosmos_target) for v in base]
     assert [v.instance for v in shifted] == [2, 3]
     assert shifted[0].ports.downlink == 5054  # 5050 + 2*2, the block arithmetic
@@ -114,7 +114,7 @@ def test_port_base_shifts_slots_never_identities() -> None:
 
 def test_interface_names_follow_the_plugin_convention() -> None:
     """Interface names follow the plugin convention."""
-    base = scenario_vehicles(REPO / "sim" / "scenarios" / "twin_ops.toml")
+    base = scenario_vehicles(REPO / "sim" / "scenarios" / "pair_ops.toml")
     assert [(flight_interface(v), truth_interface(v)) for v in base] == [
         ("GS_TCP_INT", "TRUTH_CHIEF_INT"),
         ("GS_TCP2_INT", "TRUTH_DEPUTY_INT"),
@@ -139,7 +139,7 @@ def test_plugin_map_agrees_with_the_derived_fleet() -> None:
         mapped = re.match(r"\s+MAP_TARGET (\S+)", line)
         if mapped and current is not None:
             target_ports[mapped.group(1)] = current
-    for scenario in ("chief.toml", "twin_ops.toml"):
+    for scenario in ("chief.toml", "pair_ops.toml"):
         for vehicle in scenario_vehicles(REPO / "sim" / "scenarios" / scenario):
             assert vehicle.cosmos_target in target_ports, f"{vehicle.cosmos_target} unmapped"
             assert vehicle.truth_target in target_ports, f"{vehicle.truth_target} unmapped"

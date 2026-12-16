@@ -22,7 +22,7 @@ def test_the_check_lands_evidence_before_it_teardowns() -> None:
     assert "scenario_wait" in run and "fleet_down" in run
     assert run.index("scenario_wait") < run.index("fleet_down"), "teardown beats the copy"
     wait = _body(fleet, "scenario_wait() {", "scenario_run() {")
-    assert "sim/flight_receipt" in wait, "wait no longer lands a receipt"
+    assert "sim/flight_report" in wait, "wait no longer lands a report"
 
 
 def test_a_perpetual_flight_is_not_asked_to_end_itself() -> None:

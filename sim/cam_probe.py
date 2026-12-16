@@ -1,7 +1,7 @@
 """CAM ground probe: command the cameras, compare commanded and actual state, check the store.
 
 CAM_HK (commanded) and BSK_LINK_CAM_STATE_TLM (device) must agree except where
-the app refuses a command. Modes: control, spam, record, twins, store, snap.
+the app refuses a command. Modes: control, spam, record, pairs, store, snap.
 """
 
 from __future__ import annotations
@@ -138,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--instance", type=int, default=0, help="fleet port block")
     ap.add_argument(
-        "--mode", choices=("control", "spam", "record", "twins", "store", "snap"), default="spam"
+        "--mode", choices=("control", "spam", "record", "pairs", "store", "snap"), default="spam"
     )
     ap.add_argument("--duration", type=float, default=56.0, help="wall seconds to watch")
     args = ap.parse_args(argv)
@@ -169,19 +169,19 @@ def main(argv: list[str] | None = None) -> int:
         34.0: ("accept-reopen", (1, 1, 4.0)),
         40.0: ("refuse-zero", (1, 1, 0.0)),
         41.0: ("refuse-shutter", (2, 1, 2.0)),
-        42.0: ("ghost-eye", (1, 7, 2.0)),
+        42.0: ("ghost-camera", (1, 7, 2.0)),
         45.0: ("accept-restore", (1, 1, 2.0)),
     }
     # Two-camera schedule: camera 2 closes and reopens while camera 1 holds a
     # different setting, so commands to one camera must not affect the other.
-    sends_twins = {
-        18.0: ("eye2-open", (1, 2, 3.0)),
-        28.0: ("eye1-fast", (1, 1, 2.5)),
-        38.0: ("eye2-close", (0, 2, 3.0)),
-        46.0: ("eye2-reopen", (1, 2, 3.0)),
+    sends_pairs = {
+        18.0: ("cam2-open", (1, 2, 3.0)),
+        28.0: ("cam1-fast", (1, 1, 2.5)),
+        38.0: ("cam2-close", (0, 2, 3.0)),
+        46.0: ("cam2-reopen", (1, 2, 3.0)),
     }
-    if args.mode == "twins":
-        sends = sends_twins
+    if args.mode == "pairs":
+        sends = sends_pairs
     # Snap schedule: the scenario stores only triggered captures (record_mode = "snap").
     # One trigger fires while streaming, one after the shutter closes; a trigger on a
     # closed shutter opens it for one frame and closes it again.
@@ -197,8 +197,8 @@ def main(argv: list[str] | None = None) -> int:
     last_store: CamStorage | None = None
     store_seen = 0
     transitions: list[CamState] = []  # distinct (shutter, rate) states, in order
-    by_id: dict[int, CamState] = {}  # latest device state per camera (twins)
-    trans_by_id: dict[int, list[CamState]] = {}  # per-camera transitions (twins)
+    by_id: dict[int, CamState] = {}  # latest device state per camera (pairs)
+    trans_by_id: dict[int, list[CamState]] = {}  # per-camera transitions (pairs)
     closed_window: list[tuple[float, int]] = []  # (t, captured) while shutter closed
     last_poll = 0.0
     seq = 0
@@ -207,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         while time.monotonic() < deadline:
             now = time.monotonic() - t0
-            if args.mode in ("spam", "twins"):
+            if args.mode in ("spam", "pairs"):
                 for at, (label, (shutter, camera_id, rate)) in sends.items():
                     if now >= at and label not in sent:
                         client.send_packet(set_config(cfg_model, seq, shutter, camera_id, rate))
@@ -238,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
                         seq += 1
                         sent.append(label)
                         print(f"t={now:5.1f}s sent CAM_CMD SNAP ({label}) {before}")
-            if args.mode in ("spam", "record", "twins", "store", "snap") and now - last_poll >= 2.0:
+            if args.mode in ("spam", "record", "pairs", "store", "snap") and now - last_poll >= 2.0:
                 client.send_packet(build_cmd(pkts["CAM_SEND_HK"].msgid, 0))
                 last_poll = now
 
@@ -253,16 +253,16 @@ def main(argv: list[str] | None = None) -> int:
             elif msgid == cs_model.msgid:
                 cs_seen += 1
                 state = CamState(pkt, cs_model)
-                if args.mode == "twins":
+                if args.mode == "pairs":
                     # Track transitions per camera id.
                     by_id[state.camera_id] = state
-                    per_eye = trans_by_id.setdefault(state.camera_id, [])
-                    if not per_eye or per_eye[-1].key() != state.key():
-                        per_eye.append(state)
+                    per_camera = trans_by_id.setdefault(state.camera_id, [])
+                    if not per_camera or per_camera[-1].key() != state.key():
+                        per_camera.append(state)
                         print(f"t={now:5.1f}s cam{state.camera_id}: {state}")
                 if not transitions or transitions[-1].key() != state.key():
                     transitions.append(state)
-                    if args.mode != "twins":
+                    if args.mode != "pairs":
                         print(f"t={now:5.1f}s {state}")
                 if state.shutter == 0:
                     closed_window.append((state.sim_time_s, state.captured))
@@ -299,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         if last_cs is not None and last_cs.captured < 10:
             reasons.append(
-                f"eye never streamed: captured={last_cs.captured} after {args.duration:g}s"
+                f"camera never streamed: captured={last_cs.captured} after {args.duration:g}s"
             )
         result = "CAM CONTROL OK" if not reasons else "CAM CONTROL FAILED"
     elif args.mode == "record":
@@ -369,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
             # evicted > 0 with acked == 0 is allowed: acks can carry over from a previous boot.
             if last_store.transfers_acked != 0:
                 reasons.append(
-                    "a class 1 completion was counted as receipt: 'sent' is not 'received'"
+                    "a class 1 completion was counted as report: 'sent' is not 'received'"
                 )
             if last_store.state != 2:
                 reasons.append(
@@ -421,36 +421,36 @@ def main(argv: list[str] | None = None) -> int:
                     "the closed-leg pulse left the shutter open: the restore is required"
                 )
         result = "CAM SNAP OK" if not reasons else "CAM SNAP FAILED"
-    elif args.mode == "twins":
+    elif args.mode == "pairs":
         # Both cameras report independently and a command to one never changes the other.
         if not {1, 2} <= set(by_id):
-            reasons.append(f"the device view never showed both eyes: ids={sorted(by_id)}")
-        for eye_id, state in sorted(by_id.items()):
+            reasons.append(f"the device view never showed both cameras: ids={sorted(by_id)}")
+        for cam_id, state in sorted(by_id.items()):
             if state.captured < 1:
-                reasons.append(f"eye {eye_id} never streamed: captured={state.captured}")
-        eye1, eye2 = by_id.get(1), by_id.get(2)
-        if eye1 is not None and eye1.key() != (1, 2.5):
+                reasons.append(f"camera {cam_id} never streamed: captured={state.captured}")
+        cam1, cam2 = by_id.get(1), by_id.get(2)
+        if cam1 is not None and cam1.key() != (1, 2.5):
             reasons.append(
-                f"eye 1 ended at {eye1.key()}, want (1, 2.5): the fast cadence did not stick"
+                f"camera 1 ended at {cam1.key()}, want (1, 2.5): the fast cadence did not stick"
             )
-        if eye2 is not None and eye2.key() != (1, 3.0):
-            reasons.append(f"eye 2 ended at {eye2.key()}, want (1, 3.0) after the reopen")
+        if cam2 is not None and cam2.key() != (1, 3.0):
+            reasons.append(f"camera 2 ended at {cam2.key()}, want (1, 3.0) after the reopen")
         if any(state.key()[0] == 0 for state in trans_by_id.get(1, [])):
-            reasons.append("eye 1's shutter closed: a command aimed at eye 2 edited eye 1")
+            reasons.append("camera 1's shutter closed: a command aimed at camera 2 edited camera 1")
         if last_hk is None:
             reasons.append("no CAM_HK ever arrived: the commanded view is deaf")
         else:
             if last_hk.errs != 0:
-                reasons.append(f"the twins leg refused {last_hk.errs} well-formed orders")
+                reasons.append(f"the pairs leg refused {last_hk.errs} well-formed orders")
             if last_hk.camera_id != 2:
-                reasons.append(f"the commanded eye ended at {last_hk.camera_id}, want 2")
+                reasons.append(f"the commanded camera ended at {last_hk.camera_id}, want 2")
             # CAM_HK reports the last commanded camera; its CamState must match exactly.
-            if eye2 is not None and (last_hk.shutter, round(last_hk.rate_cmd, 3)) != eye2.key():
+            if cam2 is not None and (last_hk.shutter, round(last_hk.rate_cmd, 3)) != cam2.key():
                 reasons.append(
-                    f"per-eye divergence: CAM_HK commands {last_hk.shutter}/"
-                    f"{last_hk.rate_cmd:g} while eye 2 confirms {eye2.key()}"
+                    f"per-camera divergence: CAM_HK commands {last_hk.shutter}/"
+                    f"{last_hk.rate_cmd:g} while camera 2 confirms {cam2.key()}"
                 )
-        result = "CAM TWINS OK" if not reasons else "CAM TWINS FAILED"
+        result = "CAM PAIRS OK" if not reasons else "CAM PAIRS FAILED"
     else:
         if last_hk is None:
             reasons.append("no CAM_HK ever arrived: the commanded view is deaf")
@@ -463,7 +463,7 @@ def main(argv: list[str] | None = None) -> int:
                 reasons.append(f"only {last_hk.forwarded} configs egressed (expected >= 4)")
             if last_hk.camera_id != 1:
                 reasons.append(
-                    f"the commanded eye ended at {last_hk.camera_id}, not 1 (restore lost)"
+                    f"the commanded camera ended at {last_hk.camera_id}, not 1 (restore lost)"
                 )
             if (last_hk.shutter, round(last_hk.rate_cmd, 3)) != (1, 2.0):
                 reasons.append(
@@ -485,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
             delta = closed_window[-1][1] - closed_window[0][1]
             if delta > 1:
                 reasons.append(
-                    f"the eye captured {delta} frames while the shutter was closed "
+                    f"the camera captured {delta} frames while the shutter was closed "
                     "(a closed shutter that still streams is a fake)"
                 )
         else:

@@ -4,7 +4,7 @@
 Basilisk world, checked per vehicle on every frame.
 
     uv run python -m sim.forge_scenario --duration 60 --zmq --pace
-    uv run python -m sim.forge_scenario --scenario sim/scenarios/twin_ops.toml --zmq
+    uv run python -m sim.forge_scenario --scenario sim/scenarios/pair_ops.toml --zmq
 """
 
 from __future__ import annotations
@@ -47,7 +47,6 @@ from sim.fleet import (
     scenario_vehicles,
 )
 from sim.fleet_policy import load_fleet
-from sim.gaze import gaze_wrap
 from sim.lockstep import (
     ACK_TIMEOUT_S,
     LockStalled,
@@ -72,6 +71,7 @@ from sim.parts import (
     mount_rule_violations,
     registry_digest,
 )
+from sim.pointing import pointing_wrap
 from sim.thruster_alloc import allocate_on_times
 from sim.viz_instruments import PlumeTracker, register_plumes
 from sim.viz_record import apply_recording, write_manifest
@@ -630,7 +630,7 @@ class ForgeBody:
 
         # Optical-navigation chains (limbFinding -> horizonOpNav), one per camera in
         # ascending camera id, which is the CAMSTATE publish order.
-        self._eyes: list[Any] = []
+        self._cameras: list[Any] = []
         # Capture times and newest limb record per camera; recorders are cleared on each publish.
         self._captures: dict[int, list[float]] = {}
         self._limb: dict[int, tuple[tuple[float, ...], int, int, int]] = {}
@@ -644,7 +644,7 @@ class ForgeBody:
         # Image-store sender, attached by the lockstep loop.
         self._store_emit: Callable[[bytes], None] | None = None
         if cams:
-            self._eyes = self._build_eyes(ctx, cams)
+            self._cameras = self._build_cameras(ctx, cams)
 
     def _attitude_source(
         self,
@@ -670,7 +670,7 @@ class ForgeBody:
         ctx.register_tag(truth.ModelTag, truth)
         return truth.attOutMsg, truth, "sim truth"
 
-    def _build_eyes(
+    def _build_cameras(
         self,
         ctx: Any,  # noqa: ANN401 - bskforge SimContext (SWIG types inside)
         cams: list[Any],
@@ -685,7 +685,7 @@ class ForgeBody:
         Raises:
             ForgeError: bskforge built no module for a ``[[camera]]`` on this vehicle.
         """
-        eyes: list[Any] = []
+        cameras: list[Any] = []
         for index, cam in enumerate(sorted(cams, key=lambda c: int(c.camera_id))):
             suffix = "" if index == 0 else str(int(cam.camera_id))
             cam_module = ctx.modules_by_tag.get(f"{cam.parent}_camera{cam.camera_id}")
@@ -750,7 +750,7 @@ class ForgeBody:
                 print(
                     f"{self.name}: camera{cam.camera_id} store outlet ON ({outlet} -> {store_dir})"
                 )
-            eyes.append(
+            cameras.append(
                 (
                     int(cam.camera_id),
                     cam_module,
@@ -761,7 +761,7 @@ class ForgeBody:
                     store,
                 )
             )
-        return eyes
+        return cameras
 
     @property
     def has_sim_state(self) -> bool:
@@ -823,12 +823,12 @@ class ForgeBody:
     @property
     def has_sim_opnav(self) -> bool:
         """Whether this vehicle has rendered cameras that feed OPNAV."""
-        return bool(self._eyes)
+        return bool(self._cameras)
 
     def opnav_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
         """Pack one ``OpNavState`` from the lowest-numbered camera's horizon estimate."""
-        assert self._eyes, "opnav_state_bytes without a rendered eye"
-        camera_id, _, _, _, recorder, _, _ = self._eyes[0]
+        assert self._cameras, "opnav_state_bytes without a rendered camera"
+        camera_id, _, _, _, recorder, _, _ = self._cameras[0]
         if recorder.size():
             # Keep the newest entry and clear: a field read converts every recorded entry.
             self._limb[camera_id] = (
@@ -859,17 +859,17 @@ class ForgeBody:
     @property
     def has_sim_cam(self) -> bool:
         """Whether this vehicle has a commandable camera, which feeds CAMSTATE."""
-        return bool(self._eyes)
+        return bool(self._cameras)
 
     def cam_state_bytes(self, sim_time_s: float, frame: int) -> list[bytes]:
         """Pack one ``CamState`` per camera, in ascending camera id, from live module fields.
 
         ``Captured`` counts distinct image timeTags per estimator tick, so it is a lower bound.
         """
-        assert self._eyes, "cam_state_bytes without a rendered eye"
+        assert self._cameras, "cam_state_bytes without a rendered camera"
         return [
-            self._cam_state_bytes_one(eye, sim_time_s, frame)
-            for eye in sorted(self._eyes, key=lambda e: e[0])
+            self._cam_state_bytes_one(camera, sim_time_s, frame)
+            for camera in sorted(self._cameras, key=lambda e: e[0])
         ]
 
     def _drain_captures(
@@ -892,18 +892,18 @@ class ForgeBody:
 
     def _cam_state_bytes_one(
         self,
-        eye: Any,  # noqa: ANN401 - camera tuple
+        camera: Any,  # noqa: ANN401 - camera tuple
         sim_time_s: float,
         frame: int,
     ) -> bytes:
         """Pack one camera's ``CamState``."""
-        camera_id, module, _, _, _, image_recorder, _ = eye
+        camera_id, module, _, _, _, image_recorder, _ = camera
         captures = self._drain_captures(camera_id, image_recorder)
         captured = len(captures)
         # Send stored PNGs before packing, so FramesRecorded includes this tick's sends.
-        frames_recorded = self._pump_store(eye, captures)
+        frames_recorded = self._pump_store(camera, captures)
         # Serve pending snapshot triggers from the same captures, counted in this frame.
-        snapshots = self._pump_snap(eye, captures, sim_time_s)
+        snapshots = self._pump_snap(camera, captures, sim_time_s)
         return encode_container(
             "BSK_LINK/CamState",
             {
@@ -924,17 +924,17 @@ class ForgeBody:
         Refuses an unknown camera id and a render rate that is not positive (zero divides
         by zero in vizInterface).
         """
-        assert self._eyes, "apply_cam_config without a rendered eye"
-        eyes = {eye[0]: eye for eye in self._eyes}
-        if cfg.camera_id not in eyes:
+        assert self._cameras, "apply_cam_config without a rendered camera"
+        cameras = {camera[0]: camera for camera in self._cameras}
+        if cfg.camera_id not in cameras:
             self._cam_stats["refused_id"] += 1
-            installed = ",".join(str(eye_id) for eye_id in sorted(eyes))
+            installed = ",".join(str(cam_id) for cam_id in sorted(cameras))
             print(
-                f"[{self.name}] cam config refused: eye {cfg.camera_id} "
+                f"[{self.name}] cam config refused: camera {cfg.camera_id} "
                 f"not installed (bird has {installed})"
             )
             return
-        camera_id, module, _, _, _, image_recorder, store = eyes[cfg.camera_id]
+        camera_id, module, _, _, _, image_recorder, store = cameras[cfg.camera_id]
         if not math.isfinite(cfg.render_rate_s) or cfg.render_rate_s <= 0.0:
             self._cam_stats["refused_rate"] += 1
             print(f"[{self.name}] cam refused: rate {cfg.render_rate_s} must be > 0 (B1)")
@@ -967,7 +967,7 @@ class ForgeBody:
             self._cam_stats["refused_snap"] += 1
             print(
                 f"[{self.name}] cam{camera_id}: snap refused: no store outlet "
-                "on this eye (record_rate = 0)"
+                "on this camera (record_rate = 0)"
             )
             return
         baseline = len(self._drain_captures(camera_id, image_recorder))
@@ -998,7 +998,7 @@ class ForgeBody:
     @property
     def store_active(self) -> bool:
         """True when any camera on this body has an image store (cadence or snapshot mode)."""
-        return any(eye[6] is not None for eye in self._eyes)
+        return any(camera[6] is not None for camera in self._cameras)
 
     def _send_capture(
         self, camera_id: int, ordinal: int, t: float, store: dict, *, note: str = ""
@@ -1034,12 +1034,12 @@ class ForgeBody:
         print(f"[{self.name}] store: capture {ordinal} [{name}] -> {tally}{note}")
         return "sent"
 
-    def _pump_store(self, eye: Any, capture_times: list[float]) -> int:  # noqa: ANN401 - camera tuple
+    def _pump_store(self, camera: Any, capture_times: list[float]) -> int:  # noqa: ANN401 - camera tuple
         """Send every ``record_rate``-th capture's PNG and return this camera's FramesRecorded.
 
         Snapshot-only stores send nothing here; their rate is 0.
         """
-        camera_id, _, _, _, _, _, store = eye
+        camera_id, _, _, _, _, _, store = camera
         if store is None or self._store_emit is None:
             return 0
         if store["mode"] == "snap":
@@ -1061,7 +1061,7 @@ class ForgeBody:
 
     def _pump_snap(
         self,
-        eye: Any,  # noqa: ANN401 - camera tuple
+        camera: Any,  # noqa: ANN401 - camera tuple
         capture_times: list[float],
         sim_time_s: float,
     ) -> int:
@@ -1070,7 +1070,7 @@ class ForgeBody:
         A trigger past its deadline is dropped uncounted, so CamState.Snapshots falls
         below CAM_HK.SnapshotCmds.
         """
-        camera_id, module, _, _, _, _, store = eye
+        camera_id, module, _, _, _, _, store = camera
         if store is None or self._store_emit is None:
             return 0
         queue = store["snap"]
@@ -1120,15 +1120,15 @@ class ForgeBody:
             else:
                 self._torque_msg.write(messaging.CmdTorqueBodyMsgPayload(torqueRequestBody=values))
             self._torque_stats["honoured"] += 1
-        if self._eyes:
+        if self._cameras:
             # Feed each camera's horizonOpNav its attitude input once per tick.
             state = self._state_sub()
             payload = messaging.NavAttMsgPayload()
             payload.timeTag = self.sim_time_s
             payload.sigma_BN = np.asarray(state.sigma_BN, dtype=float).reshape(-1).tolist()
             payload.omega_BN_B = np.asarray(state.omega_BN_B, dtype=float).reshape(-1).tolist()
-            for eye in self._eyes:
-                eye[3].write(payload)
+            for camera in self._cameras:
+                camera[3].write(payload)
 
     def _fuel_remaining(self) -> float:
         """Return fuel mass remaining, or the declared load before the tank's first write.
@@ -1953,7 +1953,7 @@ class ForgeFleet:
         equipment_digest: str | None = None,
         equipment_declare_ids: dict[str, set[int]] | None = None,
         viz_record: str | Path | None = None,
-        gaze: tuple[str, str, float] | None = None,
+        pointing: tuple[str, str, float] | None = None,
     ) -> None:
         """Load the multi-vehicle TOML, build every body, initialize once.
 
@@ -2004,21 +2004,21 @@ class ForgeFleet:
         # Optional pointing controller for rendezvous: from ``engage_s`` (sim.rendezvous_ats) the
         # chaser's torque is replaced by target pointing.
         by_name = {body.name: body for body in self.bodies}
-        if gaze is not None:
-            chaser, target, engage_s = gaze
+        if pointing is not None:
+            chaser, target, engage_s = pointing
             if chaser not in by_name or target not in by_name:
                 missing = sorted({chaser, target} - set(by_name))
                 raise ForgeError(
-                    f"--gaze names vehicles this fleet does not carry: {missing} "
+                    f"--pointing names vehicles this fleet does not carry: {missing} "
                     f"(this world has {sorted(by_name)})"
                 )
             if engage_s < 0.0:
-                raise ForgeError(f"--gaze engage second is negative: {engage_s}")
+                raise ForgeError(f"--pointing engage second is negative: {engage_s}")
 
         def _torque_sink_for(body: ForgeBody) -> Callable[[np.ndarray], None]:
-            if gaze is None or body.name != gaze[0]:
+            if pointing is None or body.name != pointing[0]:
                 return body.write_torque
-            return gaze_wrap(body.write_torque, body, by_name[gaze[1]], gaze[2])
+            return pointing_wrap(body.write_torque, body, by_name[pointing[1]], pointing[2])
 
         # Build the loop before InitializeSimulation (see ForgeScenario).
         driver = LockstepDriver(
@@ -2250,12 +2250,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     add_link_args(ap)
     ap.add_argument(
-        "--gaze",
+        "--pointing",
         type=str,
         default=None,
         metavar="CHASER:TARGET[:ENGAGE_S]",
         help="fleet worlds only: steer CHASER's -Z boresight onto TARGET from ENGAGE_S "
-        "onward (sim/gaze controller; the ground plan's gaze_engage_s is the single source)",
+        "onward (sim/pointing.py; the ground plan's pointing_engage_s is the single source)",
     )
     ap.add_argument(
         "--viz-record",
@@ -2297,15 +2297,15 @@ def main(argv: list[str] | None = None) -> int:
     # The store staging directory is reset by the FSW container at boot
     # (scripts/store_stage.sh), not here: resetting after boot erases its inventory.
     names = scenario_spacecraft(args.scenario)
-    if args.gaze is not None:
+    if args.pointing is not None:
         try:
-            args.gaze_spec = _parse_gaze(args.gaze)
+            args.pointing_spec = _parse_pointing(args.pointing)
         except ValueError as exc:
             ap.error(str(exc))
         if len(names) == 1:
-            ap.error("--gaze is a fleet option; a single vehicle has nothing to stare at")
+            ap.error("--pointing is a fleet option; a single vehicle has nothing to stare at")
     else:
-        args.gaze_spec = None
+        args.pointing_spec = None
     if len(names) > 1:
         return _main_fleet(args, names)
     if args.port_base:
@@ -2313,15 +2313,15 @@ def main(argv: list[str] | None = None) -> int:
     return _main_single(args)
 
 
-def _parse_gaze(spec: str) -> tuple[str, str, float]:
+def _parse_pointing(spec: str) -> tuple[str, str, float]:
     """Parse ``CHASER:TARGET[:ENGAGE_S]``; ENGAGE_S defaults to 0.0 (from the start)."""
     parts = spec.split(":")
     if len(parts) not in (2, 3) or not all(parts[:2]):
-        raise ValueError(f"--gaze wants CHASER:TARGET[:ENGAGE_S], got {spec!r}")
+        raise ValueError(f"--pointing wants CHASER:TARGET[:ENGAGE_S], got {spec!r}")
     try:
         engage = float(parts[2]) if len(parts) == 3 else 0.0
     except ValueError as exc:
-        raise ValueError(f"--gaze engage second is not a number: {parts[2]!r}") from exc
+        raise ValueError(f"--pointing engage second is not a number: {parts[2]!r}") from exc
     return parts[0], parts[1], engage
 
 
@@ -2368,7 +2368,7 @@ def _main_fleet(args: argparse.Namespace, names: list[str]) -> int:
         pace=args.pace,
         port_base=args.port_base,
         viz_record=args.viz_record,
-        gaze=args.gaze_spec,
+        pointing=args.pointing_spec,
     )
     if args.zmq:
         socket_sets = [

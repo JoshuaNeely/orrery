@@ -38,7 +38,7 @@ def _xml_entries() -> list[str]:
     raise AssertionError("CamStorage container vanished from bsk_link.xml")
 
 
-def test_the_c_twin_is_sized_like_the_packed_wire() -> None:
+def test_the_c_pair_is_sized_like_the_packed_wire() -> None:
     """The C size assert matches `struct.calcsize` of verify.py's format."""
     fmt, _ = _verify_case()
     pinned = re.search(r"sizeof\(BskCamStorage_Payload_t\) == (\d+)", HEADER.read_text())

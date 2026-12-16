@@ -28,7 +28,7 @@ EQUIPMENT_TYPE_CAPACITY = 64
 
 
 @dataclass(frozen=True)
-class Exhibit:
+class Check:
     """A part's truth-vs-flight acceptance check."""
 
     kind: str  # "truth_pair"
@@ -68,7 +68,7 @@ class Part:
     consumer: str
     subscribers: tuple[str, ...] = ()
     declared: dict[str, str] = field(default_factory=dict)
-    exhibit: Exhibit | None = None
+    check: Check | None = None
     # FSW apps started on a vehicle that mounts this part (codegen/emit_startup.py)
     fsw_apps: tuple[str, ...] = ()
     # max mounts per vehicle for each named hardware type (absent = 1)
@@ -99,8 +99,8 @@ class StoreCapability:
 
 
 def _row_to_part(row: dict[str, Any]) -> Part:
-    exhibit_raw = row.get("exhibit")
-    exhibit = Exhibit(**exhibit_raw) if exhibit_raw else None
+    check_raw = row.get("check")
+    check = Check(**check_raw) if check_raw else None
     types = row.get("bskforge_types")
     if types is None:
         types = (row["bskforge_type"],) if "bskforge_type" in row else ()
@@ -123,7 +123,7 @@ def _row_to_part(row: dict[str, Any]) -> Part:
         consumer=row["consumer"],
         subscribers=tuple(row.get("subscribers", ())),
         declared=dict(row.get("declared", {})),
-        exhibit=exhibit,
+        check=check,
         fsw_apps=tuple(row.get("fsw_apps", ())),
         instances={str(t): int(n) for t, n in row.get("instances", {}).items()},
         instance_field=str(row.get("instance_field", "")),

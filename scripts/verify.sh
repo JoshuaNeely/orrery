@@ -28,7 +28,7 @@ CHECK_TIMEOUT="${CHECK_TIMEOUT:-3600}"
 export PYTHONUNBUFFERED=1
 STATE_DIR="${STATE_DIR:-$REPO/state}"
 LOG_DIR="${CHECK_LOG_DIR:-$STATE_DIR/checks/$(date -u +%Y%m%d-%H%M%SZ)}"
-PERPETUAL="${PERPETUAL_SCENARIO:-sim/scenarios/twin_ops.toml}"
+PERPETUAL="${PERPETUAL_SCENARIO:-sim/scenarios/pair_ops.toml}"
 
 # tier | check | what it proves | command | tag
 CHECKS=(
@@ -191,9 +191,9 @@ if [ "$WANTED_TIER" -ge 3 ]; then
         echo "note: $FLEET_AT_START container(s) already running; they will be torn down and restored"
     fi
     if [ -n "$(git status --porcelain)" ] && [ "$ALLOW_DIRTY" -eq 0 ]; then
-        echo "verify.sh: the tree is DIRTY, and live checks record 'git status' as their receipt."
+        echo "verify.sh: the tree is DIRTY, and live checks record 'git status' as their report."
         echo "          Commit or stash first, or pass --allow-dirty to fly anyway"
-        echo "          (that voids the receipt those checks are collecting)."
+        echo "          (that voids the report those checks are collecting)."
         git status --porcelain | sed 's/^/            /'
         STOPPED_AT="dirty tree"
         exit 1

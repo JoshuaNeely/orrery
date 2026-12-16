@@ -1,6 +1,6 @@
 """Truth-boundary acceptance: flight telemetry and truth arrive on separate COSMOS targets.
 
-For each vehicle in ``ORRERY_SCENARIO`` (default ``sim/scenarios/twin_ops.toml``), checks
+For each vehicle in ``ORRERY_SCENARIO`` (default ``sim/scenarios/pair_ops.toml``), checks
 via COSMOS JSON-RPC that flight data differs from truth at sensor-noise scale but agrees
 with it, and that the truth target accepts no commands.
 """
@@ -23,14 +23,14 @@ from sim.parts import Part, load_registry
 # Vehicles and expectations come from the scenario file; ORRERY_SCENARIO overrides it.
 SCENARIO = Path(
     os.environ.get("ORRERY_SCENARIO")
-    or Path(__file__).resolve().parents[1] / "sim" / "scenarios" / "twin_ops.toml"
+    or Path(__file__).resolve().parents[1] / "sim" / "scenarios" / "pair_ops.toml"
 )
 
 # With a camera, InitializeSimulation blocks until the renderer connects, delaying the first packet.
 FIRST_PACKET_S = 300.0 if load_fleet(SCENARIO).camera else 120.0
 
 
-def opnav_eye_sky(name: str) -> str:
+def opnav_camera_sky(name: str) -> str:
     """Skybox of the first camera mounted on this vehicle, or '' if it has no camera."""
     config = load_fleet(SCENARIO)
     for cam in config.camera:
@@ -70,9 +70,9 @@ def truth_pair_rows() -> list[Part]:
     """
     rows: list[Part] = []
     for part in load_registry():
-        if not part.landed or part.exhibit is None:
+        if not part.landed or part.check is None:
             continue
-        ex = part.exhibit
+        ex = part.check
         executable = (
             ex.kind == "truth_pair"
             and len(part.bskforge_types) == 1
@@ -94,7 +94,7 @@ def truth_pair_rows() -> list[Part]:
                 executable = False
         if not executable:
             raise NotImplementedError(
-                f"{part.name}: landed row promises an exhibit this check cannot "
+                f"{part.name}: landed row promises an check this check cannot "
                 f"honestly execute (kind={ex.kind}, compare={ex.compare}, "
                 f"ceiling={ex.ceiling}, epoch={ex.epoch}) - implement it here, never skip it"
             )
@@ -114,7 +114,7 @@ def _sigma(block: object, field: str, vehicle: str, part: str) -> float:
     if value is None or float(value) <= 0.0:
         raise ValueError(
             f"{vehicle}/{part}: the device block declares {field} = {value!r}, but the "
-            f"registered exhibit bounds both of its results in units of {field} - "
+            f"registered check bounds both of its results in units of {field} - "
             "declare a positive sigma or the part is not judgeable from this manifest"
         )
     return float(value)
@@ -139,7 +139,7 @@ def declared_sigmas(
                 block = next((c for c in config.camera if c.parent == sc.name), None)
             if block is None:
                 per_part[row.name] = None  # not installed
-            elif row.exhibit is not None and row.exhibit.compare in {"rotation_mrp", "los_angle"}:
+            elif row.check is not None and row.check.compare in {"rotation_mrp", "los_angle"}:
                 angle = _sigma(block, row.declared["angle_sigma"], sc.name, row.name)
                 per_part[row.name] = (angle,)
             else:
@@ -190,7 +190,7 @@ def _run_rotation_pair(
 
     The angle must lie between ``floor * sigma`` and ``3 * sqrt(3) * sigma``.
     """
-    ex = row.exhibit
+    ex = row.check
     assert ex is not None
     err_max = 0.0
     pairs = 0
@@ -258,7 +258,7 @@ def _run_los_pair(
     The camera is noiseless, so the angle must be non-zero (not copied from truth)
     and within the declared FOV ``sigma``.
     """
-    ex = row.exhibit
+    ex = row.check
     assert ex is not None
     err_max = 0.0
     pairs = 0
@@ -286,7 +286,7 @@ def _run_los_pair(
     )
     assert err_max <= 1.01 * sigma, (
         f"{name}: LOS gap {err_max:.3f} rad over the declared angular scale "
-        f"({sigma:.3f} rad FOV) - two eyes, two skies?"
+        f"({sigma:.3f} rad FOV) - two cameras, two skies?"
     )
     print(
         f"[{name}] truth LOS vs {row.name.upper()} (declared scale {sigma:.3f} rad): "
@@ -304,7 +304,7 @@ def run_truth_pair(
     sigmas: tuple[float, ...] | None,
 ) -> None:
     """Run one registry part's truth-pair check; packets, fields and bounds come from the row."""
-    ex = row.exhibit
+    ex = row.check
     assert ex is not None  # truth_pair_rows() guarantees it
     if sigmas is None:
         print(
@@ -319,11 +319,11 @@ def run_truth_pair(
         return
     if ex.compare == "los_angle":
         # A black sky has no planet for the limb finder, so OpNav never reports VALID.
-        sky = opnav_eye_sky(name)
+        sky = opnav_camera_sky(name)
         if sky == "black":
             print(
-                f"[{name}] eye renders sky_box=black: no planet in the limb finder's sky - "
-                "OpNav exhibit NOT APPLICABLE (said, not skipped; the craft's OPNAV frame "
+                f"[{name}] camera renders sky_box=black: no planet in the limb finder's sky - "
+                "OpNav check NOT APPLICABLE (said, not skipped; the craft's OPNAV frame "
                 "agrees, VALID=0 end to end)"
             )
             return
@@ -523,7 +523,7 @@ def check_vehicle(
     if declared_omega_norm(name) <= 1e-9:
         # With zero initial rate the damping check would pass vacuously.
         print(
-            f"[{name}] sim declares zero rate: damp exhibit NOT APPLICABLE "
+            f"[{name}] sim declares zero rate: damp check NOT APPLICABLE "
             f"(the command still flew through {flight}; |ω| stays {start:.5f})"
         )
     else:

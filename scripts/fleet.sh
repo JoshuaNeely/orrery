@@ -100,10 +100,10 @@ export_env() {
     elif [ "$PORT_BASE" != 0 ]; then
         extra="--port-base $PORT_BASE"
     fi
-    # Target-tracking pointing is a world option (--gaze chaser:target:ENGAGE_S,
-    # sim/gaze.py), selected by scenario stem because TOML does not declare it.
+    # Target-tracking pointing is a world option (--pointing chaser:target:ENGAGE_S,
+    # sim/pointing.py), selected by scenario stem because TOML does not declare it.
     case "$STEM" in
-        lunar_pair) extra="$extra --gaze deputy:chief:0" ;;
+        lunar_pair) extra="$extra --pointing deputy:chief:0" ;;
     esac
     export ORRERY_SIM_EXTRA="$extra"
 }
@@ -402,9 +402,9 @@ flight_news() {
     # Show the newest flight record for this scenario (named by finish time).
     local newest
     newest="$(ls -1d "$STATE_DIR"/flights/"${STEM}"-*/ 2>/dev/null | tail -1 || true)"
-    [ -n "$newest" ] || { echo "    no receipt: this sim has never finished a flight here"; return 0; }
-    uv run python -m sim.flight_receipt --show "${newest%/}" 2>/dev/null ||
-        echo "    receipt unreadable: ${newest%/}"
+    [ -n "$newest" ] || { echo "    no report: this sim has never finished a flight here"; return 0; }
+    uv run python -m sim.flight_report --show "${newest%/}" 2>/dev/null ||
+        echo "    report unreadable: ${newest%/}"
 }
 
 scenario_from_world() {
@@ -426,7 +426,7 @@ scenario_from_world() {
 
 scenario_wait() {
     # Wait for the world to exit, then copy its log, frames and record to
-    # state/flights/ (sim/flight_receipt.py). Returns the world's exit code.
+    # state/flights/ (sim/flight_report.py). Returns the world's exit code.
     local rc _fact _craft=() flight_dir
     "$RUNTIME" ps -a --filter "name=orrery-world$" --format '{{.Names}}' 2>/dev/null |
         grep -qx orrery-world || {
@@ -440,9 +440,9 @@ scenario_wait() {
     esac
     flight_dir="$STATE_DIR/flights/${STEM}-$(date -u +%Y%m%dT%H%M%SZ)"
     for _fact in "${FLEET[@]}"; do _craft+=(--craft "orrery-${_fact%% *}"); done
-    if ! uv run python -m sim.flight_receipt --runtime "$RUNTIME" --container orrery-world \
+    if ! uv run python -m sim.flight_report --runtime "$RUNTIME" --container orrery-world \
             --scenario "$SCENARIO" --out "$flight_dir" "${_craft[@]}"; then
-        echo "[${STEM}] receipt FAILED - the frame store dies with the container; grab it by hand" >&2
+        echo "[${STEM}] report FAILED - the frame store dies with the container; grab it by hand" >&2
     fi
     echo "[${STEM}] evidence: $flight_dir"
     return "$rc"

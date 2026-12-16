@@ -12,7 +12,7 @@ import pytest
 
 import sim.forge_scenario as fz
 from sim.eds_link import available
-from sim.truth_exhibits import _angle_gap_rad, _mrp_to_quat
+from sim.truth_checks import _angle_gap_rad, _mrp_to_quat
 
 SCENARIOS = fz.DEFAULT_SCENARIO.parent
 
@@ -69,7 +69,7 @@ def test_one_toml_line_adds_the_registered_part(tmp_path: Path) -> None:
 
 def test_an_undeclared_sigma_stops_the_truth_check(tmp_path: Path) -> None:
     """declared_sigmas raises for a sensor with no or zero noise and reports None if absent."""
-    from sim.truth_exhibits import declared_sigmas
+    from sim.truth_checks import declared_sigmas
 
     bare = tmp_path / "bare_sigmas.toml"
     bare.write_text(_MINIMAL_TOML.format(name="sc1", extra=""), encoding="utf-8")

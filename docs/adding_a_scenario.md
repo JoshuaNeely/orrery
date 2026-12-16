@@ -15,7 +15,7 @@ Copy the nearest file in `sim/scenarios/` and edit it:
 | Scenario | Contents |
 | --- | --- |
 | `chief.toml` | one spacecraft with wheels and sensors, no camera |
-| `twin_ops.toml` | two spacecraft in one simulation, with different hardware |
+| `pair_ops.toml` | two spacecraft in one simulation, with different hardware |
 | `camera_ops.toml` | a `[[camera]]` block and the part that brings it |
 | `camera_downlink.toml` | a camera plus an onboard store the ground can request files from; the scenario `scripts/mission.sh` flies |
 | `lunar_pair.toml` | two spacecraft on a bound relative orbit, with SPICE-placed Earth, Moon and Sun |

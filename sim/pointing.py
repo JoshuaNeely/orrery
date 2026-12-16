@@ -2,7 +2,7 @@
 
 Attitude and error are MRPs (truth ``sigma_BN``); the PD torque is clamped to
 the wheel limit and engages at a planned absolute sim time
-(``sim.rendezvous_ats.gaze_engage_s``).
+(``sim.rendezvous_ats.pointing_engage_s``).
 """
 
 from __future__ import annotations
@@ -212,7 +212,7 @@ def desired_rate(
     return q_to_matrix(q_des) @ omega_n  # in the desired body frame
 
 
-def gaze_torque(
+def pointing_torque(
     attitude: Vec,
     omega_bn_b: Vec,
     r_chaser: Vec,
@@ -239,7 +239,7 @@ def gaze_torque(
     return u
 
 
-def gaze_wrap(
+def pointing_wrap(
     base: Callable[[np.ndarray], None],  # the channel's apply_torque
     chaser: ForgeBody,  # the pointing vehicle
     target: ForgeBody,  # the vehicle it points at
@@ -255,7 +255,7 @@ def gaze_wrap(
         t = chaser.truth()
         if t.sim_time_s >= engage_s:
             tt = target.truth()
-            extra = gaze_torque(
+            extra = pointing_torque(
                 t.sigma_bn,
                 t.omega_bn_b,
                 t.r_bn_n,

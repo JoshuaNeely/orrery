@@ -120,7 +120,7 @@ late. `ApplyFrame = 0`, or the unstamped length, keeps on-arrival behaviour.
 
 ## The automated check
 
-`sim/truth_exhibits.py`, per spacecraft:
+`sim/truth_checks.py`, per spacecraft:
 
 - truth and knowledge interfaces both stream, and `TRUTH_STATE_TLM` is fresh
   (`SIM_TIME_S` advances);
@@ -206,7 +206,7 @@ heats it, shadow cools it) and `tempMeasurement` reports it with seeded noise
 (32 bytes: `SimTimeS`, `Frame`, `GaugeId`, `Temp_C`) from `tempOutMsg`. The node
 temperature is truth, and the truth stream carries no temperatures.
 
-So the row has no `truth_pair`; `tests/test_thermal_exhibit.py` checks the pair
+So the row has no `truth_pair`; `tests/test_thermal_check.py` checks the pair
 in-process: a gauge declaring 1.5 °C errs at that scale, a gauge declaring no
 noise equals its node, and the node temperature changes.
 `sim/scenarios/thermal_probe.toml` flies a panel into a SPICE-computed shadow.
@@ -220,7 +220,7 @@ eclipse model.
 integrates over time, unlike the stationary terms scenarios declare
 (`coarseSunSensor.noise_sigma`, `imuSensor.gyro_bias` and `gyro_walk`,
 `magnetometer.noise_sigma`, `starTracker.white_noise`);
-`tests/test_gyro_scale_exhibit.py` shows the effect. The registry bounds only
+`tests/test_gyro_scale_check.py` shows the effect. The registry bounds only
 `attitude`, by `angle_sigma = white_noise`. No scenario declares `gyro_scale` or
 `accel_scale`, and `tests/test_error_model_census.py` fails if one does. Bounding
 a scale factor needs the factor, the rate and the time horizon, which the
@@ -253,7 +253,7 @@ built.
 ### Downlink traffic flows only in contact
 
 `[[downlinks]]` is a queued volume on a station link: requested rate, packet
-size, retry limit and seeded losses. `tests/test_downlink_exhibit.py` checks
+size, retry limit and seeded losses. `tests/test_downlink_check.py` checks
 that the rate never exceeds the request, that removed bits equal delivered plus
 abandoned, and that with packet error rate 1 nothing is delivered.
 

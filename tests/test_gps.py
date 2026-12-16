@@ -16,7 +16,7 @@ from bskforge import load_scenario
 from codegen.eds_sources import CFS
 from sim import forge_scenario as fz
 from sim.eds_link import available, decode_nav_state
-from sim.truth_exhibits import declared_sigmas
+from sim.truth_checks import declared_sigmas
 
 pytestmark = [
     pytest.mark.skipif(not CFS.is_dir(), reason="cFS is not fetched: run scripts/fetch_cfs.sh"),
@@ -25,7 +25,7 @@ pytestmark = [
 
 SCENARIOS = fz.DEFAULT_SCENARIO.parent
 CHIEF_TOML = SCENARIOS / "chief.toml"
-TWIN_TOML = SCENARIOS / "twin_ops.toml"
+PAIR_TOML = SCENARIOS / "pair_ops.toml"
 
 _MINIMAL_TOML = """\
 [simulation]
@@ -63,16 +63,16 @@ def test_fleet_manifests_equipment_receivers() -> None:
     """Both fleet scenarios declare receivers with the schema's default sigmas."""
     chief = declared_sigmas(CHIEF_TOML)
     assert chief == {"chief": {"gnss": (15.0, 0.01), "attitude": (1.0e-4,), "opnav": None}}
-    twin = declared_sigmas(TWIN_TOML)
+    pair = declared_sigmas(PAIR_TOML)
     # The GEO pair carries cameras, so opnav appears with the schema default sigma.
-    assert twin == {
+    assert pair == {
         "chief": {"gnss": (15.0, 0.01), "attitude": (1.0e-4,), "opnav": (0.05,)},
         "deputy": {"gnss": (15.0, 0.01), "attitude": (1.0e-4,), "opnav": (0.05,)},
     }
     # A loaded config agrees with the raw-file read.
-    config = load_scenario(TWIN_TOML)
+    config = load_scenario(PAIR_TOML)
     gps = next(s for s in config.spacecraft[0].sensors if s.type == "gpsReceiver")
-    assert (gps.pos_sigma_m, gps.vel_sigma_m_s) == twin["chief"]["gnss"]
+    assert (gps.pos_sigma_m, gps.vel_sigma_m_s) == pair["chief"]["gnss"]
 
 
 def test_sim_receiver_is_the_nav_source_when_installed(tmp_path: Path) -> None:

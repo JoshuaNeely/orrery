@@ -547,7 +547,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 require(
                     claimed >= 15400.0 and claimed >= 2.5 * applied,
-                    f"the exhibit stands: craft CLAIMS {claimed:.0f} N s, world APPLIED "
+                    f"the check stands: craft CLAIMS {claimed:.0f} N s, world APPLIED "
                     f"{applied:.0f}, tank exactly zero",
                 )
                 require(

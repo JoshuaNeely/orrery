@@ -1005,12 +1005,12 @@ void FCS_AppMain(void)
                         FCS_AppData.OnboardFrame = State->Payload.Frame;
                         memcpy(FCS_AppData.OnboardWheelSpeeds, State->Payload.WheelSpeeds,
                                sizeof(FCS_AppData.OnboardWheelSpeeds));
-                        for (uint8 Eye = 0; Eye < 4; ++Eye)
+                        for (uint8 Sensor = 0; Sensor < 4; ++Sensor)
                         {
                             /* HK reports the largest sun-sensor cosine. */
-                            if (State->Payload.CssCos[Eye] > Sun)
+                            if (State->Payload.CssCos[Sensor] > Sun)
                             {
-                                Sun = State->Payload.CssCos[Eye];
+                                Sun = State->Payload.CssCos[Sensor];
                             }
                         }
                         FCS_AppData.OnboardSunCosine = Sun;

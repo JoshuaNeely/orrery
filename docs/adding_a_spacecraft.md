@@ -4,14 +4,14 @@ A new spacecraft is one `[[spacecraft]]` block in a scenario. `sim/fleet.py`
 assigns its ports from the block's position, and `scripts/fleet.sh up`
 generates its container services (`codegen/compose_fleet.py`). `compose.yml`
 holds the hand-written services for the stock pair, `chief` and `deputy`
-(`sim/scenarios/twin_ops.toml`), and is the template the generated services
+(`sim/scenarios/pair_ops.toml`), and is the template the generated services
 copy. You do not edit it to add a spacecraft.
 
 This guide adds a third spacecraft, `relay`.
 
 ## 1. The scenario
 
-Copy the deputy block in `sim/scenarios/twin_ops.toml` and rename it. The
+Copy the deputy block in `sim/scenarios/pair_ops.toml` and rename it. The
 block's **position** sets its ports and its **name** sets its ground identity;
 you never write ports:
 
@@ -44,8 +44,8 @@ are rejected before launch.
 ## 3. Fly it
 
 ```bash
-scripts/fleet.sh up sim/scenarios/twin_ops.toml    # or your scenario file
-scripts/fleet.sh status sim/scenarios/twin_ops.toml
+scripts/fleet.sh up sim/scenarios/pair_ops.toml    # or your scenario file
+scripts/fleet.sh status sim/scenarios/pair_ops.toml
 scripts/fleet.sh down
 ```
 

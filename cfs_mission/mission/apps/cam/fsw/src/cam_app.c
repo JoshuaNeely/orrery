@@ -126,7 +126,7 @@ static void CAM_HandleSnap(void)
     {
         CAM_AppData.HkTlm.Payload.CommandErrorCounter++;
         CFE_EVS_SendEvent(CAM_SNAP_INF_EID, CFE_EVS_EventType_ERROR,
-                          "SNAP refused: no eye commanded yet (CameraId 0) - configure first");
+                          "SNAP refused: no camera commanded yet (CameraId 0) - configure first");
         return;
     }
 

@@ -65,7 +65,7 @@ def test_a_30_day_tag_is_byte_exact_on_the_wire() -> None:
     img = seq.image()
     raw = img[116 : 116 + 8]
     assert raw == struct.pack("<IHH", 30 * DAY_S, 1, 49152), (
-        "a 30-day tag is the whole point of v2; its bytes are the receipt"
+        "a 30-day tag is the whole point of v2; its bytes are the report"
     )
     secs, _num, frac = struct.unpack("<IHH", raw)
     assert (secs, frac) == (2_592_000, 49152)

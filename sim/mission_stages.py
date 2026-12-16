@@ -292,7 +292,7 @@ def f_scheduled_actions(m: Mission) -> None:
         and bool(ladder_words)
     )
     image_bytes = len(build(noop_at, gain_at, m.log.max_frame))
-    receipt = (
+    report = (
         f"the sequencer's own counter moved by {ats_by}"
         if ats_by is not None
         else "no SC_HK_TLM row was read, so the sequencer's counter is unknown"
@@ -304,7 +304,7 @@ def f_scheduled_actions(m: Mission) -> None:
         f"rungs {' '.join(rung_words)}; entries {noop_at:.0f} and {gain_at:.0f} "
         f"(scheduled from frame {base}, chain cost {chain_cost} frames, calibrated "
         f"{cal_cost}), "
-        f"ground silent except one poll: FCS took {moved_by} more commands, {receipt}, "
+        f"ground silent except one poll: FCS took {moved_by} more commands, {report}, "
         f"craft said "
         f"{ladder_words[-1] if ladder_words else skipped or 'nothing about the gain'}"
         f"; {len(gain_rows)} frames also ran the ladder's gain {say_kp(SCHEDULED_KP)}",
@@ -321,7 +321,7 @@ def f_scheduled_actions(m: Mission) -> None:
     (m.out / "sc_mission.ats").unlink(missing_ok=True)
 
 
-CHAPTERS = {
+STAGES = {
     "attitude control": f_attitude,
     "scheduled actions": f_scheduled_actions,
 }

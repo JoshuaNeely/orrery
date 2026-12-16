@@ -44,7 +44,7 @@ def _overlay_doc(scenario: Path) -> dict:
 
 def test_canonical_scenarios_gain_no_overlay() -> None:
     """Vehicles that compose.yml already names gain no overlay."""
-    for name in ("twin_ops.toml", "chief.toml", "camera_ops.toml"):
+    for name in ("pair_ops.toml", "chief.toml", "camera_ops.toml"):
         scen = SCENARIOS / name
         assert overlay_text(scenario_vehicles(scen)) == "", f"{name}: gained an overlay"
 
@@ -52,7 +52,7 @@ def test_canonical_scenarios_gain_no_overlay() -> None:
 def test_write_overlay_lands_nothing_for_the_union_fleet(tmp_path: Path) -> None:
     """write_overlay writes nothing for vehicles compose.yml already names."""
     dest = tmp_path / "fleet.yml"
-    assert write_overlay(SCENARIOS / "twin_ops.toml", dest) is None
+    assert write_overlay(SCENARIOS / "pair_ops.toml", dest) is None
     assert not dest.exists()
 
 

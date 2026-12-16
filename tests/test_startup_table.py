@@ -103,11 +103,13 @@ def test_union_records_obey_the_startup_grammar() -> None:
         ("camera_record.toml", "chief", True),
         ("camera_downlink.toml", "chief", True),
         ("chief.toml", "chief", False),
-        ("twin_ops.toml", "chief", True),
-        ("twin_ops.toml", "deputy", True),
+        ("pair_ops.toml", "chief", True),
+        ("pair_ops.toml", "deputy", True),
     ],
 )
-def test_the_camera_authority_wakes_with_the_eye(scenario: str, vehicle: str, woken: bool) -> None:
+def test_the_camera_authority_wakes_with_the_camera(
+    scenario: str, vehicle: str, woken: bool
+) -> None:
     """The cam app starts only when the scenario declares a camera for the vehicle.
 
     Otherwise the table equals the all-parts table without cam.
@@ -267,7 +269,7 @@ def test_reserved_grammar_characters_are_refused_by_the_inventory(tmp_path: Path
 
 # --- writing tables ---------------------------------------------------------
 
-REAL_SCENARIO = SCENARIOS / "twin_ops.toml"
+REAL_SCENARIO = SCENARIOS / "pair_ops.toml"
 
 
 def test_write_yard_lands_every_vehicle_sweeps_every_ghost(tmp_path: Path) -> None:

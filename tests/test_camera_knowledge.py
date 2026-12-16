@@ -16,9 +16,9 @@ import sim.forge_scenario as fz
 
 REPO = Path(__file__).resolve().parents[1]
 CAMERA_SCENARIO = REPO / "sim" / "scenarios" / "camera_ops.toml"
-TWIN_SCENARIO = REPO / "sim" / "scenarios" / "twin_ops.toml"
-TWO_EYES_SCENARIO = REPO / "sim" / "scenarios" / "two_eyes.toml"
-FORMATION_EYE_SCENARIO = REPO / "sim" / "scenarios" / "formation_eye.toml"
+PAIR_SCENARIO = REPO / "sim" / "scenarios" / "pair_ops.toml"
+TWO_CAMERAS_SCENARIO = REPO / "sim" / "scenarios" / "two_cameras.toml"
+FORMATION_CAMERA_SCENARIO = REPO / "sim" / "scenarios" / "formation_camera.toml"
 LUNAR_PAIR_SCENARIO = REPO / "sim" / "scenarios" / "lunar_pair.toml"
 
 
@@ -48,8 +48,8 @@ def test_the_camera_world_builds_its_estimators() -> None:
     """A [[camera]] block builds the full estimator chain: camera -> limb -> horizon."""
     (body,) = build_bodies(CAMERA_SCENARIO)
     assert body.has_sim_opnav, "[[camera]] on this craft built no estimators"
-    assert body._eyes, "the simulation mounted no eye chain"
-    camera_id, module, horizon, _, recorder, image_recorder, store = body._eyes[0]
+    assert body._cameras, "the simulation mounted no camera chain"
+    camera_id, module, horizon, _, recorder, image_recorder, store = body._cameras[0]
     assert camera_id == 1
     assert store is None, "this sim says no record_rate: an outlet would be a lie"
     assert module is not None, "the config path writes through this handle"
@@ -71,11 +71,11 @@ def test_the_estimator_is_told_where_the_vehicle_is_pointing() -> None:
     from Basilisk.utilities import macros
 
     ctx, (body,) = build_world(CAMERA_SCENARIO)
-    _, _, horizon, att_src, *_ = body._eyes[0]
+    _, _, horizon, att_src, *_ = body._cameras[0]
     truth = ctx.modules_by_tag.get(f"{body.name}_opnavTruth")
     assert truth is not None, "the estimator has no attitude source mounted"
     assert horizon.attInMsg.isSubscribedTo(truth.attOutMsg)
-    assert horizon.attInMsg.isSubscribedTo(att_src), "the eye carries another message"
+    assert horizon.attInMsg.isSubscribedTo(att_src), "the camera carries another message"
     assert not horizon.attInMsg.headerPointer.isWritten, "nothing has ticked yet"
 
     # The SWIG stub declares this name as both module and class.
@@ -96,12 +96,12 @@ def test_the_estimator_is_told_where_the_vehicle_is_pointing() -> None:
 def test_a_declared_estimator_replaces_the_truth_pass() -> None:
     """A declared estimator feeds the camera's horizon attitude, and no truth pass is mounted."""
     ctx, bodies = build_world(LUNAR_PAIR_SCENARIO)
-    (deputy,) = [body for body in bodies if body._eyes]
+    (deputy,) = [body for body in bodies if body._cameras]
     assert deputy.name == "deputy", "the camera of this scenario moved craft"
-    _, _, horizon, att_src, *_ = deputy._eyes[0]
+    _, _, horizon, att_src, *_ = deputy._cameras[0]
     ukf = ctx.modules_by_tag["deputy_ukf"]
     assert horizon.attInMsg.isSubscribedTo(ukf.navStateOutMsg)
-    assert horizon.attInMsg.isSubscribedTo(att_src), "the eye carries another message"
+    assert horizon.attInMsg.isSubscribedTo(att_src), "the camera carries another message"
     assert f"{deputy.name}_opnavTruth" not in ctx.modules_by_tag
 
 
@@ -109,8 +109,8 @@ def test_the_camera_line_claims_the_part_in_the_equipment() -> None:
     """A [[camera]] block adds the part to installed_types, and only where the block exists."""
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
     assert "camera" in camera_body.installed_types
-    for body in build_bodies(TWIN_SCENARIO):
-        assert "camera" in body.installed_types, "twin_ops mounted a rendered eye"
+    for body in build_bodies(PAIR_SCENARIO):
+        assert "camera" in body.installed_types, "pair_ops mounted a rendered camera"
 
 
 def test_the_opnav_provider_joins_only_the_camera_world() -> None:
@@ -120,11 +120,11 @@ def test_the_opnav_provider_joins_only_the_camera_world() -> None:
     observers = fz.sim_observers(camera_body, clock)
     assert "OPNAV" in observers, "the camera sim publishes no knowledge frame"
     assert "CAMSTATE" in observers, "the camera sim publishes no device-state frame"
-    # Both GEO spacecraft in twin_ops mount cameras.
-    for body in build_bodies(TWIN_SCENARIO):
-        twin = fz.sim_observers(body, clock)
-        assert "OPNAV" in twin, "twin_ops mounted the eye but publishes no knowledge frame"
-        assert "CAMSTATE" in twin, "the mounted eye must stream its device state"
+    # Both GEO spacecraft in pair_ops mount cameras.
+    for body in build_bodies(PAIR_SCENARIO):
+        pair = fz.sim_observers(body, clock)
+        assert "OPNAV" in pair, "pair_ops mounted the camera but publishes no knowledge frame"
+        assert "CAMSTATE" in pair, "the mounted camera must stream its device state"
 
 
 def test_the_frame_packs_and_reports_silence_before_the_first_render() -> None:
@@ -148,15 +148,15 @@ def test_the_camstate_frame_reports_the_device_as_built() -> None:
 
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
     payloads = camera_body.cam_state_bytes(1.0, 1)
-    assert len(payloads) == 1, "one eye streams one frame per tick"
+    assert len(payloads) == 1, "one camera streams one frame per tick"
     payload = payloads[0]
     assert len(payload) == 64, "the provider packs what the row declares"
     frame = decode_cam_state(payload)
     assert (frame.sim_time_s, frame.frame) == (1.0, 1)
     assert frame.camera_id == 1
     assert frame.snapshots == 0, "no pulse was ever asked; the delivery witness must sit at zero"
-    assert camera_body._eyes
-    module = camera_body._eyes[0][1]
+    assert camera_body._cameras
+    module = camera_body._cameras[0][1]
     assert frame.shutter == int(module.cameraIsOn), "the frame is the module, not an opinion"
     assert frame.render_rate_s == pytest.approx(module.renderRate / 1e9)
     assert frame.captured == 0, "nothing rendered yet; a default capture would be a lie"
@@ -182,13 +182,13 @@ def test_the_store_outlet_streams_every_nth_capture_and_only_once(tmp_path: Path
             self.timeTag = []
 
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
-    assert camera_body._eyes
+    assert camera_body._cameras
     fake = FakeRecorder()
-    eye = list(camera_body._eyes[0])
-    eye[5] = fake  # scripted capture recorder: no renderer
+    camera = list(camera_body._cameras[0])
+    camera[5] = fake  # scripted capture recorder: no renderer
     store_dir = tmp_path / "store"
     store_dir.mkdir()
-    eye[6] = {
+    camera[6] = {
         "mode": "cadence",
         "rate": 2,
         "dir": store_dir,
@@ -199,7 +199,7 @@ def test_the_store_outlet_streams_every_nth_capture_and_only_once(tmp_path: Path
         "snaps": 0,
         "steady_shutter": 1,
     }  # the store outlet's state
-    camera_body._eyes = [tuple(eye)]
+    camera_body._cameras = [tuple(camera)]
     sent: list[bytes] = []
     camera_body.attach_store_emitter(sent.append)
 
@@ -251,11 +251,11 @@ def test_a_published_frame_costs_the_new_captures_only(tmp_path: Path) -> None:
 
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
     fake = DrainRecorder()
-    eye = list(camera_body._eyes[0])
-    eye[5] = fake
+    camera = list(camera_body._cameras[0])
+    camera[5] = fake
     store_dir = tmp_path / "settled"
     store_dir.mkdir()
-    eye[6] = {
+    camera[6] = {
         "mode": "cadence",
         "rate": 2,
         "dir": store_dir,
@@ -267,7 +267,7 @@ def test_a_published_frame_costs_the_new_captures_only(tmp_path: Path) -> None:
         "snaps": 0,
         "steady_shutter": 1,
     }
-    camera_body._eyes = [tuple(eye)]
+    camera_body._cameras = [tuple(camera)]
     camera_body.attach_store_emitter(lambda _payload: None)
 
     looked: list[int] = []
@@ -317,7 +317,7 @@ def test_the_store_outlet_is_silent_when_the_scenario_said_no() -> None:
     sent: list[bytes] = []
     camera_body.attach_store_emitter(sent.append)
     assert camera_body.store_active is False
-    assert camera_body._pump_store(camera_body._eyes[0], [1.0, 2.0, 3.0]) == 0
+    assert camera_body._pump_store(camera_body._cameras[0], [1.0, 2.0, 3.0]) == 0
     assert sent == []
 
 
@@ -326,8 +326,8 @@ def test_the_config_check_applies_refuses_and_stays_reversible() -> None:
     from sim.eds_link import CamConfig
 
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
-    assert camera_body._eyes
-    module = camera_body._eyes[0][1]
+    assert camera_body._cameras
+    module = camera_body._cameras[0][1]
 
     camera_body.apply_cam_config(CamConfig(1.0, 10, 1, 0, 4.0))
     assert module.cameraIsOn == 0 and module.renderRate == 4_000_000_000
@@ -340,7 +340,7 @@ def test_the_config_check_applies_refuses_and_stays_reversible() -> None:
 
     camera_body.apply_cam_config(CamConfig(3.0, 30, 7, 1, 1.0))  # camera 7 not installed
     assert camera_body._cam_stats["refused_id"] == 1
-    assert module.cameraIsOn == 0, "a command for another eye edited this one"
+    assert module.cameraIsOn == 0, "a command for another camera edited this one"
 
     camera_body.apply_cam_config(CamConfig(4.0, 40, 1, 1, 2.0))  # a second write reverses it
     assert module.cameraIsOn == 1 and module.renderRate == 2_000_000_000
@@ -353,25 +353,25 @@ def test_a_two_camera_sim_streams_every_camera_in_order() -> None:
     """
     from sim.eds_link import CamConfig, decode_cam_state, decode_opnav_state
 
-    (body,) = build_bodies(TWO_EYES_SCENARIO)
-    assert len(body._eyes) == 2, "the simulation mounts two cameras; the world saw otherwise"
-    (eye1, eye2) = body._eyes
-    assert (eye1[0], eye2[0]) == (1, 2), "ascending id: the stream's order is the rule"
-    assert eye1[2].ModelTag == "chief_horizonNav", "the first eye was relabeled"
-    assert eye2[2].ModelTag == "chief_horizonNav2", "the second eye is unnamed"
+    (body,) = build_bodies(TWO_CAMERAS_SCENARIO)
+    assert len(body._cameras) == 2, "the simulation mounts two cameras; the world saw otherwise"
+    (cam1, cam2) = body._cameras
+    assert (cam1[0], cam2[0]) == (1, 2), "ascending id: the stream's order is the rule"
+    assert cam1[2].ModelTag == "chief_horizonNav", "the first camera was relabeled"
+    assert cam2[2].ModelTag == "chief_horizonNav2", "the second camera is unnamed"
 
     frames = [decode_cam_state(payload) for payload in body.cam_state_bytes(1.0, 1)]
     assert [f.camera_id for f in frames] == [1, 2]
     assert frames[0].render_rate_s == pytest.approx(2.0)
-    assert frames[1].render_rate_s == pytest.approx(3.0), "each eye keeps its own rhythm"
+    assert frames[1].render_rate_s == pytest.approx(3.0), "each camera keeps its own rhythm"
     assert decode_opnav_state(body.opnav_state_bytes(1.0, 1)).camera_id == 1
 
-    assert body.store_active, "both eyes record_rate > 0: the outlets exist"
+    assert body.store_active, "both cameras record_rate > 0: the outlets exist"
     body.apply_cam_config(CamConfig(2.0, 20, 9, 1, 5.0))  # camera 9 not mounted
-    assert body._cam_stats["refused_id"] == 1, "the bird answered for an eye it does not own"
+    assert body._cam_stats["refused_id"] == 1, "the bird answered for an camera it does not own"
     body.apply_cam_config(CamConfig(3.0, 30, 2, 1, 5.0))
-    assert eye2[1].renderRate == 5_000_000_000
-    assert eye1[1].renderRate == 2_000_000_000, "a command for eye 2 edited eye 1"
+    assert cam2[1].renderRate == 5_000_000_000
+    assert cam1[1].renderRate == 2_000_000_000, "a command for camera 2 edited camera 1"
 
 
 def test_the_cam_config_frame_round_trips_through_the_schema() -> None:
@@ -484,14 +484,14 @@ def test_the_driver_is_wired_before_the_player_clock_starts() -> None:
 
 
 def test_the_formation_camera_holds_the_other_vehicle_on_the_boresight() -> None:
-    """formation_eye puts the deputy 100 m below a nadir-pointing chief, both on circular orbits.
+    """formation_camera puts the deputy 100 m below a nadir-pointing chief, both on circular orbits.
 
     The only relative motion is the along-track drift |v_d| - |v_c|.
     """
     import math
     import tomllib
 
-    facts = tomllib.loads(FORMATION_EYE_SCENARIO.read_text())
+    facts = tomllib.loads(FORMATION_CAMERA_SCENARIO.read_text())
     chief, deputy = facts["spacecraft"]
     mu = 398600.4418e9
 

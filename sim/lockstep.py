@@ -42,7 +42,7 @@ from sim.parts import load_registry
 TOPIC_SENSOR = b"SENSOR"
 TOPIC_ACK = b"ACK"
 TOPIC_CMD = b"CMD"
-# CAM, BURN and MODE arrive on the cmd socket and are applied on receipt without
+# CAM, BURN and MODE arrive on the cmd socket and are applied on report without
 # releasing the barrier. BURN applies for one tick only, so a lost frame shortens
 # a burn instead of extending it; MODE is never re-sent.
 TOPIC_CAM = b"CAM"
@@ -192,7 +192,7 @@ class LockstepChannel:
     observers: dict[str, Callable[[], bytes | list[bytes]]] = field(default_factory=dict)
     # Equipment manifest, sent every tick; None means the FSW reports no equipment check.
     equipment_provider: Callable[[], bytes] | None = None
-    # Command handlers, called on receipt between ticks. When None, the frame is
+    # Command handlers, called on report between ticks. When None, the frame is
     # decoded, counted and dropped.
     cam_sink: Callable[[CamConfig], None] | None = None
     burn_sink: Callable[[BurnCommand], None] | None = None

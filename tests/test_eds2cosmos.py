@@ -397,7 +397,7 @@ def test_bus_struct_header_matches_model(packets: list[Packet]) -> None:
         )
 
 
-def test_time_command_twins_match_the_model(packets: list[Packet]) -> None:
+def test_time_command_pairs_match_the_model(packets: list[Packet]) -> None:
     """BSK_LINK_TIME_SET and TIME_SYNC match orrery_bus_msg.h sizes plus the 8 B header."""
     header = (MISSION_DEFS.parent / "inc" / "orrery_bus_msg.h").read_text()
     pinned = dict(
@@ -408,13 +408,13 @@ def test_time_command_twins_match_the_model(packets: list[Packet]) -> None:
             if "_Static_assert(sizeof(" in s
         ]
     )
-    twins = (
+    pairs = (
         ("BSK_LINK_TIME_SET", "BskTimeSet_Payload_t"),
         ("BSK_LINK_TIME_SYNC", "BskTimeSync_Payload_t"),
     )
-    for name, twin in twins:
-        assert _pkt(packets, name).total_bytes() == pinned[twin] + 8, (
-            f"{name}: defs != C twin {pinned[twin]} + 8 B cmd header"
+    for name, pair in pairs:
+        assert _pkt(packets, name).total_bytes() == pinned[pair] + 8, (
+            f"{name}: defs != C pair {pinned[pair]} + 8 B cmd header"
         )
     t_set = _pkt(packets, "BSK_LINK_TIME_SET")
     assert t_set.byte_offset(".Seconds") == 8

@@ -26,7 +26,7 @@ def requires_host_ids(user: str) -> bool:
     return ":?" in user and ":-0" not in user
 
 
-def test_the_shipped_services_are_the_twin_yard() -> None:
+def test_the_shipped_services_are_the_pair_yard() -> None:
     """compose.yml defines two init services, chief/deputy pairs, the world and the renderer."""
     assert set(SERVICES) == {
         "mission",
@@ -85,7 +85,7 @@ def test_the_resolver_is_the_only_root_and_its_chain_reaches_bash_whole() -> Non
 
 
 def test_ports_arrive_through_the_environment_with_stock_defaults() -> None:
-    """fleet.sh exports the derived port numbers; the file defaults to twin_ops."""
+    """fleet.sh exports the derived port numbers; the file defaults to pair_ops."""
     env = SERVICES["chief"]["environment"]
     assert env["ORRERY_TLM_PORT"] == "${CHIEF_TLM:-5050}"
     assert env["ORRERY_ZMQ_SENSOR_ENDPOINT"] == "tcp://127.0.0.1:${CHIEF_SENSOR:-5580}"
@@ -97,7 +97,7 @@ def test_ports_arrive_through_the_environment_with_stock_defaults() -> None:
 def test_the_world_takes_scenario_duration_and_equipment_knobs_from_the_environment() -> None:
     """The world command takes scenario, duration, pace and equipment args from the environment."""
     cmd = SERVICES["world"]["command"]
-    assert "${ORRERY_SCENARIO:-/work/sim/scenarios/twin_ops.toml}" in cmd
+    assert "${ORRERY_SCENARIO:-/work/sim/scenarios/pair_ops.toml}" in cmd
     assert "--duration ${ORRERY_DURATION:-600}" in cmd
     # Unset means 1x pace; empty runs unpaced (scripts/mission.sh).
     # `${VAR:-x}` would treat empty as unset.

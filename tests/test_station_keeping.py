@@ -1,4 +1,4 @@
-"""``twin_ops`` run in Basilisk: each declared control law keeps the effector it drives.
+"""``pair_ops`` run in Basilisk: each declared control law keeps the effector it drives.
 
 Covers mutual pointing that tracks the rotating line of sight and an along-track station-keeping
 hold paid for in propellant. The test copy drops ``no_display = true``, which otherwise makes
@@ -18,26 +18,26 @@ from sim.eds_link import BurnCommand
 from sim.lockstep import trajectory_sha256
 
 REPO = Path(__file__).resolve().parents[1]
-TWIN_OPS = REPO / "sim" / "scenarios" / "twin_ops.toml"
+PAIR_OPS = REPO / "sim" / "scenarios" / "pair_ops.toml"
 
 HORIZON_S = 240.0  # the scenario's declared duration
 DIGEST_HORIZON_S = 180.0  # horizon of the trajectory digests pinned in sim/fleet
 HOLD_M = 100.0  # [spacecraft.fsw.translation] hold_H, along-track
 INNER_BAND_M = 0.5  # inner_m: inside it the control law stops firing
-GAZE_LIMIT_DEG = 0.1
+POINTING_LIMIT_DEG = 0.1
 BORESIGHT = np.array([0.0, 0.0, -1.0])  # point_axis_B of both vehicles
 
 
 def _flown_text() -> str:
     """Return the scenario text without the display request."""
-    text = TWIN_OPS.read_text().replace("no_display = true\n", "")
+    text = PAIR_OPS.read_text().replace("no_display = true\n", "")
     assert "no_display" not in text, "the display request moved: the copy needs re-deriving"
     return text
 
 
 def _flyable(tmp_path: Path) -> Path:
     """Write the runnable copy of the scenario and return its path."""
-    path = tmp_path / "twin_ops_flown.toml"
+    path = tmp_path / "pair_ops_flown.toml"
     path.write_text(_flown_text())
     return path
 
@@ -77,7 +77,7 @@ def _hill_along_track_m(chief: fz.ForgeBody, other: fz.ForgeBody) -> float:
     return float(delta @ along_n)
 
 
-def _gaze_deg(body: fz.ForgeBody, sister: fz.ForgeBody) -> float:
+def _pointing_deg(body: fz.ForgeBody, sister: fz.ForgeBody) -> float:
     """Return the angle between the declared boresight and the line to the other vehicle [deg]."""
     axis = rbk.MRP2C(np.array(body.truth().sigma_bn, dtype=float)) @ BORESIGHT
     cos = float(axis @ _sight_unit(body, sister))
@@ -113,8 +113,8 @@ def test_the_stare_holds_while_the_sightline_turns(tmp_path: Path) -> None:
         )
         assert turned > 0.5, f"the sightline turned only {turned:.4f} deg: nothing to track"
         for bird, other, named in ((chief, deputy, "chief"), (deputy, chief, "deputy")):
-            error = _gaze_deg(bird, other)
-            assert error < GAZE_LIMIT_DEG, (
+            error = _pointing_deg(bird, other)
+            assert error < POINTING_LIMIT_DEG, (
                 f"{named} reads {error:.4f} deg off the sister after "
                 f"{HORIZON_S:.0f} s while the line turned {turned:.4f} deg"
             )
@@ -204,8 +204,8 @@ def test_each_vehicle_feels_the_others_inertia(tmp_path: Path) -> None:
     assert text.count("izz = 540.0") == 2, "the two inertia blocks are no longer alike"
     head, _, tail = text.partition('name = "deputy"')
     perturbed = head + 'name = "deputy"' + tail.replace("izz = 540.0", "izz = 567.0")
-    born = _digest_pair(tmp_path, "twin_nominal.toml", text)
-    moved = _digest_pair(tmp_path, "twin_izz.toml", perturbed)
+    born = _digest_pair(tmp_path, "pair_nominal.toml", text)
+    moved = _digest_pair(tmp_path, "pair_izz.toml", perturbed)
     assert born[0] != born[1], "both birds hash alike: the station-keeping bird is not moving"
     assert moved[1] != born[1], "a 5% inertia change left the deputy's own rate history alone"
-    assert moved[0] != born[0], "the chief heard nothing of its sister: the gaze is not closed"
+    assert moved[0] != born[0], "the chief heard nothing of its sister: the pointing is not closed"

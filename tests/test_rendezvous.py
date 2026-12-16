@@ -1,8 +1,8 @@
-"""Rendezvous scenario, offline: ground plan arithmetic, pointing control, and the `--gaze` option.
+"""Rendezvous scenario, offline: ground plan arithmetic, pointing control and `--pointing`.
 
 The scenario TOML must match the two-body transfer plan. Pointing control is integrated in numpy
 from 90 deg off and must hold a line of sight rotating at orbital rate; this also anchors the
-``q_BN`` convention. A built fleet with ``--gaze`` turns toward the target without a renderer.
+``q_BN`` convention. A built fleet with ``--pointing`` turns toward the target without a renderer.
 """
 
 from __future__ import annotations
@@ -14,16 +14,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sim.forge_scenario import _parse_gaze
-from sim.gaze import (
+from sim.forge_scenario import _parse_pointing
+from sim.pointing import (
     TORQUE_MAX,
     bmat_mrp,
     boresight_in_n,
     desired_q,
-    gaze_torque,
     matrix_to_q,
     mrp_to_q,
     pointing_angle_rad,
+    pointing_torque,
     q_to_matrix,
 )
 from sim.rendezvous_ats import (
@@ -33,8 +33,8 @@ from sim.rendezvous_ats import (
     STANDOFF_M,
     V_CHASER0,
     arrival_arc_m,
-    gaze_engage_s,
     plan,
+    pointing_engage_s,
     target_birth,
 )
 
@@ -118,7 +118,7 @@ def test_pointing_control_converges_and_holds_a_rotating_line_of_sight() -> None
         ahead = n * t + STANDOFF_M / R_HIGH
         r_dep = R_HIGH * np.array([math.cos(ahead), math.sin(ahead), 0.0])
         v_dep = np.array([-n * R_HIGH * math.sin(ahead), n * R_HIGH * math.cos(ahead), 0.0])
-        u = gaze_torque(sigma, omega, r, v, r_dep, v_dep)
+        u = pointing_torque(sigma, omega, r, v, r_dep, v_dep)
         assert np.linalg.norm(u) <= TORQUE_MAX + 1e-9
         sigma = sigma + 0.25 * bmat_mrp(sigma) @ omega * dt
         sigma = _mrp_shadow(sigma)
@@ -154,8 +154,8 @@ def test_plan_prices_the_mission_and_phases_the_arrival() -> None:
     assert abs(pl.dv2_bought - pl.dv2) < 0.5
     assert pl.kg < 8.0, "the plan must fit the declared tank with margin"
     assert 5.0e3 < arrival_arc_m(pl) < 13.0e3  # whole-second burns shift the 10 km arrival
-    assert pl.t_gaze > pl.t2 + pl.dt2  # pointing starts after the last burn
-    assert gaze_engage_s() == float(pl.t_gaze)
+    assert pl.t_pointing > pl.t2 + pl.dt2  # pointing starts after the last burn
+    assert pointing_engage_s() == float(pl.t_pointing)
 
 
 def test_plan_axes_are_the_exact_prograde_directions() -> None:
@@ -185,26 +185,26 @@ def test_scenario_toml_carries_the_plans_digits() -> None:
     assert tanks[0]["fuel_mass"] >= plan().kg * 1.1
 
 
-# ------------------------------------------------------------------- --gaze option
+# ------------------------------------------------------------------- --pointing option
 
 
-def test_gaze_flag_parses_and_refuses_nonsense() -> None:
-    """``--gaze`` accepts only CHASER:TARGET[:ENGAGE_S]."""
-    assert _parse_gaze("chief:deputy:3035") == ("chief", "deputy", 3035.0)
-    assert _parse_gaze("chief:deputy") == ("chief", "deputy", 0.0)
+def test_pointing_flag_parses_and_refuses_nonsense() -> None:
+    """``--pointing`` accepts only CHASER:TARGET[:ENGAGE_S]."""
+    assert _parse_pointing("chief:deputy:3035") == ("chief", "deputy", 3035.0)
+    assert _parse_pointing("chief:deputy") == ("chief", "deputy", 0.0)
     for bad in ("chief", "chief:dep:late", "", "a:b:c:d"):
         with pytest.raises(ValueError):
-            _parse_gaze(bad)
+            _parse_pointing(bad)
 
 
-def test_fleet_world_with_gaze_engaged_actually_turns_toward_the_station() -> None:
+def test_fleet_world_with_pointing_engaged_actually_turns_toward_the_station() -> None:
     """A Basilisk fleet with pointing engaged at t=0 turns the chaser onto the line of sight.
 
     Runs standalone without flight software or a renderer.
     """
     from sim.forge_scenario import ForgeFleet
 
-    world = ForgeFleet(SCENARIO, gaze=("chief", "deputy", 0.0), lockstep=False)
+    world = ForgeFleet(SCENARIO, pointing=("chief", "deputy", 0.0), lockstep=False)
     try:
         chaser, station = world.bodies
         start = pointing_angle_rad(
@@ -301,7 +301,7 @@ def test_the_stare_witness_scores_same_second_pairs_or_says_nothing() -> None:
 
     The deputy moves ~7.5 km/s, so a stale sample swings the line of sight by tens of degrees.
     """
-    from sim.gaze import _dcm_to_mrp, desired_q, pointing_angle_rad, q_to_matrix
+    from sim.pointing import _dcm_to_mrp, desired_q, pointing_angle_rad, q_to_matrix
     from sim.rendezvous_ats import SAME_SECOND_S, stare_sample
 
     r, v = 6_998_500.0, 7546.0  # m, m/s: the chaser's circular orbit after transfer
@@ -340,7 +340,7 @@ def test_the_declared_camera_is_the_checked_camera() -> None:
 
     cfg = tomllib.loads(SCENARIO.read_text())
     cams = [c for c in cfg["camera"] if c["parent"] == "chief"]
-    assert len(cams) == 1, "the chief carries exactly one eye"
+    assert len(cams) == 1, "the chief carries exactly one camera"
     cam = cams[0]
 
     assert math.isclose(POINTING_MAX_RAD, 0.8 * float(cam["field_of_view"]) / 2.0)

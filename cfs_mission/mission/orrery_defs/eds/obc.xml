@@ -46,7 +46,7 @@
           <Entry name="LastSensorSimTimeS" type="BSK_LINK/float64" shortDescription="sim time of the last sensor frame [s]" />
           <Entry name="LastOnboardSimTimeS" type="BSK_LINK/float64" shortDescription="sim time of the last onboard state [s]" />
           <Entry name="WheelSpeeds" type="BSK_LINK/Vector3" shortDescription="latest wheel feedback, from onboard state [rad/s]" />
-          <Entry name="SunCosine" type="BSK_LINK/float64" shortDescription="largest CSS cosine seen (0 = no sun in any eye)" />
+          <Entry name="SunCosine" type="BSK_LINK/float64" shortDescription="largest CSS cosine seen (0 = no sun in any camera)" />
           <Entry name="MagFieldNormT" type="BSK_LINK/float64" shortDescription="|B| from the magnetometer [T]" />
           <Entry name="MissionClockS" type="BSK_LINK/float64" shortDescription="mission clock as CFE_TIME reads it, taken in a sensor frame's wake [s]" />
           <!-- Installed-equipment report, mirrored from BSK_LINK/EquipmentState. Masks are frame rows; the

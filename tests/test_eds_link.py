@@ -105,7 +105,7 @@ def test_onboard_state_codec_round_trip() -> None:
             "MagB": mag,
         },
     )
-    assert len(payload) == 128, "the registry row and the C twin pin 128 B"
+    assert len(payload) == 128, "the registry row and the C pair pin 128 B"
     state = decode_onboard_state(payload)
     assert (state.sim_time_s, state.frame) == (5.5, 11)
     assert (state.wheel_speeds, state.st_quat_bn, state.css_cos, state.mag_b) == (
@@ -132,7 +132,7 @@ def test_nav_state_codec_round_trip() -> None:
         "BSK_LINK/NavState",
         {"SimTimeS": 6.5, "Frame": 13, "RBnN": pos, "VBnN": vel},
     )
-    assert len(payload) == 64, "the registry row and the C twin pin 64 B"
+    assert len(payload) == 64, "the registry row and the C pair pin 64 B"
     fix = decode_nav_state(payload)
     assert (fix.sim_time_s, fix.frame) == (6.5, 13)
     assert (fix.r_bn_n, fix.v_bn_n) == (pos, vel)
