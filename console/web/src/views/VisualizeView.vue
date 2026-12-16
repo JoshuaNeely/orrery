@@ -21,7 +21,7 @@ import RicPlot from '@/components/globe/RicPlot.vue'
 import RicReadout from '@/components/globe/RicReadout.vue'
 import { apply, geodetic, norm } from '@/globe/math'
 import { formatDistance, relativeTo } from '@/globe/relative'
-import { RicScene, type RicHover, type RicSceneOptions } from '@/globe/ricScene'
+import type { RicHover, RicScene, RicSceneOptions } from '@/globe/ricScene'
 import { GlobeScene, SPACECRAFT_COLORS, type EarthStyle, type SceneOptions, type ViewFrame } from '@/globe/scene'
 import { epochLabel, formatElapsed } from '@/globe/time'
 import { useTrack, type TrackSource } from '@/globe/useTrack'
@@ -159,10 +159,14 @@ const spaceOptions = (): RicSceneOptions => ({
   trailSeconds: options.trailSeconds,
 })
 
-/** The RIC 3D scene, made the first time its view opens. */
-function openSpace(): void {
-  if (space.value || !spaceHost.value || !track.value) return
+/** The RIC 3D scene, loaded and made the first time its view opens. */
+let opening = false
+async function openSpace(): Promise<void> {
+  if (space.value || opening || !spaceHost.value || !track.value) return
+  opening = true
   try {
+    const { RicScene } = await import('@/globe/ricScene')
+    if (!spaceHost.value || !track.value) return
     space.value = new RicScene(spaceHost.value, spaceOptions(), SPACECRAFT_COLORS, {
       select: (index) => select(index),
       hover: (h) => (spaceHover.value = h),
@@ -171,8 +175,11 @@ function openSpace(): void {
     space.value.setTrack(track.value)
     space.value.setReference(reference.value)
     space.value.setHidden(ricHidden.value)
+    dirty = true
   } catch (err) {
     sceneError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    opening = false
   }
 }
 
@@ -183,7 +190,7 @@ async function enterView(next: View): Promise<void> {
   if (next !== 'globe' && selected.value === null) select(reference.value)
   if (next === 'space') {
     await nextTick()
-    openSpace()
+    await openSpace()
   }
   dirty = true
 }

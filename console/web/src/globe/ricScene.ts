@@ -1,17 +1,16 @@
 /**
- * A 3D view of the formation in one spacecraft's RIC frame, with no Earth: the reference at
- * the origin, the others where they are relative to it, their trails, axes and a grid.
+ * A 3D view of the formation in one spacecraft's RIC frame, drawn with three.js: the reference
+ * at the origin, the others where they are relative to it, their trails, axes and a grid.
  *
- * Local axes are x in-track, y cross-track and z radial, so up on screen is away from Earth.
- * The frame sits far from Cesium's Earth, whose camera code assumes an ellipsoid at the origin.
+ * Scene axes are x in-track, y radial and z minus cross-track, which keeps the frame
+ * right-handed with radial up on screen. Hover and click pick the nearest point on screen.
  */
-import * as Cesium from 'cesium'
-import 'cesium/Build/Cesium/Widgets/CesiumWidget/CesiumWidget.css'
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { norm, type Vec3 } from './math'
 import { niceTicks, relativeHistory, relativeNow, roundLimit, tickLabel, type RelPoint } from './relative'
 import type { Track } from './track'
-
-;(window as unknown as { CESIUM_BASE_URL: string }).CESIUM_BASE_URL = '/cesium/'
 
 export interface RicSceneOptions {
   trails: boolean
@@ -29,59 +28,100 @@ export interface RicHover {
   y: number
 }
 
-interface Picked {
-  kind: 'craft' | 'trail'
-  index: number
-}
-
-const ORIGIN = new Cesium.Cartesian3(0, 0, 4.0e7)
-const TRANSFORM = Cesium.Matrix4.fromTranslation(ORIGIN)
-const AXES: { label: string; color: string; dir: Vec3 }[] = [
-  { label: 'R', color: '#ff6b7a', dir: [0, 0, 1] },
-  { label: 'I', color: '#7ee787', dir: [1, 0, 0] },
-  { label: 'C', color: '#5fb3ff', dir: [0, 1, 0] },
+const BACKGROUND = '#05070b'
+const AXES: { label: string; color: string; ric: Vec3 }[] = [
+  { label: 'R', color: '#ff6b7a', ric: [1, 0, 0] },
+  { label: 'I', color: '#7ee787', ric: [0, 1, 0] },
+  { label: 'C', color: '#5fb3ff', ric: [0, 0, 1] },
 ]
-const color = (css: string, alpha = 1) => Cesium.Color.fromCssColorString(css).withAlpha(alpha)
+/** Pixels from a point within which the cursor picks it. */
+const PICK_PX = 12
+const MARKER_PX = 10
+const REFERENCE_PX = 15
 
-/** A RIC vector `[R, I, C]` as a world position. */
-function world(ric: Vec3): Cesium.Cartesian3 {
-  return new Cesium.Cartesian3(ORIGIN.x + ric[1], ORIGIN.y + ric[2], ORIGIN.z + ric[0])
+/** A RIC vector `[R, I, C]` as a scene position. */
+function scenePoint(ric: Vec3, out = new THREE.Vector3()): THREE.Vector3 {
+  return out.set(ric[1], ric[0], -ric[2])
 }
 
-/** A local `[x, y, z]` (in-track, cross-track, radial) as a world position. */
-function local(v: Vec3): Cesium.Cartesian3 {
-  return new Cesium.Cartesian3(ORIGIN.x + v[0], ORIGIN.y + v[1], ORIGIN.z + v[2])
+/** A round marker sprite: a white fill, which vertex colours tint, inside a `rim` ring. */
+function markerTexture(rim: string): THREE.Texture {
+  const size = 64
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  ctx.beginPath()
+  ctx.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2)
+  ctx.fillStyle = rim
+  ctx.fill()
+  ctx.beginPath()
+  ctx.arc(size / 2, size / 2, size / 2 - 12, 0, Math.PI * 2)
+  ctx.fillStyle = '#ffffff'
+  ctx.fill()
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
+function label(text: string, color: string, axis = false): CSS2DObject {
+  const el = document.createElement('div')
+  el.textContent = text
+  Object.assign(el.style, {
+    color,
+    font: axis ? '600 13px Inter, system-ui, sans-serif' : '500 12px Inter, system-ui, sans-serif',
+    textShadow: '0 0 3px #000, 0 0 3px #000',
+    whiteSpace: 'nowrap',
+    pointerEvents: 'none',
+    userSelect: 'none',
+  })
+  return new CSS2DObject(el)
+}
+
+/** Free the GPU buffers of everything under `root`. */
+function dispose(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    const drawn = object as THREE.Mesh
+    drawn.geometry?.dispose()
+    const material = drawn.material as THREE.Material | THREE.Material[] | undefined
+    for (const m of Array.isArray(material) ? material : material ? [material] : []) {
+      ;(m as THREE.PointsMaterial).map?.dispose()
+      m.dispose()
+    }
+  })
 }
 
 export class RicScene {
-  private readonly widget: Cesium.CesiumWidget
-  private readonly scene: Cesium.Scene
-  private readonly points: Cesium.PointPrimitiveCollection
-  private readonly lines: Cesium.PolylineCollection
-  private readonly frameLines: Cesium.PolylineCollection
-  private readonly labels: Cesium.LabelCollection
-  private readonly handler: Cesium.ScreenSpaceEventHandler
+  private readonly renderer: THREE.WebGLRenderer
+  private readonly labelRenderer = new CSS2DRenderer()
+  private readonly scene = new THREE.Scene()
+  private readonly camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1e6)
+  private readonly controls: OrbitControls
+  private readonly resize: ResizeObserver
+  /** Axes, grid and their labels, sized to the formation. */
+  private readonly frame = new THREE.Group()
+  private readonly trailGroup = new THREE.Group()
+  private readonly markers: THREE.Points
+  private readonly halo: THREE.Points
   private track: Track | null = null
   private options: RicSceneOptions
   private reference = 0
   private hidden = new Set<number>()
-  private colors: string[]
-  private craft: Cesium.PointPrimitive[] = []
-  private craftLabels: Cesium.Label[] = []
-  private trails: Cesium.Polyline[] = []
+  private trails: THREE.Line[] = []
+  private labels: CSS2DObject[] = []
+  private positions: Vec3[] = []
   private paths = new Map<number, RelPoint[]>()
   private trailsAt: number | null = null
-  private axisLabels: Cesium.Label[] = []
   /** The sim time last drawn. */
   private now = 0
   private limit = 0
   private framed = false
   private destroyed = false
+  private pressedAt: { x: number; y: number } | null = null
 
   constructor(
-    container: HTMLElement,
+    private readonly container: HTMLElement,
     options: RicSceneOptions,
-    colors: string[],
+    private readonly colors: string[],
     private readonly events: {
       select: (index: number) => void
       hover: (hover: RicHover | null) => void
@@ -89,88 +129,95 @@ export class RicScene {
     },
   ) {
     this.options = { ...options }
-    this.colors = colors
-    this.widget = new Cesium.CesiumWidget(container, {
-      globe: false,
-      skyBox: false,
-      skyAtmosphere: false,
-      baseLayer: false,
-      requestRenderMode: true,
-      maximumRenderTimeChange: Number.POSITIVE_INFINITY,
-      shouldAnimate: false,
-      useBrowserRecommendedResolution: true,
-      showRenderLoopErrors: false,
-    })
-    this.scene = this.widget.scene
-    const scene = this.scene
-    scene.renderError.addEventListener((_: Cesium.Scene, error: unknown) => {
-      this.events.error(`The RIC view stopped drawing: ${error instanceof Error ? error.message : String(error)}`)
-    })
-    scene.backgroundColor = Cesium.Color.fromCssColorString('#05070b')
-    if (scene.sun) scene.sun.show = false
-    if (scene.moon) scene.moon.show = false
-    scene.fog.enabled = false
-    scene.screenSpaceCameraController.minimumZoomDistance = 0.5
-    scene.screenSpaceCameraController.maximumZoomDistance = 2e7
-    this.frameLines = scene.primitives.add(new Cesium.PolylineCollection())
-    this.lines = scene.primitives.add(new Cesium.PolylineCollection())
-    this.points = scene.primitives.add(new Cesium.PointPrimitiveCollection())
-    this.labels = scene.primitives.add(new Cesium.LabelCollection())
-    this.handler = new Cesium.ScreenSpaceEventHandler(scene.canvas)
-    this.handler.setInputAction((e: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
-      const picked = this.pick(e.position)
-      if (picked) this.events.select(picked.index)
-    }, Cesium.ScreenSpaceEventType.LEFT_CLICK)
-    this.handler.setInputAction((e: Cesium.ScreenSpaceEventHandler.MotionEvent) => {
-      this.events.hover(this.hoverAt(e.endPosition))
-    }, Cesium.ScreenSpaceEventType.MOUSE_MOVE)
+    this.renderer = new THREE.WebGLRenderer({ antialias: true })
+    this.renderer.setPixelRatio(window.devicePixelRatio)
+    this.renderer.setClearColor(BACKGROUND)
+    const canvas = this.renderer.domElement
+    Object.assign(canvas.style, { display: 'block', cursor: 'grab' })
+    container.appendChild(canvas)
+    Object.assign(this.labelRenderer.domElement.style, { position: 'absolute', inset: '0', pointerEvents: 'none' })
+    container.appendChild(this.labelRenderer.domElement)
+
+    this.controls = new OrbitControls(this.camera, canvas)
+    this.controls.addEventListener('change', () => this.render())
+
+    this.markers = new THREE.Points(
+      new THREE.BufferGeometry(),
+      new THREE.PointsMaterial({
+        size: MARKER_PX * window.devicePixelRatio,
+        sizeAttenuation: false,
+        vertexColors: true,
+        map: markerTexture('#000000'),
+        alphaTest: 0.5,
+        depthTest: false,
+      }),
+    )
+    this.markers.renderOrder = 3
+    this.halo = new THREE.Points(
+      new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)),
+      new THREE.PointsMaterial({
+        size: REFERENCE_PX * window.devicePixelRatio,
+        sizeAttenuation: false,
+        map: markerTexture('#ffffff'),
+        alphaTest: 0.5,
+        depthTest: false,
+      }),
+    )
+    this.halo.renderOrder = 2
+    this.scene.add(this.frame, this.trailGroup, this.halo, this.markers)
+
+    canvas.addEventListener('pointermove', this.onMove)
+    canvas.addEventListener('pointerleave', this.onLeave)
+    canvas.addEventListener('pointerdown', this.onDown)
+    canvas.addEventListener('pointerup', this.onUp)
+    this.resize = new ResizeObserver(() => this.fit())
+    this.resize.observe(container)
+    this.fit()
   }
 
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
-    this.handler.destroy()
-    this.widget.destroy()
+    this.resize.disconnect()
+    this.controls.dispose()
+    const canvas = this.renderer.domElement
+    canvas.removeEventListener('pointermove', this.onMove)
+    canvas.removeEventListener('pointerleave', this.onLeave)
+    canvas.removeEventListener('pointerdown', this.onDown)
+    canvas.removeEventListener('pointerup', this.onUp)
+    dispose(this.scene)
+    this.renderer.dispose()
+    canvas.remove()
+    this.labelRenderer.domElement.remove()
   }
 
   setTrack(track: Track): void {
     this.track = track
-    this.points.removeAll()
-    this.lines.removeAll()
-    this.labels.removeAll()
-    const font = '500 12px Inter, system-ui, sans-serif'
-    const n = track.header.spacecraft.length
-    this.craft = Array.from({ length: n }, (_, k) =>
-      this.points.add({
-        pixelSize: 9,
-        color: color(this.colors[k % this.colors.length]),
-        outlineColor: Cesium.Color.BLACK,
-        outlineWidth: 2,
-        id: { kind: 'craft', index: k } satisfies Picked,
-      }),
-    )
-    this.craftLabels = track.header.spacecraft.map((name, k) =>
-      this.labels.add({
-        position: ORIGIN,
-        text: name,
-        font,
-        fillColor: color(this.colors[k % this.colors.length]),
-        outlineColor: Cesium.Color.BLACK,
-        outlineWidth: 3,
-        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-        pixelOffset: new Cesium.Cartesian2(10, -10),
-        horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
-        id: { kind: 'craft', index: k } satisfies Picked,
-      }),
-    )
-    this.trails = Array.from({ length: n }, (_, k) =>
-      this.lines.add({
-        width: 1.8,
-        material: Cesium.Material.fromType('Color', { color: color(this.colors[k % this.colors.length], 0.8) }),
-        id: { kind: 'trail', index: k } satisfies Picked,
-      }),
-    )
+    dispose(this.trailGroup)
+    this.trailGroup.clear()
+    for (const l of this.labels) l.removeFromParent()
+    const names = track.header.spacecraft
+    this.trails = names.map((_, k) => {
+      const line = new THREE.Line(
+        new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ color: this.colorOf(k), transparent: true, opacity: 0.8 }),
+      )
+      this.trailGroup.add(line)
+      return line
+    })
+    this.labels = names.map((name, k) => {
+      const l = label(name, this.colorOf(k))
+      l.center.set(-0.15, 1.2)
+      this.scene.add(l)
+      return l
+    })
+    const colors = new Float32Array(names.length * 3)
+    names.forEach((_, k) => new THREE.Color(this.colorOf(k)).toArray(colors, k * 3))
+    this.markers.geometry.dispose()
+    this.markers.geometry = new THREE.BufferGeometry()
+      .setAttribute('position', new THREE.BufferAttribute(new Float32Array(names.length * 3), 3))
+      .setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    this.positions = names.map(() => [0, 0, 0])
     this.paths.clear()
     this.trailsAt = null
     this.framed = false
@@ -200,132 +247,202 @@ export class RicScene {
     this.framed = false
   }
 
-  /** Draw the formation at sim time `t` and render one frame. */
+  /** Draw the formation at sim time `t`. */
   update(t: number): void {
     const track = this.track
     if (this.destroyed || !track || !track.samples.length) return
     this.now = t
-    const ref = Math.min(this.reference, track.header.spacecraft.length - 1)
+    const n = track.header.spacecraft.length
+    const ref = Math.min(this.reference, n - 1)
     const shown = (k: number) => k === ref || !this.hidden.has(k)
-    // Trails cost a frame-change per sample, so they follow time in steps of half a period.
-    const stale = this.trailsAt === null || Math.abs(t - this.trailsAt) >= track.header.period_s / 2
-    if (stale) {
+    // Trail history follows time in steps of half a period; the newest point joins each frame.
+    if (this.trailsAt === null || Math.abs(t - this.trailsAt) >= track.header.period_s / 2) {
       this.paths.clear()
-      track.header.spacecraft.forEach((_, k) => {
+      for (let k = 0; k < n; k++)
         if (k !== ref && shown(k)) this.paths.set(k, relativeHistory(track, ref, k, t - this.options.trailSeconds, t))
-      })
       this.trailsAt = t
     }
+    const attr = this.markers.geometry.getAttribute('position') as THREE.BufferAttribute
+    const p = new THREE.Vector3()
     let extent = 1
-    track.header.spacecraft.forEach((_, k) => {
+    for (let k = 0; k < n; k++) {
       const on = shown(k)
       const ric: Vec3 = k === ref ? [0, 0, 0] : relativeNow(track, ref, k, t).ric
-      const point = this.craft[k]
-      point.show = on
-      point.position = world(ric)
-      point.pixelSize = k === ref ? 12 : 9
-      point.outlineColor = k === ref ? Cesium.Color.WHITE : Cesium.Color.BLACK
-      this.craftLabels[k].show = on && this.options.labels
-      this.craftLabels[k].position = world(ric)
+      this.positions[k] = ric
+      scenePoint(ric, p)
+      // A hidden marker is drawn far behind the camera's far plane.
+      if (on) attr.setXYZ(k, p.x, p.y, p.z)
+      else attr.setXYZ(k, 1e12, 1e12, 1e12)
+      this.labels[k].visible = on && this.options.labels
+      this.labels[k].position.copy(p)
       const path = this.paths.get(k)
       const trail = this.trails[k]
-      trail.show = on && this.options.trails && !!path && path.length > 1
-      if (trail.show && path) trail.positions = [...path.slice(0, -1).map((p) => world(p.ric)), world(ric)]
+      trail.visible = on && this.options.trails && !!path && path.length > 1
+      if (trail.visible && path) {
+        const points = path.slice(0, -1).map((q) => scenePoint(q.ric))
+        points.push(p.clone())
+        trail.geometry.dispose()
+        trail.geometry = new THREE.BufferGeometry().setFromPoints(points)
+      }
       if (on && k !== ref) {
         extent = Math.max(extent, norm(ric))
-        if (this.options.trails && path) for (const p of path) extent = Math.max(extent, norm(p.ric))
+        if (this.options.trails && path) for (const q of path) extent = Math.max(extent, norm(q.ric))
       }
-    })
+    }
+    attr.needsUpdate = true
+    this.markers.frustumCulled = false
     const limit = roundLimit(extent)
     if (limit !== this.limit) this.drawFrame(limit)
     if (!this.framed) {
       this.framed = true
-      this.scene.camera.lookAtTransform(TRANSFORM, new Cesium.HeadingPitchRange(Math.PI / 2 - 0.6, -0.5, limit * 3.2))
+      this.camera.position.set(0.55, 0.45, 0.7).normalize().multiplyScalar(limit * 3.2)
+      this.controls.target.set(0, 0, 0)
+      this.controls.update()
     }
-    this.scene.requestRender()
+    this.render()
   }
 
-  /** Axes and the in-track/cross-track grid, sized to `limit` metres. */
+  private colorOf(k: number): string {
+    return this.colors[k % this.colors.length]
+  }
+
+  /** Match the canvas to the container; a hidden container keeps the last size. */
+  private fit(): void {
+    const width = this.container.clientWidth
+    const height = this.container.clientHeight
+    if (!width || !height) return
+    this.renderer.setSize(width, height)
+    this.labelRenderer.setSize(width, height)
+    this.camera.aspect = width / height
+    this.camera.updateProjectionMatrix()
+    this.render()
+  }
+
+  private render(): void {
+    if (this.destroyed || !this.container.clientWidth) return
+    try {
+      this.renderer.render(this.scene, this.camera)
+      this.labelRenderer.render(this.scene, this.camera)
+    } catch (error) {
+      console.error(error)
+      this.events.error(`The RIC view stopped drawing: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** Axes, their labels and the in-track/cross-track grid, sized to `limit` metres. */
   private drawFrame(limit: number): void {
     this.limit = limit
-    this.frameLines.removeAll()
-    for (const l of this.axisLabels) this.labels.remove(l)
-    this.axisLabels = []
+    dispose(this.frame)
+    this.frame.clear()
+    this.camera.near = limit / 1000
+    this.camera.far = limit * 1000
+    this.camera.updateProjectionMatrix()
+    this.controls.minDistance = limit / 200
+    this.controls.maxDistance = limit * 50
+
     if (this.options.grid) {
       const ticks = niceTicks(-limit, limit, 8)
       const lo = ticks[0]
       const hi = ticks[ticks.length - 1]
-      const grid = Cesium.Material.fromType('Color', { color: color('#a8d8ff', 0.12) })
+      const vertices: number[] = []
       for (const v of ticks) {
-        this.frameLines.add({ positions: [local([v, lo, 0]), local([v, hi, 0])], width: 1, material: grid })
-        this.frameLines.add({ positions: [local([lo, v, 0]), local([hi, v, 0])], width: 1, material: grid })
+        vertices.push(...scenePoint([0, v, lo]).toArray(), ...scenePoint([0, v, hi]).toArray())
+        vertices.push(...scenePoint([0, lo, v]).toArray(), ...scenePoint([0, hi, v]).toArray())
       }
+      this.frame.add(
+        new THREE.LineSegments(
+          new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3)),
+          new THREE.LineBasicMaterial({ color: '#a8d8ff', transparent: true, opacity: 0.12, depthWrite: false }),
+        ),
+      )
       const step = ticks.length > 1 ? ticks[1] - ticks[0] : limit
-      this.axisLabels.push(
-        this.labels.add({
-          position: local([hi, lo, 0]),
-          text: `grid ${tickLabel(step, limit)}`,
-          font: '11px Inter, system-ui, sans-serif',
-          fillColor: color('#a8d8ff', 0.55),
-          horizontalOrigin: Cesium.HorizontalOrigin.RIGHT,
-          pixelOffset: new Cesium.Cartesian2(0, 14),
-          disableDepthTestDistance: Number.POSITIVE_INFINITY,
-        }),
-      )
+      const note = label(`grid ${tickLabel(step, limit)}`, 'rgba(168, 216, 255, 0.55)')
+      note.position.copy(scenePoint([0, hi, lo]))
+      note.center.set(1, -0.4)
+      this.frame.add(note)
     }
+
     for (const axis of AXES) {
-      const tip: Vec3 = [axis.dir[0] * limit, axis.dir[1] * limit, axis.dir[2] * limit]
-      this.frameLines.add({
-        positions: [local([0, 0, 0]), local(tip)],
-        width: 6,
-        material: Cesium.Material.fromType('PolylineArrow', { color: color(axis.color, 0.85) }),
-      })
-      this.frameLines.add({
-        positions: [local([0, 0, 0]), local([-tip[0], -tip[1], -tip[2]])],
-        width: 1.2,
-        material: Cesium.Material.fromType('PolylineDash', { color: color(axis.color, 0.35), dashLength: 10 }),
-      })
-      this.axisLabels.push(
-        this.labels.add({
-          position: local([tip[0] * 1.08, tip[1] * 1.08, tip[2] * 1.08]),
-          text: axis.label,
-          font: '600 13px Inter, system-ui, sans-serif',
-          fillColor: color(axis.color),
-          outlineColor: Cesium.Color.BLACK,
-          outlineWidth: 3,
-          style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      const dir = scenePoint(axis.ric).normalize()
+      this.frame.add(new THREE.ArrowHelper(dir, new THREE.Vector3(), limit, axis.color, limit * 0.07, limit * 0.03))
+      const back = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), dir.clone().multiplyScalar(-limit)]),
+        new THREE.LineDashedMaterial({
+          color: axis.color,
+          transparent: true,
+          opacity: 0.4,
+          dashSize: limit / 40,
+          gapSize: limit / 40,
         }),
       )
+      back.computeLineDistances()
+      this.frame.add(back)
+      const name = label(axis.label, axis.color, true)
+      name.position.copy(dir.multiplyScalar(limit * 1.1))
+      this.frame.add(name)
     }
   }
 
-  private pick(position: Cesium.Cartesian2): Picked | null {
-    const picked = this.scene.pick(position, 6, 6) as { id?: Picked } | undefined
-    return picked?.id?.kind ? picked.id : null
-  }
+  // ---- picking ----------------------------------------------------------------------
 
-  /** The current point or nearest trail point under the cursor. */
-  private hoverAt(position: Cesium.Cartesian2): RicHover | null {
-    const picked = this.pick(position)
+  /** The point nearest the cursor within `PICK_PX`: current positions first, then trails. */
+  private nearest(x: number, y: number): { index: number; point: RelPoint } | null {
     const track = this.track
-    if (!picked || !track) return null
-    const t = this.now
-    if (picked.kind === 'craft') {
-      const ric: Vec3 = picked.index === this.reference ? [0, 0, 0] : relativeNow(track, this.reference, picked.index, t).ric
-      return { index: picked.index, point: { t, ric }, x: position.x, y: position.y }
-    }
-    let best: RelPoint | null = null
-    let bestD = Number.POSITIVE_INFINITY
-    for (const p of this.paths.get(picked.index) ?? []) {
-      const screen = Cesium.SceneTransforms.worldToWindowCoordinates(this.scene, world(p.ric))
-      if (!screen) continue
-      const d = (screen.x - position.x) ** 2 + (screen.y - position.y) ** 2
+    if (!track) return null
+    const width = this.container.clientWidth
+    const height = this.container.clientHeight
+    const ref = Math.min(this.reference, track.header.spacecraft.length - 1)
+    const v = new THREE.Vector3()
+    let best: { index: number; point: RelPoint } | null = null
+    let bestD = PICK_PX ** 2
+    const consider = (index: number, point: RelPoint) => {
+      scenePoint(point.ric, v).project(this.camera)
+      if (v.z > 1) return
+      const d = (((v.x + 1) / 2) * width - x) ** 2 + (((1 - v.y) / 2) * height - y) ** 2
       if (d < bestD) {
         bestD = d
-        best = p
+        best = { index, point }
       }
     }
-    return best ? { index: picked.index, point: best, x: position.x, y: position.y } : null
+    this.positions.forEach((ric, k) => {
+      if (k === ref || !this.hidden.has(k)) consider(k, { t: this.now, ric })
+    })
+    if (best || !this.options.trails) return best
+    // Newest first, so a spacecraft holding station reads its latest sample.
+    for (const [k, path] of this.paths) for (let i = path.length - 1; i >= 0; i--) consider(k, path[i])
+    return best
+  }
+
+  private local(event: PointerEvent): { x: number; y: number } {
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  }
+
+  private readonly onMove = (event: PointerEvent): void => {
+    if (event.buttons) {
+      this.events.hover(null)
+      return
+    }
+    const { x, y } = this.local(event)
+    const hit = this.nearest(x, y)
+    this.renderer.domElement.style.cursor = hit ? 'pointer' : 'grab'
+    this.events.hover(hit ? { ...hit, x, y } : null)
+  }
+
+  private readonly onLeave = (): void => this.events.hover(null)
+
+  private readonly onDown = (event: PointerEvent): void => {
+    this.pressedAt = this.local(event)
+  }
+
+  /** A click without a drag makes the spacecraft under the cursor the reference. */
+  private readonly onUp = (event: PointerEvent): void => {
+    const down = this.pressedAt
+    this.pressedAt = null
+    if (!down || event.button !== 0) return
+    const { x, y } = this.local(event)
+    if ((x - down.x) ** 2 + (y - down.y) ** 2 > 16) return
+    const hit = this.nearest(x, y)
+    if (hit) this.events.select(hit.index)
   }
 }
