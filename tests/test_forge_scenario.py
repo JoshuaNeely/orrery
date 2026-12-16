@@ -4,9 +4,10 @@ The whole point is that scenarios come from TOML without the
 lockstep contract changing shape. These tests demand the strongest version of
 that: the two build paths produce a BIT-IDENTICAL trajectory sha256 - same
 integration, same actuation order (the P3f trap re-armed inside bskforge and
-disarmed by ``restore_effector_order``), same onboard-knowledge stream. A
-toml that grows a bskforge control law is rejected outright: the flight
-software lives in cFS, not in the plant.
+disarmed by ``restore_effector_order``), same onboard-knowledge stream. A plant
+that grows an onboard rule must name the law it flies, and that law then holds
+the effector the bus would otherwise command (see
+``test_a_declared_control_law_owns_the_wheels``); an unnamed rule is refused.
 """
 
 from __future__ import annotations
@@ -119,11 +120,82 @@ def test_bskforge_fsw_stack_is_rejected(tmp_path: Path) -> None:
         fz.ForgeScenario(path)
 
 
-def test_bskforge_fsw_control_is_rejected_by_name(tmp_path: Path) -> None:
-    """A plant that grows an attitude control law is refused, naming that section."""
-    path = _write(tmp_path, _MINIMAL_TOML + '[spacecraft.fsw.control]\ntype = "mrpFeedback"\n')
-    with pytest.raises(fz.ForgeError, match=r"\[spacecraft\.fsw\.control\]"):
+def test_an_unnamed_fsw_section_is_rejected_by_name(tmp_path: Path) -> None:
+    """Momentum dumping is not on the plant's list, so the refusal names it.
+
+    The list is an allow-list: a section bskforge grows later stays
+    flight-software's until a scenario says which effector it may command. The
+    rest of the plant is legal here, so the refusal is orrery's and not a
+    bskforge entailment complaint.
+    """
+    path = _write(
+        tmp_path, _PLANT_LAW_TOML + '[spacecraft.fsw.desaturation]\ntype = "rwNullSpace"\n'
+    )
+    with pytest.raises(fz.ForgeError, match=r"\[spacecraft\.fsw\.desaturation\]"):
         fz.ForgeScenario(path)
+
+
+_PLANT_LAW_TOML = (
+    _MINIMAL_TOML
+    + """
+[spacecraft.hub]
+mass = 300.0
+[spacecraft.hub.inertia]
+ixx = 750.0
+iyy = 620.0
+izz = 540.0
+
+[spacecraft.orbit]
+type = "rv"
+
+[spacecraft.orbit.rv]
+position = [7000000.0, 0.0, 0.0]
+velocity = [0.0, 7546.0, 0.0]
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.2, 0.0, 0.0]
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 0.05
+
+[[spacecraft.effectors.wheels]]
+direction_B = [1, 0, 0]
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0, 1, 0]
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0, 0, 1]
+
+[spacecraft.fsw.guidance]
+type = "inertial3D"
+
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+"""
+)
+
+
+def test_a_declared_control_law_owns_the_wheels(tmp_path: Path) -> None:
+    """A plant law commands the effector, and the bus answer moves nothing.
+
+    Two authorities on one wheel set is a race nobody authored, so a declared
+    law takes the effector: the wheel command is never subscribed by the harness
+    and every bus torque that arrives is counted instead of applied. The proof
+    that the plant law really flies the vehicle is the motion itself - the
+    damper the bus would have written holds attitude and rate, so a bird that
+    turns toward its reference is turned by the declared law alone.
+    """
+    scenario = fz.ForgeScenario(_write(tmp_path, _PLANT_LAW_TOML))
+    assert scenario.body.plant_laws == {"wheels": "mrpFeedback"}
+    scenario.run_to(60.0)
+    assert scenario.body.torque_stats["refused_plant_law"] == 60
+    sigma = np.asarray(scenario.body.bundle.sc.scStateOutMsg.read().sigma_BN, dtype=float)
+    assert float(np.linalg.norm(sigma)) < 0.9 * 0.2, "the declared law did not turn the bird"
 
 
 def test_bskforge_fsw_estimator_is_allowed(tmp_path: Path) -> None:

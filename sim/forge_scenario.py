@@ -289,25 +289,31 @@ def restore_effector_order(sim: Any, ext_ft: Any) -> None:  # noqa: ANN401 - SWI
     raise ForgeError(f"no {DYNAMICS_TASK} in the built sim")
 
 
-def _reject_fsw(sc_cfg: Any, scenario_path: str | Path) -> None:  # noqa: ANN401 - bskforge model
-    """Per vehicle: the control law is flight software, never the plant.
+#: The FSW sections a plant may declare. Every name here is an authority claim
+#: over an effector, so the list is read as a decision and not a default: a
+#: field bskforge grows later lands on the flight-software side of the line
+#: until it is named. ``estimator`` commands nothing; ``guidance``, ``control``,
+#: ``allocation`` and ``translation`` do, and ``ForgeBody`` then leaves the
+#: effector they command to that law instead of wiring the bus command over it.
+PLANT_FSW_SECTIONS = frozenset({"estimator", "guidance", "control", "allocation", "translation"})
 
-    ``[spacecraft.fsw.estimator]`` is the section a plant may declare: it
-    publishes an attitude message and commands nothing, so it informs the
-    world's knowledge channels instead of flying the vehicle. Any other field
-    the plant set is refused, and a field bskforge adds later falls on the
-    flight-software side of the line until it is named here on purpose.
+
+def _reject_fsw(sc_cfg: Any, scenario_path: str | Path) -> None:  # noqa: ANN401 - bskforge model
+    """Per vehicle: a control law is flight software unless the plant names it.
+
+    An unnamed section is refused, and a bare ``[spacecraft.fsw]`` with it: the
+    section means nothing until it says which law flies the vehicle.
     """
     if sc_cfg.fsw is None:
         return
-    refused = sorted(set(sc_cfg.fsw.model_fields_set) - {"estimator"})
-    if refused or sc_cfg.fsw.estimator is None:
+    refused = sorted(set(sc_cfg.fsw.model_fields_set) - PLANT_FSW_SECTIONS)
+    if refused or not sc_cfg.fsw.model_fields_set:
         named = f"[spacecraft.fsw.{refused[0]}]" if refused else "[spacecraft.fsw]"
         raise ForgeError(
             f"{named} in {sc_cfg.name!r} ({scenario_path}): the control "
-            "law lives in cFS fcs_app, not in the simulator; "
-            "delete it ([spacecraft.fsw.estimator] is the one section a plant "
-            "may declare)"
+            "law lives in cFS fcs_app, not in the simulator; a plant that "
+            "flies its own law must name one of "
+            f"{', '.join(sorted(PLANT_FSW_SECTIONS))} - otherwise delete it"
         )
 
 
@@ -416,17 +422,38 @@ class ForgeBody:
         bundle.ext_ft.cmdTorqueInMsg.subscribeTo(self._torque_msg)
         self._state_sub = bundle.sc.scStateOutMsg.addSubscriber()
 
+        # Which law the plant declared, so each effector knows who commands it.
+        fsw = sc_cfg.fsw
+        self._attitude_law = fsw.control.type if fsw is not None and fsw.control else None
+        self._hold_law = fsw.translation.type if fsw is not None and fsw.translation else None
+        self._torque_stats = {"refused_plant_law": 0}
+        if self._attitude_law is not None:
+            print(
+                f"{self.name}: wheels flown by [spacecraft.fsw.control] "
+                f"{self._attitude_law}; the bus torque answers the barrier and "
+                "moves nothing"
+            )
+        if self._hold_law is not None:
+            print(
+                f"{self.name}: nozzles flown by [spacecraft.fsw.translation] "
+                f"{self._hold_law}; ground burns are refused"
+            )
+
         # Actuator: the TOML decides. A reactionWheels effector takes
         # the motor-torque path; without one, torque enters as body torque
         # through the external port (the frozen parity-record plant). The wheel
-        # array needs the same freshness fix as extFT.
+        # array needs the same freshness fix as extFT. A declared attitude law
+        # already holds rwMotorCmdInMsg, so the bus message is built but never
+        # subscribed: one authority per effector, and the last subscriber would
+        # otherwise silently win.
         self._motor_msg = None
         self._wheel_sub = None
         self._num_wheels = 0
         if bundle.rw is not None:
             restore_effector_order(ctx.sim, bundle.rw.effector)
             self._motor_msg = messaging.ArrayMotorTorqueMsg()
-            bundle.rw.effector.rwMotorCmdInMsg.subscribeTo(self._motor_msg)
+            if self._attitude_law is None:
+                bundle.rw.effector.rwMotorCmdInMsg.subscribeTo(self._motor_msg)
             self._wheel_sub = bundle.rw.effector.rwSpeedOutMsg.addSubscriber()
             rw_cfg = sc_cfg.reaction_wheels()
             self._num_wheels = len(rw_cfg.wheels) if rw_cfg is not None else 0
@@ -467,6 +494,7 @@ class ForgeBody:
             "applied": 0,
             "saturated": 0,
             "refused_undeclared": 0,
+            "refused_hold_law": 0,
             "refused_bad": 0,
             "impulse_applied_ns": 0.0,
             "last_burn_id": 0,
@@ -475,7 +503,11 @@ class ForgeBody:
         if thruster is not None:
             restore_effector_order(ctx.sim, thruster.effector)
             self._burn_msg = messaging.THRArrayOnTimeCmdMsg()
-            thruster.effector.cmdsInMsg.subscribeTo(self._burn_msg)
+            # The message exists either way, so `has_thrusters` reports the
+            # hardware the TOML mounted; only the door is closed when the
+            # declared hold law holds cmdsInMsg.
+            if self._hold_law is None:
+                thruster.effector.cmdsInMsg.subscribeTo(self._burn_msg)
             devices = list(thruster.factory.thrusterList.values())
             self._thruster_dirs = np.array(
                 [np.asarray(device.thrDir_B, dtype=float).ravel() for device in devices]
@@ -1351,7 +1383,13 @@ class ForgeBody:
         axis-aligned sets this mission flies, the projection is the identity.
         """
         values = torque.astype(float).tolist()
-        if self._motor_msg is not None:
+        if self._attitude_law is not None:
+            # The declared law commands the effector; the bus answer still
+            # gated this tick, it just moves nothing. Counted, never quietly
+            # dropped: a bench that cannot see the displacement reads a
+            # law that holds as a law that never fires.
+            self._torque_stats["refused_plant_law"] += 1
+        elif self._motor_msg is not None:
             self._motor_msg.write(
                 messaging.ArrayMotorTorqueMsgPayload(motorTorque=[-v for v in values])
             )
@@ -1645,6 +1683,12 @@ class ForgeBody:
         never what was asked. The craft's claim is fcs HK's business; the
         difference between the two is a bench finding, not an input here.
         """
+        if self._hold_law is not None:
+            # The nozzles exist and the door is closed: a declared hold law
+            # allocates them every decision interval, and a burn written over
+            # the same message would fight it for one effector.
+            self._burn_stats["refused_hold_law"] += 1
+            return
         if self._burn_msg is None or self._thruster_dirs is None or self._thruster_umax is None:
             self._burn_stats["refused_undeclared"] += 1
             return
@@ -1717,6 +1761,26 @@ class ForgeBody:
     def has_thrusters(self) -> bool:
         """True when this vehicle's TOML declares a thruster effector."""
         return self._burn_msg is not None
+
+    @property
+    def plant_laws(self) -> dict[str, str]:
+        """Effector to law for every effector a declared section commands."""
+        laws: dict[str, str] = {}
+        if self._attitude_law is not None:
+            laws["wheels"] = self._attitude_law
+        if self._hold_law is not None:
+            laws["nozzles"] = self._hold_law
+        return laws
+
+    @property
+    def torque_stats(self) -> dict[str, int]:
+        """Ticks where a plant law held the effector and the bus answer moved nothing."""
+        return dict(self._torque_stats)
+
+    @property
+    def burn_stats(self) -> dict[str, float]:
+        """The burn door's ledger, refusals included."""
+        return dict(self._burn_stats)
 
     def truth(self) -> Truth:
         """The simulator's own solution: ideal, unbiased, never on the sensor feed."""
