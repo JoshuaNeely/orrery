@@ -3,6 +3,8 @@ import type {
   FirmwarePlan,
   FlightRecord,
   FrameIndex,
+  TrackQuery,
+  TrackWindow,
   Library,
   Registry,
   Report,
@@ -68,6 +70,13 @@ function describe(data: unknown): string | null {
 const enc = encodeURIComponent
 const lastQuery = (last?: number) => (last === undefined ? '' : `?last=${last}`)
 
+function trackQuery(query: TrackQuery): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value))
+  const text = params.toString()
+  return text ? `?${text}` : ''
+}
+
 function scenarioUrl(id: string): string {
   const [library, stem] = id.split('/')
   return `/api/scenarios/${enc(library)}/${enc(stem)}`
@@ -106,7 +115,15 @@ export const api = {
     request<FrameIndex>('GET', `/api/runs/${enc(id)}/frames${lastQuery(last)}`),
   runFrameUrl: (id: string, name: string) => `/api/runs/${enc(id)}/frames/${name}`,
 
+  /** A window of a run's flight track, thinned to `max_samples`. */
+  runTrack: (id: string, query: TrackQuery = {}) =>
+    request<TrackWindow>('GET', `/api/runs/${enc(id)}/track${trackQuery(query)}`),
+  runTrackEventsUrl: (id: string, after: number | null) =>
+    `/api/runs/${enc(id)}/track/events${after === null ? '' : `?after=${after}`}`,
+
   flights: () => request<{ flights: FlightRecord[] }>('GET', '/api/flights'),
+  flightTrack: (name: string, query: TrackQuery = {}) =>
+    request<TrackWindow>('GET', `/api/flights/${enc(name)}/track${trackQuery(query)}`),
   flightFrames: (name: string, last?: number) =>
     request<FrameIndex>('GET', `/api/flights/${enc(name)}/frames${lastQuery(last)}`),
   flightFrameUrl: (name: string, frame: string) => `/api/flights/${enc(name)}/frames/${frame}`,

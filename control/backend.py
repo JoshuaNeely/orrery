@@ -27,6 +27,7 @@ from control.agents import AgentError, Firmware, Fleet, FlightComputer, Render, 
 from control.config import Settings
 from control.plan import PlanError, RunPlan, VehiclePlan, plan_scenario
 from control.runs import Outcome, RunBusy, RunContext, RunError, SlotMissing
+from control.track import TRACK_FILE
 from sim.flight_report import build_report, parse_closing, write_report
 
 #: How long a core may take to report its scenario startup table and ground ports.
@@ -373,6 +374,7 @@ class ServicesBackend:
                 return world.get("exit_code"), None
             if plan.cameras:
                 await self._mirror_frames(ctx)
+            await self._mirror_track(ctx)
             ticks += 1
             if ticks % 2 == 0:
                 for v in plan.vehicles:
@@ -408,6 +410,20 @@ class ServicesBackend:
             partial.write_bytes(data)
             partial.rename(path)
 
+    async def _mirror_track(self, ctx: RunContext) -> None:
+        """Append the world's new track lines to the run's copy, until it has no more."""
+        path = ctx.run_dir / TRACK_FILE
+        while True:
+            offset = path.stat().st_size if path.is_file() else 0
+            try:
+                data = await self.world.track(offset)
+            except AgentError:
+                return
+            if not data:
+                return
+            with path.open("ab") as handle:
+                handle.write(data)
+
     async def _collect(
         self, ctx: RunContext, plan: RunPlan, flight: _Flight, exit_code: int | None
     ) -> str:
@@ -415,6 +431,9 @@ class ServicesBackend:
         stamp = dt.datetime.now(dt.UTC)
         out = self.settings.flights_dir / f"{plan.stem}-{stamp:%Y%m%dT%H%M%SZ}"
         out.mkdir(parents=True, exist_ok=True)
+        await self._mirror_track(ctx)
+        if (ctx.run_dir / TRACK_FILE).is_file():
+            shutil.copyfile(ctx.run_dir / TRACK_FILE, out / TRACK_FILE)
         log = await self.world.full_log()
         (out / "world.log").write_text(log, encoding="utf-8")
         scenario = out / f"{plan.stem}.toml"

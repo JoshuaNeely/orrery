@@ -26,6 +26,15 @@ PAIR_CAM = REPO / "sim" / "scenarios" / "pair_cam.toml"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
+TRACK = (
+    "\n".join(
+        [json.dumps({"type": "header", "format": "orrery-track", "spacecraft": ["chief"]})]
+        + [json.dumps({"t": 5.0 * i, "sc": [[7e6, 0, 0, 0, 7546, 0, 0, 0, 0]]}) for i in range(50)]
+    )
+    + "\n"
+)
+
+
 class FakeBackend:
     """Flies instantly, or until stopped when ``hold`` is set."""
 
@@ -52,6 +61,7 @@ class FakeBackend:
         ctx.frames_dir.mkdir(parents=True, exist_ok=True)
         for i in range(3):
             (ctx.frames_dir / f"{i:03d}-cam1.png").write_bytes(PNG)
+        (ctx.run_dir / "track.ndjson").write_text(TRACK, encoding="utf-8")
         if self.hold:
             await ctx.stopping.wait()
             return Outcome("stopped", exit_code=0)
@@ -257,3 +267,30 @@ def test_a_record_with_an_option_control_dropped_still_loads() -> None:
         }
     )
     assert record.options == RunOptions(duration=20.0, pace=1.0)
+
+
+def test_a_run_serves_its_track_thinned_to_a_budget(client: TestClient) -> None:
+    """The whole track comes back by default; a budget thins it evenly and keeps the last sample."""
+    run_id = client.post("/api/runs", json=_body()).json()["id"]
+    _wait_status(client, run_id, {"succeeded"})
+    whole = client.get(f"/api/runs/{run_id}/track").json()
+    assert whole["header"]["spacecraft"] == ["chief"], whole["header"]
+    assert len(whole["samples"]) == 50 and whole["span"] == [0.0, 245.0], whole["span"]
+    assert whole["live"] is False
+    thin = client.get(f"/api/runs/{run_id}/track", params={"max_samples": 10}).json()
+    times = [s["t"] for s in thin["samples"]]
+    assert thin["stride"] == 5 and times[-1] == 245.0, times
+    window = client.get(f"/api/runs/{run_id}/track", params={"since": 100, "until": 120}).json()
+    assert [s["t"] for s in window["samples"]] == [100.0, 105.0, 110.0, 115.0, 120.0]
+
+
+def test_a_finished_runs_track_stream_sends_what_is_newer_and_ends(client: TestClient) -> None:
+    """Following a finished run sends the header, the samples after ``after`` and ``end``."""
+    run_id = client.post("/api/runs", json=_body()).json()["id"]
+    _wait_status(client, run_id, {"succeeded"})
+    text = client.get(f"/api/runs/{run_id}/track/events", params={"after": 230}).text
+    events = [block.split("\n") for block in text.strip().split("\n\n")]
+    kinds = [lines[0].removeprefix("event: ") for lines in events]
+    assert kinds == ["header", "samples", "end"], kinds
+    samples = json.loads(events[1][1].removeprefix("data: "))
+    assert [s["t"] for s in samples] == [235.0, 240.0, 245.0], samples

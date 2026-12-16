@@ -31,6 +31,8 @@ from sim.parts import load_registry
 _FORWARD_HEADERS = ("content-type", "accept", "last-event-id")
 #: Response headers the console passes back from control; the body is passed decoded.
 _RETURN_HEADERS = ("content-type", "cache-control", "x-accel-buffering")
+#: Built asset folders: a missing file there is a 404, never the app page.
+_STATIC_DIRS = ("assets/", "cesium/")
 
 
 class SaveBody(BaseModel):
@@ -342,6 +344,8 @@ def create_app(
         candidate = (dist / path).resolve()
         if path and candidate.is_file() and candidate.is_relative_to(dist):
             return FileResponse(candidate)
+        if path.startswith(_STATIC_DIRS):
+            raise HTTPException(404, f"no file /{path}")
         return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app

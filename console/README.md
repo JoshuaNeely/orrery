@@ -92,6 +92,17 @@ including those from terminal runs (`python -m control`), are browsable from
 the Runs page. The System page shows each service and flight slot, and resets
 the services when cores are left running outside a run.
 
+## 3D view
+
+Every run and every flight record with a track opens a 3D view: the Earth,
+each spacecraft, its trail and ground-station access, played back from the
+recorded track or followed live while the run flies, including runs with no
+end. Click a spacecraft to select it, double-click to follow it. The view shows
+the Earth-fixed, inertial or RIC frame of the selected spacecraft, with a plot
+of the formation's relative motion, over a dark, muted or natural Earth.
+CesiumJS, its star field and the Natural Earth imagery ship with the console;
+the view makes no request to Cesium ion or any other outside server.
+
 ## Tests
 
 ```sh

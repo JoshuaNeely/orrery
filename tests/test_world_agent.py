@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from services.world import Run, World
+from services.world import Run, World, track_chunk
 
 
 def _argv(tmp_path: Path, **body: object) -> list[str]:
@@ -55,3 +55,20 @@ def test_world_options_and_equipment_tests_become_flags(tmp_path: Path) -> None:
         ("--equipment-digest", "deadbeef"),
     ]:
         assert pair in pairs, f"{pair} missing from {argv}"
+
+
+def test_every_world_records_its_track_in_the_run(tmp_path: Path) -> None:
+    """The world appends its flight track to the run's track file."""
+    argv = _argv(tmp_path, duration=5)
+    assert ("--track", str(tmp_path / "track.ndjson")) in list(pairwise(argv)), argv
+
+
+def test_a_track_chunk_holds_only_whole_lines(tmp_path: Path) -> None:
+    """A reader tailing the track never sees a half-written line and resumes where it stopped."""
+    path = tmp_path / "track.ndjson"
+    path.write_bytes(b'{"a":1}\n{"b":2}\n{"c":')
+    first = track_chunk(path, 0)
+    assert first == b'{"a":1}\n{"b":2}\n', first
+    assert track_chunk(path, len(first)) == b"", "the unfinished line waits"
+    assert track_chunk(path, 0, limit=10) == b'{"a":1}\n', "a capped chunk ends at a line"
+    assert track_chunk(tmp_path / "missing.ndjson", 0) == b""

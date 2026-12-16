@@ -3,7 +3,8 @@
 A run gets a fresh workspace holding the scenario, the renderer record, each
 spacecraft's contact flag and the camera stores (the world's ``TMPDIR``). The world
 ends at its duration or at its next tick after SIGTERM; the truth gateways are
-stopped with it. Logs, facts and stores are served to the control service.
+stopped with it. Logs, facts, stores and the flight track (``sim/track.py``) are served
+to the control service.
 
     python -m services.world
 """
@@ -53,6 +54,21 @@ WORLD_FLAGS = {
 STOP_GRACE = 35
 TRUTH = (sys.executable, "-m", "sim.truth_gateway")
 CONTACT = ("enforce", "force-link")
+#: The most track bytes one request returns; a reader asks again from where it stopped.
+TRACK_CHUNK = 4 << 20
+
+
+def track_chunk(path: Path, offset: int, limit: int = TRACK_CHUNK) -> bytes:
+    """Return the whole lines of ``path`` from byte ``offset``, at most ``limit`` bytes."""
+    if offset < 0:
+        raise HttpError(HTTPStatus.BAD_REQUEST, "offset must not be negative")
+    if not path.is_file():
+        return b""
+    with path.open("rb") as handle:
+        handle.seek(offset)
+        data = handle.read(limit)
+    end = data.rfind(b"\n")
+    return data[: end + 1] if end >= 0 else b""
 
 
 @dataclass(frozen=True)
@@ -91,6 +107,11 @@ class Run:
     def scenario(self) -> Path:
         """The scenario file the world flies."""
         return self.root / f"{self.stem}.toml"
+
+    @property
+    def track(self) -> Path:
+        """The flight track the world appends to."""
+        return self.root / "track.ndjson"
 
     @property
     def stores(self) -> Path:
@@ -193,6 +214,7 @@ class World:
         duration = body.get("duration")
         argv = [sys.executable, "-m", "sim.forge_scenario", "--scenario", str(run.scenario)]
         argv += ["--duration", "inf" if duration is None else f"{float(duration):g}", "--zmq"]
+        argv += ["--track", str(run.track)]
         pace = body.get("pace", 1.0)
         if pace is not None:
             argv += ["--pace", f"{float(pace):g}"]
@@ -290,6 +312,16 @@ def build_server(world: World) -> Server:
                 require(body, "state", str),
                 note if isinstance(note, str) else "",
             )
+        )
+
+    @server.route("GET", "/run/track")
+    def track(request: Request) -> Reply:
+        raw = request.query.get("offset", "0")
+        if not raw.isdigit():
+            raise HttpError(HTTPStatus.BAD_REQUEST, "offset must be a byte count")
+        return Reply(
+            body=track_chunk(world.current().track, int(raw)),
+            content_type="application/x-ndjson",
         )
 
     @server.route("GET", "/run/stores/(?P<name>cam_store_\\w+)\\.tar")

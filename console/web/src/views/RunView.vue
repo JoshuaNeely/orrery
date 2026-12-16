@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, CircleAlert, FileCode2, FolderOpen, LoaderCircle, Square, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, CircleAlert, FileCode2, FolderOpen, LoaderCircle, Orbit, Square, Trash2 } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { api } from '@/api/client'
@@ -210,6 +210,7 @@ async function showSnapshot(): Promise<void> {
           </div>
         </div>
         <div class="actions">
+          <RouterLink :to="`/runs/${encodeURIComponent(run.id)}/3d`" class="btn btn-primary"><Orbit />3D view</RouterLink>
           <button class="btn" @click="showSnapshot"><FileCode2 />Flown scenario</button>
           <RouterLink :to="`/scenarios/${run.scenario_id}`" class="btn">Open in editor</RouterLink>
           <button v-if="active" class="btn btn-danger" :disabled="stopping || run.status === 'finishing'" @click="stop">
@@ -279,7 +280,7 @@ async function showSnapshot(): Promise<void> {
         <pre class="snapshot">{{ snapshot }}</pre>
       </Modal>
       <Modal :open="confirmDelete" title="Delete run" @close="confirmDelete = false">
-        <p>Delete this run's record, log and rendered frames? The flight record under <code>state/flights</code> is kept.</p>
+        <p>Delete this run's record, log and rendered frames? Its flight record is kept.</p>
         <template #footer>
           <button class="btn" @click="confirmDelete = false">Cancel</button>
           <button class="btn btn-danger" @click="remove"><Trash2 />Delete</button>

@@ -31,6 +31,20 @@ export const router = createRouter({
       meta: { title: 'Run' },
     },
     {
+      path: '/runs/:id/3d',
+      name: 'run-3d',
+      component: () => import('./views/GlobeView.vue'),
+      props: true,
+      meta: { title: '3D view' },
+    },
+    {
+      path: '/flights/:name/3d',
+      name: 'flight-3d',
+      component: () => import('./views/GlobeView.vue'),
+      props: true,
+      meta: { title: '3D view' },
+    },
+    {
       path: '/flights/:name',
       name: 'flight',
       component: () => import('./views/FlightView.vue'),

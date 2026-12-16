@@ -311,6 +311,8 @@ class LockstepDriver:
 
         self.frame = 0  # shared by every channel
         self._link_ready = False  # first-subscriber wait done
+        # Called with the tick's sim time after its torques are applied; read-only observers.
+        self.tick_listeners: list[Callable[[float], None]] = []
         # Stop request, honored at the next control boundary.
         self._stop = threading.Event()
 
@@ -613,6 +615,8 @@ class LockstepDriver:
             if applied_first is None:
                 applied_first = torque
         assert applied_first is not None  # channels is never empty
+        for listener in self.tick_listeners:
+            listener(sim_time_s)
         return applied_first
 
     def pace_report(self) -> str | None:

@@ -27,6 +27,7 @@ from sim.lockstep import (
     truth_bytes,
 )
 from sim.pointing import pointing_wrap
+from sim.track import DEFAULT_PERIOD_S, Sources, Station, TrackRecorder, header
 from sim.viz_record import apply_recording
 
 #: The bskforge FSW sections a scenario may run in Basilisk; any other belongs to cFS.
@@ -116,6 +117,13 @@ class _ForgeWorld:
 
         built = ScenarioRunner(config).build()
         _aim_renderer(built.context)
+        self.ctx = built.context
+        self.config = config
+        self.scenario_path = str(scenario_path)
+        self.track: TrackRecorder | None = None
+        # Messages a track reads; both exist before InitializeSimulation resets modules.
+        self._planet_msg = built.context.rotating_planet_msg()
+        self._sun_msg = built.context.ensure_sun_msg()
         self.clock_offset_s = float(clock_offset_s)
         if self.clock_offset_s:
             print(
@@ -123,6 +131,52 @@ class _ForgeWorld:
                 "labels only; the world integrates from 0 and every dt is unchanged"
             )
         return config, built.context, control_period_s
+
+    def _track_bodies(self) -> list[ForgeBody]:
+        raise NotImplementedError
+
+    def attach_track(self, path: str | Path, period_s: float = DEFAULT_PERIOD_S) -> TrackRecorder:
+        """Record every spacecraft's truth to ``path`` on each tick (``sim.track``)."""
+        bodies = self._track_bodies()
+        index = {body.name: i for i, body in enumerate(bodies)}
+        stations = list(self.config.ground_station)
+        access = [
+            (s, index[vehicle], msg)
+            for s, station in enumerate(stations)
+            for (name, vehicle), msg in self.ctx.ground_access_msgs.items()
+            if name == station.name and vehicle in index
+        ]
+
+        def planet() -> tuple[list[float], list[float]]:
+            payload = self._planet_msg.read()
+            pfix = np.asarray(payload.J20002Pfix, dtype=float).reshape(-1).tolist()
+            return pfix, list(payload.PositionVector)
+
+        sources = Sources(
+            states=lambda: [body.state() for body in bodies],
+            planet=planet,
+            sun=lambda: list(self._sun_msg.read().PositionVector),
+            access=lambda: [(s, v) for s, v, msg in access if msg.read().hasAccess],
+        )
+        recorder = TrackRecorder(
+            Path(path),
+            header(
+                scenario=Path(self.scenario_path).stem,
+                central_body=self.config.world.central_body.lower(),
+                radius_m=float(self.ctx.central_body.radEquator),
+                epoch=self.config.world.epoch,
+                period_s=period_s,
+                spacecraft=[body.name for body in bodies],
+                stations=[
+                    Station(s.name, s.lat, s.long, s.elevation, s.min_elevation) for s in stations
+                ],
+            ),
+            sources,
+            period_s,
+        )
+        self._driver.tick_listeners.append(recorder.tick)
+        self.track = recorder
+        return recorder
 
     def _clock(self) -> tuple[float, int]:
         """Return (labelled sim time, frame) of the most recent tick."""
@@ -166,7 +220,9 @@ class _ForgeWorld:
         self._driver.flush_link()
 
     def close(self) -> None:
-        """Release the link sockets (the ZMQ context is process-wide)."""
+        """Record the final track sample, then release the link sockets."""
+        if self.track is not None:
+            self.track.close(self.sim_time_s)
         self._driver.close()
 
     def run_to(self, sim_time_s: float) -> None:
@@ -287,6 +343,9 @@ class ForgeScenario(_ForgeWorld):
 
         ctx.sim.InitializeSimulation()
 
+    def _track_bodies(self) -> list[ForgeBody]:
+        return [self.body]
+
     def attach_link(self, sockets: dict) -> None:
         """Publish every link frame (SENSOR/CMD/TRUTH) on the given bound sockets."""
         self._driver.attach_link(sockets)
@@ -378,7 +437,6 @@ class ForgeFleet(_ForgeWorld):
         config, ctx, control_period_s = self._build(
             scenario_path, control_period_s, clock_offset_s, viz_record, any_vehicles
         )
-        self.scenario_path = str(scenario_path)
         self.vehicles = scenario_vehicles(scenario_path, port_base=port_base)
         if [v.name for v in self.vehicles] != [sc.name for sc in config.spacecraft]:
             raise ForgeError(
@@ -443,6 +501,9 @@ class ForgeFleet(_ForgeWorld):
         )
 
         ctx.sim.InitializeSimulation()
+
+    def _track_bodies(self) -> list[ForgeBody]:
+        return self.bodies
 
     def attach_links(self, socket_sets: list[dict]) -> None:
         """Attach one socket set per vehicle, in vehicle order."""

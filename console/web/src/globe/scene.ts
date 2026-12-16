@@ -1,0 +1,579 @@
+/**
+ * The 3D view's CesiumJS scene: Earth styles, spacecraft, trails, stations and the camera
+ * frames. Everything it loads is served with the app from /cesium; it never uses Cesium
+ * ion or an outside imagery server.
+ *
+ * World coordinates are the Earth-fixed frame of the simulation (`pfix · r`). The inertial
+ * and RIC frames move the camera with that frame instead of moving the spacecraft.
+ */
+import * as Cesium from 'cesium'
+import 'cesium/Build/Cesium/Widgets/CesiumWidget/CesiumWidget.css'
+import { mesh } from 'topojson-client'
+import type { GeometryCollection, Topology } from 'topojson-specification'
+import countries from 'world-atlas/countries-50m.json'
+import { apply, densify, fromRic, norm, normalize, ricBasis, scale, sub, toRic, type Mat3, type Vec3 } from './math'
+import { epochDate } from './time'
+import type { Track } from './track'
+
+;(window as unknown as { CESIUM_BASE_URL: string }).CESIUM_BASE_URL = '/cesium/'
+
+export type EarthStyle = 'dark' | 'muted' | 'natural'
+export type ViewFrame = 'fixed' | 'inertial' | 'ric'
+
+export interface SceneOptions {
+  style: EarthStyle
+  frame: ViewFrame
+  trails: boolean
+  labels: boolean
+  stations: boolean
+  axes: boolean
+  grid: boolean
+  /** Sim seconds of history each trail shows. */
+  trailSeconds: number
+}
+
+export const SPACECRAFT_COLORS = ['#5fb3ff', '#ffb454', '#7ee787', '#ff7b9c', '#c49bff', '#4fd6c8', '#f2cc60', '#ff8a5b']
+
+const LINE = '#a8d8ff'
+const STATION = '#4fd1c5'
+const AXIS_COLORS = ['#ff6b7a', '#7ee787', '#5fb3ff']
+const TRAIL_POINTS = 1200
+
+interface Picked {
+  kind: 'spacecraft'
+  index: number
+}
+
+const asCartesian = (v: Vec3) => new Cesium.Cartesian3(v[0], v[1], v[2])
+const color = (css: string, alpha = 1) => Cesium.Color.fromCssColorString(css).withAlpha(alpha)
+
+/** The rotation whose columns are `x`, `y` and `z`, placed at `origin`. */
+function frameMatrix(x: Vec3, y: Vec3, z: Vec3, origin: Vec3): Cesium.Matrix4 {
+  const rotation = new Cesium.Matrix3(x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2])
+  return Cesium.Matrix4.fromRotationTranslation(rotation, asCartesian(origin))
+}
+
+export class GlobeScene {
+  readonly widget: Cesium.CesiumWidget
+  private readonly scene: Cesium.Scene
+  private readonly points: Cesium.PointPrimitiveCollection
+  private readonly labels: Cesium.LabelCollection
+  private readonly lines: Cesium.PolylineCollection
+  private readonly handler: Cesium.ScreenSpaceEventHandler
+  private trails: Cesium.Polyline[] = []
+  private leads: Cesium.Polyline[] = []
+  private craft: Cesium.PointPrimitive[] = []
+  private craftLabels: Cesium.Label[] = []
+  private stationPoints: Cesium.PointPrimitive[] = []
+  private stationLabels: Cesium.Label[] = []
+  private accessLines = new Map<string, Cesium.Polyline>()
+  private axes: Cesium.Polyline[] = []
+  private ricAxes: Cesium.Polyline[] = []
+  private ricLabels: Cesium.Label[] = []
+  private coast: Cesium.PolylineCollection | null = null
+  private graticule: Cesium.PolylineCollection | null = null
+  private imagery: Cesium.ImageryLayer | null = null
+  private imageryProvider: Promise<Cesium.ImageryProvider> | null = null
+  private track: Track | null = null
+  private options: SceneOptions
+  private epoch = Cesium.JulianDate.fromIso8601('2000-01-01T12:00:00Z')
+  private selected: number | null = null
+  private tracking: number | null = null
+  private reference = 0
+  private cameraFrame: string | null = null
+  /** Set by a new track: the next update puts the camera above the reference spacecraft. */
+  private home = false
+  private destroyed = false
+
+  constructor(
+    container: HTMLElement,
+    options: SceneOptions,
+    private readonly events: {
+      select: (index: number | null) => void
+      track: (index: number) => void
+      error: (message: string) => void
+    },
+  ) {
+    this.options = { ...options }
+    this.widget = new Cesium.CesiumWidget(container, {
+      baseLayer: false,
+      terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+      requestRenderMode: true,
+      maximumRenderTimeChange: Number.POSITIVE_INFINITY,
+      shouldAnimate: false,
+      useBrowserRecommendedResolution: true,
+      showRenderLoopErrors: false,
+    })
+    this.scene = this.widget.scene
+    const scene = this.scene
+    scene.renderError.addEventListener((_: Cesium.Scene, error: unknown) => {
+      this.events.error(`The 3D view stopped drawing: ${error instanceof Error ? error.message : String(error)}`)
+    })
+    scene.backgroundColor = Cesium.Color.BLACK
+    scene.sun!.show = false
+    scene.moon!.show = false
+    scene.fog.enabled = false
+    scene.globe.showGroundAtmosphere = false
+    scene.globe.dynamicAtmosphereLightingFromSun = false
+    scene.screenSpaceCameraController.minimumZoomDistance = 5
+    scene.screenSpaceCameraController.maximumZoomDistance = 2e8
+    this.points = scene.primitives.add(new Cesium.PointPrimitiveCollection())
+    this.lines = scene.primitives.add(new Cesium.PolylineCollection())
+    this.labels = scene.primitives.add(new Cesium.LabelCollection())
+    this.handler = new Cesium.ScreenSpaceEventHandler(scene.canvas)
+    this.handler.setInputAction((e: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
+      this.events.select(this.pick(e.position))
+    }, Cesium.ScreenSpaceEventType.LEFT_CLICK)
+    this.handler.setInputAction((e: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
+      const index = this.pick(e.position)
+      if (index !== null) this.events.track(index)
+    }, Cesium.ScreenSpaceEventType.LEFT_DOUBLE_CLICK)
+    this.buildGraticule()
+    this.buildCoastlines()
+    this.applyStyle()
+    scene.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(-40, 25, 2.6e7) })
+  }
+
+  destroy(): void {
+    if (this.destroyed) return
+    this.destroyed = true
+    this.handler.destroy()
+    this.widget.destroy()
+  }
+
+  /** Show a new track: one point, label and trail per spacecraft, and its stations. */
+  setTrack(track: Track): void {
+    this.track = track
+    this.points.removeAll()
+    this.labels.removeAll()
+    this.lines.removeAll()
+    this.accessLines.clear()
+    const parsed = epochDate(track.header.epoch)
+    this.epoch = parsed ? Cesium.JulianDate.fromDate(parsed) : Cesium.JulianDate.fromIso8601('2000-01-01T12:00:00Z')
+    const font = '500 12px Inter, system-ui, sans-serif'
+    this.craft = track.header.spacecraft.map((_, k) =>
+      this.points.add({
+        pixelSize: 9,
+        color: color(SPACECRAFT_COLORS[k % SPACECRAFT_COLORS.length]),
+        outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 2,
+        id: { kind: 'spacecraft', index: k } satisfies Picked,
+      }),
+    )
+    this.craftLabels = track.header.spacecraft.map((name, k) =>
+      this.labels.add({
+        position: Cesium.Cartesian3.ZERO,
+        text: name,
+        font,
+        fillColor: color(SPACECRAFT_COLORS[k % SPACECRAFT_COLORS.length]),
+        outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 3,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        pixelOffset: new Cesium.Cartesian2(10, -10),
+        horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
+        id: { kind: 'spacecraft', index: k } satisfies Picked,
+      }),
+    )
+    this.trails = track.header.spacecraft.map((_, k) =>
+      this.lines.add({
+        width: 1.6,
+        material: Cesium.Material.fromType('Color', {
+          color: color(SPACECRAFT_COLORS[k % SPACECRAFT_COLORS.length], 0.85),
+        }),
+      }),
+    )
+    this.leads = track.header.spacecraft.map((_, k) =>
+      this.lines.add({
+        width: 1.2,
+        material: Cesium.Material.fromType('PolylineDash', {
+          color: color(SPACECRAFT_COLORS[k % SPACECRAFT_COLORS.length], 0.45),
+          dashLength: 12,
+        }),
+      }),
+    )
+    this.stationPoints = track.header.stations.map((s) =>
+      this.points.add({
+        position: Cesium.Cartesian3.fromDegrees(s.lon_deg, s.lat_deg, s.alt_m),
+        pixelSize: 7,
+        color: color(STATION),
+        outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 1.5,
+      }),
+    )
+    this.stationLabels = track.header.stations.map((s) =>
+      this.labels.add({
+        position: Cesium.Cartesian3.fromDegrees(s.lon_deg, s.lat_deg, s.alt_m),
+        text: s.name,
+        font: '500 11px Inter, system-ui, sans-serif',
+        fillColor: color(STATION, 0.9),
+        outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 3,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        pixelOffset: new Cesium.Cartesian2(8, 8),
+        horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
+      }),
+    )
+    this.axes = AXIS_COLORS.map((c) =>
+      this.lines.add({ width: 6, show: false, material: Cesium.Material.fromType('PolylineArrow', { color: color(c) }) }),
+    )
+    this.ricAxes = AXIS_COLORS.map((c) =>
+      this.lines.add({
+        width: 5,
+        show: false,
+        material: Cesium.Material.fromType('PolylineArrow', { color: color(c, 0.75) }),
+      }),
+    )
+    this.ricLabels = ['R', 'I', 'C'].map((text, i) =>
+      this.labels.add({
+        position: Cesium.Cartesian3.ZERO,
+        text,
+        show: false,
+        font: '600 12px Inter, system-ui, sans-serif',
+        fillColor: color(AXIS_COLORS[i]),
+        outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 3,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+      }),
+    )
+    this.cameraFrame = null
+    this.tracking = null
+    this.home = true
+  }
+
+  setOptions(options: SceneOptions): void {
+    const styleChanged = options.style !== this.options.style || options.grid !== this.options.grid
+    if (options.frame !== this.options.frame) this.cameraFrame = null
+    this.options = { ...options }
+    if (styleChanged) this.applyStyle()
+  }
+
+  /** Highlight spacecraft `index`, which is also the RIC frame's reference. */
+  setSelected(index: number | null): void {
+    this.selected = index
+    if (index !== null && index !== this.reference) {
+      this.reference = index
+      if (this.options.frame === 'ric') this.cameraFrame = null
+    }
+  }
+
+  /** Keep the camera on spacecraft `index` until {@link release}. */
+  follow(index: number): void {
+    this.tracking = index
+    this.reference = index
+    this.cameraFrame = null
+  }
+
+  release(): void {
+    if (this.tracking === null) return
+    this.tracking = null
+    this.cameraFrame = null
+  }
+
+  get followed(): number | null {
+    return this.tracking
+  }
+
+  /** Draw the state at sim time `t` and render one frame. */
+  update(t: number): void {
+    const track = this.track
+    if (this.destroyed || !track || !track.samples.length) return
+    const o = this.options
+    const pfix = track.pfix(t)
+    const states = track.header.spacecraft.map((_, k) => track.state(k, t))
+    const fixed = states.map((s) => apply(pfix, s.r))
+    this.widget.clock.currentTime = Cesium.JulianDate.addSeconds(this.epoch, t, new Cesium.JulianDate())
+    if (o.style === 'natural') {
+      const sun = normalize(apply(pfix, track.sun(t)))
+      this.scene.light = new Cesium.DirectionalLight({ direction: asCartesian(scale(sun, -1)) })
+    }
+
+    const ref = Math.min(this.reference, states.length - 1)
+    const refBasis = ricBasis(states[ref].r, states[ref].v)
+    states.forEach((_, k) => {
+      const position = asCartesian(fixed[k])
+      const point = this.craft[k]
+      point.position = position
+      const chosen = k === this.selected
+      point.pixelSize = chosen ? 13 : 9
+      point.outlineColor = chosen ? Cesium.Color.WHITE : Cesium.Color.BLACK
+      const label = this.craftLabels[k]
+      label.position = position
+      label.show = o.labels
+      this.trails[k].show = o.trails
+      this.leads[k].show = false
+      if (o.trails) this.drawTrail(k, t, pfix, refBasis, states[ref].r)
+    })
+
+    this.drawStations(t, fixed)
+    this.placeCamera(pfix, states, fixed, ref, refBasis)
+    this.drawAxes(pfix, states, fixed)
+    this.drawRicAxes(o.frame === 'ric', pfix, refBasis, fixed[ref], states)
+    this.scene.requestRender()
+  }
+
+  private drawTrail(k: number, t: number, pfix: Mat3, refBasis: ReturnType<typeof ricBasis>, refR: Vec3): void {
+    const track = this.track!
+    const o = this.options
+    const toWorld = (i: number | null, at: number): Vec3 => {
+      const s = i === null ? track.state(k, at) : track.stateAt(k, i)
+      const time = i === null ? at : track.samples[i].t
+      if (o.frame === 'fixed') return apply(track.pfix(time), s.r)
+      if (o.frame === 'inertial') return apply(pfix, s.r)
+      // RIC: the relative position in the reference's frame at that time, drawn in today's frame.
+      const ref = this.reference
+      const r = i === null ? track.state(ref, at) : track.stateAt(ref, i)
+      const ric = toRic(ricBasis(r.r, r.v), sub(s.r, r.r))
+      return apply(pfix, add3(refR, fromRic(refBasis, ric)))
+    }
+    const line = (from: number, to: number, end: number): Cesium.Cartesian3[] => {
+      const [a, b] = track.between(from, to)
+      const step = Math.max(1, Math.ceil((b - a) / TRAIL_POINTS))
+      const out: Cesium.Cartesian3[] = []
+      for (let i = a; i < b; i += step) out.push(asCartesian(toWorld(i, 0)))
+      out.push(asCartesian(toWorld(null, end)))
+      return out
+    }
+    const past = [asCartesian(toWorld(null, Math.max(t - o.trailSeconds, track.start!))), ...line(t - o.trailSeconds, t, t)]
+    this.trails[k].positions = past
+    const leadEnd = Math.min(t + o.trailSeconds / 2, track.end!)
+    this.leads[k].show = leadEnd > t
+    if (leadEnd > t) this.leads[k].positions = [asCartesian(toWorld(null, t)), ...line(t, leadEnd, leadEnd)]
+  }
+
+  private drawStations(t: number, fixed: Vec3[]): void {
+    const show = this.options.stations
+    this.stationPoints.forEach((p) => (p.show = show))
+    this.stationLabels.forEach((l) => (l.show = show && this.options.labels))
+    const live = new Set<string>()
+    if (show) {
+      for (const [s, k] of this.track!.access(t)) {
+        const key = `${s}:${k}`
+        live.add(key)
+        let line = this.accessLines.get(key)
+        if (!line) {
+          line = this.lines.add({
+            width: 1.4,
+            material: Cesium.Material.fromType('PolylineDash', { color: color(STATION, 0.8), dashLength: 10 }),
+          })
+          this.accessLines.set(key, line)
+        }
+        line.show = true
+        line.positions = [this.stationPoints[s].position, asCartesian(fixed[k])]
+      }
+    }
+    for (const [key, line] of this.accessLines) if (!live.has(key)) line.show = false
+  }
+
+  /** Body axes of the selected spacecraft, sized to the camera's distance from it. */
+  private drawAxes(pfix: Mat3, states: ReturnType<Track['state']>[], fixed: Vec3[]): void {
+    const k = this.selected
+    const show = this.options.axes && k !== null
+    this.axes.forEach((a) => (a.show = show))
+    if (!show) return
+    const origin = fixed[k]
+    const distance = Cesium.Cartesian3.distance(this.scene.camera.positionWC, asCartesian(origin))
+    const length = Math.max(distance * 0.07, 0.5)
+    // Row i of [BN] is body axis i in the inertial frame.
+    const dcm = states[k].dcm
+    this.axes.forEach((axis, i) => {
+      const body: Vec3 = [dcm[3 * i], dcm[3 * i + 1], dcm[3 * i + 2]]
+      axis.positions = [asCartesian(origin), asCartesian(add3(origin, scale(apply(pfix, body), length)))]
+    })
+  }
+
+  private drawRicAxes(
+    show: boolean,
+    pfix: Mat3,
+    basis: ReturnType<typeof ricBasis>,
+    origin: Vec3,
+    states: ReturnType<Track['state']>[],
+  ): void {
+    this.ricAxes.forEach((a) => (a.show = show))
+    this.ricLabels.forEach((l) => (l.show = show))
+    if (!show) return
+    const spread = Math.max(...states.map((s) => norm(sub(s.r, states[this.reference].r))))
+    const distance = Cesium.Cartesian3.distance(this.scene.camera.positionWC, asCartesian(origin))
+    const length = Math.max(Math.min(distance * 0.18, spread * 0.6 || distance * 0.18), 1)
+    ;[basis.r, basis.i, basis.c].forEach((axis, i) => {
+      const tip = add3(origin, scale(apply(pfix, axis), length))
+      this.ricAxes[i].positions = [asCartesian(origin), asCartesian(tip)]
+      this.ricLabels[i].position = asCartesian(add3(origin, scale(apply(pfix, axis), length * 1.12)))
+    })
+  }
+
+  /** Move the camera with the chosen frame; a new frame starts from a sensible offset. */
+  private placeCamera(
+    pfix: Mat3,
+    states: ReturnType<Track['state']>[],
+    fixed: Vec3[],
+    ref: number,
+    basis: ReturnType<typeof ricBasis>,
+  ): void {
+    const camera = this.scene.camera
+    const frame = this.options.frame
+    const k = this.tracking
+    const key = `${frame}:${frame === 'ric' ? ref : (k ?? '-')}`
+    const home = this.home
+    const fresh = key !== this.cameraFrame || home
+    this.cameraFrame = key
+    this.home = false
+    const ex = apply(pfix, [1, 0, 0])
+    const ey = apply(pfix, [0, 1, 0])
+    const ez = apply(pfix, [0, 0, 1])
+    let transform: Cesium.Matrix4
+    let range: number
+    if (frame === 'ric') {
+      // Local x in-track, y cross-track, z radial, so "up" on screen is away from Earth.
+      transform = frameMatrix(apply(pfix, basis.i), apply(pfix, basis.c), apply(pfix, basis.r), fixed[ref])
+      range = formationRange(states, ref)
+      if (fresh) camera.lookAtTransform(transform, new Cesium.Cartesian3(-range * 0.9, range * 0.55, range * 0.45))
+      else carry(camera, transform)
+      return
+    }
+    if (k === null) {
+      if (home) {
+        camera.lookAtTransform(Cesium.Matrix4.IDENTITY)
+        const distance = Math.max(HOME_DISTANCE_M, norm(fixed[ref]) * 1.8)
+        camera.setView({ destination: asCartesian(scale(normalize(fixed[ref]), distance)) })
+      }
+      // A fresh frame keeps the camera where it is in the world; after that it moves with the frame.
+      transform = frame === 'inertial' ? frameMatrix(ex, ey, ez, [0, 0, 0]) : Cesium.Matrix4.IDENTITY
+      if (fresh) camera.lookAtTransform(transform)
+      else if (frame === 'inertial') carry(camera, transform)
+      return
+    }
+    const origin = fixed[k]
+    if (frame === 'inertial') transform = frameMatrix(ex, ey, ez, origin)
+    else transform = Cesium.Transforms.eastNorthUpToFixedFrame(asCartesian(origin))
+    range = followRange(states, k)
+    if (fresh) camera.lookAtTransform(transform, new Cesium.HeadingPitchRange(0, -0.45, range))
+    else carry(camera, transform)
+  }
+
+  private pick(position: Cesium.Cartesian2): number | null {
+    const picked = this.scene.pick(position) as { id?: Picked } | undefined
+    return picked?.id?.kind === 'spacecraft' ? picked.id.index : null
+  }
+
+  // ---- Earth styles ----------------------------------------------------------------
+
+  private applyStyle(): void {
+    const scene = this.scene
+    const style = this.options.style
+    const globe = scene.globe
+    globe.baseColor = style === 'dark' ? color('#05070b') : color('#0b1424')
+    globe.enableLighting = style === 'natural'
+    globe.showGroundAtmosphere = style === 'natural'
+    globe.dynamicAtmosphereLighting = style === 'natural'
+    if (style !== 'natural') scene.light = new Cesium.SunLight()
+    const sky = scene.skyAtmosphere!
+    sky.show = true
+    sky.saturationShift = style === 'natural' ? 0 : -0.75
+    sky.brightnessShift = style === 'natural' ? 0 : -0.55
+    if (this.coast) {
+      this.coast.show = style !== 'natural'
+      this.setLineColor(this.coast, style === 'dark' ? color(LINE, 0.75) : color(LINE, 0.5))
+    }
+    if (this.graticule) {
+      this.graticule.show = this.options.grid && style !== 'natural'
+      this.setLineColor(this.graticule, color(LINE, style === 'dark' ? 0.13 : 0.1))
+    }
+    void this.setImagery(style)
+    scene.requestRender()
+  }
+
+  private setLineColor(collection: Cesium.PolylineCollection, c: Cesium.Color): void {
+    for (let i = 0; i < collection.length; i++) collection.get(i).material.uniforms.color = c
+  }
+
+  private async setImagery(style: EarthStyle): Promise<void> {
+    const layers = this.scene.imageryLayers
+    if (style === 'dark') {
+      if (this.imagery) this.imagery.show = false
+      return
+    }
+    if (!this.imagery) {
+      this.imageryProvider ??= Cesium.TileMapServiceImageryProvider.fromUrl(
+        Cesium.buildModuleUrl('Assets/Textures/NaturalEarthII'),
+      )
+      const provider = await this.imageryProvider
+      if (this.destroyed || this.imagery) return
+      this.imagery = layers.addImageryProvider(provider)
+    }
+    const muted = this.options.style === 'muted'
+    this.imagery.show = this.options.style !== 'dark'
+    this.imagery.saturation = muted ? 0.12 : 1
+    this.imagery.brightness = muted ? 0.5 : 1
+    this.imagery.contrast = muted ? 1.25 : 1
+    this.scene.requestRender()
+  }
+
+  /** Lines just above the ellipsoid, high enough that no chord dips under it. */
+  private groundLines(lines: number[][][], c: Cesium.Color, width: number): Cesium.PolylineCollection {
+    const collection = new Cesium.PolylineCollection()
+    for (const line of lines) {
+      if (line.length < 2) continue
+      collection.add({
+        positions: Cesium.Cartesian3.fromDegreesArrayHeights(densify(line).flatMap(([lon, lat]) => [lon, lat, LINE_HEIGHT_M])),
+        width,
+        material: Cesium.Material.fromType('Color', { color: c }),
+      })
+    }
+    return this.scene.primitives.add(collection)
+  }
+
+  private buildCoastlines(): void {
+    // Every arc once: coastlines and the borders between countries.
+    const topology = countries as unknown as Topology<{ countries: GeometryCollection }>
+    this.coast = this.groundLines(mesh(topology, topology.objects.countries).coordinates, color(LINE, 0.75), 1)
+  }
+
+  private buildGraticule(): void {
+    const lines: number[][][] = []
+    for (let lon = -180; lon < 180; lon += 15) {
+      const line: number[][] = []
+      for (let lat = -80; lat <= 80; lat += 1) line.push([lon, lat])
+      lines.push(line)
+    }
+    for (let lat = -75; lat <= 75; lat += 15) {
+      const line: number[][] = []
+      for (let lon = -180; lon <= 180; lon += 1) line.push([lon, lat])
+      lines.push(line)
+    }
+    this.graticule = this.groundLines(lines, color(LINE, 0.13), 1)
+  }
+}
+
+const add3 = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+
+/** Distance from Earth's centre that shows the whole globe; higher orbits move it out. */
+const HOME_DISTANCE_M = 2.6e7
+
+/** A 1° chord sags 0.25 km below the ellipsoid; lines sit above that. */
+const LINE_HEIGHT_M = 1000
+
+/** A camera distance that frames every spacecraft around the RIC reference. */
+function formationRange(states: ReturnType<Track['state']>[], ref: number): number {
+  const spread = Math.max(0, ...states.map((s) => norm(sub(s.r, states[ref].r))))
+  return Math.min(Math.max(spread * 3, 60), 4e6)
+}
+
+/** A camera distance for following one spacecraft: its nearest neighbour in view, or 1500 km. */
+function followRange(states: ReturnType<Track['state']>[], k: number): number {
+  const others = states.filter((_, j) => j !== k).map((s) => norm(sub(s.r, states[k].r)))
+  if (!others.length) return 1.5e6
+  return Math.min(Math.max(Math.min(...others) * 4, 200), 2e6)
+}
+
+/** Move the camera into `transform` keeping its pose relative to the frame, not the world. */
+function carry(camera: Cesium.Camera, transform: Cesium.Matrix4): void {
+  const position = camera.position.clone()
+  const direction = camera.direction.clone()
+  const up = camera.up.clone()
+  const right = camera.right.clone()
+  camera.lookAtTransform(transform)
+  camera.position = position
+  camera.direction = direction
+  camera.up = up
+  camera.right = right
+}

@@ -87,7 +87,12 @@ Ground ports are published to the host, so COSMOS connects as it always has.
 
 ## Data
 
-`control`'s volume holds runs, flight records and frames. Agents return
+`control`'s volume holds runs, flight records and frames. The world writes a
+flight track, `track.ndjson`: a header naming the spacecraft and ground
+stations, then a sample every few sim seconds of each spacecraft's inertial
+state and attitude, the Earth's orientation, the Sun and ground access.
+Control copies it from the world as the run flies and keeps it in the flight
+record; the 3D view reads it whole or as a stream. Agents return
 logs, reports and frames over HTTP, so no two services share a volume. The
 firmware store and build trees are `firmware`'s own volume. `console` reads
 scenarios from its own volume and everything about runs from `control`.

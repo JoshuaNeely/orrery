@@ -27,6 +27,7 @@ from control.events import Channel
 from control.frames import dump_frames, resolve_frame, store_frames
 from control.plan import PlanError, RunPlan, plan_scenario, summarize
 from control.runs import RunError, RunManager, RunOptions, read_flight_summary, strip_ansi
+from control.track import MAX_SAMPLES, TRACK_FILE, follow_track, read_track
 
 _FLIGHT = re.compile(r"^[A-Za-z0-9_-]+-\d{8}T\d{6}Z$")
 STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -188,6 +189,32 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
         runs.get(run_id)
         return _frame_file(runs.run_dir(run_id) / "frames", name)
 
+    @app.get("/api/runs/{run_id}/track")
+    def run_track(
+        run_id: str,
+        since: float | None = None,
+        until: float | None = None,
+        max_samples: int = Query(MAX_SAMPLES, ge=2, le=200_000),
+    ) -> dict[str, Any]:
+        record = runs.get(run_id)
+        track = read_track(runs.run_dir(run_id) / TRACK_FILE, since, until, max_samples)
+        return {**track, "live": record.active}
+
+    @app.get("/api/runs/{run_id}/track/events")
+    def run_track_events(
+        run_id: str, request: Request, after: float | None = None
+    ) -> StreamingResponse:
+        runs.get(run_id)
+
+        def live() -> bool:
+            return runs.get(run_id).active
+
+        return StreamingResponse(
+            follow_track(runs.run_dir(run_id) / TRACK_FILE, after, live, request.is_disconnected),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     # ---- slots: the flight computers' own endpoints, for ground tools -------------
 
     @app.get("/api/slots/{slot}/log")
@@ -250,6 +277,7 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
                         "name": entry.name,
                         "flight": read_flight_summary(str(entry)),
                         "cameras": {cam: len(frames) for cam, frames in cameras.items()},
+                        "track": (entry / TRACK_FILE).is_file(),
                     }
                 )
         return {"flights": out}
@@ -261,6 +289,16 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
     @app.get("/api/flights/{name}/frames/{frame:path}")
     def flight_frame(name: str, frame: str) -> FileResponse:
         return _frame_file(flight_dir(name) / "store", frame)
+
+    @app.get("/api/flights/{name}/track")
+    def flight_track(
+        name: str,
+        since: float | None = None,
+        until: float | None = None,
+        max_samples: int = Query(MAX_SAMPLES, ge=2, le=200_000),
+    ) -> dict[str, Any]:
+        track = read_track(flight_dir(name) / TRACK_FILE, since, until, max_samples)
+        return {**track, "live": False}
 
     @app.get("/api/flights/{name}/log")
     def flight_log(name: str) -> dict[str, Any]:

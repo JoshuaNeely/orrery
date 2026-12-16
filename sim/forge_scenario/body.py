@@ -156,6 +156,15 @@ class ForgeBody(CameraMixin, EffectorMixin, FrameMixin):
             fuel_ticks_throttled=float(fuel["throttled"]),
         )
 
+    def state(self) -> tuple[list[float], list[float], list[float]]:
+        """Return the inertial position, velocity and MRP attitude, with no side effects."""
+        payload = self._state_sub()
+        return (
+            np.asarray(payload.r_BN_N, dtype=float).reshape(-1).tolist(),
+            np.asarray(payload.v_BN_N, dtype=float).reshape(-1).tolist(),
+            np.asarray(payload.sigma_BN, dtype=float).reshape(-1).tolist(),
+        )
+
     def gyro(self) -> np.ndarray:
         """Return the measured body rate.
 

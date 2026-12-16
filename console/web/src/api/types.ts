@@ -1,4 +1,5 @@
 /** Wire types of the console API (`console/api.py`). */
+import type { TrackHeader, TrackSample } from '@/globe/track'
 
 export type PathPart = string | number
 export type DocPath = PathPart[]
@@ -144,6 +145,24 @@ export interface FlightRecord {
   name: string
   flight: FlightSummary | null
   cameras: Record<string, number>
+  /** Whether the record holds a flight track for the 3D view. */
+  track: boolean
+}
+
+export interface TrackQuery {
+  since?: number
+  until?: number
+  max_samples?: number
+}
+
+/** A window of a flight track (sim/track.py), thinned evenly to the requested budget. */
+export interface TrackWindow {
+  header: TrackHeader | null
+  samples: TrackSample[]
+  stride: number
+  total: number
+  span: [number, number] | null
+  live: boolean
 }
 
 export interface ServiceHealth {

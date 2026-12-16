@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, CircleAlert, LoaderCircle } from 'lucide-vue-next'
+import { ArrowLeft, CircleAlert, LoaderCircle, Orbit } from 'lucide-vue-next'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '@/api/client'
@@ -61,7 +61,7 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
         <div>
           <h1 class="mono">{{ name }}</h1>
           <p>
-            Flight record from <code>state/flights</code>.
+            Flight record kept by the control service.
             <template v-if="record?.flight">
               Verdict <strong>{{ record.flight.verdict }}</strong>, {{ record.flight.declared_duration || '?' }} s declared.
             </template>
@@ -69,6 +69,7 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
           </p>
         </div>
       </div>
+      <RouterLink v-if="record?.track" :to="`/flights/${name}/3d`" class="btn btn-primary"><Orbit />3D view</RouterLink>
     </div>
     <div v-if="error" class="empty"><CircleAlert />{{ error }}</div>
     <div v-else-if="!index" class="empty"><LoaderCircle class="spin" />Loading…</div>

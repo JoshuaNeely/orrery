@@ -22,6 +22,7 @@ from sim.lockstep import (
     trajectory_sha256,
 )
 from sim.parts import REPO
+from sim.track import DEFAULT_PERIOD_S
 from sim.viz_record import write_manifest
 
 DESCRIPTION = "A bskforge TOML simulation driven by the orrery lockstep loop."
@@ -117,6 +118,20 @@ def _parser() -> argparse.ArgumentParser:
         " a recording world NEEDS the renderer on the socket - boot it first",
     )
     ap.add_argument(
+        "--track",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="append every spacecraft's truth to PATH as newline-delimited JSON (sim/track.py)",
+    )
+    ap.add_argument(
+        "--track-period",
+        type=float,
+        default=DEFAULT_PERIOD_S,
+        metavar="S",
+        help=f"sim seconds between track samples (default {DEFAULT_PERIOD_S:g})",
+    )
+    ap.add_argument(
         "--clock-offset",
         type=float,
         default=0.0,
@@ -205,6 +220,17 @@ def _stamp_recording(world: Any, args: argparse.Namespace, completed: bool) -> N
         print(f"recording = {recording} (+ {side.name})", flush=True)
 
 
+def _attach_track(world: Any, args: argparse.Namespace) -> None:  # noqa: ANN401 - ForgeScenario or ForgeFleet, duck-typed
+    """Start the flight track when ``--track`` names a file."""
+    if args.track is None:
+        return
+    if not args.track_period > 0:
+        raise SystemExit(f"--track-period must be positive, got {args.track_period:g}")
+    world.attach_track(args.track, args.track_period)
+    if not args.quiet:
+        print(f"track = {args.track} every {args.track_period:g} s", flush=True)
+
+
 def _dump_rates(name: str, history: list[tuple[float, float]]) -> None:
     """Print the series a trajectory digest hashes when ``RATE_DUMP`` exists, for diffing runs."""
     if RATE_DUMP.exists():
@@ -260,6 +286,7 @@ def _main_fleet(args: argparse.Namespace) -> int:
         )
 
     announce_equipment_injections(args, args.quiet)
+    _attach_track(fleet, args)
     install_stop_handlers(fleet.driver)
     try:
         # run_to takes labeled time, so add the clock offset to the elapsed duration.
@@ -333,6 +360,7 @@ def _main_single(args: argparse.Namespace) -> int:
         print(f"initial |omega| = {start_rate:.6f} rad/s, running {args.duration:.0f} s")
 
     announce_equipment_injections(args, args.quiet)
+    _attach_track(scenario, args)
     install_stop_handlers(scenario.driver)
     try:
         scenario.run_to(args.clock_offset + args.duration)
