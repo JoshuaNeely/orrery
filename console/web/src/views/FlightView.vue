@@ -69,7 +69,7 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
           </p>
         </div>
       </div>
-      <RouterLink v-if="record?.track" :to="`/flights/${name}/3d`" class="btn btn-primary"><Orbit />3D view</RouterLink>
+      <RouterLink v-if="record?.track" :to="`/flights/${name}/visualize`" class="btn btn-primary"><Orbit />Visualize</RouterLink>
     </div>
     <div v-if="error" class="empty"><CircleAlert />{{ error }}</div>
     <div v-else-if="!index" class="empty"><LoaderCircle class="spin" />Loading…</div>

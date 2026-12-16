@@ -1,4 +1,4 @@
-"""Flight tracks (``sim/track.py``) for the console's 3D view: playback and live following.
+"""Flight tracks (``sim/track.py``) for the console's Visualize page: playback and live following.
 
 Control mirrors the world's track into the run's directory while it flies and copies it
 into the flight record. A reader asks for a window of samples, thinned to a budget, then

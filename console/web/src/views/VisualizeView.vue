@@ -15,9 +15,13 @@ import {
   X,
 } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import RicChart from '@/components/globe/RicChart.vue'
 import RicPlot from '@/components/globe/RicPlot.vue'
+import RicReadout from '@/components/globe/RicReadout.vue'
 import { apply, geodetic, norm } from '@/globe/math'
+import { formatDistance, relativeTo } from '@/globe/relative'
+import { RicScene, type RicHover, type RicSceneOptions } from '@/globe/ricScene'
 import { GlobeScene, SPACECRAFT_COLORS, type EarthStyle, type SceneOptions, type ViewFrame } from '@/globe/scene'
 import { epochLabel, formatElapsed } from '@/globe/time'
 import { useTrack, type TrackSource } from '@/globe/useTrack'
@@ -42,7 +46,9 @@ const TRAILS = [
 const SPEEDS = [1, 10, 60, 300, 1000, 5000]
 const saved = (() => {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE) ?? '{}') as Partial<SceneOptions & { ric: boolean }>
+    return JSON.parse(localStorage.getItem(STORAGE) ?? '{}') as Partial<
+      SceneOptions & { ric: boolean; ricGrid: boolean; equal: boolean }
+    >
   } catch {
     return {}
   }
@@ -58,11 +64,43 @@ const options = reactive<SceneOptions>({
   trailSeconds: saved.trailSeconds ?? 5400,
 })
 const showRic = ref(saved.ric ?? true)
-/** Spacecraft left out of the RIC panel and the RIC frame. */
+/** Options of the RIC 3D view and the full-screen plots. */
+const ricOptions = reactive({ grid: saved.ricGrid ?? true, equal: saved.equal ?? false })
+/** Spacecraft left out of the RIC panel, plots and frames. */
 const ricHidden = ref<number[]>([])
-watch([options, showRic], () => localStorage.setItem(STORAGE, JSON.stringify({ ...options, ric: showRic.value })), {
-  deep: true,
+watch(
+  [options, showRic, ricOptions],
+  () =>
+    localStorage.setItem(
+      STORAGE,
+      JSON.stringify({ ...options, ric: showRic.value, ricGrid: ricOptions.grid, equal: ricOptions.equal }),
+    ),
+  { deep: true },
+)
+
+// ---- views ----------------------------------------------------------------------------
+
+type View = 'globe' | 'space' | 'ir' | 'ic'
+const VIEWS: { value: View; label: string; title: string }[] = [
+  { value: 'globe', label: 'Globe', title: 'The Earth and every spacecraft (1)' },
+  { value: 'space', label: 'RIC 3D', title: 'The formation in 3D around the selected spacecraft, without the Earth (2)' },
+  { value: 'ir', label: 'I–R', title: 'In-track against radial, full screen (3)' },
+  { value: 'ic', label: 'I–C', title: 'In-track against cross-track, full screen (4)' },
+]
+const route = useRoute()
+const router = useRouter()
+const view = computed<View>(() => {
+  const asked = route.query.view
+  return VIEWS.find((v) => v.value === asked)?.value ?? 'globe'
 })
+const multi = computed(() => (track.value?.header.spacecraft.length ?? 0) > 1)
+/** The view on screen: the RIC views need a second spacecraft. */
+const activeView = computed<View>(() => (multi.value ? view.value : 'globe'))
+const planeView = computed(() => (activeView.value === 'ir' || activeView.value === 'ic' ? activeView.value : null))
+
+function setView(next: View): void {
+  void router.replace({ query: { ...route.query, view: next === 'globe' ? undefined : next } })
+}
 
 const styles: { value: EarthStyle; label: string }[] = [
   { value: 'dark', label: 'Dark' },
@@ -86,6 +124,9 @@ const toggles: { key: 'trails' | 'labels' | 'stations' | 'axes' | 'grid'; label:
 
 const host = ref<HTMLElement | null>(null)
 const scene = shallowRef<GlobeScene | null>(null)
+const spaceHost = ref<HTMLElement | null>(null)
+const space = shallowRef<RicScene | null>(null)
+const spaceHover = ref<RicHover | null>(null)
 const sceneError = ref<string | null>(null)
 const selected = ref<number | null>(0)
 const followed = ref<number | null>(null)
@@ -108,10 +149,49 @@ onMounted(() => {
 onBeforeUnmount(() => {
   cancelAnimationFrame(loop)
   scene.value?.destroy()
+  space.value?.destroy()
 })
 
-watch(options, () => {
+const spaceOptions = (): RicSceneOptions => ({
+  trails: options.trails,
+  labels: options.labels,
+  grid: ricOptions.grid,
+  trailSeconds: options.trailSeconds,
+})
+
+/** The RIC 3D scene, made the first time its view opens. */
+function openSpace(): void {
+  if (space.value || !spaceHost.value || !track.value) return
+  try {
+    space.value = new RicScene(spaceHost.value, spaceOptions(), SPACECRAFT_COLORS, {
+      select: (index) => select(index),
+      hover: (h) => (spaceHover.value = h),
+      error: (message) => (sceneError.value = message),
+    })
+    space.value.setTrack(track.value)
+    space.value.setReference(reference.value)
+    space.value.setHidden(ricHidden.value)
+  } catch (err) {
+    sceneError.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
+/** The RIC views need a reference, so they select one; RIC 3D also needs its scene. */
+async function enterView(next: View): Promise<void> {
+  spaceHover.value = null
+  if (!track.value) return
+  if (next !== 'globe' && selected.value === null) select(reference.value)
+  if (next === 'space') {
+    await nextTick()
+    openSpace()
+  }
+  dirty = true
+}
+watch(activeView, (next) => void enterView(next))
+
+watch([options, ricOptions], () => {
   scene.value?.setOptions(options)
+  space.value?.setOptions(spaceOptions())
   dirty = true
 })
 
@@ -136,7 +216,10 @@ function release(): void {
 
 /** Back to the selected spacecraft, or to the whole Earth when none is selected. */
 function recenter(): void {
-  if (selected.value !== null) follow(selected.value)
+  if (activeView.value === 'space') {
+    space.value?.recenter()
+    dirty = true
+  } else if (selected.value !== null) follow(selected.value)
   else {
     followed.value = null
     scene.value?.showEarth()
@@ -179,6 +262,7 @@ function adoptTrack(): void {
   const tr = track.value
   if (!tr || !scene.value) return
   scene.value.setTrack(tr)
+  space.value?.setTrack(tr)
   scene.value.setSelected(selected.value)
   followed.value = null
   const duration = (tr.end ?? 0) - (tr.start ?? 0)
@@ -202,6 +286,7 @@ watch(track, (tr, old) => {
 
 watch(ricHidden, (hidden) => {
   scene.value?.setRicHidden(hidden)
+  space.value?.setHidden(hidden)
   dirty = true
 })
 
@@ -237,7 +322,8 @@ function frame(now: number): void {
       }
     }
     if (t.value !== before || dirty) {
-      scene.value?.update(t.value)
+      if (activeView.value === 'globe') scene.value?.update(t.value)
+      else if (activeView.value === 'space') space.value?.update(t.value)
       dirty = false
     }
     if (now - lastPanel > 125) {
@@ -283,6 +369,7 @@ function onKey(event: KeyboardEvent): void {
     togglePlay()
   } else if (event.key === 'Escape') release()
   else if (event.key === 'c') recenter()
+  else if (multi.value && /^[1-4]$/.test(event.key)) setView(VIEWS[Number(event.key) - 1].value)
 }
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
@@ -326,15 +413,44 @@ watch(selected, async (index) => {
 })
 
 const reference = computed(() => selected.value ?? 0)
+const referenceName = computed(() => track.value?.header.spacecraft[reference.value] ?? '')
+watch(reference, (index) => {
+  space.value?.setReference(index)
+  dirty = true
+})
+
+/** Every other spacecraft relative to the reference, with history for the shown ones. */
+const relative = computed(() => {
+  void revision.value
+  const tr = track.value
+  if (!tr || !tr.samples.length || !multi.value) return []
+  const hidden = new Set(ricHidden.value)
+  return relativeTo(tr, reference.value, slowT.value, options.trailSeconds, SPACECRAFT_COLORS, (k) => !hidden.has(k))
+})
+const relativeShown = computed(() => relative.value.filter((r) => r.path.length))
+
+/** The spacecraft under the cursor in the RIC 3D view, with its values. */
+const spaceTip = computed(() => {
+  const h = spaceHover.value
+  const tr = track.value
+  if (!h || !tr) return null
+  return {
+    ...h,
+    name: tr.header.spacecraft[h.index],
+    color: SPACECRAFT_COLORS[h.index % SPACECRAFT_COLORS.length],
+    isReference: h.index === reference.value,
+  }
+})
+
 const recenterLabel = computed(() => {
   const names = track.value?.header.spacecraft ?? []
+  if (activeView.value === 'space') return `Reframe around ${names[reference.value]}`
   if (selected.value !== null) return `Recenter on ${names[selected.value]}`
   return options.frame === 'ric' ? `Recenter on ${names[reference.value]}` : 'Recenter on the Earth'
 })
 const elapsed = computed(() => formatElapsed(slowT.value))
 const calendar = computed(() => epochLabel(track.value?.header.epoch ?? null, slowT.value))
 const title = computed(() => track.value?.header.scenario ?? props.name ?? props.id ?? '')
-const multi = computed(() => (track.value?.header.spacecraft.length ?? 0) > 1)
 const frameHint = computed(() => {
   if (options.frame === 'fixed') return 'Trails follow the ground; the Earth stays put.'
   if (options.frame === 'inertial') return 'The camera turns with the stars; trails trace the orbits.'
@@ -346,11 +462,53 @@ const dropped = computed(() => {
 })
 
 const fmt = (n: number, digits = 1) => n.toFixed(digits)
+const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radial' : 'In-track · cross-track'))
 </script>
 
 <template>
   <div class="globe">
-    <div ref="host" class="viewport" />
+    <div v-show="activeView === 'globe'" ref="host" class="viewport" />
+    <div v-show="activeView === 'space'" ref="spaceHost" class="viewport" @mouseleave="spaceHover = null" />
+
+    <div
+      v-if="spaceTip && activeView === 'space'"
+      class="tip"
+      role="tooltip"
+      :style="{ left: `${spaceTip.x + 14}px`, top: `${spaceTip.y + 14}px` }"
+    >
+      <div class="tip-who"><span class="swatch" :style="{ background: spaceTip.color }" />{{ spaceTip.name }}</div>
+      <template v-if="spaceTip.isReference">
+        <div class="faint tip-when">the reference: every other spacecraft is placed relative to it</div>
+      </template>
+      <template v-else>
+        <div class="faint tip-when">{{ formatElapsed(spaceTip.point.t) }} · relative to {{ referenceName }}</div>
+        <dl>
+          <dt>R</dt>
+          <dd>{{ formatDistance(spaceTip.point.ric[0]) }}</dd>
+          <dt>I</dt>
+          <dd>{{ formatDistance(spaceTip.point.ric[1]) }}</dd>
+          <dt>C</dt>
+          <dd>{{ formatDistance(spaceTip.point.ric[2]) }}</dd>
+          <dt>Range</dt>
+          <dd>{{ formatDistance(norm(spaceTip.point.ric)) }}</dd>
+        </dl>
+      </template>
+    </div>
+
+    <section
+      v-if="planeView && track && hasSamples"
+      class="stage glass"
+      :class="{ wide: !panelOpen }"
+      :aria-label="`${planeTitle} relative to ${referenceName}`"
+    >
+      <div class="stage-head">
+        <span>{{ planeTitle }} · relative to <strong>{{ referenceName }}</strong></span>
+        <span class="faint">{{ relativeShown.length }} of {{ relative.length }} shown · hover a point for its values</span>
+      </div>
+      <div class="stage-chart">
+        <RicChart :series="relativeShown" :plane="planeView" :reference="referenceName" :equal="ricOptions.equal" />
+      </div>
+    </section>
 
     <header class="topbar glass">
       <RouterLink :to="back" class="btn btn-ghost btn-icon" aria-label="Back"><ArrowLeft /></RouterLink>
@@ -359,12 +517,25 @@ const fmt = (n: number, digits = 1) => n.toFixed(digits)
         <span v-if="live" class="badge badge-success"><span class="dot pulse" />live</span>
         <span v-else-if="hasSamples" class="badge">recorded</span>
       </div>
+      <div v-if="multi" class="segmented views" role="tablist" aria-label="View">
+        <button
+          v-for="v in VIEWS"
+          :key="v.value"
+          role="tab"
+          :aria-selected="activeView === v.value"
+          :aria-checked="activeView === v.value"
+          :title="v.title"
+          @click="setView(v.value)"
+        >
+          {{ v.label }}
+        </button>
+      </div>
       <div class="clock mono" aria-live="off">
         <span>{{ elapsed }}</span>
         <span v-if="calendar" class="faint">{{ calendar }}</span>
       </div>
       <button
-        v-if="hasSamples"
+        v-if="hasSamples && !planeView"
         class="btn btn-ghost btn-icon"
         :aria-label="recenterLabel"
         :title="`${recenterLabel} (C)`"
@@ -390,7 +561,7 @@ const fmt = (n: number, digits = 1) => n.toFixed(digits)
       <LoaderCircle class="spin" />Waiting for the world to record its first sample…
     </div>
 
-    <aside v-if="panelOpen && track" class="panel glass">
+    <aside v-if="panelOpen && track" class="panel glass" :class="{ wide: activeView !== 'globe' }">
       <section>
         <div class="panel-title">
           Spacecraft
@@ -428,6 +599,7 @@ const fmt = (n: number, digits = 1) => n.toFixed(digits)
               </span>
             </div>
             <button
+              v-if="activeView === 'globe'"
               class="btn btn-ghost btn-icon btn-sm"
               :class="{ active: followed === r.index }"
               :aria-label="followed === r.index ? `Stop following ${r.name}` : `Follow ${r.name}`"
@@ -438,11 +610,46 @@ const fmt = (n: number, digits = 1) => n.toFixed(digits)
             </button>
           </li>
         </ul>
-        <p class="hint faint">
+        <p v-if="activeView === 'globe'" class="hint faint">
           Click to select, double-click to follow; click empty space to clear. Esc stops following, C recenters.
         </p>
+        <p v-else class="hint faint">The selected spacecraft is the reference; the others are placed relative to it.</p>
       </section>
 
+      <template v-if="activeView !== 'globe'">
+        <section>
+          <div class="panel-title">Relative to {{ referenceName }}</div>
+          <RicReadout v-model:hidden="ricHidden" :rows="relative" compact max-height="300px" />
+        </section>
+        <section>
+          <div class="panel-title">Show</div>
+          <label class="toggle">
+            <span>Trails</span>
+            <button class="switch" role="switch" :aria-checked="options.trails" aria-label="Trails" @click="options.trails = !options.trails" />
+          </label>
+          <label v-if="activeView === 'space'" class="toggle">
+            <span>Labels</span>
+            <button class="switch" role="switch" :aria-checked="options.labels" aria-label="Labels" @click="options.labels = !options.labels" />
+          </label>
+          <label v-if="activeView === 'space'" class="toggle">
+            <span>In-track · cross-track grid</span>
+            <button class="switch" role="switch" :aria-checked="ricOptions.grid" aria-label="Grid" @click="ricOptions.grid = !ricOptions.grid" />
+          </label>
+          <label v-if="planeView" class="toggle">
+            <span>Same scale on both axes</span>
+            <button class="switch" role="switch" :aria-checked="ricOptions.equal" aria-label="Same scale on both axes" @click="ricOptions.equal = !ricOptions.equal" />
+          </label>
+          <label class="toggle">
+            <span>Trail length</span>
+            <select v-model.number="options.trailSeconds" class="input select compact">
+              <option v-for="tr in TRAILS" :key="tr.seconds" :value="tr.seconds">{{ tr.label }}</option>
+            </select>
+          </label>
+          <p v-if="activeView === 'space'" class="hint faint">Drag to orbit, scroll to zoom, click a spacecraft to make it the reference.</p>
+        </section>
+      </template>
+
+      <template v-else>
       <section>
         <div class="panel-title">Frame</div>
         <div class="segmented" role="radiogroup" aria-label="Frame">
@@ -497,6 +704,7 @@ const fmt = (n: number, digits = 1) => n.toFixed(digits)
           </select>
         </label>
       </section>
+      </template>
       <p class="hint faint credits">
         Globe by CesiumJS; coastlines, borders and imagery from Natural Earth. All served by this console.
       </p>
@@ -506,15 +714,12 @@ const fmt = (n: number, digits = 1) => n.toFixed(digits)
     </aside>
 
     <RicPlot
-      v-if="track && hasSamples && multi && showRic"
-      class="ric-panel"
-      :track="track"
-      :t="slowT"
-      :reference="reference"
-      :colors="SPACECRAFT_COLORS"
+      v-if="track && hasSamples && multi && showRic && activeView === 'globe'"
       v-model:hidden="ricHidden"
-      :history="options.trailSeconds"
-      :revision="revision"
+      class="ric-panel"
+      :rows="relative"
+      :reference="referenceName"
+      @expand="setView"
     />
 
     <footer v-if="track && hasSamples" class="timeline glass">
@@ -554,6 +759,85 @@ const fmt = (n: number, digits = 1) => n.toFixed(digits)
 .viewport {
   position: absolute;
   inset: 0;
+}
+.views {
+  flex: none;
+  width: auto;
+}
+.views button {
+  flex: none;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.panel.wide {
+  width: 380px;
+}
+.stage {
+  top: 68px;
+  left: var(--space-3);
+  right: calc(380px + 2 * var(--space-3));
+  bottom: 76px;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3) var(--space-4) var(--space-2);
+}
+.stage.wide {
+  right: var(--space-3);
+}
+.stage-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: 13px;
+}
+.stage-head strong {
+  font-weight: 600;
+}
+.stage-head .faint {
+  font-size: 12px;
+}
+.stage-chart {
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--space-2);
+}
+.tip {
+  position: absolute;
+  z-index: 5;
+  min-width: 160px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(14, 16, 24, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.tip-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.tip-when {
+  margin: 2px 0 6px;
+  font-size: 11px;
+}
+.tip dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0;
+}
+.tip dt {
+  color: #9aa3b8;
+}
+.tip dd {
+  margin: 0;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .viewport :deep(.cesium-widget-credits) {
   display: none !important;
@@ -843,6 +1127,18 @@ h1 {
 @media (max-width: 760px) {
   .clock .faint {
     display: none;
+  }
+  .heading h1 {
+    display: none;
+  }
+  .views button {
+    padding: 0 8px;
+  }
+  .stage {
+    right: var(--space-3);
+  }
+  .panel.wide {
+    width: auto;
   }
   .panel {
     top: auto;

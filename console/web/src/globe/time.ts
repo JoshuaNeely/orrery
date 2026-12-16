@@ -1,4 +1,4 @@
-/** Time labels for the 3D view: elapsed sim time and, with an epoch, the calendar time. */
+/** Time labels for the Visualize views: elapsed sim time and, with an epoch, the calendar time. */
 
 /** `T+` elapsed time: `T+42.0 s`, `T+12:03`, `T+3:04:05` or `T+2d 03:04:05`. */
 export function formatElapsed(seconds: number): string {

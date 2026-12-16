@@ -1,5 +1,5 @@
 /**
- * The 3D view's CesiumJS scene: Earth styles, spacecraft, trails, stations and the camera
+ * The globe view's CesiumJS scene: Earth styles, spacecraft, trails, stations and the camera
  * frames. Everything it loads is served with the app from /cesium; it never uses Cesium
  * ion or an outside imagery server.
  *
@@ -109,7 +109,7 @@ export class GlobeScene {
     this.scene = this.widget.scene
     const scene = this.scene
     scene.renderError.addEventListener((_: Cesium.Scene, error: unknown) => {
-      this.events.error(`The 3D view stopped drawing: ${error instanceof Error ? error.message : String(error)}`)
+      this.events.error(`The globe view stopped drawing: ${error instanceof Error ? error.message : String(error)}`)
     })
     scene.backgroundColor = Cesium.Color.BLACK
     scene.sun!.show = false

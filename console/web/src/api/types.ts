@@ -149,7 +149,7 @@ export interface FlightRecord {
   name: string
   flight: FlightSummary | null
   cameras: Record<string, number>
-  /** Whether the record holds a flight track for the 3D view. */
+  /** Whether the record holds a flight track for the Visualize views. */
   track: boolean
 }
 

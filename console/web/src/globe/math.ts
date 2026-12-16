@@ -1,4 +1,4 @@
-/** Vector, rotation and orbit-frame math for the 3D view; no rendering library involved. */
+/** Vector, rotation and orbit-frame math for the Visualize views; no rendering library involved. */
 
 export type Vec3 = [number, number, number]
 /** A 3x3 matrix in row-major order. */

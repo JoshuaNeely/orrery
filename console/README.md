@@ -92,16 +92,26 @@ including those from terminal runs (`python -m control`), are browsable from
 the Runs page. The System page shows each service and flight slot, and resets
 the services when cores are left running outside a run.
 
-## 3D view
+## Visualize
 
-Every run and every flight record with a track opens a 3D view: the Earth,
-each spacecraft, its trail and ground-station access, played back from the
-recorded track or followed live while the run flies, including runs with no
-end. Click a spacecraft to select it, double-click to follow it. The view shows
-the Earth-fixed, inertial or RIC frame of the selected spacecraft, with a plot
-of the formation's relative motion, over a dark, muted or natural Earth.
-CesiumJS, its star field and the Natural Earth imagery ship with the console;
-the view makes no request to Cesium ion or any other outside server.
+Every run and every flight record with a track opens Visualize, played back
+from the recorded track or followed live while the run flies, including runs
+with no end. It has four views, switched in the top bar or with keys 1 to 4:
+
+- **Globe**: the Earth, each spacecraft, its trail and ground-station access,
+  in the Earth-fixed, inertial or RIC frame of the selected spacecraft, over a
+  dark, muted or natural Earth. Click a spacecraft to select it, double-click
+  to follow it.
+- **RIC 3D**: the formation around the selected spacecraft with no Earth, its
+  radial, in-track and cross-track axes and an in-track/cross-track grid.
+- **I–R** and **I–C**: the in-track/radial and in-track/cross-track planes,
+  full screen.
+
+The RIC views place every other spacecraft relative to the selected one; a
+checklist picks which of them appear. Hovering a point or a trail shows its
+radial, in-track and cross-track offsets and range at that time. CesiumJS, its
+star field and the Natural Earth imagery ship with the console; no view makes
+a request to Cesium ion or any other outside server.
 
 ## Tests
 
