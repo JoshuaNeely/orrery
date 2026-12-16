@@ -278,7 +278,7 @@ typedef struct
     uint32 BurnCommandsAccepted;
     uint32 BurnCommandsRefused;   /* BURN and BURNSTOP refusals          */
     uint32 BurnFramesForwarded;
-    double BurnImpulseClaimed;    /* sum of forwarded force x tick [N s] */
+    double BurnImpulseReported;    /* sum of forwarded force x tick [N s] */
     double LastBurnForceN;
     uint64 LastBurnId;
     double LastBurnAxisB[3];

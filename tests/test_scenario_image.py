@@ -40,17 +40,17 @@ def _names(scenario: str, vehicle: str = "chief") -> list[str]:
 # --- build list follows the startup list ---------------------------------------
 
 
-def test_the_camera_is_built_only_for_the_bird_that_grew_it() -> None:
+def test_the_camera_is_built_only_for_the_vehicle_that_grew_it() -> None:
     """Only vehicles with a camera compile cam."""
     assert "cam" in _names("camera_ops.toml")
     assert "cam" in _names("camera_downlink.toml")
     # The GEO pair mounts cameras on both vehicles.
     assert "cam" in _names("pair_ops.toml"), "the GEO pairs declared cameras"
     for bare in ("chief.toml",):
-        assert "cam" not in _names(bare), f"{bare} built an organ nobody mounted"
+        assert "cam" not in _names(bare), f"{bare} built an app nobody mounted"
 
 
-def test_moving_an_organ_between_birds_moves_it_between_planes(tmp_path: Path) -> None:
+def test_moving_an_app_between_vehicles_moves_it_between_fleet_firmware(tmp_path: Path) -> None:
     """Moving the camera mount between vehicles moves cam between their build lists."""
     text = (SCENARIOS / "camera_ops.toml").read_text(encoding="utf-8")
     apps, parts = load_apps(), load_registry()
@@ -59,7 +59,7 @@ def test_moving_an_organ_between_birds_moves_it_between_planes(tmp_path: Path) -
     on_chief.write_text(text + '\n[[spacecraft]]\nname = "deputy"\n', encoding="utf-8")
     assert "cam" in vehicle_apps(apps, parts, on_chief, "chief")
     assert "cam" not in vehicle_apps(apps, parts, on_chief, "deputy"), (
-        "a plane built the camera its bird does not carry"
+        "a build built the camera its vehicle does not carry"
     )
 
     on_deputy = tmp_path / "camera_on_deputy.toml"
@@ -77,7 +77,7 @@ def test_moving_an_organ_between_birds_moves_it_between_planes(tmp_path: Path) -
 # --- app inventory ---------------------------------------------------------------
 
 
-def test_core_shipped_organs_are_outside_the_cut() -> None:
+def test_core_shipped_apps_are_outside_the_cut() -> None:
     """Core-shipped apps (cfe_assert, sch_lab) never appear in a scenario fragment."""
     shipped = {row.name for row in load_apps() if row.core_shipped}
     assert shipped == {"cfe_assert", "sch_lab"}
@@ -185,7 +185,7 @@ def test_the_module_answers_when_the_check_calls_it(tmp_path: Path) -> None:
     assert not out.exists()
 
 
-def test_the_module_refuses_a_world_with_no_bird(tmp_path: Path) -> None:
+def test_the_module_refuses_a_world_with_no_vehicle(tmp_path: Path) -> None:
     """Writing a fragment without ``--vehicle`` exits 2."""
     done = subprocess.run(
         [
@@ -272,28 +272,28 @@ def test_the_written_fragment_moves_the_provenance_stamp() -> None:
 # --- one fragment per vehicle --------
 
 
-def test_the_camera_is_compiled_only_for_the_bird_that_mounted_it() -> None:
+def test_the_camera_is_compiled_only_for_the_vehicle_that_mounted_it() -> None:
     """In pair_cam only chief compiles cam, and deputy's list is a subset of chief's."""
     apps, parts = load_apps(), load_registry()
     world = SCENARIOS / "pair_cam.toml"
     chief = vehicle_apps(apps, parts, world, "chief")
     deputy = vehicle_apps(apps, parts, world, "deputy")
     assert "cam" in chief
-    assert "cam" not in deputy, "a plane built an organ its bird never mounted"
-    assert set(deputy) < set(chief), "the bare bird must be a subset, not a different story"
+    assert "cam" not in deputy, "a build built an app its vehicle never mounted"
+    assert set(deputy) < set(chief), "the bare vehicle must be a subset, not a different story"
 
 
-def test_a_plane_list_is_the_boot_list_minus_core(tmp_path: Path) -> None:
+def test_a_build_list_is_the_boot_list_minus_core(tmp_path: Path) -> None:
     """Each vehicle's build list equals its non-core startup list."""
     apps, parts = load_apps(), load_registry()
     world = SCENARIOS / "pair_cam.toml"
-    for bird in ("chief", "deputy"):
-        rows = select_apps(apps, parts, world, bird)
+    for vehicle in ("chief", "deputy"):
+        rows = select_apps(apps, parts, world, vehicle)
         boots = {row.name for row in rows if not row.core_shipped}
-        assert set(vehicle_apps(apps, parts, world, bird)) == boots
+        assert set(vehicle_apps(apps, parts, world, vehicle)) == boots
 
 
-def test_a_plane_header_names_the_rule_that_governs_it(tmp_path: Path) -> None:
+def test_a_build_header_names_the_rule_that_governs_it(tmp_path: Path) -> None:
     """A per-vehicle fragment header states that the build fails when it is absent."""
     header = render(["fcs"], vehicle="chief")
     assert "REFUSES when it is absent" in header
@@ -302,7 +302,7 @@ def test_a_plane_header_names_the_rule_that_governs_it(tmp_path: Path) -> None:
 
 def test_fragment_names_are_checked_before_any_path(tmp_path: Path) -> None:
     """Invalid vehicle names are rejected before forming a fragment path."""
-    for bad in ("Chief", "chief bird", "chief/", "", "-chief"):
+    for bad in ("Chief", "chief vehicle", "chief/", "", "-chief"):
         with pytest.raises(StartupTableError):
             fragment_path(bad)
     assert fragment_path() == APPLIST_FRAGMENT
@@ -315,7 +315,7 @@ def test_a_vehicle_the_world_never_wrote_refuses(tmp_path: Path) -> None:
         vehicle_apps(load_apps(), load_registry(), SCENARIOS / "pair_cam.toml", "ghost")
 
 
-def test_write_and_sweep_round_trip_one_plane(tmp_path: Path) -> None:
+def test_write_and_sweep_round_trip_one_build(tmp_path: Path) -> None:
     """A per-vehicle fragment is written with its header and swept on its own."""
     out = tmp_path / "mission_applist_chief.cmake"
     write_fragment(SCENARIOS / "pair_cam.toml", path=out, vehicle="chief")
@@ -324,7 +324,7 @@ def test_write_and_sweep_round_trip_one_plane(tmp_path: Path) -> None:
     assert not out.exists()
 
 
-def test_sweep_all_clears_every_plane_and_the_fallback_too(
+def test_sweep_all_clears_every_build_and_the_fallback_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`sweep_all_fragments` removes every fragment and nothing else."""
@@ -341,7 +341,7 @@ def test_sweep_all_clears_every_plane_and_the_fallback_too(
     assert keep.exists()
 
 
-def test_targets_cmake_binds_a_plane_to_its_named_fragment() -> None:
+def test_targets_cmake_binds_a_build_to_its_named_fragment() -> None:
     """targets.cmake reads the fragment named by a marker file and fails if it is absent.
 
     A ``-D`` option does not reach cFS's per-CPU cmake invocation, hence the marker file.

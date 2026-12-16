@@ -179,7 +179,7 @@ def test_a_report_survives_a_frame_store_that_cannot_be_copied(
     assert (out / "world.log").is_file()
     landed = json.loads((out / "report.json").read_text(encoding="utf-8"))
     assert landed["world"]["digests"]["chief"] == "1" * 64
-    assert landed["craft"] == []
+    assert landed["spacecraft"] == []
 
 
 _END = {

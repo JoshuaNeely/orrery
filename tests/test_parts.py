@@ -1,7 +1,7 @@
 """Parts registry: types exist in bskforge and implemented rows match their surfaces.
 
 Surfaces checked: topic ids, MsgId headers, EVS ids, ZMQ topics, EDS container size, acceptance
-packets and bus subscribers. Rows not yet implemented (`landed = false`) are skipped.
+packets and bus subscribers. Rows not yet implemented (`implemented = false`) are skipped.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from sim.parts import (
     mount_limits,
     mount_rule_violations,
 )
-from sim.upstream_schema import schema_craft_hardware_blocks, schema_hardware_blocks
+from sim.upstream_schema import schema_hardware_blocks, schema_spacecraft_hardware_blocks
 
 REPO = Path(__file__).resolve().parent.parent
 MISSION_DEFS = REPO / "cfs_mission" / "mission" / "orrery_defs"
@@ -29,7 +29,7 @@ EDS_DIR = MISSION_DEFS / "eds"
 APPS = REPO / "cfs_mission" / "mission" / "apps"
 
 PARTS = load_registry()
-LANDED = [p for p in PARTS if p.landed]
+LANDED = [p for p in PARTS if p.implemented]
 
 
 def test_registry_loads_the_catalog() -> None:
@@ -41,19 +41,19 @@ def test_registry_loads_the_catalog() -> None:
     assert gnss.declared["pos_sigma"] == "pos_sigma_m"
 
 
-def test_driver_topics_are_exactly_the_landed_rows() -> None:
+def test_driver_topics_are_exactly_the_implemented_rows() -> None:
     """Lockstep observer topics equal the implemented bsk_link rows' topics."""
     from sim.lockstep import OBSERVER_TOPICS
 
     assert OBSERVER_TOPICS == {p.zmq_topic for p in LANDED if p.consumer == "bsk_link"}
 
 
-def test_every_landed_part_ships_its_check() -> None:
+def test_every_implemented_part_ships_its_check() -> None:
     """Every implemented row with a check appears in the truth checks and the pair's sigma map."""
     from sim.fleet import scenario_vehicles
     from sim.truth_checks import SIGMAS, TRUTH_PAIR_ROWS
 
-    promised = {p.name for p in PARTS if p.landed and p.check is not None}
+    promised = {p.name for p in PARTS if p.implemented and p.check is not None}
     assert {row.name for row in TRUTH_PAIR_ROWS} == promised
     pair_fleet = scenario_vehicles(REPO / "sim/scenarios/pair_ops.toml")
     assert set(SIGMAS) == {v.name for v in pair_fleet}
@@ -105,7 +105,7 @@ def test_bskforge_types_exist_in_the_catalog() -> None:
         if name != "spacecraft" and get_origin(field.annotation) is list:
             catalog.add(name)  # root list sections are modules; spacecraft is not hardware
     catalog |= schema_hardware_blocks()
-    catalog |= schema_craft_hardware_blocks()
+    catalog |= schema_spacecraft_hardware_blocks()
     claimed = {t for p in PARTS for t in p.bskforge_types}
     assert claimed <= catalog, f"registry names types the schema lacks: {claimed - catalog}"
 
@@ -118,8 +118,8 @@ def test_topic_offsets_and_mids_are_unique_across_the_registry() -> None:
     )
     assert len({p.mid_name for p in PARTS}) == len(PARTS)
     assert len({p.zmq_topic for p in PARTS}) == len(PARTS)
-    voices = [p.evs_info_id for p in PARTS if p.evs_info]
-    assert len(set(voices)) == len(voices), (
+    events = [p.evs_info_id for p in PARTS if p.evs_info]
+    assert len(set(events)) == len(events), (
         "an EVS id identifies WHICH part spoke: sharing one makes the operator's "
         "event log ambiguous, which is the one thing a boot-time audit must not be"
     )

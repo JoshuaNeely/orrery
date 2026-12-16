@@ -71,7 +71,7 @@ def test_a_fresh_boot_sweeps_the_store_and_only_the_store(tmp_path: Path) -> Non
         assert not (tmp_path / name).exists(), f"the sweep left {name} behind for the next flight"
     for name in ("cfe_es_startup.chief.scr", "cf.so"):
         assert made[name].exists(), f"the sweep deleted a build file ({name}): worse than no fence"
-    assert "nothing to sell" in done.stdout, "a fence that fires in silence is one nobody trusts"
+    assert "nothing to stage" in done.stdout, "a fence that fires in silence is one nobody trusts"
 
 
 def test_a_clean_stage_gives_the_fence_nothing_to_say(tmp_path: Path) -> None:
@@ -109,7 +109,9 @@ def test_an_unparsable_override_is_refused_rather_than_guessed(tmp_path: Path) -
     assert made["img"].exists(), "a refused sweep must not have touched the store"
 
 
-def test_a_craft_honors_the_marker_and_a_second_craft_honors_it_too(tmp_path: Path) -> None:
+def test_a_spacecraft_honors_the_marker_and_a_second_spacecraft_honors_it_too(
+    tmp_path: Path,
+) -> None:
     """KEEP_STORE protects the store for every vehicle of the same scenario.
 
     A different scenario booting clears the store and reports the stale marker.
@@ -124,16 +126,16 @@ def test_a_craft_honors_the_marker_and_a_second_craft_honors_it_too(tmp_path: Pa
         "sim/scenarios/camera_store.toml",
         fresh="0",
     )
-    for craft in ("chief", "deputy"):
+    for spacecraft in ("chief", "deputy"):
         done = run(
             tmp_path,
             "sweep",
             "--who",
-            f"container-start ({craft})",
+            f"container-start ({spacecraft})",
             "--scenario",
             "/work/sim/scenarios/camera_store.toml",
         )
-        assert (tmp_path / "img").exists(), f"{craft} swept the store its scenario seeded"
+        assert (tmp_path / "img").exists(), f"{spacecraft} swept the store its scenario seeded"
         assert "names this scenario (camera_store)" in done.stdout
 
     # The override ends when a different scenario boots or `fleet.sh down` clears it.
@@ -163,7 +165,7 @@ def test_a_seed_written_for_one_sim_does_not_vouch_for_another(tmp_path: Path) -
     assert not (tmp_path / "KEEP_STORE").exists()
 
 
-def test_the_inherited_bytes_that_broke_the_ladder_cannot_survive_a_boot(
+def test_the_inherited_bytes_that_broke_the_sequence_cannot_survive_a_boot(
     tmp_path: Path,
 ) -> None:
     """A sweep removes inherited images and manifest so an empty-store check sees none."""
@@ -182,21 +184,21 @@ def test_both_checks_speak_the_rule_and_neither_invents_its_own() -> None:
         "published at ES boot, so a later sweep deletes the proof it is alive"
     )
     assert "refusing to boot onto an unswept store" in boot, (
-        "a missing fence must stop the boot, not let the craft adopt whatever was there"
+        "a missing fence must stop the boot, not let the spacecraft adopt whatever was there"
     )
 
-    yard = STACK_CHECK.read_text(encoding="utf-8")
-    assert "bash scripts/store_stage.sh sweep" in yard, "fleet.sh no longer sweeps on up"
-    assert '--stage "cfs_mission/mission/build-$_v/exe/cpu1/cf"' in yard, (
-        "the sweep is not aimed at each bird's own plane"
+    stack = STACK_CHECK.read_text(encoding="utf-8")
+    assert "bash scripts/store_stage.sh sweep" in stack, "fleet.sh no longer sweeps on up"
+    assert '--stage "cfs_mission/mission/build-$_v/exe/cpu1/cf"' in stack, (
+        "the sweep is not aimed at each vehicle's own build"
     )
-    assert '--scenario "$SCENARIO"' in yard, (
+    assert '--scenario "$SCENARIO"' in stack, (
         "a sweep that cannot see the scenario cannot scope a named override"
     )
-    assert 'rm -rf "$CF_STAGE/img"' not in yard, (
+    assert 'rm -rf "$CF_STAGE/img"' not in stack, (
         "the store deletion is duplicated: the fence owns it"
     )
-    assert "swept the store-seed override" in yard, "down must end a marker a crashed bench left"
+    assert "swept the store-seed override" in stack, "down must end a marker a crashed bench left"
 
 
 def test_the_world_does_not_sweep_and_that_is_not_an_oversight() -> None:
@@ -207,7 +209,7 @@ def test_the_world_does_not_sweep_and_that_is_not_an_oversight() -> None:
     """
     world = WORLD.read_text(encoding="utf-8")
     assert "store_stage.sh sweep" not in world, (
-        "the world must not sweep the stage: it boots after the craft's census"
+        "the world must not sweep the stage: it boots after the spacecraft's census"
     )
     assert "KEEP_STORE" not in world, (
         "override knowledge belongs to the launch scripts, not the physics"

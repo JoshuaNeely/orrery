@@ -71,7 +71,7 @@ FLIGHT_GRACE_S = 600.0  # s past the plan's last event before a missing burn fai
 ATS_NAME = "SC.ATS_TBL1"
 ATS_FILE = "sc_ats_hohmann.tbl"  # flight software limits the name to 19 chars
 GAP = 1.0  # s between commands, so the bus is not flooded
-RUNG_WAIT = 25.0  # s for a table step's event; the table service runs every 4.8 s
+STEP_WAIT = 25.0  # s for a table step's event; the table service runs every 4.8 s
 
 
 def rv(frame: tuple[float, ...]) -> tuple[list[float], list[float]]:
@@ -154,7 +154,7 @@ class Watch:
 
 
 @dataclass
-class Rung:
+class Step:
     """One table-load step: expected event text, entry command, failure text."""
 
     words: tuple[str, ...]
@@ -183,30 +183,30 @@ def _send(client: GroundClient, packet: bytes) -> None:
     client.send_packet(packet)
 
 
-RUNGS: dict[str, Rung] = {
-    "load": Rung(
+STEPS: dict[str, Step] = {
+    "load": Step(
         ("Successful load into working buffer",),
         "the table service never took an image CFDP proved arrived",
         enter="load",
         stuck="already in progress",
     ),
-    "validate": Rung(
+    "validate": Step(
         ("Verify ATS Table: command count",),
         "SC's validator never spoke about a three-leg transfer",
         enter="validate",
     ),
-    "activate": Rung(
+    "activate": Step(
         ("Successfully Updated",),
         "the validated image never became the running table",
         enter="activate",
     ),
-    "abort": Rung(
+    "abort": Step(
         ("Table Load Aborted for",),
         "the refused load was never withdrawn",
         enter="abort",
     ),
 }
-LADDER_NEXT = {
+SEQUENCE_NEXT = {
     "load": "validate",
     "validate": "activate",
     "activate": "start-wait",
@@ -263,14 +263,14 @@ def main(argv: list[str] | None = None) -> int:
             fails.append(result)
             print(f"FAIL: {result}")
 
-    def go(next_stage: str, wait: float = RUNG_WAIT) -> None:
+    def go(next_stage: str, wait: float = STEP_WAIT) -> None:
         """Enter a stage: reset the event mark, send its command and set its deadline."""
         w.stage = next_stage
         w.mark = len(log.events)
         w.due_at = time.monotonic() + GAP
-        if next_stage in RUNGS:
-            RUNGS[next_stage].deadline = time.monotonic() + wait
-            RUNGS[next_stage].command(pkts, client)
+        if next_stage in STEPS:
+            STEPS[next_stage].deadline = time.monotonic() + wait
+            STEPS[next_stage].command(pkts, client)
         elif next_stage == "start-wait":
             w.starts += 1
             _send(client, sc_start_ats(pkts["SC_CMD"]))
@@ -304,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"the flight stopped making sense at stage {stage!r}: sim t={sim_t:.0f} is "
                     f"past the plan's last event + {FLIGHT_GRACE_S:.0f} s, with {burns} burn"
                     f"(s) closed and HK last_id={hk_field(log, 'last_id')!r} - a leg the "
-                    "schedule promised never arrived (a tag already past when the ATS started "
+                    "scheduled command never arrived (a tag already past when the ATS started "
                     "is refused, not fired late), so waiting further only spends the harness's "
                     "timeout instead of saying this out loud",
                 )
@@ -326,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
                             src = Path(ground) / ATS_FILE
                             src.write_bytes(image)
                             result = cf_put.put(src, f"/cf/{ATS_FILE}", token=token)
-                    except (cf_put.CfPutError, cf_put.CraftRefused) as held:
+                    except (cf_put.CfPutError, cf_put.SpacecraftRefused) as held:
                         print(f"the airgap held: {held}")
                         return 1
                     print(
@@ -337,16 +337,16 @@ def main(argv: list[str] | None = None) -> int:
                     go("load")
                 continue
 
-            if stage in RUNGS:
-                rung = RUNGS[stage]
+            if stage in STEPS:
+                step = STEPS[stage]
                 if now < w.due_at:
                     continue
-                hit = next((t for t in (said(log, p, w.mark) for p in rung.words) if t), None)
+                hit = next((t for t in (said(log, p, w.mark) for p in step.words) if t), None)
                 if hit:
                     print(f"{stage}: {hit!r}")
-                    go(LADDER_NEXT[stage])
+                    go(SEQUENCE_NEXT[stage])
                     continue
-                stuck = said(log, rung.stuck, w.mark) if rung.stuck else None
+                stuck = said(log, step.stuck, w.mark) if step.stuck else None
                 if stuck:
                     if w.reloads < 3:
                         w.reloads += 1
@@ -359,10 +359,10 @@ def main(argv: list[str] | None = None) -> int:
                         )
                         w.stage = "stuck"
                     continue
-                if now >= rung.deadline:
+                if now >= step.deadline:
                     print(
-                        f"{stage}: the craft never said {' or '.join(rung.words)!r} within "
-                        f"{RUNG_WAIT:.0f} s - {rung.refusal}"
+                        f"{stage}: the spacecraft never said {' or '.join(step.words)!r} within "
+                        f"{STEP_WAIT:.0f} s - {step.refusal}"
                     )
                     w.stage = "stuck"
                 continue
@@ -508,7 +508,7 @@ def main(argv: list[str] | None = None) -> int:
                 require(
                     w.dr_confirm < DR_CONFIRM_MAX_M,
                     f"confirmation coast: r held to {w.dr_confirm:.0f} m for 240 s of "
-                    "orbit - the stored schedule put the craft on a CIRCULAR orbit by measurement",
+                    "orbit - the stored schedule put the vehicle on a measured CIRCULAR orbit",
                 )
                 w.stage = "ask-done"
                 continue
@@ -529,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
                 remaining, spent = latest[FUEL_REMAINING], latest[FUEL_SPENT]
                 starved, throttled = latest[FUEL_STARVED], latest[FUEL_THROTTLED]
                 applied = latest[IMPULSE]
-                claimed = hk_field(log, "claimed")
+                claimed = hk_field(log, "reported")
                 require(
                     remaining == 0.0 and abs(spent - TANK_KG) <= 1e-9,
                     f"the transfer spent the TANK: {spent:.3f} kg booked, remaining "
@@ -547,12 +547,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 require(
                     claimed >= 15400.0 and claimed >= 2.5 * applied,
-                    f"the check stands: craft CLAIMS {claimed:.0f} N s, world APPLIED "
+                    f"the check stands: spacecraft REPORTS {claimed:.0f} N s, world APPLIED "
                     f"{applied:.0f}, tank exactly zero",
                 )
                 require(
                     latest[TRUTH_BURN_ID] == 3.0 and int(hk_field(log, "burn_state")) == 0,
-                    "the craft closed a burn it could not fly, on its own clock, from a "
+                    "the spacecraft closed a burn it could not fly, on its own clock, from a "
                     "schedule the ground wrote before the first frame (truth "
                     f"BurnId={latest[TRUTH_BURN_ID]!r}, HK burn_state="
                     f"{hk_field(log, 'burn_state')!r})",
@@ -562,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(tracker.report("2", 2))
                 print(tracker.report("3", 3))
                 print(
-                    f"TRANSFER CLOSED OPEN-LOOP: e {e_now:.1e}, claimed {claimed:.0f} N s, "
+                    f"TRANSFER CLOSED OPEN-LOOP: e {e_now:.1e}, reported {claimed:.0f} N s, "
                     f"applied {applied:.0f}, tank {remaining!r} kg, {int(starved)} starved ticks"
                 )
                 w.stage = "done"

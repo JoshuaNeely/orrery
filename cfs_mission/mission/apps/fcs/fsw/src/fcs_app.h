@@ -120,7 +120,7 @@ typedef struct
     double BurnStartSimTimeS;
     uint64 BurnSeq;
     uint32 BurnFramesForwarded; /* cumulative this boot         */
-    double BurnImpulseClaimed;  /* force x nominal tick, summed */
+    double BurnImpulseReported;  /* force x nominal tick, summed */
 
     FcsHkTlm_t HkTlm;
 } FCS_AppData_t;

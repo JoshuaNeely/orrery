@@ -76,9 +76,9 @@ COPY --from=build /opt/scryer-VERSION /opt/scryer/VERSION
 # Spacecraft models; without one scryer draws a 5.7 m placeholder. Each obj is
 # registered in MANIFEST by hash; its material and texture need no entry.
 COPY render-assets/ /opt/scryer/assets/
-RUN for craft in chief deputy; do \
+RUN for spacecraft in chief deputy; do \
     printf '%s\t%s.obj\t%s\tMIT\torrery\t-\n' \
-        "$craft" "$craft" "$(sha256sum "/opt/scryer/assets/$craft.obj" | cut -d' ' -f1)" \
+        "$spacecraft" "$spacecraft" "$(sha256sum "/opt/scryer/assets/$spacecraft.obj" | cut -d' ' -f1)" \
         >> /opt/scryer/assets/MANIFEST; \
     done
 

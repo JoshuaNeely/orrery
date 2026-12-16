@@ -103,17 +103,17 @@ file(GLOB ORRERY_APPLIST_FRAGMENT CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/${ORRERY_APPLIST_FILE}")
 if (ORRERY_APPLIST_FRAGMENT)
     include("${ORRERY_APPLIST_FRAGMENT}")
-    message(STATUS "orrery plane '${MISSION_BINARY_DIR}' fed by '${ORRERY_APPLIST_FILE}': ${ORRERY_SCENARIO_APPLIST}")
+    message(STATUS "orrery build '${MISSION_BINARY_DIR}' fed by '${ORRERY_APPLIST_FILE}': ${ORRERY_SCENARIO_APPLIST}")
 elseif (NOT ORRERY_APPLIST_FILE STREQUAL "mission_applist.cmake")
     # A per-vehicle build never falls back to every app.
     message(FATAL_ERROR
-        "this plane is configured for fragment '${ORRERY_APPLIST_FILE}' and it does not exist: "
+        "this build is configured for fragment '${ORRERY_APPLIST_FILE}' and it does not exist: "
         "land it with `python -m codegen.emit_applist --scenario S --vehicle V` "
         "- a per-vehicle image never falls back to the union")
 else ()
     set(ORRERY_SCENARIO_APPLIST
         bsk_link fcs gs_tcp obc_hk cam cf_tcp cf sc)
-    message(STATUS "orrery plane '${MISSION_BINARY_DIR}' fed by the ALL-PARTS UNION fallback")
+    message(STATUS "orrery build '${MISSION_BINARY_DIR}' fed by the ALL-PARTS UNION fallback")
 endif ()
 list(APPEND MISSION_GLOBAL_APPLIST ${ORRERY_SCENARIO_APPLIST})
 

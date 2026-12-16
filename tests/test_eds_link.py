@@ -175,9 +175,9 @@ def test_container_codec_refuses_unregistered_containers() -> None:
         pytest.skip("run edslink/build.sh to build the EdsLib database and binding")
     from sim.eds_link import LinkUnavailable, encode_container
 
-    with pytest.raises(LinkUnavailable, match="not a landed registry container"):
+    with pytest.raises(LinkUnavailable, match="not an implemented registry container"):
         encode_container("BSK_LINK/SensorFrame", {"SimTimeS": 1.0, "Frame": 2})
-    with pytest.raises(LinkUnavailable, match="not a landed registry container"):
+    with pytest.raises(LinkUnavailable, match="not an implemented registry container"):
         encode_container("BSK_LINK/CameraState", {"SimTimeS": 1.0})
 
 

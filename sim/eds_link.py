@@ -243,7 +243,7 @@ def _registry_sizes() -> dict[str, int]:
     """EDS container -> declared payload bytes, from the parts registry."""
     from sim.parts import load_registry  # deferred: parts never imports this module
 
-    return {p.eds_container: p.container_bytes for p in load_registry() if p.landed}
+    return {p.eds_container: p.container_bytes for p in load_registry() if p.implemented}
 
 
 def encode_container(type_name: str, values: dict[str, float | int | tuple[float, ...]]) -> bytes:
@@ -254,7 +254,7 @@ def encode_container(type_name: str, values: dict[str, float | int | tuple[float
     sizes = _registry_sizes()
     if type_name not in sizes:
         raise LinkUnavailable(
-            f"{type_name} is not a landed registry container - observability codecs "
+            f"{type_name} is not an implemented registry container - observability codecs "
             "come from registry/parts.toml"
         )
     lib = _lib()

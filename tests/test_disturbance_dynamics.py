@@ -160,7 +160,7 @@ def test_a_steady_push_and_a_pulse_are_told_apart_by_shape_alone(
     )
 
 
-def test_no_instrument_on_the_craft_notices_the_push(tmp_path: Path) -> None:
+def test_no_instrument_on_the_spacecraft_notices_the_push(tmp_path: Path) -> None:
     """A disturbance moves the vehicle but leaves the gyro-minus-truth residual unchanged."""
     quiet = _fly_held(tmp_path, "quiet")
     pushed = _fly_held(tmp_path, "pushed", STEADY)

@@ -233,7 +233,7 @@ def test_the_world_names_three_bodies_and_a_written_sun_vector() -> None:
     normals = {tuple(v["power"]["array"]["nHat_B"]) for v in doc["spacecraft"]}
     assert normals == {(-1.0, 0.0, 0.0)}, (
         f"array normals {normals}: body -X is the normal this epoch's sun crosses, and it is "
-        "what makes both craft earn 756 W"
+        "what makes both spacecraft earn 756 W"
     )
 
 
@@ -415,12 +415,12 @@ def test_the_lens_looks_where_the_rule_points() -> None:
     """
     doc = tomllib.loads(SIM.read_text(encoding="utf-8"))
     cams = doc["camera"]
-    assert len(cams) == 1, "this simulation's witness is one lens on the gazing vehicle"
+    assert len(cams) == 1, "this simulation's monitor is one lens on the gazing vehicle"
     cam = cams[0]
     assert cam["parent"] == "deputy", "the camera must ride the vehicle the rule steers"
     view = q_to_matrix(mrp_to_q(cam["sigma_CB"])) @ np.array([0.0, 0.0, 1.0])
     assert np.allclose(view, [0.0, 0.0, -1.0], atol=1e-9), (
-        f"the lens axis is {view}, not -Z_B: --pointing holds the sister off-camera"
+        f"the lens axis is {view}, not -Z_B: --pointing holds the other vehicle off-camera"
     )
 
 
@@ -493,12 +493,12 @@ def test_the_third_bodies_move_the_pair_and_barely_touch_it(tmp_path: Path) -> N
     )
     assert d_rel < 10.0, (
         f"the third bodies changed the SEPARATION by {d_rel:.0f} m in five days: at this scale "
-        "a third body is tidal, and a bigger number means the two birds are not feeling "
+        "a third body is tidal, and a bigger number means the two vehicles are not feeling "
         "it in common - check for a body left at the origin"
     )
 
 
-def test_a_lone_craft_drifts_in_the_lunisolar_field(tmp_path: Path) -> None:
+def test_a_lone_spacecraft_drifts_in_the_lunisolar_field(tmp_path: Path) -> None:
     """At GEO, Moon and Sun gravity grow inclination over ten days; without them it stays zero.
 
     A 60 s step resolves the one-day period well enough for this secular drift.

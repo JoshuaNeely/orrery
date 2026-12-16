@@ -205,7 +205,7 @@ case "$action" in
         resolve_binary
         gather_identity
         [ -d "$SCRYER_ASSETS" ] ||
-            echo "renderer.sh: no asset directory at $SCRYER_ASSETS - bodies draw with the generator's own stand-ins" >&2
+            echo "renderer.sh: no asset directory at $SCRYER_ASSETS - bodies draw with the generator's own placeholders" >&2
         if listening; then
             refuse "tcp/$PORT already has a listener - sweep the squatting renderer before flying cameras"
         fi

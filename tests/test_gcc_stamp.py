@@ -62,7 +62,7 @@ def test_the_stamp_follows_the_byte_rule() -> None:
     assert mod.PREFIX_BYTES == gcc_link.PREFIX_BYTES
     assert mod.GCC_MAX == gcc_link.GCC_MAX == 0x0FFFFFFF
     for counter, wire in gcc_link.GOLDEN:
-        assert mod.stamp(counter) == wire, f"count {counter}: station and yard stamp differently"
+        assert mod.stamp(counter) == wire, f"count {counter}: station and stack stamp differently"
 
 
 def test_the_constants_are_one_rule_in_three_languages() -> None:

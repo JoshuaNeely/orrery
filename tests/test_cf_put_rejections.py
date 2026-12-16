@@ -63,7 +63,7 @@ def test_every_measured_shape_refuses_as_measured(dest: str, want: str) -> None:
     assert refusal_result(dest) == want
 
 
-def test_the_craft_keeps_exactly_nineteen_characters() -> None:
+def test_the_spacecraft_keeps_exactly_nineteen_characters() -> None:
     """A 19-character file name is accepted and a 20-character one is refused."""
     assert check_destination("/cf/" + "x" * 15 + ".tbl")  # 19 characters
     with pytest.raises(CfPutError, match="OS_MAX_FILE_NAME"):

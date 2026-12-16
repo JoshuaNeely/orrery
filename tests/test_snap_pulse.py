@@ -37,7 +37,7 @@ def test_the_wire_speaks_the_pulse_on_both_sides() -> None:
         "the ask edge must ride the config frame"
     )
     assert _container_entries(bxml, "CamState")[-1] == "Snapshots", (
-        "the delivery witness must ride the device view"
+        "the delivery monitor must ride the device view"
     )
     hk = _container_entries(CXML.read_text(), "HkTlm_Payload")
     assert "SnapshotCmds" in hk, "the asks have no counter: divergence would be invisible"

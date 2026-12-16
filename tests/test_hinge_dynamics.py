@@ -29,8 +29,8 @@ DAMPING = 0.02
 IYY = 620.0
 
 # Period of a lossless joint, and the time constant of the damped one.
-PROMISED_PERIOD_S = 2.0 * math.pi * math.sqrt(INERTIA[1] / STIFFNESS)
-PROMISED_TAU_S = 2.0 * INERTIA[1] / DAMPING
+EXPECTED_PERIOD_S = 2.0 * math.pi * math.sqrt(INERTIA[1] / STIFFNESS)
+EXPECTED_TAU_S = 2.0 * INERTIA[1] / DAMPING
 
 
 def _hinge_block(**fields: object) -> str:
@@ -138,8 +138,8 @@ def test_a_stiff_joint_swings_at_the_period_its_numbers_promise(tmp_path: Path) 
     beats = _crossings(theta)
     assert len(beats) >= 5, f"the swing did not complete enough cycles to time: {len(beats)}"
     measured = (beats[-1] - beats[0]) / (len(beats) - 1)
-    assert abs(measured - PROMISED_PERIOD_S) <= 0.01 * PROMISED_PERIOD_S, (
-        f"the joint beats every {measured:.3f} s against the promised {PROMISED_PERIOD_S:.3f} s"
+    assert abs(measured - EXPECTED_PERIOD_S) <= 0.01 * EXPECTED_PERIOD_S, (
+        f"the joint beats every {measured:.3f} s against the promised {EXPECTED_PERIOD_S:.3f} s"
     )
     peaks = _envelope(theta)
     assert peaks, "the swing never reached a peak"
@@ -148,7 +148,7 @@ def test_a_stiff_joint_swings_at_the_period_its_numbers_promise(tmp_path: Path) 
     )
 
 
-def test_declared_damping_decays_the_swing_at_the_promised_time_constant(
+def test_declared_damping_decays_the_swing_at_the_expected_time_constant(
     tmp_path: Path,
 ) -> None:
     """Damping decays the swing envelope with time constant 2I/c."""
@@ -164,9 +164,9 @@ def test_declared_damping_decays_the_swing_at_the_promised_time_constant(
     assert len(peaks) >= 6, f"the damped swing peaked too few times to fit: {len(peaks)}"
     first, last = peaks[1], peaks[-1]
     measured_tau = (last[0] - first[0]) / math.log(first[1] / last[1])
-    assert abs(measured_tau - PROMISED_TAU_S) <= 0.05 * PROMISED_TAU_S, (
+    assert abs(measured_tau - EXPECTED_TAU_S) <= 0.05 * EXPECTED_TAU_S, (
         f"the envelope falls with time constant {measured_tau:.1f} s against the "
-        f"promised {PROMISED_TAU_S:.1f} s"
+        f"promised {EXPECTED_TAU_S:.1f} s"
     )
     assert abs(theta[-1]) <= 0.05 * abs(peaks[0][1]), (
         f"the swing is still {theta[-1]:.3f} deg after {STEPS * DT:.0f} s of damping"

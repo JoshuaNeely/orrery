@@ -26,7 +26,7 @@ def requires_host_ids(user: str) -> bool:
     return ":?" in user and ":-0" not in user
 
 
-def test_the_shipped_services_are_the_pair_yard() -> None:
+def test_the_shipped_services_are_the_pair_stack() -> None:
     """compose.yml defines two init services, chief/deputy pairs, the world and the renderer."""
     assert set(SERVICES) == {
         "mission",
@@ -57,7 +57,7 @@ def test_the_cold_start_lives_in_this_document() -> None:
     assert requires_host_ids(SERVICES["mission"]["user"]), "a root mission build is root-owned"
 
 
-def test_container_names_follow_the_convention_the_yard_sweeps_on() -> None:
+def test_container_names_follow_the_convention_the_stack_sweeps_on() -> None:
     """Every container the fleet owns is named orrery-*."""
     for svc in SERVICES.values():
         assert str(svc["container_name"]).startswith("orrery-")
@@ -152,7 +152,7 @@ def test_the_staged_renderer_is_swept_whatever_runs_it() -> None:
     assert "ss -tln" in script, "readiness is our own bind, read from the socket table"
     assert "fleet_${stem}_renderer.pid" in script, "orrery owns the pid it starts"
     assert "fleet_${stem}_renderer.json" in script, "what ran is written where /state reaches it"
-    assert "${file%.pid}.json" in script, "a record outliving its renderer is a lie"
+    assert "${file%.pid}.json" in script, "the cleanup removes a record whose renderer exited"
     assert "cargo build --release -p scryer" in script, "a cold machine gets the fixing command"
     assert '--bind "tcp://127.0.0.1:$PORT"' in script, "the URI is colon-form"
     assert "--assets" in script, "bodies and maps come from the generator's own assets"
@@ -209,7 +209,7 @@ def test_every_service_shares_the_host_network_like_the_launcher_did() -> None:
         assert svc["network_mode"] == "host"
 
 
-def test_cosmos_is_absent_from_the_yard_document() -> None:
+def test_cosmos_is_absent_from_the_stack_document() -> None:
     """COSMOS is not a compose service; it is pinned by cosmos.lock."""
     text = (REPO / "compose.yml").read_text().lower()
     for svc in SERVICES.values():
@@ -255,10 +255,10 @@ def test_bash_actually_sees_the_loop_compose_does_not_eat_it() -> None:
     assert 'ORRERY_VEHICLE="$$v"' in script
 
 
-def test_the_init_builds_named_planes_and_each_bird_mounts_its_own() -> None:
+def test_the_init_builds_named_fleet_firmware_and_each_vehicle_mounts_its_own() -> None:
     """The mission init builds each named vehicle, and each vehicle mounts its own build directory.
 
-    ``${ORRERY_PLANE_<NAME>}`` is mounted over the shared build path.
+    ``${ORRERY_BUILD_<NAME>}`` is mounted over the shared build path.
     """
     mission = SERVICES["mission"]
     assert mission["environment"]["ORRERY_VEHICLES"] == "${ORRERY_VEHICLES:-}"
@@ -266,16 +266,16 @@ def test_the_init_builds_named_planes_and_each_bird_mounts_its_own() -> None:
     assert "for v in $$ORRERY_VEHICLES" in script
     assert 'ORRERY_VEHICLE="$$v"' in script
     assert "./build.sh all" in script
-    for bird in ("chief", "deputy"):
-        vols = SERVICES[bird]["volumes"]
-        assert "${ORRERY_REPO:-.}:/work" in vols, f"{bird} lost the repo mount"
-        plane = next(v for v in vols if v.endswith(":/work/cfs_mission/mission/build"))
-        assert plane.startswith(
-            f"${{ORRERY_PLANE_{bird.upper()}:-./cfs_mission/mission/build-{bird}}}"
-        ), f"{bird} would mount a plane no one built for it"
+    for vehicle in ("chief", "deputy"):
+        vols = SERVICES[vehicle]["volumes"]
+        assert "${ORRERY_REPO:-.}:/work" in vols, f"{vehicle} lost the repo mount"
+        build = next(v for v in vols if v.endswith(":/work/cfs_mission/mission/build"))
+        assert build.startswith(
+            f"${{ORRERY_BUILD_{vehicle.upper()}:-./cfs_mission/mission/build-{vehicle}}}"
+        ), f"{vehicle} would mount a build no one built for it"
 
 
-def test_an_unnamed_vehicle_list_refuses_instead_of_building_the_all_parts_plane() -> None:
+def test_an_unnamed_vehicle_list_refuses_instead_of_building_the_all_parts_build() -> None:
     """An empty ORRERY_VEHICLES makes the mission init fail and point at scripts/fleet.sh."""
     out = subprocess.run(
         ["docker", "compose", "-f", str(REPO / "compose.yml"), "config", "--format", "json"],
@@ -296,4 +296,4 @@ def test_an_unnamed_vehicle_list_refuses_instead_of_building_the_all_parts_plane
     assert done.returncode != 0, "an empty list built something"
     assert "names no vehicle" in done.stderr
     assert "scripts/fleet.sh" in done.stderr, "the refusal names no cure"
-    assert "[plane]" not in done.stdout, "the loop ran anyway"
+    assert "[firmware]" not in done.stdout, "the loop ran anyway"

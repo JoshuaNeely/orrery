@@ -16,7 +16,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 RUNTIME="${RUNTIME:-docker}"
 SCENARIO="sim/scenarios/camera_downlink.toml"
-CRAFT="${CRAFT:-orrery-chief}"
+SPACECRAFT="${SPACECRAFT:-orrery-chief}"
 BUCKET="${BUCKET:-cosmos-openc3-buckets-1}"
 BUCKET_DIR="/data/config/DEFAULT/targets_modified/CFDP/tmp"
 SENSOR_PORT=5580
@@ -132,17 +132,17 @@ if [ "${state:-missing}" != "running" ]; then
     exit 1
 fi
 
-echo "--- waiting for $CRAFT to boot (max ${BOOT_TIMEOUT}s) ---"
+echo "--- waiting for $SPACECRAFT to boot (max ${BOOT_TIMEOUT}s) ---"
 waited=0
 while [ "$waited" -lt "$BOOT_TIMEOUT" ]; do
-    logs="$("$RUNTIME" logs "$CRAFT" 2>&1 || true)"
+    logs="$("$RUNTIME" logs "$SPACECRAFT" 2>&1 || true)"
     if grep -q "gs_tcp downlink" <<<"$logs" \
         && grep -q "FCS App Initialized" <<<"$logs" && grep -q "CAM App Initialized" <<<"$logs"; then
-        echo "    craft up after ${waited}s"
+        echo "    spacecraft up after ${waited}s"
         break
     fi
     if grep -qE "(GS_TCP|FCS|BSK_LINK|CAM).*(fail|DEAD)|Could not load file|ES Load Module Error" <<<"$logs"; then
-        echo "the craft failed to boot:"
+        echo "the spacecraft failed to boot:"
         grep -E "GS_TCP|FCS|CAM |Could not load" <<<"$logs" | tail -12 | cut -c1-120
         exit 1
     fi
@@ -150,7 +150,7 @@ while [ "$waited" -lt "$BOOT_TIMEOUT" ]; do
     waited=$((waited + 1))
 done
 
-ARGS=(--container "$CRAFT" --runtime "$RUNTIME" --out "$OUT")
+ARGS=(--container "$SPACECRAFT" --runtime "$RUNTIME" --out "$OUT")
 [ ${#ONLY[@]} -gt 0 ] && ARGS+=(--only "$(IFS=,; echo "${ONLY[*]}")")
 rc=0
 uv run python -m sim.mission "${ARGS[@]}" || rc=$?

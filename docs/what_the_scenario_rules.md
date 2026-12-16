@@ -76,7 +76,7 @@ or an app whose `requires` are not met.
    without a camera has no `cam` object. The fragment and the store header are
    provenance stamp inputs, so firmware built for one spacecraft fails
    another's check, and `down` removes the fragments.
-   `scripts/planes_proof.sh` checks this from inside the running containers.
+   `scripts/check_fleet_firmware.sh` checks this from inside the running containers.
 
 ## Clocks for scheduled commands
 

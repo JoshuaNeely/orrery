@@ -134,7 +134,7 @@ scripts/fleet.sh up sim/scenarios/my_first_spacecraft.toml
 The launch output shows each step:
 
 - `generated services: wren`: compose services were generated for the new name.
-- `[plane] building wren`: firmware is built for this spacecraft.
+- `[firmware] building wren`: firmware is built for this spacecraft.
 - `startup table: scenario table (wren)`: the flight software booted the app
   list derived from its hardware.
 - `gs_tcp downlink :5050`: the ground link is open.

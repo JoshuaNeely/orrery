@@ -170,7 +170,9 @@ def test_a_declared_controller_owns_the_wheels(tmp_path: Path) -> None:
     scenario.run_to(60.0)
     assert scenario.body.torque_stats["refused_sim_controller"] == 60
     sigma = np.asarray(scenario.body.bundle.sc.scStateOutMsg.read().sigma_BN, dtype=float)
-    assert float(np.linalg.norm(sigma)) < 0.9 * 0.2, "the declared controller did not turn the bird"
+    assert float(np.linalg.norm(sigma)) < 0.9 * 0.2, (
+        "the declared controller did not turn the vehicle"
+    )
 
 
 def test_bskforge_fsw_estimator_is_allowed(tmp_path: Path) -> None:

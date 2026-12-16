@@ -165,9 +165,9 @@ static void FCS_EgressBurnFrame(const BskSensorFrame_Payload_t *Sensor)
     {
         FCS_CloseBurn();
         CFE_EVS_SendEvent(FCS_BURN_DONE_INF_EID, CFE_EVS_EventType_INFORMATION,
-                          "burn %llu complete: %g N for %.1f s, %lu frames, claimed %.4g N s (t=%.1fs)",
+                          "burn %llu complete: %g N for %.1f s, %lu frames, reported %.4g N s (t=%.1fs)",
                           (unsigned long long)FCS_AppData.BurnSeq, FCS_AppData.BurnForceN, FCS_AppData.BurnDurationS,
-                          (unsigned long)FCS_AppData.BurnFramesForwarded, FCS_AppData.BurnImpulseClaimed,
+                          (unsigned long)FCS_AppData.BurnFramesForwarded, FCS_AppData.BurnImpulseReported,
                           Sensor->SimTimeS);
         return;
     }
@@ -184,10 +184,10 @@ static void FCS_EgressBurnFrame(const BskSensorFrame_Payload_t *Sensor)
     if (Status == CFE_SUCCESS)
     {
         FCS_AppData.BurnFramesForwarded++;
-        FCS_AppData.BurnImpulseClaimed += FCS_AppData.BurnForceN * FCS_BURN_TICK_S;
+        FCS_AppData.BurnImpulseReported += FCS_AppData.BurnForceN * FCS_BURN_TICK_S;
         FCS_AppData.HkTlm.Payload.BurnState           = 1;
         FCS_AppData.HkTlm.Payload.BurnFramesForwarded = FCS_AppData.BurnFramesForwarded;
-        FCS_AppData.HkTlm.Payload.BurnImpulseClaimed  = FCS_AppData.BurnImpulseClaimed;
+        FCS_AppData.HkTlm.Payload.BurnImpulseReported  = FCS_AppData.BurnImpulseReported;
     }
     else if (FCS_AppData.PublishFailCount == 0)
     {
@@ -866,9 +866,9 @@ static void FCS_HandleCmd(const CFE_SB_Buffer_t *BufPtr)
             FCS_CloseBurn();
             FCS_AppData.HkTlm.Payload.CommandCounter++;
             CFE_EVS_SendEvent(FCS_BURNSTOP_INF_EID, CFE_EVS_EventType_INFORMATION,
-                              "BURNSTOP: burn %llu closed after %lu frames, claimed %.4g N s (t=%.1fs)",
+                              "BURNSTOP: burn %llu closed after %lu frames, reported %.4g N s (t=%.1fs)",
                               (unsigned long long)FCS_AppData.BurnSeq, (unsigned long)FCS_AppData.BurnFramesForwarded,
-                              FCS_AppData.BurnImpulseClaimed, FCS_AppData.LastSimTimeS);
+                              FCS_AppData.BurnImpulseReported, FCS_AppData.LastSimTimeS);
             break;
 
         default:
@@ -1072,7 +1072,7 @@ void FCS_AppMain(void)
                          (unsigned long)FCS_AppData.StepAcksIssued,
                          (unsigned long)FCS_AppData.StepAckResends, (unsigned long)FCS_AppData.OnboardFramesReceived,
                          (unsigned)FCS_AppData.ModeTrips, (unsigned long)FCS_AppData.HkTlm.Payload.BurnCommandsAccepted,
-                         (unsigned long)FCS_AppData.BurnFramesForwarded, FCS_AppData.BurnImpulseClaimed,
+                         (unsigned long)FCS_AppData.BurnFramesForwarded, FCS_AppData.BurnImpulseReported,
                          (unsigned int)FCS_AppData.Mode);
 
     CFE_ES_ExitApp(RunStatus);

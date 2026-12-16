@@ -1076,8 +1076,8 @@ void GS_TCP_AppMain(void)
     uint32           BurstPeak   = 0;  /* most rows taken from one queue at once   */
     uint32           GapWarned   = 0;  /* thresholds already reported              */
     uint32           BurstWarned = 0;
-    time_t           WitnessAt   = 0;  /* next periodic pacing event              */
-    uint64           WitnessBase = 0;  /* rows drained at the last pacing event      */
+    time_t           PaceEventAt   = 0;  /* next periodic pacing event              */
+    uint64           PaceEventBase = 0;  /* rows drained at the last pacing event      */
     struct timespec  Tdone;            /* when the previous pass finished            */
     bool             First       = true;
     struct timespec  T0;
@@ -1189,26 +1189,26 @@ void GS_TCP_AppMain(void)
             /* Periodic pacing event: rows since the last event, cumulative peaks. */
             {
                 time_t Now = time(NULL);
-                if (WitnessAt == 0)
+                if (PaceEventAt == 0)
                 {
-                    WitnessAt = Now + GS_TCP_WITNESS_S;
+                    PaceEventAt = Now + GS_TCP_PACE_EVENT_S;
                 }
-                else if (Now >= WitnessAt)
+                else if (Now >= PaceEventAt)
                 {
                     CFE_EVS_SendEvent(GS_TCP_PACE_INF_EID, CFE_EVS_EventType_INFORMATION,
-                                      "downlink witness: +%llu rows in %us (evt %llu, tlm %llu, burst %u, "
+                                      "downlink monitor: +%llu rows in %us (evt %llu, tlm %llu, burst %u, "
                                       "away peak %u ms, span peak %u ms, work peak %u ms, room %u, "
                                       "drains empty=%llu "
                                       "odd=%llu)",
-                                      (unsigned long long)(RowsDrained - WitnessBase),
-                                      (unsigned)GS_TCP_WITNESS_S, (unsigned long long)EvtTotal,
+                                      (unsigned long long)(RowsDrained - PaceEventBase),
+                                      (unsigned)GS_TCP_PACE_EVENT_S, (unsigned long long)EvtTotal,
                                       (unsigned long long)TlmTotal, (unsigned int)BurstPeak,
                                       (unsigned int)AwayPeakMs, (unsigned int)GapPeekMs,
                                       (unsigned int)WorkPeakMs,
                                       (unsigned int)(GS_TCP_PIPE_DEPTH * 3),
                                       (unsigned long long)Empties, (unsigned long long)OddStops);
-                    WitnessBase = RowsDrained;
-                    WitnessAt   = Now + GS_TCP_WITNESS_S;
+                    PaceEventBase = RowsDrained;
+                    PaceEventAt   = Now + GS_TCP_PACE_EVENT_S;
                 }
             }
         }

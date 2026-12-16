@@ -74,7 +74,7 @@ for v in scenario_vehicles('$SCENARIO', port_base=$PORT_BASE):
     case "$abs" in
         "$REPO"/*) export ORRERY_SCENARIO="/work/${abs#"$REPO"/}" ;;
         "$STATE_DIR"/*) export ORRERY_SCENARIO="/state/${abs#"$STATE_DIR"/}" ;;
-        *) echo "fleet.sh: $SCENARIO is not under the yard's roots ($REPO, $STATE_DIR);" \
+        *) echo "fleet.sh: $SCENARIO is not under orrery's roots ($REPO, $STATE_DIR);" \
                " the world container cannot see it" >&2; exit 2 ;;
     esac
 }
@@ -88,7 +88,7 @@ export_env() {
         _var="$(tr '[:lower:]' '[:upper:]' <<<"$_name")"
         export "${_var}_LINK_CONTACT_FILE=/work/state/sims/${STEM}/${_name}/link_contact"
         # compose mounts this build at the same container path for every vehicle
-        export "ORRERY_PLANE_${_var}=$REPO/cfs_mission/mission/build-$_name"
+        export "ORRERY_BUILD_${_var}=$REPO/cfs_mission/mission/build-$_name"
         _names+="$_name "
     done
     # The mission init service builds exactly these and refuses an empty list.
@@ -108,7 +108,7 @@ export_env() {
     export ORRERY_SIM_EXTRA="$extra"
 }
 
-plane_inventory() {
+build_inventory() {
     # Report which vehicle builds are stale; sets COLD=1 when a build or the image is missing.
     # Call after emit_applist and emit_store: both are provenance stamp inputs.
     local _fact _v _todo="" _flown=""
@@ -125,10 +125,10 @@ plane_inventory() {
         fi
     done
     if [ -n "$_todo" ]; then
-        echo "[${STEM}] planes to build:${_todo}"
+        echo "[${STEM}] builds to build:${_todo}"
         [ -n "$_flown" ] && echo "                    fly as they are:${_flown}"
     else
-        echo "[${STEM}] every plane matches this tree:${_flown}"
+        echo "[${STEM}] every build matches this tree:${_flown}"
     fi
     return 0
 }
@@ -242,7 +242,7 @@ scenario_up() {
     # FRESH_STORE=0 becomes cf/KEEP_STORE, which container-start honours.
     for _fact in "${FLEET[@]}"; do
         _v="${_fact%% *}"
-        bash scripts/store_stage.sh sweep --who "fleet.sh up ${STEM} (plane $_v)" \
+        bash scripts/store_stage.sh sweep --who "fleet.sh up ${STEM} (build $_v)" \
             --scenario "$SCENARIO" --stage "cfs_mission/mission/build-$_v/exe/cpu1/cf" || return 1
     done
     # Remove host camera temp stores no live world owns.
@@ -251,7 +251,7 @@ scenario_up() {
     # On a cold machine the init services build images and firmware first.
     local wait_max=120
     COLD=0
-    plane_inventory
+    build_inventory
     if [ "$COLD" = 1 ]; then
         echo "[${STEM}] cold start: compose is building the images and the mission (once; minutes)"
         wait_max=2400
@@ -266,13 +266,13 @@ scenario_up() {
         read -r name instance downlink uplink _s _l <<<"$fact"
         echo "--- [$name] instance $instance: downlink :$downlink uplink :$uplink ---"
         $COMPOSE up -d "$name" "truth-$name" >/dev/null
-        local booted=0 _ craft_log
+        local booted=0 _ spacecraft_log
         for _ in $(seq 1 "$wait_max"); do
             # Capture first: grep -q on a pipe trips SIGPIPE under pipefail.
             # Require the scenario startup table and gs_tcp on this vehicle's ports.
-            craft_log="$($RUNTIME logs "orrery-$name" 2>&1 || true)"
-            if grep -q "startup table: scenario table" <<<"$craft_log" &&
-                    grep -q "gs_tcp downlink :$downlink uplink :$uplink" <<<"$craft_log"; then
+            spacecraft_log="$($RUNTIME logs "orrery-$name" 2>&1 || true)"
+            if grep -q "startup table: scenario table" <<<"$spacecraft_log" &&
+                    grep -q "gs_tcp downlink :$downlink uplink :$uplink" <<<"$spacecraft_log"; then
                 booted=1
                 break
             fi
@@ -281,7 +281,7 @@ scenario_up() {
                 echo "[$name] container EXITED during boot (rc=$(
                     $RUNTIME inspect -f '{{.State.ExitCode}}' "orrery-$name" 2>/dev/null || echo '?'))," >&2
                 echo "    its last lines:" >&2
-                tail -3 <<<"$craft_log" | sed 's/^/    /' >&2
+                tail -3 <<<"$spacecraft_log" | sed 's/^/    /' >&2
                 break
             fi
             sleep 1
@@ -302,7 +302,7 @@ scenario_up() {
         fi
         echo "[${_v}] ${_line}"
     done
-    echo "[${STEM}] world up (${#FLEET[@]} vehicles, one world, one plane each)"
+    echo "[${STEM}] world up (${#FLEET[@]} vehicles, one world, one build each)"
     echo "         world:  $RUNTIME logs orrery-world"
 }
 
@@ -341,15 +341,15 @@ fleet_down() {
         uv run python -m codegen.emit_store >/dev/null || true
     fi
     # Builds are kept for reuse; report their disk usage.
-    local _plane _planes="" _mb=0
-    for _plane in cfs_mission/mission/build-*/; do
-        [ -d "$_plane" ] || continue
-        _plane="${_plane%/}"
-        _planes+=" ${_plane##*/build-}"
-        _mb=$((_mb + $(du -sm "$_plane" | cut -f1)))
+    local _build _builds="" _mb=0
+    for _build in cfs_mission/mission/build-*/; do
+        [ -d "$_build" ] || continue
+        _build="${_build%/}"
+        _builds+=" ${_build##*/build-}"
+        _mb=$((_mb + $(du -sm "$_build" | cut -f1)))
     done
-    if [ -n "$_planes" ]; then
-        echo "[down] planes on disk:${_planes} (${_mb} MB) - a stale one rebuilds at"
+    if [ -n "$_builds" ]; then
+        echo "[down] builds on disk:${_builds} (${_mb} MB) - a stale one rebuilds at"
         echo "         the next up; 'rm -rf cfs_mission/mission/build-<vehicle>' removes one"
     fi
     # Remove per-vehicle startup tables so a later boot cannot pick up a stale one.
@@ -427,7 +427,7 @@ scenario_from_world() {
 scenario_wait() {
     # Wait for the world to exit, then copy its log, frames and record to
     # state/flights/ (sim/flight_report.py). Returns the world's exit code.
-    local rc _fact _craft=() flight_dir
+    local rc _fact _spacecraft=() flight_dir
     "$RUNTIME" ps -a --filter "name=orrery-world$" --format '{{.Names}}' 2>/dev/null |
         grep -qx orrery-world || {
         echo "fleet.sh wait: no orrery-world container - nothing flew, so nothing to wait for" >&2
@@ -439,9 +439,9 @@ scenario_wait() {
         '' | *[!0-9]*) rc=1 ;;  # no exit code means the container was lost
     esac
     flight_dir="$STATE_DIR/flights/${STEM}-$(date -u +%Y%m%dT%H%M%SZ)"
-    for _fact in "${FLEET[@]}"; do _craft+=(--craft "orrery-${_fact%% *}"); done
+    for _fact in "${FLEET[@]}"; do _spacecraft+=(--spacecraft "orrery-${_fact%% *}"); done
     if ! uv run python -m sim.flight_report --runtime "$RUNTIME" --container orrery-world \
-            --scenario "$SCENARIO" --out "$flight_dir" "${_craft[@]}"; then
+            --scenario "$SCENARIO" --out "$flight_dir" "${_spacecraft[@]}"; then
         echo "[${STEM}] report FAILED - the frame store dies with the container; grab it by hand" >&2
     fi
     echo "[${STEM}] evidence: $flight_dir"

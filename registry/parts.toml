@@ -20,7 +20,7 @@ schema_version = 1
 [[part]]
 name = "gnss"
 display = "GNSS receiver (orbital knowledge)"
-landed = true
+implemented = true
 bskforge_type = "gpsReceiver"
 bsk_output_msg = "transOutMsg"
 zmq_topic = "NAVSTATE"
@@ -62,7 +62,7 @@ epoch = "strict"                       # |skew| > 0.5 s is rejected
 name = "onboard"
 display = "onboard knowledge bundle (wheels/ST/CSS/mag in one frame)"
 kind = "bundle"
-landed = true
+implemented = true
 # Devices whose readings this frame carries. The IMU is not listed: its reading
 # travels in the SENSOR frame.
 bskforge_types = ["reactionWheels", "starTracker", "coarseSunSensor", "magnetometer"]
@@ -88,7 +88,7 @@ coarseSunSensor = 4
 [[part]]
 name = "attitude"
 display = "star tracker (attitude knowledge)"
-landed = true
+implemented = true
 bskforge_type = "starTracker"
 bsk_output_msg = "attitude"
 zmq_topic = "ATTSTATE"
@@ -128,7 +128,7 @@ epoch = "strict"
 [[part]]
 name = "opnav"
 display = "Optical navigation (planet knowledge from rendered images, CAM)"
-landed = true
+implemented = true
 # Present when the vehicle has a [[camera]] section.
 bskforge_type = "camera"
 bsk_output_msg = "opNavOutMsg"
@@ -168,7 +168,7 @@ epoch = "strict"
 [[part]]
 name = "camstate"
 display = "Camera device state (confirmed shutter, rate, captures, store outlet)"
-landed = true
+implemented = true
 bskforge_type = "camera"
 bsk_output_msg = ""                      # sampled from the camera module, not a message
 zmq_topic = "CAMSTATE"
@@ -196,8 +196,8 @@ rate_field = "record_rate"             # a nonzero rate requires a sized [[store
 
 [[part]]
 name = "fuel"
-display = "Fuel tank state (the thermodynamic books, on the bus)"
-landed = true
+display = "Fuel tank state (mass, pressure and temperature, on the bus)"
+implemented = true
 bskforge_type = "fuel_tank"            # [spacecraft.effectors.fuel_tank]; no tank, no frame
 bsk_output_msg = "fuelTankOutMsg"
 zmq_topic = "FUELSTATE"
@@ -217,8 +217,8 @@ subscribers = []                       # no onboard app reads fuel
 
 [[part]]
 name = "contact"
-display = "Ground access result (the horizon's opinion, on the bus)"
-landed = true
+display = "Ground station access (visibility, elevation and range, on the bus)"
+implemented = true
 # No bskforge_type: present when the vehicle references a [[ground_station]].
 bsk_output_msg = "accessOutMsg"          # Basilisk groundLocation; the row carries the union over stations
 zmq_topic = "CONTACTSTATE"
@@ -239,7 +239,7 @@ subscribers = []                       # no onboard app reads contact state
 [[part]]
 name = "sunaspect"
 display = "sun aspect (coarse sun sensor cosines, on the bus)"
-landed = true
+implemented = true
 bskforge_type = "coarseSunSensor"
 bsk_output_msg = "cssDataOutMsg"
 zmq_topic = "SUNASPECT"
@@ -260,8 +260,8 @@ instances = { coarseSunSensor = 4 }    # four cells fit the container
 
 [[part]]
 name = "power"
-display = "electrical budget (battery books, array watts, load sides, on the bus)"
-landed = true
+display = "electrical budget (battery, solar array and loads, on the bus)"
+implemented = true
 bskforge_type = "power"                # [spacecraft.power]; present when a battery is built
 bsk_output_msg = "batPowerOutMsg"
 zmq_topic = "POWERSTATE"
@@ -282,7 +282,7 @@ subscribers = []
 [[part]]
 name = "thermal"
 display = "temperature gauge (one thermometer's report of one node, in Celsius)"
-landed = true
+implemented = true
 bskforge_type = "thermal"              # [spacecraft.thermal]; present when a thermometer is built
 bsk_output_msg = "tempOutMsg"            # gauge reading; the node temperature stays on the truth channel
 zmq_topic = "THERMALSTATE"
@@ -306,7 +306,7 @@ instances = { thermal = 4 }            # cap shared by container, screens and fo
 [[part]]
 name = "hinge"
 display = "hinged appendage (one joint's angle and rate, in degrees)"
-landed = true
+implemented = true
 bskforge_type = "hinge"                # [[spacecraft.hinge]], one entry per joint
 bsk_output_msg = "hingedRigidBodyOutMsg"
 zmq_topic = "HINGESTATE"
@@ -330,8 +330,8 @@ instances = { hinge = 2 }              # cap shared by container, screens and fo
 
 [[part]]
 name = "downlink"
-display = "downlink queue state (bytes waiting, rate moving, counters since t=0)"
-landed = true
+display = "downlink queue state (queued bytes, data rate, cumulative counters)"
+implemented = true
 # No bskforge_type: present when the vehicle declares [[downlinks]].
 bsk_output_msg = "downlinkOutMsg"
 zmq_topic = "DOWNLINKSTATE"
@@ -355,8 +355,8 @@ subscribers = []
 
 [[part]]
 name = "authority"
-display = "effector authority table (who commands each effector, asks vs honoured)"
-landed = true
+display = "effector authority (who commands each effector, requests vs granted)"
+implemented = true
 # No bskforge_type: present when the vehicle mounts a commandable effector.
 zmq_topic = "AUTHORITYSTATE"
 stream_slot = 13

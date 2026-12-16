@@ -30,7 +30,7 @@ def schema_hardware_blocks() -> set[str]:
     return blocks
 
 
-def schema_craft_hardware_blocks() -> set[str]:
+def schema_spacecraft_hardware_blocks() -> set[str]:
     """Return spacecraft-level hardware sections, e.g. ``[spacecraft.power]``.
 
     These are the parts-registry types that are also SpacecraftSection fields.

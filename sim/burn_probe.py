@@ -100,8 +100,8 @@ class BurnLog:
                 "accepted": self.hk.wire_get(pkt, ".BurnCommandsAccepted"),
                 "refused": self.hk.wire_get(pkt, ".BurnCommandsRefused"),
                 "forwarded": self.hk.wire_get(pkt, ".BurnFramesForwarded"),
-                "claimed": struct.unpack_from(
-                    "<d", pkt, self.hk.byte_offset(".BurnImpulseClaimed")
+                "reported": struct.unpack_from(
+                    "<d", pkt, self.hk.byte_offset(".BurnImpulseReported")
                 )[0],
                 "last_force": struct.unpack_from("<d", pkt, self.hk.byte_offset(".LastBurnForceN"))[
                     0
@@ -163,9 +163,9 @@ class LegTracker:
         # Highest burn id already recorded; a frame with a higher id opens a new burn.
         self._closed_through: int = 0
 
-    def declare(self, burn_id: int, claimed_ns: float, claimed_kg: float | None = None) -> None:
+    def declare(self, burn_id: int, reported_ns: float, reported_kg: float | None = None) -> None:
         """Attach the plan's expected impulse and fuel to a burn ordinal."""
-        self.expected[int(burn_id)] = (float(claimed_ns), claimed_kg)
+        self.expected[int(burn_id)] = (float(reported_ns), reported_kg)
 
     def observe(self, latest: Sequence[float]) -> None:
         """Feed one decoded truth frame and close any burn it shows has ended."""
@@ -240,8 +240,8 @@ class LegTracker:
             "ticks_total": end[1],
             "fuel_total": end[2],
             "flags_total": end[3],
-            "claimed_ns": claim[0] if claim else float("nan"),
-            "claimed_kg": claim[1] if claim and claim[1] is not None else float("nan"),
+            "reported_ns": claim[0] if claim else float("nan"),
+            "reported_kg": claim[1] if claim and claim[1] is not None else float("nan"),
             "settled": 1.0,
         }
         self.records[burn_id] = rec
@@ -255,10 +255,10 @@ class LegTracker:
         d_kg = rec["fuel"]
         has_kg = d_kg == d_kg  # NaN when the spacecraft has no tank
         head = f"world applied {d_ns:.2f} N s"
-        if rec["claimed_ns"] == rec["claimed_ns"]:
-            head += f" of {rec['claimed_ns']:.1f} N s"
-        if has_kg and rec["claimed_kg"] == rec["claimed_kg"]:
-            head += f", {rec['claimed_kg']:.4f} kg priced"
+        if rec["reported_ns"] == rec["reported_ns"]:
+            head += f" of {rec['reported_ns']:.1f} N s"
+        if has_kg and rec["reported_kg"] == rec["reported_kg"]:
+            head += f", {rec['reported_kg']:.4f} kg priced"
         fuel = f"{d_kg:.4f} kg spent" if has_kg else "fuel n/a (no tank)"
         if has_kg and d_ns > 0:
             fuel += f", {d_kg * 1e3 / d_ns:.1f} g/N s"
@@ -277,7 +277,7 @@ def burn_packet(
 
 def main(argv: list[str] | None = None) -> int:
     """Run the burn acceptance; returns the process exit code."""
-    ap = argparse.ArgumentParser(description="Rung-1 burn acceptance client")
+    ap = argparse.ArgumentParser(description="Step-1 burn acceptance client")
     ap.add_argument("--instance", type=int, default=0, help="fleet port block to address")
     args = ap.parse_args(argv)
 
@@ -299,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     deadline = time.monotonic() + 420.0
     stage = "sense"
     forwarded_at_stop = 0
-    claimed_at_stop = 0.0
+    reported_at_stop = 0.0
     fails: list[str] = []
     last_pull = 0.0
 
@@ -377,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
                         hk_field(log, "accepted") == 1
                         and hk_field(log, "last_id") == 1
                         and abs(hk_field(log, "last_force") - 3.0) < 1e-12,
-                        f"burn 1 open: claim {hk_field(log, 'claimed'):.1f} N s (accepted=1, id=1)",
+                        f"burn 1 open: {hk_field(log, 'reported'):.1f} N s reported, id=1",
                     )
                     uplink(burn_packet(pkts, 2.0, 5.0, (1.0, 0.0, 0.0)))
                     stage = "refuse-overlap"
@@ -395,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             if stage == "stream":
-                claimed = hk_field(log, "claimed")
+                claimed = hk_field(log, "reported")
                 truth_ok = (
                     truth.latest is not None
                     and truth.latest[TICKS_APPLIED] >= 2
@@ -409,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
                 ):
                     require(
                         abs(truth.latest[IMPULSE] - claimed) <= 4 * 3.0 * TICK_S,
-                        f"two logs rise together: craft claims {claimed:.1f} N s "
+                        f"two logs rise together: spacecraft reports {claimed:.1f} N s "
                         f"({int(hk_field(log, 'forwarded'))} frames, "
                         f"{log.burn_frames_on_downlink} on downlink), "
                         f"world applied {truth.latest[IMPULSE]:.1f} N s "
@@ -428,11 +428,11 @@ def main(argv: list[str] | None = None) -> int:
                     and hk_field(log, "forwarded") >= 3
                 ):
                     forwarded_at_stop = int(hk_field(log, "forwarded"))
-                    claimed_at_stop = hk_field(log, "claimed")
+                    reported_at_stop = hk_field(log, "reported")
                     require(
                         True,
                         f"BURNSTOP honored: burn 1 stopped at {forwarded_at_stop} frames, "
-                        f"{claimed_at_stop:.1f} N s claimed (10 s quota cut short)",
+                        f"{reported_at_stop:.1f} N s reported (10 s quota cut short)",
                     )
                     uplink(build_cmd(fcs_cmd.msgid, BURNSTOP_FC))
                     stage = "stop-idle"
@@ -480,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
                     and hk_field(log, "burn_state") == 0
                 ):
                     applied = truth.latest[IMPULSE]
-                    claimed_total = hk_field(log, "claimed")
+                    reported_total = hk_field(log, "reported")
                     saturated_ticks = truth.latest[TICKS_SATURATED]
                     applied_ticks = truth.latest[TICKS_APPLIED]
                     require(
@@ -489,8 +489,8 @@ def main(argv: list[str] | None = None) -> int:
                         f"(fcs capped nonsense, not the simulation - as designed)",
                     )
                     require(
-                        abs(applied - claimed_total) > 0.5 * MAX_NOZZLE_N,
-                        f"the logs DIVERGE honestly: craft claims {claimed_total:.1f} N s, "
+                        abs(applied - reported_total) > 0.5 * MAX_NOZZLE_N,
+                        f"the logs DIVERGE: spacecraft reports {reported_total:.1f} N s, "
                         f"world applied {applied:.1f} N s over {int(applied_ticks)} ticks",
                     )
                     require(
@@ -509,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"burn summary: downlink burn frames={log.burn_frames_on_downlink}, "
         f"HK forwarded={int(hk_field(log, 'forwarded'))} "
-        f"claimed={hk_field(log, 'claimed'):.1f} N s, "
+        f"reported={hk_field(log, 'reported'):.1f} N s, "
         f"truth applied={truth.latest[IMPULSE] if truth.latest else -1:.1f} N s "
         f"saturated={int(truth.latest[TICKS_SATURATED]) if truth.latest else -1}"
     )
@@ -519,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {line}")
         return 1
     print(
-        "BURN BENCH OK: quota limits, per-tick stream, apply-once truth, honest divergence",
+        "BURN BENCH OK: quota limits, per-tick stream, apply-once truth, reported vs applied",
         flush=True,
     )
     return 0

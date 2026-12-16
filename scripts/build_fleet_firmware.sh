@@ -9,18 +9,18 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 
-# "<scenario> <vehicle>": `mission` flies chief, `planes` flies chief and deputy.
-PLANES=(
+# "<scenario> <vehicle>": `mission` flies chief, `fleet-firmware` flies chief and deputy.
+FIRMWARE_BUILDS=(
     "sim/scenarios/camera_downlink.toml chief"
     "sim/scenarios/pair_cam.toml deputy"
 )
 
-for spec in "${PLANES[@]}"; do
+for spec in "${FIRMWARE_BUILDS[@]}"; do
     scenario="${spec%% *}"
-    bird="${spec##* }"
-    echo "[plane] $bird: build list and recorder sizes from $scenario"
-    uv run python -m codegen.emit_applist --scenario "$scenario" --vehicle "$bird"
+    vehicle="${spec##* }"
+    echo "[firmware] $vehicle: build list and recorder sizes from $scenario"
+    uv run python -m codegen.emit_applist --scenario "$scenario" --vehicle "$vehicle"
     uv run python -m codegen.emit_store --scenario "$scenario"
-    ORRERY_VEHICLE="$bird" bash "$REPO/scripts/mission_build.sh"
-    ORRERY_VEHICLE="$bird" bash "$REPO/scripts/firmware.sh" check
+    ORRERY_VEHICLE="$vehicle" bash "$REPO/scripts/mission_build.sh"
+    ORRERY_VEHICLE="$vehicle" bash "$REPO/scripts/firmware.sh" check
 done

@@ -34,7 +34,7 @@ def test_a_recording_vehicle_lands_its_recorder(tmp_path: Path) -> None:
     """A recording scenario's header has a row with its vehicle and both bounds."""
     header = write_header(FORMATION_CAMERA, tmp_path / "orrery_store.h").read_text()
     assert '{"chief", "cam", 67108864ULL, 512U}' in header
-    assert "Landed for formation_camera.toml: 1 recorder row(s)" in header
+    assert "Written for formation_camera.toml: 1 recorder row(s)" in header
 
 
 def test_two_cameras_share_the_one_row_they_declare(tmp_path: Path) -> None:
@@ -87,7 +87,7 @@ def test_the_union_default_claims_no_recorder() -> None:
     assert "no vehicle claims a recorder" in header
 
 
-def test_the_yard_check_lands_the_sizes_and_clears_them_on_the_way_down() -> None:
+def test_the_stack_check_lands_the_sizes_and_clears_them_on_the_way_down() -> None:
     """fleet.sh writes the header on `up` and rewrites it empty on `down`.
 
     `down` keeps the file so a direct cmake build has `orrery_store.h` to include.

@@ -41,21 +41,21 @@ def check_entries() -> list[dict[str, str]]:
 def test_the_table_is_not_empty_or_hollow() -> None:
     """CHECKS has at least eight entries with descriptions, in offline/build/live tiers.
 
-    The live tier is exactly `mission` (one vehicle through all capabilities) and `planes`
+    The live tier is exactly `mission` (one vehicle through all capabilities) and `fleet-firmware`
     (each vehicle boots its own binary).
     """
     checks = check_entries()
-    assert len(checks) >= 8, f"the ladder lost entries: {len(checks)} checks"
+    assert len(checks) >= 8, f"the sequence lost entries: {len(checks)} checks"
     for check in checks:
         assert check["proves"], f"{check['name']}: a check that proves nothing is a sleep"
         assert check["cmd"], f"{check['name']}: no command"
     assert {g["tier"] for g in checks} == {"offline", "build", "live"}, (
-        "the ladder schedules in exactly three tiers; a fifth would be work that no "
+        "the sequence schedules in exactly three tiers; a fifth would be work that no "
         "test knows to run and no map knows to owe"
     )
     live = [g["name"] for g in checks if g["tier"] == "live"]
-    assert live == ["mission", "planes"], (
-        f"the live tier is the mission and the planes bench, found {live}"
+    assert live == ["mission", "fleet-firmware"], (
+        f"the live tier is the mission and the fleet-firmware check, found {live}"
     )
 
 
@@ -172,7 +172,7 @@ def test_every_live_check_names_the_driver_it_runs() -> None:
             )
 
 
-def test_a_second_ladder_is_refused_before_it_runs_anything(
+def test_a_second_sequence_is_refused_before_it_runs_anything(
     tmp_path: Path,
 ) -> None:
     """A second runner exits 2 while another holds the lock, naming the lock file.
@@ -191,16 +191,16 @@ def test_a_second_ladder_is_refused_before_it_runs_anything(
             timeout=120,
             env={**os.environ, "VERIFY_LOCK": str(lock)},
         )
-        assert done.returncode == 2, f"a second ladder ran anyway: {done.stdout[:200]}"
-        assert "another ladder" in done.stderr, done.stderr[:200]
+        assert done.returncode == 2, f"a second sequence ran anyway: {done.stdout[:200]}"
+        assert "another sequence" in done.stderr, done.stderr[:200]
         assert str(lock) in done.stderr, "the refusal names a different lock than it holds"
-        assert "=== orrery checks" not in done.stdout, "the refused ladder reached the plan"
+        assert "=== orrery checks" not in done.stdout, "the refused sequence reached the plan"
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
 
 
-def test_no_mirror_reaches_for_the_running_ladders_lock() -> None:
+def test_no_mirror_reaches_for_the_running_sequences_lock() -> None:
     """No test references the runner's default lock path.
 
     A live-tier run holds that lock while running the test suite, so a test taking it would hang.
@@ -211,4 +211,4 @@ def test_no_mirror_reaches_for_the_running_ladders_lock() -> None:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
         if DEFAULT_LOCK.search(line)
     ]
-    assert not offenders, f"a mirror would queue behind the ladder running it: {offenders}"
+    assert not offenders, f"a mirror would queue behind the sequence running it: {offenders}"

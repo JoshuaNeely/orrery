@@ -8,7 +8,7 @@
 # 0.2 rad field). Deputy leads by 0.008 m/s along track, about 0.2 px/s on the
 # image Y axis. Both start on the sunlit +X side.
 [simulation]
-name = "orrery formation camera (sister vehicle in the chief's frame)"
+name = "orrery formation camera (other vehicle in the chief's frame)"
 duration = 180.0
 
 [simulation.dt]

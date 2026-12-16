@@ -140,7 +140,7 @@ def test_the_node_is_a_moving_state_and_not_a_cold_soaked_constant(tmp_path: Pat
     assert span >= CEILING, f"the panel moved {span:.2f} C: the pair grades a constant"
 
 
-def test_a_craft_that_says_nothing_about_degrees_builds_no_thermal(tmp_path: Path) -> None:
+def test_a_spacecraft_that_says_nothing_about_degrees_builds_no_thermal(tmp_path: Path) -> None:
     """Without ``[spacecraft.thermal]`` no thermal module is built.
 
     Declaring a panel adds the node, the gauge and the eclipse module that ``sensorThermal`` needs.

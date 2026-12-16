@@ -22,7 +22,7 @@
 #   bash scripts/fleet.sh link-contact chief <enforce|force-link> [note]
 #   bash scripts/fleet.sh status sim/scenarios/<sim>.toml   # link per vehicle
 #
-# Out of contact the craft is not told (a real radio blackout is silent
+# Out of contact the spacecraft is not told (a real radio blackout is silent
 # onboard too), and commands sent from COSMOS time out with no answer - the
 # same result, seen from the ground as lost packets.
 

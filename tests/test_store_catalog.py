@@ -42,11 +42,11 @@ def test_both_walks_skip_store_internals() -> None:
 def test_the_report_is_written_before_the_delete() -> None:
     """The EOT handler writes the catalog before evicting a file."""
     text = LINK_C.read_text()
-    start = text.index("static void BSK_Link_WitnessEot")
+    start = text.index("static void BSK_Link_RecordEot")
     body = text[start : text.index("\nstatic ", start + 10)]
     wrote = body.find("BSK_Link_CatalogWrite()")
     evicted = body.find("BSK_Link_StoreEvictOne()")
-    assert wrote != -1 and evicted != -1, "the EOT witness no longer persists or spends reports"
+    assert wrote != -1 and evicted != -1, "the EOT monitor no longer persists or spends reports"
     assert wrote < evicted, "a report deleted before it was written can survive nothing"
 
 
@@ -71,7 +71,7 @@ def test_the_fleet_check_boots_every_world_on_an_empty_store() -> None:
     """
     fleet = (REPO / "scripts" / "fleet.sh").read_text(encoding="utf-8")
     assert '--stage "cfs_mission/mission/build-$_v/exe/cpu1/cf"' in fleet, (
-        "the sweep is not aimed at each bird's own plane"
+        "the sweep is not aimed at each vehicle's own build"
     )
     assert re.search(r"store_stage\.sh sweep", fleet), (
         "fleet.sh no longer sweeps the store stage inside up"

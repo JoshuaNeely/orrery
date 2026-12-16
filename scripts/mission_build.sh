@@ -42,7 +42,7 @@ fi
 RUN_ARGS=()
 if [ -n "${ORRERY_VEHICLE:-}" ]; then
     if ! [[ "$ORRERY_VEHICLE" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
-        echo "mission_build: ORRERY_VEHICLE=$ORRERY_VEHICLE names no plane" \
+        echo "mission_build: ORRERY_VEHICLE=$ORRERY_VEHICLE names no build" \
             "(lowercase alphanumerics, - and _)" >&2
         exit 2
     fi

@@ -47,18 +47,18 @@ def build_bodies(path: Path) -> list[fz.ForgeBody]:
 def test_the_camera_world_builds_its_estimators() -> None:
     """A [[camera]] block builds the full estimator chain: camera -> limb -> horizon."""
     (body,) = build_bodies(CAMERA_SCENARIO)
-    assert body.has_sim_opnav, "[[camera]] on this craft built no estimators"
+    assert body.has_sim_opnav, "[[camera]] on this spacecraft built no estimators"
     assert body._cameras, "the simulation mounted no camera chain"
     camera_id, module, horizon, _, recorder, image_recorder, store = body._cameras[0]
     assert camera_id == 1
-    assert store is None, "this sim says no record_rate: an outlet would be a lie"
+    assert store is None, "this sim declares no record_rate, so no store outlet is built"
     assert module is not None, "the config path writes through this handle"
     assert horizon.planetTarget == fz.OPNAV_PLANET_TARGET == 2, (
         "Earth's celestial index is what the scene's limb findings carry;"
         " another index silently navigates by a different body's radius"
     )
     assert recorder is not None, "the knowledge output was never recorded"
-    assert image_recorder is not None, "the captured witness was never wired"
+    assert image_recorder is not None, "the captured monitor was never wired"
     assert body.sim_time_s == 0.0  # built, never run
 
 
@@ -97,7 +97,7 @@ def test_a_declared_estimator_replaces_the_truth_pass() -> None:
     """A declared estimator feeds the camera's horizon attitude, and no truth pass is mounted."""
     ctx, bodies = build_world(LUNAR_PAIR_SCENARIO)
     (deputy,) = [body for body in bodies if body._cameras]
-    assert deputy.name == "deputy", "the camera of this scenario moved craft"
+    assert deputy.name == "deputy", "the camera of this scenario moved spacecraft"
     _, _, horizon, att_src, *_ = deputy._cameras[0]
     ukf = ctx.modules_by_tag["deputy_ukf"]
     assert horizon.attInMsg.isSubscribedTo(ukf.navStateOutMsg)
@@ -154,12 +154,12 @@ def test_the_camstate_frame_reports_the_device_as_built() -> None:
     frame = decode_cam_state(payload)
     assert (frame.sim_time_s, frame.frame) == (1.0, 1)
     assert frame.camera_id == 1
-    assert frame.snapshots == 0, "no pulse was ever asked; the delivery witness must sit at zero"
+    assert frame.snapshots == 0, "no pulse was ever asked; the delivery monitor must sit at zero"
     assert camera_body._cameras
     module = camera_body._cameras[0][1]
     assert frame.shutter == int(module.cameraIsOn), "the frame is the module, not an opinion"
     assert frame.render_rate_s == pytest.approx(module.renderRate / 1e9)
-    assert frame.captured == 0, "nothing rendered yet; a default capture would be a lie"
+    assert frame.captured == 0, "nothing rendered yet, so no capture is reported"
     assert frame.frames_recorded == 0, "a nav-only camera records nothing"
 
 
@@ -368,7 +368,7 @@ def test_a_two_camera_sim_streams_every_camera_in_order() -> None:
 
     assert body.store_active, "both cameras record_rate > 0: the outlets exist"
     body.apply_cam_config(CamConfig(2.0, 20, 9, 1, 5.0))  # camera 9 not mounted
-    assert body._cam_stats["refused_id"] == 1, "the bird answered for an camera it does not own"
+    assert body._cam_stats["refused_id"] == 1, "the vehicle answered for an camera it does not own"
     body.apply_cam_config(CamConfig(3.0, 30, 2, 1, 5.0))
     assert cam2[1].renderRate == 5_000_000_000
     assert cam1[1].renderRate == 2_000_000_000, "a command for camera 2 edited camera 1"
@@ -383,7 +383,7 @@ def test_the_cam_config_frame_round_trips_through_the_schema() -> None:
     cfg = decode_cam_config(payload)
     assert (cfg.sim_time_s, cfg.frame, cfg.camera_id) == (3.5, 42, 1)
     assert cfg.shutter == 0 and cfg.render_rate_s == pytest.approx(4.25)
-    assert cfg.pulse == 0, "steady config must not smuggle a shutter pulse"
+    assert cfg.pulse == 0, "steady config must not smuggle a capture trigger"
 
 
 def test_cam_frames_apply_between_ticks_and_never_open_the_barrier() -> None:
@@ -453,7 +453,7 @@ def test_the_driver_keeps_no_startup_window_for_the_renderer() -> None:
     )
     fz_src = inspect.getsource(fz)
     assert "_await_renderer" not in fz_src, (
-        "the renderer starts with the yard; nothing waits on its port"
+        "the renderer starts with the stack; nothing waits on its port"
     )
     assert "BSKFORGE_VIZ_WAIT_FILE" not in fz_src, "no sentinel: the patient player needs no clock"
 
@@ -498,12 +498,12 @@ def test_the_formation_camera_holds_the_other_vehicle_on_the_boresight() -> None
     rc = math.dist(chief["orbit"]["rv"]["position"], [0.0, 0.0, 0.0])
     rd = math.dist(deputy["orbit"]["rv"]["position"], [0.0, 0.0, 0.0])
     assert rc - rd == pytest.approx(100.0, abs=0.5), "the formation IS a 100 m hover"
-    for craft in (chief, deputy):
-        pos = craft["orbit"]["rv"]["position"]
-        vel = craft["orbit"]["rv"]["velocity"]
+    for spacecraft in (chief, deputy):
+        pos = spacecraft["orbit"]["rv"]["position"]
+        vel = spacecraft["orbit"]["rv"]["velocity"]
         r = math.dist(pos, [0.0, 0.0, 0.0])
         v = math.dist(vel, [0.0, 0.0, 0.0])
-        assert v == pytest.approx(math.sqrt(mu / r), rel=2e-3), f"{craft['name']} falls"
+        assert v == pytest.approx(math.sqrt(mu / r), rel=2e-3), f"{spacecraft['name']} falls"
         assert abs(sum(p * w for p, w in zip(pos, vel, strict=True))) / (r * v) < 2e-3
 
     sigma = chief["attitude"]["initial"]["sigma_BN"]
@@ -519,7 +519,7 @@ def test_the_formation_camera_holds_the_other_vehicle_on_the_boresight() -> None
     vc = math.dist(chief["orbit"]["rv"]["velocity"], [0.0, 0.0, 0.0])
     vd = math.dist(deputy["orbit"]["rv"]["velocity"], [0.0, 0.0, 0.0])
     crawl = (vd - vc) * px_per_m
-    assert 0.12 <= crawl <= 0.35, "the pixel witness expects a ~0.2 px/s crawl"
+    assert 0.12 <= crawl <= 0.35, "the pixel monitor expects a ~0.2 px/s crawl"
 
 
 def test_every_recording_vehicle_declares_its_recorder() -> None:

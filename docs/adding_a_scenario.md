@@ -104,7 +104,7 @@ Each spacecraft flies firmware built for it at
 `cfs_mission/mission/build-<vehicle>`, mounted over its container's build
 path, and is checked against its own provenance stamp. The init service
 refuses an empty vehicle list, so starting compose without `fleet.sh` fails
-instead of building the wrong firmware. `scripts/planes_proof.sh` checks this
+instead of building the wrong firmware. `scripts/check_fleet_firmware.sh` checks this
 from inside the running containers.
 
 `down` removes the per-scenario build fragments and resets the store header.

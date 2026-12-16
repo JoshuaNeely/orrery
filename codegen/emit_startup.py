@@ -158,7 +158,7 @@ def select_apps(
         with scenario.open("rb") as fh:
             doc = tomllib.load(fh)
         mounted = _vehicle_mounted_types(doc, vehicle)
-        if not any(craft.get("name") == vehicle for craft in doc.get("spacecraft", [])):
+        if not any(spacecraft.get("name") == vehicle for spacecraft in doc.get("spacecraft", [])):
             raise StartupTableError(f"{scenario.name}: no [[spacecraft]] named {vehicle!r}")
         woken = declared_apps(parts, mounted)
         selected = [row for row in apps if row.baseline or row.name in woken]
@@ -194,7 +194,7 @@ def table_path(out_dir: Path, vehicle: str) -> Path:
     return out_dir / f"cfe_es_startup.{vehicle}.scr"
 
 
-def write_yard(out_dir: Path, scenario: Path, vehicles: list[str] | None = None) -> list[Path]:
+def write_tables(out_dir: Path, scenario: Path, vehicles: list[str] | None = None) -> list[Path]:
     """Write every vehicle's startup table after deleting stale ones from the directory.
 
     ``vehicles`` limits writing to those vehicles; fleet.sh writes each into its
@@ -204,44 +204,46 @@ def write_yard(out_dir: Path, scenario: Path, vehicles: list[str] | None = None)
     for stale in out_dir.glob("cfe_es_startup.*.scr"):
         stale.unlink()
     apps, parts = load_apps(), load_registry()
-    crafts = scenario_vehicles(scenario)
+    selected = scenario_vehicles(scenario)
     if vehicles is not None:
-        names = {c.name for c in crafts}
+        names = {c.name for c in selected}
         for want in vehicles:
             if want not in names:
                 raise StartupTableError(f"{scenario.name}: no [[spacecraft]] named {want!r}")
-        crafts = [c for c in crafts if c.name in set(vehicles)]
+        selected = [c for c in selected if c.name in set(vehicles)]
     written = []
-    for craft in crafts:
-        path = table_path(out_dir, craft.name)
-        path.write_text(startup_table(apps, parts, scenario, craft.name), encoding="utf-8")
+    for vehicle in selected:
+        path = table_path(out_dir, vehicle.name)
+        path.write_text(startup_table(apps, parts, scenario, vehicle.name), encoding="utf-8")
         written.append(path)
     return written
 
 
-def check_yard(out_dir: Path, scenario: Path, vehicles: list[str] | None = None) -> list[str]:
+def check_tables(out_dir: Path, scenario: Path, vehicles: list[str] | None = None) -> list[str]:
     """Recompute every written table and return a message for each mismatch.
 
     With ``vehicles``, a table for any other vehicle in the directory is also reported.
     """
     apps, parts = load_apps(), load_registry()
-    crafts = scenario_vehicles(scenario)
+    selected = scenario_vehicles(scenario)
     if vehicles is not None:
-        crafts = [c for c in crafts if c.name in set(vehicles)]
+        selected = [c for c in selected if c.name in set(vehicles)]
     problems = []
-    for craft in crafts:
-        path = table_path(out_dir, craft.name)
-        want = startup_table(apps, parts, scenario, craft.name)
+    for vehicle in selected:
+        path = table_path(out_dir, vehicle.name)
+        want = startup_table(apps, parts, scenario, vehicle.name)
         if not path.exists():
-            problems.append(f"{path.name}: not landed (boot would fall back to the image default)")
+            problems.append(f"{path.name}: not written (boot would fall back to the image default)")
         elif path.read_text(encoding="utf-8") != want:
             problems.append(f"{path.name}: stale - it does not match the scenario's declaration")
     extra = sorted(
         p
         for p in out_dir.glob("cfe_es_startup.*.scr")
-        if p.stem.removeprefix("cfe_es_startup.") not in {c.name for c in crafts}
+        if p.stem.removeprefix("cfe_es_startup.") not in {c.name for c in selected}
     )
-    problems.extend(f"{p.name}: table for a vehicle this yard must not carry here" for p in extra)
+    problems.extend(
+        f"{p.name}: table for a vehicle this checkout must not carry here" for p in extra
+    )
     return problems
 
 
@@ -257,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
         "--write", type=Path, metavar="DIR", help="write per-vehicle tables (run by fleet.sh up)"
     )
     parser.add_argument(
-        "--check", type=Path, metavar="DIR", help="recompute and compare the landed tables"
+        "--check", type=Path, metavar="DIR", help="recompute and compare the written tables"
     )
     args = parser.parse_args(argv)
 
@@ -266,13 +268,13 @@ def main(argv: list[str] | None = None) -> int:
             if not args.scenario:
                 raise StartupTableError("--write needs --scenario: a union has no vehicles")
             only = [args.vehicle] if args.vehicle else None
-            for path in write_yard(args.write, args.scenario, only):
-                print(f"landed {path}")
+            for path in write_tables(args.write, args.scenario, only):
+                print(f"wrote {path}")
             return 0
         if args.check:
             if not args.scenario:
                 raise StartupTableError("--check needs --scenario")
-            problems = check_yard(
+            problems = check_tables(
                 args.check, args.scenario, [args.vehicle] if args.vehicle else None
             )
             for line in problems:

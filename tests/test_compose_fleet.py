@@ -95,7 +95,7 @@ def test_the_overlay_names_the_env_the_launcher_exports(tmp_path: Path) -> None:
     text = overlay_text(scenario_vehicles(_scenario(tmp_path, "sparrow")))
     for var in ("SPARROW_TLM", "SPARROW_UPLINK", "SPARROW_SENSOR", "SPARROW_CMD"):
         assert f"${{{var}:-}}" in text, f"overlay lost the launcher's {var}"
-    assert "ORRERY_PLANE_SPARROW" in text  # per-vehicle build mount, as for chief
+    assert "ORRERY_BUILD_SPARROW" in text  # per-vehicle build mount, as for chief
 
 
 @pytest.mark.parametrize(
@@ -116,7 +116,7 @@ def test_bad_names_refuse_with_a_sentence(tmp_path: Path, name: str, phrase: str
         unknown(scenario_vehicles(scen))
 
 
-def test_a_digit_first_name_is_a_legal_bird(tmp_path: Path) -> None:
+def test_a_digit_first_name_is_a_legal_vehicle(tmp_path: Path) -> None:
     """`9lives` starts with a digit and is a legal service name."""
     strangers = unknown(scenario_vehicles(_scenario(tmp_path, "9lives")))
     assert [v.name for v in strangers] == ["9lives"]

@@ -385,8 +385,8 @@ def grade_recording(path: str | Path, duration_s: float | None = None) -> str:
                 continue
             d = sum((a - b) ** 2 for a, b in zip(r0, r1, strict=True)) ** 0.5
             if d > MOVED_MIN_M:
-                moved = f", craft '{name}' moved {d / 1e3:.1f} km"
-    assert moved, "no craft moved: a frozen world is not a recording"
+                moved = f", spacecraft '{name}' moved {d / 1e3:.1f} km"
+    assert moved, "no spacecraft moved: a frozen world is not a recording"
     return (
         f"{len(frames)} frames, sim time {times[0]:.2f}..{times[-1]:.2f} s"
         f" (span {span:.1f} s){moved}"
@@ -437,7 +437,7 @@ def _renderer_stamp() -> dict[str, str]:
     return {
         "name": "unknown",
         "version": "unknown",
-        "note": "no renderer record: the yard staged no generator for this world",
+        "note": "no renderer record: the stack staged no generator for this world",
     }
 
 
@@ -465,7 +465,7 @@ def write_manifest(
             "scenario_sha256": hashlib.sha256(scenario.read_bytes()).hexdigest(),
             "duration_s": duration_s,
             "basilisk": bsk_version,
-            "yard": _git_stamp(),
+            "orrery": _git_stamp(),
         },
         "renderer": _renderer_stamp(),
     }
@@ -490,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("recording", type=Path)
     g.add_argument("--duration", type=float, default=None, help="the run's sim window [s]")
     g.add_argument("--no-manifest", action="store_true", help="skip the sidecar's rules")
-    r = sub.add_parser("repair", help="rewrite a tape as conforming records (dropped bodies)")
+    r = sub.add_parser("repair", help="rewrite a recording as conforming records (dropped bodies)")
     r.add_argument("recording", type=Path)
     r.add_argument("--out", type=Path, default=None, help="where to write it (default: in place)")
     args = ap.parse_args(argv)
@@ -529,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             side = (
                 f"; manifest basilisk {m['world']['basilisk']}, "
-                f"{m['renderer']['name']} {m['renderer']['version']}, yard {m['world']['yard']}"
+                f"{m['renderer']['name']} {m['renderer']['version']}, orrery {m['world']['orrery']}"
             )
             if args.duration is not None and not m["recording"]["completed"]:
                 print("VIZ RECORD FAIL: the world says its run did not complete", file=sys.stderr)

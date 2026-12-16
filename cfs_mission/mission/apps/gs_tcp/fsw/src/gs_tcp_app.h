@@ -38,7 +38,7 @@ _Static_assert(GS_TCP_PIPE_DEPTH <= OS_QUEUE_MAX_DEPTH,
 #define GS_TCP_BURST_WRN    16
 
 /** Seconds between periodic pacing-record events. */
-#define GS_TCP_WITNESS_S 30
+#define GS_TCP_PACE_EVENT_S 30
 
 /** Rows forwarded per loop pass before the sockets get the turn. */
 #define GS_TCP_DRAIN_MAX (GS_TCP_PIPE_DEPTH + 1)

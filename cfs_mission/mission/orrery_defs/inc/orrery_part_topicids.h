@@ -24,16 +24,16 @@
 /* part: camstate - Camera device state (confirmed shutter, rate, captures, store outlet) */
 #define CFE_MISSION_BSK_LINK_CAM_STATE_TLM_TOPICID 211
 
-/* part: fuel - Fuel tank state (the thermodynamic books, on the bus) */
+/* part: fuel - Fuel tank state (mass, pressure and temperature, on the bus) */
 #define CFE_MISSION_BSK_LINK_FUEL_STATE_TLM_TOPICID 216
 
-/* part: contact - Ground access result (the horizon's opinion, on the bus) */
+/* part: contact - Ground station access (visibility, elevation and range, on the bus) */
 #define CFE_MISSION_BSK_LINK_CONTACT_STATE_TLM_TOPICID 218
 
 /* part: sunaspect - sun aspect (coarse sun sensor cosines, on the bus) */
 #define CFE_MISSION_BSK_LINK_SUN_ASPECT_TLM_TOPICID 219
 
-/* part: power - electrical budget (battery books, array watts, load sides, on the bus) */
+/* part: power - electrical budget (battery, solar array and loads, on the bus) */
 #define CFE_MISSION_BSK_LINK_POWER_STATE_TLM_TOPICID 220
 
 /* part: thermal - temperature gauge (one thermometer's report of one node, in Celsius) */
@@ -42,10 +42,10 @@
 /* part: hinge - hinged appendage (one joint's angle and rate, in degrees) */
 #define CFE_MISSION_BSK_LINK_HINGE_STATE_TLM_TOPICID 223
 
-/* part: downlink - downlink queue state (bytes waiting, rate moving, counters since t=0) */
+/* part: downlink - downlink queue state (queued bytes, data rate, cumulative counters) */
 #define CFE_MISSION_BSK_LINK_DOWNLINK_STATE_TLM_TOPICID 224
 
-/* part: authority - effector authority table (who commands each effector, asks vs honoured) */
+/* part: authority - effector authority (who commands each effector, requests vs granted) */
 #define CFE_MISSION_BSK_LINK_AUTHORITY_STATE_TLM_TOPICID 226
 
 #endif /* ORRERY_PART_TOPICIDS_H */

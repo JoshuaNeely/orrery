@@ -54,11 +54,11 @@ static const OrreryStoreRow_t OrreryStore_Rows[] = {{
 
 _UNION_NOTE = """ *
  * No scenario was named when this landed, so no vehicle claims a recorder.
- * A yard that boots a scenario gets this file rewritten by scripts/fleet.sh
+ * A stack that boots a scenario gets this file rewritten by scripts/fleet.sh
  * before the image builds."""
 
 _ROW_NOTE = """ *
- * Landed for {scenario}: {count} recorder row(s). The outlets that write
+ * Written for {scenario}: {count} recorder row(s). The outlets that write
  * these bytes are declared in the same file that sizes the store."""
 
 
@@ -187,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.scenario and not args.scenario.exists():
             raise StoreConfigError(f"no such scenario: {args.scenario}")
         landed = write_header(args.scenario, args.out)
-        print(f"landed {landed.relative_to(REPO)}")
+        print(f"wrote {landed.relative_to(REPO)}")
         return 0
     except StoreConfigError as exc:
         print(f"emit_store: {exc}", file=sys.stderr)

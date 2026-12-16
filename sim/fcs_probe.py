@@ -174,8 +174,8 @@ def applied_event_later(client: GroundClient, log: FrameLog, window_s: float = 3
             )
     return (
         f" - nothing in the next {window_s:g} s and {len(log.evs_events) - before} further event "
-        f"rows: LOST between the craft and the ground (FCS events this side: {fcs_ids[-6:]}); "
-        "check the craft console for CFE_SB 'Pipe Overflow' on GS_TCP.TlmPipe"
+        f"rows: LOST between the spacecraft and the ground (FCS events this side: {fcs_ids[-6:]}); "
+        "check the spacecraft console for CFE_SB 'Pipe Overflow' on GS_TCP.TlmPipe"
     )
 
 
@@ -197,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=0,
         help="stamp SET_GAIN with this ABSOLUTE sim frame: the client sends with "
-        "one frame of lead and the craft enters the gain on the sensor frame at "
+        "one frame of lead and the spacecraft enters the gain on the sensor frame at "
         "or past the stamp (the lessons: unanchored, the send rode the 7.8 s "
         "FCS_HK poll PHASE - a container-boot artifact; unstamped, arrival "
         "decided whether the retune rode that frame's torque or the next "

@@ -37,7 +37,7 @@ from sim.burn_probe import (
 )
 from sim.fleet import ports
 from sim.ground_probe import CFS, MISSION_DEFS, GroundClient, build_cmd
-from sim.hohmann_ats import GAP, RUNG_WAIT, said
+from sim.hohmann_ats import GAP, STEP_WAIT, said
 from sim.pointing import MU, pointing_angle_rad
 from sim.scheduled_flight import sc_start_ats, tbl_abort, tbl_activate, tbl_load, tbl_validate
 
@@ -57,10 +57,10 @@ ATS_FILE = "sc_ats_rendz.tbl"  # flight software limits the name to 19 chars
 
 
 @dataclass
-class TableRung:
+class TableStep:
     """One step of the table-load sequence: expected event text, command, failure text.
 
-    Separate from ``hohmann_ats.Rung`` because that class loads Hohmann's table file.
+    Separate from ``hohmann_ats.Step`` because that class loads Hohmann's table file.
     """
 
     words: tuple[str, ...]
@@ -82,44 +82,44 @@ class TableRung:
             client.send_packet(tbl_abort(tbl, ATS_NAME))
 
 
-def build_ladder(n_cmds: int, n_bytes: int) -> tuple[dict[str, TableRung], dict[str, str]]:
+def build_sequence(n_cmds: int, n_bytes: int) -> tuple[dict[str, TableStep], dict[str, str]]:
     """Table-load steps for this mission's ATS image and the step order.
 
     Validation requires this image's command and byte counts, so a stale table left
     in /cf by another scenario cannot pass.
     """
-    rungs: dict[str, TableRung] = {
-        "load": TableRung(
+    steps: dict[str, TableStep] = {
+        "load": TableStep(
             ("Successful load into working buffer",),
             "the table service never took an image CFDP proved arrived",
             enter="load",
             stuck="already in progress",
         ),
-        "validate": TableRung(
+        "validate": TableStep(
             (f"Verify ATS Table: command count = {n_cmds}, byte count = {n_bytes}",),
             f"SC's validator never spoke this mission's counts ({n_cmds} commands, "
             f"{n_bytes} bytes): a different /cf file answered - the shared shelf "
             "keeps every mission's last upload, so the counts ARE the identity",
             enter="validate",
         ),
-        "activate": TableRung(
+        "activate": TableStep(
             ("Successfully Updated",),
             "the validated image never became the running table",
             enter="activate",
         ),
-        "abort": TableRung(
+        "abort": TableStep(
             ("Table Load Aborted for",),
             "the refused load was never withdrawn",
             enter="abort",
         ),
     }
-    ladder_next = {
+    sequence_next = {
         "load": "validate",
         "validate": "activate",
         "activate": "start-wait",
         "abort": "load",
     }
-    return rungs, ladder_next
+    return steps, sequence_next
 
 
 # 80% of the camera's 0.025 rad half-FOV.
@@ -263,7 +263,7 @@ class Watch:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the rendezvous scenario and check it; returns the process exit code."""
-    ap = argparse.ArgumentParser(description="ground plan and results for the RENDEZVOUS rung")
+    ap = argparse.ArgumentParser(description="ground plan and results for the RENDEZVOUS step")
     ap.add_argument("--instance", type=int, default=0, help="the chaser's fleet port block")
     ap.add_argument("--target-instance", type=int, default=1, help="the deputy's truth block")
     ap.add_argument(
@@ -286,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
     seq.add(pl.t2, burn_packet(pkts, FORCE_N, pl.dt2, pl.axis2))
     image = seq.image(description="orrery rendezvous: two exact legs, one stored ATS")
 
-    rungs, ladder_next = build_ladder(
+    steps, sequence_next = build_sequence(
         len(seq.entries),
         sum(ATS_HDR_BYTES + len(packet) for _, packet in seq.entries),
     )
@@ -315,14 +315,14 @@ def main(argv: list[str] | None = None) -> int:
             fails.append(result)
             print(f"FAIL: {result}")
 
-    def go(next_stage: str, wait: float = RUNG_WAIT) -> None:
+    def go(next_stage: str, wait: float = STEP_WAIT) -> None:
         """Enter a stage: reset the event mark, send its command and set its deadline."""
         w.stage = next_stage
         w.mark = len(log.events)
         w.due_at = time.monotonic() + GAP
-        if next_stage in rungs:
-            rungs[next_stage].deadline = time.monotonic() + wait
-            rungs[next_stage].command(pkts, client)
+        if next_stage in steps:
+            steps[next_stage].deadline = time.monotonic() + wait
+            steps[next_stage].command(pkts, client)
         elif next_stage == "start-wait":
             w.starts += 1
             client.send_packet(sc_start_ats(pkts["SC_CMD"]))
@@ -369,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
                             src = Path(ground) / ATS_FILE
                             src.write_bytes(image)
                             result = cf_put.put(src, f"/cf/{ATS_FILE}", token=token)
-                    except (cf_put.CfPutError, cf_put.CraftRefused) as held:
+                    except (cf_put.CfPutError, cf_put.SpacecraftRefused) as held:
                         print(f"the airgap held: {held}")
                         return 1
                     print(
@@ -380,16 +380,16 @@ def main(argv: list[str] | None = None) -> int:
                     go("load")
                 continue
 
-            if stage in rungs:
-                rung = rungs[stage]
+            if stage in steps:
+                step = steps[stage]
                 if now < w.due_at:
                     continue
-                hit = next((t for t in (said(log, p, w.mark) for p in rung.words) if t), None)
+                hit = next((t for t in (said(log, p, w.mark) for p in step.words) if t), None)
                 if hit:
                     print(f"{stage}: {hit!r}")
-                    go(ladder_next[stage])
+                    go(sequence_next[stage])
                     continue
-                stuck = said(log, rung.stuck, w.mark) if rung.stuck else None
+                stuck = said(log, step.stuck, w.mark) if step.stuck else None
                 if stuck:
                     if w.reloads < 3:
                         w.reloads += 1
@@ -399,10 +399,10 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"{stage}: refused three times over ({stuck!r})")
                         w.stage = "stuck"
                     continue
-                if now >= rung.deadline:
+                if now >= step.deadline:
                     print(
-                        f"{stage}: the craft never said {' or '.join(rung.words)!r} within "
-                        f"{RUNG_WAIT:.0f} s - {rung.refusal}"
+                        f"{stage}: the spacecraft never said {' or '.join(step.words)!r} within "
+                        f"{STEP_WAIT:.0f} s - {step.refusal}"
                     )
                     w.stage = "stuck"
                 continue
@@ -490,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 require(
                     deputy.latest is not None and abs(deputy.latest[0] - latest[0]) < SAME_SECOND_S,
-                    "both truth streams speak the same second: the stare has two witnesses",
+                    "both truth streams speak the same second: the stare has two monitors",
                 )
                 w.stare_stop = sim_t + STARE_WINDOW_S
                 w.stage = "stare"
@@ -512,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
                 if sim_t >= w.stare_stop:
                     require(
                         w.samples > 100,
-                        f"the stare was witnessed {w.samples} times over "
+                        f"the stare was observed {w.samples} times over "
                         f"{STARE_WINDOW_S:.0f} s of held geometry",
                     )
                     require(
@@ -536,7 +536,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(
                         f"RENDEZVOUS CLOSED OPEN-LOOP: e {e_now:.1e}, min separation "
                         f"{w.min_sep / 1e3:.2f} km, worst aim "
-                        f"{math.degrees(w.worst_pointing):.3f} deg, {w.samples} witnessed frames"
+                        f"{math.degrees(w.worst_pointing):.3f} deg, {w.samples} observed frames"
                     )
                     w.stage = "done"
                 continue

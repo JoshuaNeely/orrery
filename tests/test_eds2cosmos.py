@@ -533,11 +533,11 @@ def test_the_wake_is_scs_own_message_not_the_frame() -> None:
     assert wake_mid in msgids
 
     # The override header does not map the wakeup to the sensor frame.
-    seam = (REPO / "cfs_mission/mission/orrery_defs/config/sc_msgid_values.h").read_text()
-    assert "BSK_LINK_SENSOR_FRAME_TLM_MID" not in seam
+    hook = (REPO / "cfs_mission/mission/orrery_defs/config/sc_msgid_values.h").read_text()
+    assert "BSK_LINK_SENSOR_FRAME_TLM_MID" not in hook
     assert (
         "#define SC_ORRERY_CMD_MID_WAKEUP  "
-        "CFE_PLATFORM_CMD_TOPICID_TO_MIDV(CFE_MISSION_SC_WAKEUP_TOPICID)" in seam
+        "CFE_PLATFORM_CMD_TOPICID_TO_MIDV(CFE_MISSION_SC_WAKEUP_TOPICID)" in hook
     )
 
     # bsk_link sends the wakeup.

@@ -57,10 +57,10 @@ def _digest_pair(tmp_path: Path, name: str, text: str) -> tuple[str, str]:
         world.close()
 
 
-def _sight_unit(body: fz.ForgeBody, sister: fz.ForgeBody) -> np.ndarray:
+def _sight_unit(body: fz.ForgeBody, other: fz.ForgeBody) -> np.ndarray:
     """Return the unit inertial direction from one vehicle to the other."""
     own = np.array(body.truth().r_bn_n, dtype=float)
-    sight = np.array(sister.truth().r_bn_n, dtype=float) - own
+    sight = np.array(other.truth().r_bn_n, dtype=float) - own
     return sight / np.linalg.norm(sight)
 
 
@@ -77,10 +77,10 @@ def _hill_along_track_m(chief: fz.ForgeBody, other: fz.ForgeBody) -> float:
     return float(delta @ along_n)
 
 
-def _pointing_deg(body: fz.ForgeBody, sister: fz.ForgeBody) -> float:
+def _pointing_deg(body: fz.ForgeBody, other: fz.ForgeBody) -> float:
     """Return the angle between the declared boresight and the line to the other vehicle [deg]."""
     axis = rbk.MRP2C(np.array(body.truth().sigma_bn, dtype=float)) @ BORESIGHT
-    cos = float(axis @ _sight_unit(body, sister))
+    cos = float(axis @ _sight_unit(body, other))
     return math.degrees(math.acos(max(-1.0, min(1.0, cos))))
 
 
@@ -112,10 +112,10 @@ def test_the_stare_holds_while_the_sightline_turns(tmp_path: Path) -> None:
             math.acos(max(-1.0, min(1.0, float(born_sight @ _sight_unit(chief, deputy)))))
         )
         assert turned > 0.5, f"the sightline turned only {turned:.4f} deg: nothing to track"
-        for bird, other, named in ((chief, deputy, "chief"), (deputy, chief, "deputy")):
-            error = _pointing_deg(bird, other)
+        for vehicle, other, named in ((chief, deputy, "chief"), (deputy, chief, "deputy")):
+            error = _pointing_deg(vehicle, other)
             assert error < POINTING_LIMIT_DEG, (
-                f"{named} reads {error:.4f} deg off the sister after "
+                f"{named} reads {error:.4f} deg off the other vehicle after "
                 f"{HORIZON_S:.0f} s while the line turned {turned:.4f} deg"
             )
     finally:
@@ -130,8 +130,8 @@ def test_a_named_controller_holds_its_effector_and_counts_the_bus(tmp_path: Path
         assert chief.sim_controllers == {"wheels": "mrpFeedback"}
         assert deputy.sim_controllers == {"wheels": "mrpFeedback", "nozzles": "hillFrameRelative"}
         world.run_to(HORIZON_S)
-        for bird, named in ((chief, "chief"), (deputy, "deputy")):
-            refused = bird.torque_stats["refused_sim_controller"]
+        for vehicle, named in ((chief, "chief"), (deputy, "deputy")):
+            refused = vehicle.torque_stats["refused_sim_controller"]
             assert refused == int(world.sim_time_s), (
                 f"{named} refused the bus torque {refused} times in "
                 f"{world.sim_time_s:.0f} s of flight, not once per tick"
@@ -206,6 +206,8 @@ def test_each_vehicle_feels_the_others_inertia(tmp_path: Path) -> None:
     perturbed = head + 'name = "deputy"' + tail.replace("izz = 540.0", "izz = 567.0")
     born = _digest_pair(tmp_path, "pair_nominal.toml", text)
     moved = _digest_pair(tmp_path, "pair_izz.toml", perturbed)
-    assert born[0] != born[1], "both birds hash alike: the station-keeping bird is not moving"
+    assert born[0] != born[1], "both vehicles hash alike: the station-keeping vehicle is not moving"
     assert moved[1] != born[1], "a 5% inertia change left the deputy's own rate history alone"
-    assert moved[0] != born[0], "the chief heard nothing of its sister: the pointing is not closed"
+    assert moved[0] != born[0], (
+        "the chief heard nothing of the other vehicle: the pointing is not closed"
+    )

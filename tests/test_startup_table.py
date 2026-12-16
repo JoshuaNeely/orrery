@@ -13,13 +13,13 @@ import pytest
 
 from codegen.emit_startup import (
     StartupTableError,
-    check_yard,
+    check_tables,
     load_apps,
     render_rows,
     select_apps,
     startup_table,
     table_path,
-    write_yard,
+    write_tables,
 )
 from sim.parts import REPO, load_registry
 
@@ -272,29 +272,29 @@ def test_reserved_grammar_characters_are_refused_by_the_inventory(tmp_path: Path
 REAL_SCENARIO = SCENARIOS / "pair_ops.toml"
 
 
-def test_write_yard_lands_every_vehicle_sweeps_every_ghost(tmp_path: Path) -> None:
-    """`write_yard` writes a table per vehicle and removes tables for other vehicles."""
+def test_write_stack_lands_every_vehicle_sweeps_every_ghost(tmp_path: Path) -> None:
+    """`write_tables` writes a table per vehicle and removes tables for other vehicles."""
     ghost = tmp_path / "cfe_es_startup.deceased.scr"
     ghost.write_text("CFE_APP, ghost, NOBODY, G, 1, 1, 0x0, 0;\n", encoding="utf-8")
-    written = write_yard(tmp_path, REAL_SCENARIO)
+    written = write_tables(tmp_path, REAL_SCENARIO)
     assert {path.name for path in written} == {
         "cfe_es_startup.chief.scr",
         "cfe_es_startup.deputy.scr",
     }
     assert not ghost.exists(), "a stale table from a dead scenario outlived the sweep"
-    assert check_yard(tmp_path, REAL_SCENARIO) == []
+    assert check_tables(tmp_path, REAL_SCENARIO) == []
 
 
-def test_write_yard_is_idempotent(tmp_path: Path) -> None:
+def test_write_stack_is_idempotent(tmp_path: Path) -> None:
     """Writing the tables twice produces identical bytes."""
-    first = {path.name: path.read_bytes() for path in write_yard(tmp_path, REAL_SCENARIO)}
-    second = {path.name: path.read_bytes() for path in write_yard(tmp_path, REAL_SCENARIO)}
+    first = {path.name: path.read_bytes() for path in write_tables(tmp_path, REAL_SCENARIO)}
+    second = {path.name: path.read_bytes() for path in write_tables(tmp_path, REAL_SCENARIO)}
     assert first == second
 
 
-def test_check_yard_names_a_stale_table(tmp_path: Path) -> None:
-    """`check_yard` reports a table that no longer matches the scenario."""
-    write_yard(tmp_path, REAL_SCENARIO)
+def test_check_stack_names_a_stale_table(tmp_path: Path) -> None:
+    """`check_tables` reports a table that no longer matches the scenario."""
+    write_tables(tmp_path, REAL_SCENARIO)
     stale = table_path(tmp_path, "chief")
     stale.write_text(
         stale.read_text(encoding="utf-8").replace(
@@ -302,22 +302,22 @@ def test_check_yard_names_a_stale_table(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    problems = check_yard(tmp_path, REAL_SCENARIO)
+    problems = check_tables(tmp_path, REAL_SCENARIO)
     assert any("stale" in line for line in problems)
 
 
-def test_check_yard_refuses_a_vehicle_booting_the_fallback(tmp_path: Path) -> None:
-    """`check_yard` reports a vehicle with no written table."""
-    write_yard(tmp_path, REAL_SCENARIO)
+def test_check_stack_refuses_a_vehicle_booting_the_fallback(tmp_path: Path) -> None:
+    """`check_tables` reports a vehicle with no written table."""
+    write_tables(tmp_path, REAL_SCENARIO)
     table_path(tmp_path, "deputy").unlink()
-    problems = check_yard(tmp_path, REAL_SCENARIO)
-    assert any("deputy" in line and "not landed" in line for line in problems)
+    problems = check_tables(tmp_path, REAL_SCENARIO)
+    assert any("deputy" in line and "not written" in line for line in problems)
 
 
 # --- fleet.sh integration -----------------------------------------------------
 
 
-def test_the_yard_check_lands_tables_and_waits_for_the_sentence() -> None:
+def test_the_stack_check_lands_tables_and_waits_for_the_sentence() -> None:
     """fleet.sh writes the tables before `up` and waits for the startup-table boot line.
 
     The mission run's ``scope`` stage verifies this live.
@@ -330,25 +330,25 @@ def test_the_yard_check_lands_tables_and_waits_for_the_sentence() -> None:
     )
     assert "ORRERY_VEHICLE" in boot and "startup table:" in boot
     compose = (REPO / "compose.yml").read_text(encoding="utf-8")
-    assert compose.count("ORRERY_VEHICLE:") == 2, "every craft service names its table"
+    assert compose.count("ORRERY_VEHICLE:") == 2, "every spacecraft service names its table"
 
 
-def test_write_yard_scoped_to_one_bird_lands_only_its_table(tmp_path: Path) -> None:
-    """Scoped to one vehicle, `write_yard` writes only its table and `check_yard` reports others.
+def test_write_stack_scoped_to_one_vehicle_lands_only_its_table(tmp_path: Path) -> None:
+    """Scoped to one vehicle, `write_tables` writes its table and `check_tables` reports others.
 
     The directory is cleared first; another vehicle's table found there is an error.
     """
-    written = write_yard(tmp_path, REAL_SCENARIO, ["chief"])
+    written = write_tables(tmp_path, REAL_SCENARIO, ["chief"])
     assert [path.name for path in written] == ["cfe_es_startup.chief.scr"]
     assert not (tmp_path / "cfe_es_startup.deputy.scr").exists()
-    assert check_yard(tmp_path, REAL_SCENARIO, ["chief"]) == []
+    assert check_tables(tmp_path, REAL_SCENARIO, ["chief"]) == []
     stray = table_path(tmp_path, "deputy")
     stray.write_text("CFE_APP, ghost, NOBODY, G, 1, 1, 0x0, 0;\n", encoding="utf-8")
-    problems = check_yard(tmp_path, REAL_SCENARIO, ["chief"])
+    problems = check_tables(tmp_path, REAL_SCENARIO, ["chief"])
     assert any("deputy" in p and "must not carry" in p for p in problems), problems
 
 
-def test_write_yard_refuses_a_vehicle_the_world_never_wrote(tmp_path: Path) -> None:
+def test_write_stack_refuses_a_vehicle_the_world_never_wrote(tmp_path: Path) -> None:
     """Scoping to a vehicle not in the scenario raises `StartupTableError`."""
     with pytest.raises(StartupTableError, match=r"no \[\[spacecraft\]\]"):
-        write_yard(tmp_path, REAL_SCENARIO, ["ghost"])
+        write_tables(tmp_path, REAL_SCENARIO, ["ghost"])

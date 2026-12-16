@@ -70,7 +70,7 @@ def truth_pair_rows() -> list[Part]:
     """
     rows: list[Part] = []
     for part in load_registry():
-        if not part.landed or part.check is None:
+        if not part.implemented or part.check is None:
             continue
         ex = part.check
         executable = (
@@ -94,7 +94,7 @@ def truth_pair_rows() -> list[Part]:
                 executable = False
         if not executable:
             raise NotImplementedError(
-                f"{part.name}: landed row promises an check this check cannot "
+                f"{part.name}: implemented row promises an check this check cannot "
                 f"honestly execute (kind={ex.kind}, compare={ex.compare}, "
                 f"ceiling={ex.ceiling}, epoch={ex.epoch}) - implement it here, never skip it"
             )
@@ -212,7 +212,7 @@ def _run_rotation_pair(
     floor = float(ex.floor)
     assert err_max >= floor * sigma, (
         f"{name}: attitude angle gap {err_max:.2e} rad under {floor} sigma of a "
-        f"{sigma:.0e} rad device - the flight side reads an oracle, not a star tracker"
+        f"{sigma:.0e} rad device - the flight side reads an truth, not a star tracker"
     )
     assert err_max <= 1.01 * ceiling, (
         f"{name}: attitude angle gap {err_max:.2e} rad over the 3*sqrt(3)-sigma "
@@ -282,7 +282,7 @@ def _run_los_pair(
     )
     assert err_max > 0.0, (
         f"{name}: LOS gap exactly zero across {pairs} ticks - pixels cannot "
-        "reproduce a vector; the wire copied the truth channel (oracle)"
+        "reproduce a vector; the wire copied the truth channel (truth)"
     )
     assert err_max <= 1.01 * sigma, (
         f"{name}: LOS gap {err_max:.3f} rad over the declared angular scale "
@@ -323,7 +323,7 @@ def run_truth_pair(
         if sky == "black":
             print(
                 f"[{name}] camera renders sky_box=black: no planet in the limb finder's sky - "
-                "OpNav check NOT APPLICABLE (said, not skipped; the craft's OPNAV frame "
+                "OpNav check NOT APPLICABLE (said, not skipped; the spacecraft's OPNAV frame "
                 "agrees, VALID=0 end to end)"
             )
             return
@@ -357,7 +357,7 @@ def run_truth_pair(
     assert dr_max >= floor * pos_sigma, (
         f"{name}: |R_{row.name} - R_truth| = {dr_max:.1f} m against a declared "
         f"sigma of {pos_sigma:.1f} m - under {floor} sigma the flight side "
-        "reads an oracle, not a device"
+        "reads an truth, not a device"
     )
     assert dr_max <= 1.01 * dr_ceiling, (
         f"{name}: |R_{row.name} - R_truth| = {dr_max:.1f} m exceeds the 3-sigma "

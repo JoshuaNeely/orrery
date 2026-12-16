@@ -53,7 +53,7 @@ class Part:
     name: str
     display: str
     kind: str  # "opinion" (one part, one frame) | "bundle" (multi-part frame)
-    landed: bool  # implemented end to end; rows may be registered before that
+    implemented: bool  # implemented end to end; rows may be registered before that
     bskforge_types: tuple[str, ...]
     bsk_output_msg: str
     zmq_topic: str
@@ -108,7 +108,7 @@ def _row_to_part(row: dict[str, Any]) -> Part:
         name=row["name"],
         display=row["display"],
         kind=row.get("kind", "opinion"),
-        landed=bool(row.get("landed", False)),
+        implemented=bool(row.get("implemented", False)),
         bskforge_types=tuple(types),
         bsk_output_msg=row.get("bsk_output_msg", ""),
         zmq_topic=row["zmq_topic"],
@@ -195,7 +195,7 @@ def _validate_stream_rule(parts: list[Part], path: str | Path) -> None:
 def _validate_instance_fields(parts: list[Part], path: str | Path) -> None:
     """instance_field only on implemented ``bsk_link`` rows; id rows and types fit the manifest."""
     for p in parts:
-        if p.instance_field and not (p.landed and p.consumer == "bsk_link"):
+        if p.instance_field and not (p.implemented and p.consumer == "bsk_link"):
             raise ValueError(
                 f"{p.name}: instance_field counts ids on a frame firmware never carries ({path})"
             )
@@ -243,11 +243,11 @@ def vehicle_mounted_types(doc: Mapping[str, Any], vehicle: str) -> set[str]:
     "camera" is added for each [[camera]] whose parent is the vehicle.
     """
     mounted: set[str] = set()
-    for craft in doc.get("spacecraft", []):
-        if str(craft.get("name")) != vehicle:
+    for spacecraft in doc.get("spacecraft", []):
+        if str(spacecraft.get("name")) != vehicle:
             continue
         for section in ("sensors", "effectors"):
-            for device in craft.get(section, []):
+            for device in spacecraft.get(section, []):
                 if "type" in device:
                     mounted.add(str(device["type"]))
     for camera in doc.get("camera", []):
@@ -302,7 +302,7 @@ def frame_rows(parts: list[Part]) -> list[Part]:
 
     A part's index here is its mask bit and its row in the generated C table.
     """
-    return [p for p in parts if p.landed and p.consumer == "bsk_link"]
+    return [p for p in parts if p.implemented and p.consumer == "bsk_link"]
 
 
 def id_rows(parts: list[Part]) -> list[Part]:
@@ -346,7 +346,9 @@ def equipment_bit(name: str) -> int:
             f"{len(names)} frame rows exceed the {EQUIPMENT_BIT_CAPACITY}-bit equipment mask"
         )
     if name not in names:
-        raise ValueError(f"{name}: no equipment bit (a row must be landed with consumer=bsk_link)")
+        raise ValueError(
+            f"{name}: no equipment bit (a row must be implemented with consumer=bsk_link)"
+        )
     return 1 << names.index(name)
 
 

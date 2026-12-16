@@ -63,12 +63,12 @@ static const BskLink_WorldFrameDef_t BskLink_WorldFrames[BSK_LINK_FRAME_ROWS] = 
       /* evs */ 64, 21 /* BSK_LINK_CAM_STATE_INF_EID */,
       "CamState",
       /* id */ "CameraId", 0 },
-    /* name: fuel - Fuel tank state (the thermodynamic books, on the bus) */
+    /* name: fuel - Fuel tank state (mass, pressure and temperature, on the bus) */
     { "FUELSTATE", "BSK_LINK/FuelState", BSK_LINK_FUEL_STATE_TLM_MID,
       /* evs */ 48, 22 /* BSK_LINK_FUEL_INF_EID */,
       "fuel state",
       /* id */ NULL, -1 },
-    /* name: contact - Ground access result (the horizon's opinion, on the bus) */
+    /* name: contact - Ground station access (visibility, elevation and range, on the bus) */
     { "CONTACTSTATE", "BSK_LINK/ContactState", BSK_LINK_CONTACT_STATE_TLM_MID,
       /* evs */ 80, 32 /* BSK_LINK_CONTACT_INF_EID */,
       "access result",
@@ -78,7 +78,7 @@ static const BskLink_WorldFrameDef_t BskLink_WorldFrames[BSK_LINK_FRAME_ROWS] = 
       /* evs */ 48, 33 /* BSK_LINK_SUN_ASPECT_INF_EID */,
       "sun aspect",
       /* id */ NULL, -1 },
-    /* name: power - electrical budget (battery books, array watts, load sides, on the bus) */
+    /* name: power - electrical budget (battery, solar array and loads, on the bus) */
     { "POWERSTATE", "BSK_LINK/PowerState", BSK_LINK_POWER_STATE_TLM_MID,
       /* evs */ 56, 34 /* BSK_LINK_POWER_STATE_INF_EID */,
       "electrical budget",
@@ -93,12 +93,12 @@ static const BskLink_WorldFrameDef_t BskLink_WorldFrames[BSK_LINK_FRAME_ROWS] = 
       /* evs */ 40, 40 /* BSK_LINK_HINGE_STATE_INF_EID */,
       "hinge angle",
       /* id */ NULL, -1 },
-    /* name: downlink - downlink queue state (bytes waiting, rate moving, counters since t=0) */
+    /* name: downlink - downlink queue state (queued bytes, data rate, cumulative counters) */
     { "DOWNLINKSTATE", "BSK_LINK/DownlinkState", BSK_LINK_DOWNLINK_STATE_TLM_MID,
       /* evs */ 80, 41 /* BSK_LINK_DOWNLINK_STATE_INF_EID */,
       "downlink state",
       /* id */ NULL, -1 },
-    /* name: authority - effector authority table (who commands each effector, asks vs honoured) */
+    /* name: authority - effector authority (who commands each effector, requests vs granted) */
     { "AUTHORITYSTATE", "BSK_LINK/AuthorityState", BSK_LINK_AUTHORITY_STATE_TLM_MID,
       /* evs */ 88, 43 /* BSK_LINK_AUTHORITY_STATE_INF_EID */,
       "authority table",

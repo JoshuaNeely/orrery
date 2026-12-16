@@ -36,10 +36,10 @@ DEFAULT_KP = (60.0, 50.0, 45.0)  # FCS_DEFAULT_KP in fcs_app.c
 ATS_NAME = "SC.ATS_TBL1"
 ATS_ENTRIES = 4  # past NOOP, ENABLE, SET_GAIN, unknown FC
 ATS_FIRES = ATS_ENTRIES - 1  # the past entry is skipped, never sent
-# SC_ATS_SKIPPED_ROWS_INF_EID from orrery's sc_events.h patch (tests/test_sc_skip_voice.py).
+# SC_ATS_SKIPPED_ROWS_INF_EID from orrery's sc_events.h patch (tests/test_sc_skip_event.py).
 EID_SC_ATS_SKIPPED = 140
 GAP = 1.0  # s between commands, so the bus is not flooded
-RUNG_WAIT = 25.0  # s for a table step's event; the table service runs every 4.8 s
+STEP_WAIT = 25.0  # s for a table step's event; the table service runs every 4.8 s
 START_WAIT = 15.0  # s for SC's response to START_ATS
 GOOD_FILE = "sc_ats_fly.tbl"
 BAD_FILE = "sc_ats_broken.tbl"
@@ -117,14 +117,14 @@ class ScHk:
 
 
 @dataclass
-class Ladder:
+class Sequence:
     """Progress through the table-upload sequence.
 
     ``due_at`` is the earliest time the next command may be sent (SB drops bursts);
     ``mark`` is the event index after the last command, so older events never match.
     """
 
-    stage: str = "idle"  # see LADDER below; ends at "live" or "stuck"
+    stage: str = "idle"  # see SEQUENCE below; ends at "live" or "stuck"
     due_at: float = math.inf
     deadline: float = math.inf
     mark: int = 0
@@ -135,7 +135,7 @@ class Ladder:
 
 
 @dataclass(frozen=True)
-class Rung:
+class Step:
     """One table-upload step: its command, the events that complete it, and the next step.
 
     START_ATS must wait for ACTIVATE's "Successfully Updated", or SC rejects it as not loaded.
@@ -149,10 +149,10 @@ class Rung:
     stuck_word: str = ""  # event text that means "abort and retry the load"
 
 
-LADDER: dict[str, Rung] = {
+SEQUENCE: dict[str, Step] = {
     r.name: r
     for r in (
-        Rung(
+        Step(
             "load-bad",
             "load-bad",
             ("Successful load into working buffer",),
@@ -160,21 +160,21 @@ LADDER: dict[str, Rung] = {
             "the table service said nothing about an image whose arrival CFDP already proved",
             "already in progress",
         ),
-        Rung(
+        Step(
             "result",
             "validate",
             ("Verify ATS Table error",),
             "abort",
-            "the craft's validator accepted a malformed ATS: the refusal rule has no teeth",
+            "the spacecraft's validator accepted a malformed ATS: the refusal rule has no teeth",
         ),
-        Rung(
+        Step(
             "abort",
             "abort",
             ("Table Load Aborted for", "No load started"),
             "load-good",
             "the refused load could not be withdrawn, so no honest image can land",
         ),
-        Rung(
+        Step(
             "load-good",
             "load-good",
             ("Successful load into working buffer",),
@@ -182,14 +182,14 @@ LADDER: dict[str, Rung] = {
             "the honest image never landed in a working buffer",
             "in progress",
         ),
-        Rung(
+        Step(
             "verified",
             "validate",
             ("Verify ATS Table: command count",),
             "updated",
             "sc refused the honest image: the composer wrote bytes sc will not run",
         ),
-        Rung(
+        Step(
             "updated",
             "activate",
             ("Successfully Updated",),
@@ -208,7 +208,7 @@ def said(log: FrameLog, needle: str, mark: int, app: str | None = None) -> str |
     return None
 
 
-def go(log: FrameLog, lad: Ladder, stage: str, now: float, gap: float, wait: float) -> None:
+def go(log: FrameLog, lad: Sequence, stage: str, now: float, gap: float, wait: float) -> None:
     """Move to ``stage``: send nothing before now+gap and expect its event by +wait."""
     lad.stage = stage
     lad.due_at = now + gap
@@ -261,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
         """Inject one command on the uplink."""
         client.send_packet(data)
 
-    rungs = {
+    steps = {
         "load-bad": tbl_load(tbl_cmd, f"/cf/{BAD_FILE}"),
         "validate": tbl_validate(tbl_cmd, ATS_NAME),
         "abort": tbl_abort(tbl_cmd, ATS_NAME),
@@ -275,12 +275,12 @@ def main(argv: list[str] | None = None) -> int:
         if stage == "start":
             # START is not a table step; its retries are handled in the "running" branch.
             lad.starts += 1
-            send(rungs["start"])
+            send(steps["start"])
             go(log, lad, "running", time.monotonic(), GAP, START_WAIT)
             return
-        rung = LADDER[stage]
-        send(rungs[rung.command])
-        go(log, lad, stage, time.monotonic(), GAP, RUNG_WAIT)
+        step = SEQUENCE[stage]
+        send(steps[step.command])
+        go(log, lad, stage, time.monotonic(), GAP, STEP_WAIT)
 
     print(
         f"connected; CFE_TBL_CMD=0x{tbl_cmd.msgid:04X} FCS_CMD=0x{fcs_cmd.msgid:04X} "
@@ -289,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ok = False
     reason = "deadline expired"
-    lad = Ladder()
+    lad = Sequence()
     bad_refused = False
     deadline = time.monotonic() + args.duration
 
@@ -333,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
                                 f"{len(data)} bytes ({result.get('condition_code')}/"
                                 f"{result.get('file_status')}/{result.get('delivery_code')})"
                             )
-                except (cf_put.CfPutError, cf_put.CraftRefused) as held:
+                except (cf_put.CfPutError, cf_put.SpacecraftRefused) as held:
                     reason = f"the airgap held: {held}"
                     break
                 print(
@@ -343,15 +343,15 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 climb("load-bad")
 
-            elif lad.stage in LADDER and now >= lad.due_at:
-                rung = LADDER[lad.stage]
-                words = next((w for w in rung.words if said(log, w, lad.mark) is not None), None)
-                stuck = said(log, rung.stuck_word, lad.mark, app=None) if rung.stuck_word else None
+            elif lad.stage in SEQUENCE and now >= lad.due_at:
+                step = SEQUENCE[lad.stage]
+                words = next((w for w in step.words if said(log, w, lad.mark) is not None), None)
+                stuck = said(log, step.stuck_word, lad.mark, app=None) if step.stuck_word else None
                 if words:
                     print(f"{lad.stage}: {said(log, words, lad.mark)!r}")
                     if lad.stage == "result":
                         bad_refused = True
-                    climb(rung.after)
+                    climb(step.after)
                 elif stuck and lad.reloads < 3:
                     lad.reloads += 1
                     print(
@@ -366,8 +366,8 @@ def main(argv: list[str] | None = None) -> int:
                     lad.stage = "stuck"
                 elif now >= lad.deadline:
                     print(
-                        f"{lad.stage}: the craft never said {' or '.join(rung.words)!r} "
-                        f"within {RUNG_WAIT:.0f} s - {rung.refusal}"
+                        f"{lad.stage}: the spacecraft never said {' or '.join(step.words)!r} "
+                        f"within {STEP_WAIT:.0f} s - {step.refusal}"
                     )
                     lad.stage = "stuck"
 
@@ -409,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not ok:
         print(
-            f"ladder: stage={lad.stage} starts={lad.starts} refusals={lad.refusals} "
+            f"sequence: stage={lad.stage} starts={lad.starts} refusals={lad.refusals} "
             f"started_at={lad.started_at} frames_seen={log.max_frame}"
         )
         print(f"events (distinct, with counts): {event_digest(log)}")
@@ -442,7 +442,7 @@ def _verify(
     sc_base: ScHk | None,
     sc_last: ScHk,
     bad_refused: bool,
-    lad: Ladder,
+    lad: Sequence,
 ) -> str | None:
     """Check the run's telemetry; returns None on success, else the first failure.
 
@@ -465,7 +465,7 @@ def _verify(
         return (
             f"SC CmdErrCtr delta {sc_last.err - base_err}: expected {lad.refusals + boot_refusals} "
             f"({boot_refusals} boot RTS-autostart refusals + {lad.refusals} refused STARTs of the "
-            f"{lad.starts} the bench sent); an error with no witness on EVS means the sequencer "
+            f"{lad.starts} the bench sent); an error with no monitor on EVS means the sequencer "
             "was unhappy on its own"
         )
 
@@ -479,14 +479,14 @@ def _verify(
 
     # orrery's SC patch reports skipped entries at INFORMATION level (stock SC uses DEBUG);
     # expect one such event per START.
-    voices = [t for a, eid, t in log.evs_events if a == "SC" and eid == EID_SC_ATS_SKIPPED]
-    if len(voices) != lad.starts:
+    events = [t for a, eid, t in log.evs_events if a == "SC" and eid == EID_SC_ATS_SKIPPED]
+    if len(events) != lad.starts:
         return (
-            f"{len(voices)} skip voice(s) on EVS for {lad.starts} START send(s): the log "
+            f"{len(events)} skip event(s) on EVS for {lad.starts} START send(s): the log "
             f"skipped {ATS_ENTRIES - ATS_FIRES} row(s) and the bus must carry that decision"
         )
-    if voices and not ("overtaken by the clock" in voices[0] and "SKIPPED" in voices[0]):
-        return f"the skip voice does not name what it skipped: {voices[0]!r}"
+    if events and not ("overtaken by the clock" in events[0] and "SKIPPED" in events[0]):
+        return f"the skip event does not name what it skipped: {events[0]!r}"
 
     if any(f <= T_ENABLE for f in log.torque_by_frame):
         return "torque before the scheduled ENABLE could have acted"

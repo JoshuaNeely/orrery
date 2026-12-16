@@ -96,7 +96,7 @@ def test_attitude_frame_is_the_device_opinion(tmp_path: Path) -> None:
     q_truth = _mrp_to_quat(sigma)
     gap = _angle_gap_rad(q_scalar_first, q_truth)
     assert gap < 1.0e-3, f"scalar-first reading does not agree with truth: {gap:.3e} rad"
-    assert gap > 1.0e-6, f"an ideal device is an oracle, not a star tracker: {gap:.3e} rad"
+    assert gap > 1.0e-6, f"an ideal device is an truth, not a star tracker: {gap:.3e} rad"
     assert gap < 5.0e-4, f"over 3*sqrt(3) sigma of a 1e-4 rad device: {gap:.3e} rad"
 
     wrong = (q1, q2, q3, q0)  # the scalar-last reading

@@ -56,7 +56,7 @@
 #define BSK_LINK_STORE_NOMINAL    0
 #define BSK_LINK_STORE_NEAR_FULL  1
 #define BSK_LINK_STORE_FULL       2
-#define BSK_LINK_STORE_UNCLAIMED  3 /* this vehicle declares no recorder: no bound */
+#define BSK_LINK_STORE_UNASSIGNED  3 /* this vehicle declares no recorder: no bound */
 
 /**
  * EDS identities of the sensor frame, compiled from the mission XML into orrery_eds_db. \{ */
@@ -164,7 +164,7 @@ typedef struct
     uint64 FilesStored;        /* complete files under /cf/img since boot        */
     uint64 BytesStored;        /* payload bytes across those files               */
     /* Recorder bounds from the scenario's [[store]] rows (codegen/emit_store). */
-    uint8  StoreClaimed;       /* 1: this vehicle ships a declared recorder      */
+    uint8  StoreAssigned;       /* 1: this vehicle ships a declared recorder      */
     uint64 StoreCapacityBytes;
     uint32 StoreCapacityFiles;
     uint32 StoreFilesNow;      /* complete files occupying the store right now   */

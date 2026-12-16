@@ -270,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
                     last_cs is None or state.snapshots != last_cs.snapshots
                 ):
                     # Log the delivery time of each triggered capture.
-                    print(f"t={now:5.1f}s pulse witness: {state}")
+                    print(f"t={now:5.1f}s pulse monitor: {state}")
                 last_cs = state
             elif msgid == store_model.msgid:
                 store_seen += 1
@@ -326,9 +326,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"{last_store.files_stored}"
                 )
             if last_hk.transferred != 0:
-                reasons.append(
-                    "FramesTransferred moved without a transfer: that is a lie, not a feature"
-                )
+                reasons.append("FramesTransferred moved without a transfer: the counter is wrong")
         result = "CAM RECORD OK" if not reasons else "CAM RECORD FAILED"
     elif args.mode == "store":
         # The scenario sizes a tiny recorder: files must be stored, the capacity
@@ -339,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"final recorder: {last_store.recorder_str()}")
             if last_store.state == 3:
                 reasons.append(
-                    "state 3: the craft ran unclaimed - the scenario's size "
+                    "state 3: the spacecraft ran unclaimed - the scenario's size "
                     "never reached the binary"
                 )
             if last_store.capacity_bytes <= 0 or last_store.capacity_files <= 0:
@@ -387,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 if last_hk.transferred != 0:
                     reasons.append(
-                        "FramesTransferred moved with no request flown: a lie, not a feature"
+                        "FramesTransferred moved with no request flown: the counter is wrong"
                     )
             if last_cs is not None:
                 # Refused captures are a subset of recorded-minus-stored.
@@ -471,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if (last_hk.recorded, last_hk.stored, last_hk.transferred) != (0, 0, 0):
                 reasons.append(
-                    "a witness counter moved without its mechanism: that is a lie, not a feature"
+                    "a monitor counter moved without its mechanism: the counter is wrong"
                 )
         keys = [t.key() for t in transitions]
         for want, where in ((0, 4.0), (1, 4.0), (1, 2.0)):

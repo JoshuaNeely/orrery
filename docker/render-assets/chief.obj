@@ -1,4 +1,4 @@
-# chief: the body this craft draws as in orrery's scenes.
+# chief: the body this spacecraft draws as in orrery's scenes.
 # Bus 0.8 x 0.8 x 1.0 m, arrays 0.6 x 0.5 m on each side: 2.0 m across.
 # The paint is the material's, not the geometry's: see the sibling .mtl.
 mtllib chief.mtl

@@ -45,7 +45,7 @@ class CfPutError(Exception):
     """The ground refused to send the PUT; nothing was transmitted."""
 
 
-class CraftRefused(Exception):
+class SpacecraftRefused(Exception):
     """The transfer failed on the spacecraft side or never finished."""
 
 
@@ -89,7 +89,7 @@ def check_destination(dest: str, rules: NameRules | None = None) -> str:
     volume = "/" + parts[0] if parts else "/"
     if volume not in SANCTIONED_VOLUMES:
         raise CfPutError(
-            f"{dest!r}: volume {volume} is not one of {SANCTIONED_VOLUMES} - the craft WILL "
+            f"{dest!r}: volume {volume} is not one of {SANCTIONED_VOLUMES} - the spacecraft WILL "
             "store anywhere OSAL mounts, so the ground is the only one who can say no"
         )
     basename = parts[-1] if parts else ""
@@ -104,12 +104,12 @@ def check_destination(dest: str, rules: NameRules | None = None) -> str:
     if len(dest) > rules.max_path:
         # same order as OS_TranslatePath: whole path before the file name
         raise CfPutError(
-            f"{dest!r} is {len(dest)} characters; the craft keeps {rules.max_path} "
+            f"{dest!r} is {len(dest)} characters; the spacecraft keeps {rules.max_path} "
             f"(OS_MAX_PATH_LEN {rules.max_path_len}): OS_FS_ERR_PATH_TOO_LONG"
         )
     if len(basename) > rules.max_file_name:
         raise CfPutError(
-            f"{basename!r} is {len(basename)} characters; the craft keeps "
+            f"{basename!r} is {len(basename)} characters; the spacecraft keeps "
             f"{rules.max_file_name} (OS_MAX_FILE_NAME {rules.max_file_len}). A longer name "
             "arrives complete and is then thrown away: 'cannot move file ..., error=-104'"
         )
@@ -323,7 +323,7 @@ def wait_for(
     timeout: float = 120.0,
     expect_bytes: int | None = None,
 ) -> dict[str, object]:
-    """Wait for ``Transaction-Finished`` for ``txn``; raise CraftRefused unless it succeeded.
+    """Wait for ``Transaction-Finished`` for ``txn``; raise SpacecraftRefused unless it succeeded.
 
     ``expect_bytes`` also checks the transfer size (see :func:`shipped`).
     """
@@ -345,21 +345,21 @@ def wait_for(
         if finished is None:
             time.sleep(0.25)
     if finished is None:
-        raise CraftRefused(
+        raise SpacecraftRefused(
             f"transaction {txn}: no Transaction-Finished within {timeout:.0f} s "
             f"(other transactions finished: {other or 'none'}; indications seen: "
             + json.dumps([u.get("indication_type") for u in seen])
             + ")"
         )
     if not is_good(finished):
-        raise CraftRefused(
+        raise SpacecraftRefused(
             f"transaction {txn} finished as condition={finished.get('condition_code')} "
             f"file={finished.get('file_status')} delivery={finished.get('delivery_code')}"
         )
     if expect_bytes is not None:
         row = transaction_row(token, txn)
         if not shipped(row, expect_bytes):
-            raise CraftRefused(
+            raise SpacecraftRefused(
                 f"transaction {txn} moved {row.get('progress') if row else 'no'} bytes of "
                 f"{expect_bytes}: the result is clean and the file is not the file. A source "
                 f"the engine cannot open ships empty and reports DATA_COMPLETE - log row "
@@ -391,7 +391,9 @@ def put(
     stage(name, data)
     try:
         if dial(token) != "CONNECTED":
-            raise CraftRefused(f"{INTERFACE} is not CONNECTED: the craft's cf_tcp is not answering")
+            raise SpacecraftRefused(
+                f"{INTERFACE} is not CONNECTED: the spacecraft's cf_tcp is not answering"
+            )
         before = cursor(token)
         txn = str(
             _cfdp_post(
@@ -406,7 +408,7 @@ def put(
             )
         )
         if "refused" in txn.lower():
-            raise CraftRefused(f"the station refused the PUT: {txn}")
+            raise SpacecraftRefused(f"the station refused the PUT: {txn}")
         if not wait:
             return {"transaction_id": txn}
         return wait_for(token, txn, before, timeout, expect_bytes=len(data))
@@ -444,7 +446,7 @@ def refusal_result(dest: str, rules: NameRules | None = None) -> str:
             ("basename", "names a directory"),
             ("nested", "live flat in"),
             ("path", "OS_MAX_PATH_LEN"),
-            ("name", "the craft keeps"),
+            ("name", "the spacecraft keeps"),
         ):
             if needle in text:
                 return tag
@@ -493,11 +495,11 @@ def main(argv: list[str]) -> int:
         return 0 if result == "ok" else 1
     if argv[0] == "--put":
         if len(argv) != 3:
-            print("--put wants <local-file> <craft-destination>", file=sys.stderr)
+            print("--put wants <local-file> <spacecraft-destination>", file=sys.stderr)
             return 2
         try:
             result = put(Path(argv[1]), argv[2])
-        except (CfPutError, CraftRefused) as exc:
+        except (CfPutError, SpacecraftRefused) as exc:
             print(f"PUT refused: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(result, sort_keys=True))

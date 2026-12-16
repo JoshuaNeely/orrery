@@ -69,7 +69,7 @@
           <Entry name="EquipmentPad2" type="BASE_TYPES/uint8" shortDescription="EDS pad (3 of 3)" />
           <Entry name="EquipmentDeclaredBits" type="BASE_TYPES/uint32" shortDescription="frame rows the world declares" />
           <Entry name="EquipmentStreamedBits" type="BASE_TYPES/uint32" shortDescription="frame rows the bus streamed" />
-          <Entry name="EquipmentSilentBits" type="BASE_TYPES/uint32" shortDescription="claimed and never streamed (absence, named)" />
+          <Entry name="EquipmentSilentBits" type="BASE_TYPES/uint32" shortDescription="declared but never streamed" />
           <Entry name="EquipmentDeniedBits" type="BASE_TYPES/uint32" shortDescription="streamed and denied (alarm)" />
           <Entry name="EquipmentBuiltHash" type="BASE_TYPES/uint32" shortDescription="registry digest the firmware was built with" />
           <Entry name="EquipmentWorldHash" type="BASE_TYPES/uint32" shortDescription="registry digest the world runs" />
@@ -129,7 +129,7 @@
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="InstalledMagnetometer" type="BASE_TYPES/uint8" shortDescription="magnetometer presence (the rung's exit instrument)" >
+          <Entry name="InstalledMagnetometer" type="BASE_TYPES/uint8" shortDescription="magnetometer presence (the step's exit instrument)" >
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>

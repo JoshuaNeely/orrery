@@ -80,7 +80,7 @@ sweep() {
         fi
     done
     if [ ${#removed[@]} -gt 0 ]; then
-        echo "[$who] store stage swept: a fresh craft boots with nothing to sell (${removed[*]})"
+        echo "[$who] store stage swept: a fresh spacecraft boots with nothing to stage (${removed[*]})"
     fi
 }
 

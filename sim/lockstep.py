@@ -57,7 +57,7 @@ TOPIC_EQUIPMENT = b"EQUIPMENT"
 # Telemetry topics a channel may publish: the implemented bsk_link rows of
 # registry/parts.toml, the same table the FSW reads.
 OBSERVER_TOPICS = frozenset(
-    p.zmq_topic for p in load_registry() if p.landed and p.consumer == "bsk_link"
+    p.zmq_topic for p in load_registry() if p.implemented and p.consumer == "bsk_link"
 )
 SENSOR_ENDPOINT = "tcp://*:5580"
 CMD_ENDPOINT = "tcp://*:5581"
@@ -215,7 +215,7 @@ class LockstepChannel:
         unknown = [topic for topic in self.observers if topic not in OBSERVER_TOPICS]
         if unknown:
             raise ValueError(
-                f"{self.name}: observer topics {unknown} are not landed registry parts - "
+                f"{self.name}: observer topics {unknown} are not implemented registry parts - "
                 "the driver publishes only what registry/parts.toml lands"
             )
 
@@ -440,7 +440,7 @@ class LockstepDriver:
                 continue
             print(
                 f"WAIT TIMEOUT: no live peer dialed channel {ch.name} within {timeout_s:g}s"
-                " - the barrier may stall on frame 1 (craft down? port squatted?)",
+                " - the barrier may stall on frame 1 (spacecraft down? port squatted?)",
                 flush=True,
             )
             return False

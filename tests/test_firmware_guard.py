@@ -60,7 +60,7 @@ def _guard(verb: str, env: dict[str, str] | None = None) -> subprocess.Completed
     )
 
 
-def _fake_yard(tmp_path: Path, *, with_binary: bool = True) -> dict[str, str]:
+def _fake_tables(tmp_path: Path, *, with_binary: bool = True) -> dict[str, str]:
     """Environment pointing the guard at a scratch build tree."""
     exe = tmp_path / "exe"
     exe.mkdir(parents=True, exist_ok=True)
@@ -95,7 +95,7 @@ def test_the_hash_means_the_same_thing_from_any_directory(tmp_path: Path) -> Non
 @needs_core
 def test_a_stamp_taken_in_the_container_checks_out_on_the_host(tmp_path: Path) -> None:
     """A stamp taken from cfs_mission/ (as in the build container) passes a check from the root."""
-    env = _fake_yard(tmp_path)
+    env = _fake_tables(tmp_path)
     assert _run("stamp", REPO / "cfs_mission", env).startswith("firmware: stamped")
     checked = _run("check", REPO, env)
     assert checked.startswith("firmware: provenance OK"), checked
@@ -224,7 +224,7 @@ def test_the_guard_and_the_fetcher_read_the_same_pin(tmp_path: Path) -> None:
     pin = dict(line.split("=", 1) for line in printed.splitlines())
     assert len(pin["commit"]) == 40, pin
 
-    env = _fake_yard(tmp_path)
+    env = _fake_tables(tmp_path)
     stamped = _run("stamp", REPO / "cfs_mission", env)
     assert pin["commit"][:7] in stamped, f"the guard names a different cFS: {stamped}"
     assert pin["commit"] == _pin_of_the_lock(), "the two readers disagree about the pin"
@@ -265,14 +265,14 @@ def test_the_recorder_sizes_are_a_stamp_input() -> None:
 
 def test_an_unstamped_tree_is_refused(tmp_path: Path) -> None:
     """The check refuses a binary with no stamp."""
-    result = _guard("check", _fake_yard(tmp_path))
+    result = _guard("check", _fake_tables(tmp_path))
     assert result.returncode == 1
     assert "no provenance stamp" in result.stdout
 
 
 def test_a_missing_binary_is_refused_with_the_build_command(tmp_path: Path) -> None:
     """The check refuses a missing binary and prints the build command."""
-    result = _guard("check", _fake_yard(tmp_path, with_binary=False))
+    result = _guard("check", _fake_tables(tmp_path, with_binary=False))
     assert result.returncode == 1
     assert "nothing built" in result.stdout
     assert "build.sh all" in result.stdout, "the refusal should hand over the fix"
@@ -280,7 +280,7 @@ def test_a_missing_binary_is_refused_with_the_build_command(tmp_path: Path) -> N
 
 def test_a_mismatched_stamp_is_refused_loudly(tmp_path: Path) -> None:
     """The check refuses a mismatched stamp with a clear message."""
-    env = _fake_yard(tmp_path)
+    env = _fake_tables(tmp_path)
     Path(env["STAMP_FILE"]).write_text("0" * 64 + "\n", encoding="utf-8")
 
     result = _guard("check", env)
@@ -292,7 +292,7 @@ def test_a_mismatched_stamp_is_refused_loudly(tmp_path: Path) -> None:
 @needs_core
 def test_a_matching_stamp_launches_and_records_which_firmware(tmp_path: Path) -> None:
     """The check passes a matching stamp and prints the short hash."""
-    env = _fake_yard(tmp_path)
+    env = _fake_tables(tmp_path)
     want = _guard("hash").stdout.strip()
 
     stamp = _guard("stamp", env)
@@ -308,17 +308,17 @@ def test_a_matching_stamp_launches_and_records_which_firmware(tmp_path: Path) ->
 @needs_core
 def test_current_says_yes_in_silence_and_no_without_a_sentence(tmp_path: Path) -> None:
     """`current` reports the check result as a silent exit status."""
-    env = _fake_yard(tmp_path)
+    env = _fake_tables(tmp_path)
     assert _guard("stamp", env).returncode == 0
     fresh = _guard("current", env)
     assert fresh.returncode == 0, fresh.stdout + fresh.stderr
     assert fresh.stdout == "" and fresh.stderr == "", f"the yes spoke: {fresh.stdout!r}"
 
     Path(env["STAMP_FILE"]).write_text("0" * 64 + "\n", encoding="utf-8")
-    assert _guard("current", env).returncode != 0, "a stale plane read as current"
+    assert _guard("current", env).returncode != 0, "a stale build read as current"
 
-    missing = _guard("current", _fake_yard(tmp_path / "bare", with_binary=False))
-    assert missing.returncode != 0, "nothing built is not a plane to fly"
+    missing = _guard("current", _fake_tables(tmp_path / "bare", with_binary=False))
+    assert missing.returncode != 0, "nothing built is not a build to fly"
 
     # ORRERY_ALLOW_STALE also makes `current` succeed.
     overridden = _guard("current", {**env, "ORRERY_ALLOW_STALE": "1"})
@@ -327,7 +327,7 @@ def test_current_says_yes_in_silence_and_no_without_a_sentence(tmp_path: Path) -
 
 def test_the_override_flies_with_a_banner(tmp_path: Path) -> None:
     """ORRERY_ALLOW_STALE=1 is allowed and cannot be mistaken for a clean run."""
-    env = _fake_yard(tmp_path)
+    env = _fake_tables(tmp_path)
     Path(env["STAMP_FILE"]).write_text("0" * 64 + "\n", encoding="utf-8")
 
     result = _guard("check", {**env, "ORRERY_ALLOW_STALE": "1"})
@@ -344,8 +344,8 @@ def test_every_container_launcher_demands_provenance() -> None:
         if "./container-start" in (text := p.read_text())
         or any("$COMPOSE up" in line and "render" not in line for line in text.splitlines())
     )
-    assert launchers, "no script launches a craft: this guard's subject has moved, name where"
-    assert "fleet.sh" in [p.name for p in launchers], "the yard's check raises craft"
+    assert launchers, "no script launches a spacecraft: this guard's subject has moved, name where"
+    assert "fleet.sh" in [p.name for p in launchers], "orrery's check raises spacecraft"
 
     forgotten = [
         p.name
@@ -418,7 +418,7 @@ def test_a_vehicle_stamp_hashes_its_own_fragment(tmp_path: Path) -> None:
         assert not any(p.endswith("defs/mission_applist.cmake") for p in listed)
         first = _guard("hash", env).stdout
         frag.write_text("set(ORRERY_SCENARIO_APPLIST fcs cam)\n", encoding="utf-8")
-        assert _guard("hash", env).stdout != first, "the stamp ignored a changed organ list"
+        assert _guard("hash", env).stdout != first, "the stamp ignored a changed app list"
     finally:
         frag.unlink(missing_ok=True)
 
@@ -430,14 +430,14 @@ def test_a_vehicle_stamp_without_its_fragment_refuses(tmp_path: Path) -> None:
     assert "needs its fragment" in missing.stderr
 
 
-def test_a_vehicle_name_that_names_no_plane_is_refused(tmp_path: Path) -> None:
+def test_a_vehicle_name_that_names_no_build_is_refused(tmp_path: Path) -> None:
     """Vehicle names that are not safe path components are refused."""
     for bad in ("Bad Name", "../outside", "chief/../deputy"):
         result = _guard("inputs", {"ORRERY_VEHICLE": bad})
         assert result.returncode != 0, f"{bad!r} reached a path unchecked"
 
 
-def test_a_guard_with_no_vehicle_grades_the_all_parts_plane() -> None:
+def test_a_guard_with_no_vehicle_grades_the_all_parts_build() -> None:
     """With no vehicle named, the hash is stable and includes no per-vehicle app list."""
     first = _guard("hash")
     second = _guard("hash")
@@ -446,22 +446,22 @@ def test_a_guard_with_no_vehicle_grades_the_all_parts_plane() -> None:
     assert not any("mission_applist_" in p for p in listed)
 
 
-def test_a_plane_is_a_launcher_fact_not_a_mount_accident() -> None:
+def test_a_build_is_a_launcher_fact_not_a_mount_accident() -> None:
     """fleet.sh and compose.yml declare each vehicle's own build directory and check its stamp."""
     fleet = (SCRIPTS / "fleet.sh").read_text()
     assert 'ORRERY_VEHICLE="$_v" bash "$REPO/scripts/firmware.sh" check' in fleet
-    assert "emit_applist --sweep-all" in fleet, "down left plane fragments standing"
+    assert "emit_applist --sweep-all" in fleet, "down left build fragments standing"
     assert "ORRERY_FACTORY" not in fleet, "a flag still chooses between build faces"
-    assert "ORRERY_VEHICLES=" in fleet, "the launcher no longer names the planes to build"
-    assert "ORRERY_PLANE_" in fleet and "mission/build-" in fleet, (
-        "fleet.sh no longer declares each bird's plane: the plane would be chosen by "
+    assert "ORRERY_VEHICLES=" in fleet, "the launcher no longer names the builds to build"
+    assert "ORRERY_BUILD_" in fleet and "mission/build-" in fleet, (
+        "fleet.sh no longer declares each vehicle's build: the build would be chosen by "
         "which build directory happens to be on disk"
     )
     compose = (REPO / "compose.yml").read_text(encoding="utf-8")
     assert (
-        "${ORRERY_PLANE_CHIEF:-./cfs_mission/mission/build-chief}"
+        "${ORRERY_BUILD_CHIEF:-./cfs_mission/mission/build-chief}"
         ":/work/cfs_mission/mission/build" in compose
-    ), "compose no longer mounts the declared plane: a craft would silently boot another's binary"
+    ), "compose no longer mounts the declared build: a vehicle would boot another's binary"
     # The boot wait requires the scenario startup table message.
     assert 'grep -q "startup table: scenario table"' in fleet, (
         "the boot wait stopped demanding the scenario table"

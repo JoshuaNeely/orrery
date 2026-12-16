@@ -24,8 +24,8 @@ def dictionary() -> tuple[dict, dict]:
     return load_dictionary()
 
 
-def test_dictionary_covers_the_ladder(dictionary: tuple[dict, dict]) -> None:
-    """Each ladder command appears in the dictionary at its true subtype payload length."""
+def test_dictionary_covers_the_sequence(dictionary: tuple[dict, dict]) -> None:
+    """Each sequence command appears in the dictionary at its true subtype payload length."""
     rows, _by_name = dictionary
     assert rows[(0x18C8, 1)] == ("FCS_CMD.EnableCmd", 0)
     assert rows[(0x18CA, 0)] == ("FCS_SET_GAIN", 32)  # Kp trio + frame stamp
@@ -50,7 +50,7 @@ def test_start_ats_packs_its_number(dictionary: tuple[dict, dict]) -> None:
         build_command("SC_CMD.StartAtsCmd", {}, rows=rows, by_name=by_name)
 
 
-def test_the_checksum_is_the_crafts_rule(dictionary: tuple[dict, dict]) -> None:
+def test_the_checksum_is_the_spacecraft_rule(dictionary: tuple[dict, dict]) -> None:
     """The image checksum is the cFE fold (0xFF XOR over the packet), which must equal 0."""
     upstream = bytes.fromhex("18a9c0000001008f")
     assert cfs_checksum(upstream[:7] + b"\x00" + upstream[8:]) == upstream[7] == 0x8F

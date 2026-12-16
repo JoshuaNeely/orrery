@@ -103,7 +103,7 @@ def _silence_error(
             f" the link reports force_linked={link['force_linked']} "
             f"last_visible={link['last_visible']} (rows_seen={link['rows_seen']}, "
             f"dropped_out_of_contact={link['frames_dropped']}) - if the link is "
-            "shut, truth opens only with contact (yard benches boot with "
+            "shut, truth opens only with contact (stack benches boot with "
             "ORRERY_LINK_CONTACT=force-link)"
         )
     elif have == 0:

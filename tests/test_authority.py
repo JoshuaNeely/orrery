@@ -67,17 +67,17 @@ def _hold_error_m(station: fz.ForgeBody, other: fz.ForgeBody) -> float:
     return float(np.linalg.norm(offset_H - HOLD_H))
 
 
-def _pointing_deg(body: fz.ForgeBody, sister: fz.ForgeBody) -> float:
+def _pointing_deg(body: fz.ForgeBody, other: fz.ForgeBody) -> float:
     """Angle between the declared boresight and the other spacecraft, degrees."""
-    sight = _sight_unit(body, sister)
+    sight = _sight_unit(body, other)
     axis = rbk.MRP2C(np.array(body.truth().sigma_bn, dtype=float)) @ BORESIGHT
     return math.degrees(math.acos(max(-1.0, min(1.0, float(axis @ sight)))))
 
 
-def _sight_unit(body: fz.ForgeBody, sister: fz.ForgeBody) -> np.ndarray:
+def _sight_unit(body: fz.ForgeBody, other: fz.ForgeBody) -> np.ndarray:
     """Unit inertial direction from one spacecraft to the other."""
     own = np.array(body.truth().r_bn_n, dtype=float)
-    sight = np.array(sister.truth().r_bn_n, dtype=float) - own
+    sight = np.array(other.truth().r_bn_n, dtype=float) - own
     return sight / np.linalg.norm(sight)
 
 
@@ -209,7 +209,9 @@ def test_a_pointing_grant_drifts_off_the_other_vehicle_and_the_controller_reacqu
         assert world.request_authority("deputy", "wheels", fz.AUTHORITY_ONBOARD) == "granted"
         world.run_to(240.0)
         back = _pointing_deg(deputy, chief)
-        assert back < 0.05, f"the mode left the bird {back:.4f} deg off the sister after 90 s"
+        assert back < 0.05, (
+            f"the mode left the vehicle {back:.4f} deg off the other vehicle after 90 s"
+        )
         assert back < 0.1, f"{back:.4f} deg is outside the camera's frame centre"
         wheels = deputy.wheel_speeds
         assert wheels is not None, "the deputy mounts no wheels to saturate"

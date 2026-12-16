@@ -55,13 +55,13 @@ def test_the_counter_wraps_by_rule_and_never_silently_aliases() -> None:
     assert gcc_link.read(gcc_link.stamp(0)) == 0
 
 
-def test_the_craft_reads_the_same_wire_the_ground_writes() -> None:
+def test_the_spacecraft_reads_the_same_wire_the_ground_writes() -> None:
     """gs_tcp's constants and big-endian byte order match the ground encoder."""
     header = APP_H.read_text(encoding="utf-8")
     assert _define(header, "GS_TCP_GCC_PREFIX_BYTES") == gcc_link.PREFIX_BYTES
     assert _define(header, "GS_TCP_GCC_TAG_MASK") == 0xF0
     assert _define(header, "GS_TCP_GCC_TAG") == gcc_link.TAG_NIBBLE << 4, (
-        "the craft's tag nibble is not the ground's: one of the two moved"
+        "the spacecraft's tag nibble is not the ground's: one of the two moved"
     )
 
     source = CONTACT_C.read_text(encoding="utf-8")
@@ -69,11 +69,11 @@ def test_the_craft_reads_the_same_wire_the_ground_writes() -> None:
     assert match, "gs_tcp.c no longer assembles GccLast: the read moved, and this pin moves with it"
     read = " ".join(match.group(1).split())
     order = [int(index) for index in re.findall(r"Partial\[(\d)\]", read)]
-    assert order == [0, 1, 2, 3], f"the craft reads bytes {order}, expected 0,1,2,3 big-endian"
+    assert order == [0, 1, 2, 3], f"the spacecraft reads bytes {order}, expected 0,1,2,3 big-endian"
     assert "<< 24" in read and "<< 16" in read and "<< 8" in read, (
-        f"the craft's assembly is not a big-endian 32-bit read: {read}"
+        f"the spacecraft's assembly is not a big-endian 32-bit read: {read}"
     )
-    assert "0x0Fu" in read, "the craft must mask the tag nibble out of the counter"
+    assert "0x0Fu" in read, "the spacecraft must mask the tag nibble out of the counter"
 
 
 def test_the_cost_model_is_the_same_rule_in_both_languages() -> None:
@@ -92,7 +92,7 @@ def test_the_cost_model_is_the_same_rule_in_both_languages() -> None:
 
     header = APP_H.read_text(encoding="utf-8")
     assert _define(header, "GS_TCP_GCC_MAX") == gcc_link.GCC_MAX, (
-        "the craft's window and the ground's are not the same width"
+        "the spacecraft's window and the ground's are not the same width"
     )
     source = CONTACT_C.read_text(encoding="utf-8")
     assert source.count("GS_TCP_AppData.StationNext =") == 2, (
@@ -107,11 +107,11 @@ def test_the_cost_model_is_the_same_rule_in_both_languages() -> None:
     assert "StationExpected" not in source and "StationRestarts" not in source, (
         "the vehicle must not carry drift machinery it can never fire: while "
         "the station is bare the shadow and any pair of it move together by "
-        "construction - dead code in a flight app is a lie about what is watched"
+        "construction - dead code in a flight app misstates what is monitored"
     )
 
 
-def test_the_bench_grades_events_the_craft_owns() -> None:
+def test_the_bench_grades_events_the_spacecraft_owns() -> None:
     """The GCC event ids and texts the probes expect are defined and sent by gs_tcp.c."""
     header = (REPO / "cfs_mission/mission/apps/gs_tcp/fsw/src/gs_tcp_events.h").read_text(
         encoding="utf-8"
@@ -128,7 +128,7 @@ def test_the_bench_grades_events_the_craft_owns() -> None:
         spoken = re.search(rf"CFE_EVS_SendEvent\(\s*{symbol}.*?\);", source, re.DOTALL)
         assert spoken, f"nothing sends {symbol}: the event exists only on paper"
         assert needle in " ".join(spoken.group(0).split()), (
-            f"{symbol} does not say {needle!r}: the bench is listening for words the craft "
+            f"{symbol} does not say {needle!r}: the bench is listening for words the spacecraft "
             "stopped saying"
         )
         hardcoded = re.search(rf"^{bench_name} = (\d+)", bench, re.MULTILINE)

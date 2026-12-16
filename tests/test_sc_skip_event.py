@@ -22,14 +22,14 @@ def _header_eid(name: str) -> int:
     return int(hit.group(1))
 
 
-def test_the_skip_voice_id_agrees_across_header_and_bench() -> None:
+def test_the_skip_event_id_agrees_across_header_and_bench() -> None:
     """The event id in sc_events.h matches `EID_SC_ATS_SKIPPED` in the client."""
     from sim.scheduled_flight import EID_SC_ATS_SKIPPED
 
     assert _header_eid("SC_ATS_SKIPPED_ROWS_INF_EID") == EID_SC_ATS_SKIPPED
 
 
-def test_the_skip_voice_id_is_unique() -> None:
+def test_the_skip_event_id_is_unique() -> None:
     """No two SC event ids share a number."""
     ids = re.findall(r"#define (SC_\w+_EID) (\d+)", EVENTS_H.read_text(encoding="utf-8"))
     seen: dict[int, list[str]] = {}
@@ -44,7 +44,7 @@ def test_both_skip_paths_speak_at_a_delivered_level() -> None:
     src = ATSRQ_C.read_text(encoding="utf-8")
     sites = re.findall(r"CFE_EVS_SendEvent\(\s*SC_ATS_SKIPPED_ROWS_INF_EID,\s*(CFE_EVS_\w+)", src)
     assert len(sites) == 2, (
-        f"expected the skip voice at the ATS-start and jump skip paths, found {len(sites)}"
+        f"expected the skip event at the ATS-start and jump skip paths, found {len(sites)}"
     )
     assert set(sites) == {"CFE_EVS_EventType_INFORMATION"}, (
         "an overtaken tag is the plan meeting the clock, not a fault: INFORMATION - "
@@ -55,24 +55,24 @@ def test_both_skip_paths_speak_at_a_delivered_level() -> None:
 def test_the_event_names_tags_through_the_tag_rule() -> None:
     """The skip event decodes tags with SC_UnpackAbsTime and reports the last skipped tag."""
     src = ATSRQ_C.read_text(encoding="utf-8")
-    voice_spans = re.findall(
+    event_spans = re.findall(
         r"CFE_EVS_SendEvent\(\s*SC_ATS_SKIPPED_ROWS_INF_EID.*?\);", src, re.DOTALL
     )
-    assert len(voice_spans) == 2
-    for span in voice_spans:
+    assert len(event_spans) == 2
+    for span in event_spans:
         assert "SC_UnpackAbsTime" in span, (
-            f"skip voice re-derives the tag rule by hand: {span[:80]}"
+            f"skip event re-derives the tag rule by hand: {span[:80]}"
         )
         assert ".Seconds" in span and ".Subseconds" in span
         # ListCmdTime is the first command that was not skipped, so it cannot end the range.
-        assert "LastSkippedTag" in span, "the skip voice has no honest tail for its range"
-        assert "ListCmdTime" not in span, f"skip voice names a survivor as skipped: {span[:60]}"
+        assert "LastSkippedTag" in span, "the skip event has no honest tail for its range"
+        assert "ListCmdTime" not in span, f"skip event names a survivor as skipped: {span[:60]}"
 
 
-def test_the_live_bench_grades_the_voice_against_the_log() -> None:
+def test_the_live_bench_grades_the_event_against_the_log() -> None:
     """scheduled_flight checks the skip event against its own expected count."""
     src = CLIENT.read_text(encoding="utf-8")
     assert "EID_SC_ATS_SKIPPED" in src and "log.evs_events" in src, (
-        "scheduled_flight must cross-check the skip voice against its own log: "
+        "scheduled_flight must cross-check the skip event against its own log: "
         "ATS_ENTRIES - ATS_FIRES rows are skipped every flight and the bus must carry it"
     )

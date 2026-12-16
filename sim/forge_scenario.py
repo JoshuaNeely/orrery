@@ -931,7 +931,7 @@ class ForgeBody:
             installed = ",".join(str(cam_id) for cam_id in sorted(cameras))
             print(
                 f"[{self.name}] cam config refused: camera {cfg.camera_id} "
-                f"not installed (bird has {installed})"
+                f"not installed (vehicle has {installed})"
             )
             return
         camera_id, module, _, _, _, image_recorder, store = cameras[cfg.camera_id]
@@ -977,7 +977,7 @@ class ForgeBody:
         module.cameraIsOn = 1
         self._cam_stats["pulses"] += 1
         print(
-            f"[{self.name}] cam{camera_id}: shutter pulse armed (baseline={baseline}, "
+            f"[{self.name}] cam{camera_id}: capture trigger armed (baseline={baseline}, "
             f"restore={'OPEN' if store['steady_shutter'] else 'CLOSED'}, due by t={deadline:.1f}s)"
         )
 
@@ -1087,7 +1087,7 @@ class ForgeBody:
                 # Only the first capture after the trigger satisfies it, even if the cadence
                 # already sent it.
                 status = self._send_capture(
-                    camera_id, first, capture_times[first - 1], store, note=" (shutter pulse)"
+                    camera_id, first, capture_times[first - 1], store, note=" (capture trigger)"
                 )
                 delivered = status != "absent"
             if delivered:
@@ -2099,10 +2099,10 @@ class ForgeFleet:
         if fsw_cfg is None or fsw_cfg.translation is None:
             return None
         named = fsw_cfg.translation.target
-        sister = next((b for b in self.bodies if b.name == named), None)
-        if sister is None:
+        other = next((b for b in self.bodies if b.name == named), None)
+        if other is None:
             return None
-        return _hill_error_m(sister.truth(), body.truth(), fsw_cfg.translation.hold_H)
+        return _hill_error_m(other.truth(), body.truth(), fsw_cfg.translation.hold_H)
 
     def _mode_sink_for(self, body: ForgeBody) -> Callable[[ControlModeCommand], str]:
         """Return the control-mode command handler for one vehicle, measuring its error on call."""
@@ -2270,7 +2270,7 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=0.0,
         help="start the timecodes at this origin (labels only; physics integrates "
-        "from 0). Fire witness: ~2.59e6 makes a 30-day ATS tag ordinary",
+        "from 0). Fire monitor: ~2.59e6 makes a 30-day ATS tag ordinary",
     )
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)

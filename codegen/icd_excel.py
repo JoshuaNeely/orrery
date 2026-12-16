@@ -292,7 +292,7 @@ def _readme_lines(
         (False, "    Endianness: headers big-endian (wire order), payload fields"),
         (False, "    target-native little-endian - as the defs state per parameter."),
         (False, "    Chief and deputy fly IDENTICAL MsgIds; the COSMOS target"),
-        (False, "    (SAT_CHIEF / SAT_DEPUTY), not the packet, picks the bird."),
+        (False, "    (SAT_CHIEF / SAT_DEPUTY), not the packet, picks the vehicle."),
         (False, ""),
         (False, "Not documented here, deliberately - the same exclusions the defs make:"),
     ]

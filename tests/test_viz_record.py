@@ -182,7 +182,7 @@ def test_manifest_certifies_the_decoder_generations(
     assert read_manifest(bin_path)["renderer"]["name"] == "unknown"
 
 
-def test_grade_voice_demands_the_manifest(
+def test_grade_event_demands_the_manifest(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The `grade` CLI fails without a manifest and passes with one."""
@@ -195,7 +195,7 @@ def test_grade_voice_demands_the_manifest(
     assert "VIZ RECORD OK" in capsys.readouterr().out
 
 
-def test_grade_voice_refuses_a_manifest_saying_incomplete(
+def test_grade_event_refuses_a_manifest_saying_incomplete(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The `grade` CLI fails when the manifest says the run did not complete."""
@@ -232,11 +232,11 @@ def test_the_writer_hole_breaks_the_classic_walk(tmp_path: Path) -> None:
     holed, _ = _writer_holes(_good_frames(12), every=4)
     path.write_bytes(holed)
     frames, error = _read_classic_frames(holed)
-    assert error is not None, "a hole in the tape must break a length-following reader"
+    assert error is not None, "a hole in the recording must break a length-following reader"
     assert len(frames) < 12
 
 
-def test_repair_restores_a_tape_whose_bodies_the_writer_dropped(tmp_path: Path) -> None:
+def test_repair_restores_a_recording_whose_bodies_the_writer_dropped(tmp_path: Path) -> None:
     """`repair_recording` drops orphan prefixes and keeps every intact frame byte for byte."""
     frames = _good_frames(12)
     holed, survivors = _writer_holes(frames, every=4)
@@ -256,7 +256,7 @@ def test_repair_restores_a_tape_whose_bodies_the_writer_dropped(tmp_path: Path) 
     assert fixed[-1].states["chief"][1] == pytest.approx(20_000.0)
 
 
-def test_repair_of_a_conforming_tape_changes_nothing(tmp_path: Path) -> None:
+def test_repair_of_a_conforming_recording_changes_nothing(tmp_path: Path) -> None:
     """Repairing a valid recording returns identical bytes."""
     src = tmp_path / "healthy.bin"
     src.write_bytes(_recording(_good_frames()))
@@ -266,7 +266,7 @@ def test_repair_of_a_conforming_tape_changes_nothing(tmp_path: Path) -> None:
     assert (tmp_path / "same.bin").read_bytes() == src.read_bytes()
 
 
-def test_repair_voice_reports_the_holes_it_closed(
+def test_repair_event_reports_the_holes_it_closed(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The `repair` CLI reports how many orphan prefixes it dropped."""

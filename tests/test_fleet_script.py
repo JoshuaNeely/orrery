@@ -32,15 +32,15 @@ def test_a_perpetual_flight_is_not_asked_to_end_itself() -> None:
     assert '"$DURATION" = inf' in run and "exit 2" in run
 
 
-def test_every_check_that_raises_craft_passes_the_provenance_check() -> None:
+def test_every_check_that_raises_spacecraft_passes_the_provenance_check() -> None:
     """The firmware check lives in scenario_up, so both `up` and `run` perform it per vehicle."""
     fleet = FLEET_SH.read_text(encoding="utf-8")
     up_case = _body(fleet, "    up)\n", "    down)\n")
     assert "firmware.sh" not in up_case, "a check inside one case label is a check `run` walks past"
     up = _body(fleet, "scenario_up() {", "legacy_pids_down() {")
-    assert "plane_inventory" in up, "the raising fleet no longer asks what this tree built"
+    assert "build_inventory" in up, "the raising fleet no longer asks what this tree built"
     assert 'ORRERY_VEHICLE="$_v" bash "$REPO/scripts/firmware.sh" check' in up, (
-        "a craft is no longer graded against its own plane's stamp"
+        "a spacecraft is no longer graded against its own build's stamp"
     )
 
 
@@ -54,30 +54,32 @@ def test_a_teardown_sweeps_every_cut_and_reinstalls_no_binary() -> None:
     assert 'inc/orrery_store.h" ]' not in down, "a build re-lands the header: it can be no trigger"
 
 
-def test_the_check_names_no_shared_plane() -> None:
+def test_the_check_names_no_shared_build() -> None:
     """fleet.sh only uses per-vehicle build directories, never the shared `mission/build`."""
     fleet = FLEET_SH.read_text(encoding="utf-8")
-    assert "mission/build/" not in fleet, "the launcher reaches the all-parts plane"
-    assert "ORRERY_VEHICLES=" in fleet, "the init is no longer told which planes to build"
-    assert "--vehicle" in fleet, "a wake table or fragment is no longer landed per bird"
+    assert "mission/build/" not in fleet, "the launcher reaches the all-parts build"
+    assert "ORRERY_VEHICLES=" in fleet, "the init is no longer told which builds to build"
+    assert "--vehicle" in fleet, "a wake table or fragment is no longer landed per vehicle"
 
 
-def test_a_teardown_says_which_planes_it_left_behind() -> None:
+def test_a_teardown_says_which_fleet_firmware_it_left_behind() -> None:
     """Teardown lists the per-vehicle build directories it keeps on disk."""
     fleet = FLEET_SH.read_text(encoding="utf-8")
     down = _body(fleet, "fleet_down() {", "scenario_status() {")
-    assert "planes on disk:" in down, "the teardown stopped naming what it kept"
+    assert "builds on disk:" in down, "the teardown stopped naming what it kept"
 
 
 def test_the_stop_reaches_the_core_it_signals() -> None:
     """Spacecraft services exec the cFS core so the container's stop signal reaches it."""
     compose = (REPO / "compose.yml").read_text(encoding="utf-8")
-    assert compose.count("&& exec ./container-start") == 2, "every craft service execs its core"
+    assert compose.count("&& exec ./container-start") == 2, (
+        "every spacecraft service execs its core"
+    )
     core = REPO / "cfs_mission/mission/orrery_defs/cpu1/container-start"
     started = core.read_text(encoding="utf-8").rstrip()
     assert started.endswith("exec ./core-cpu1"), started[-40:]
     generated = (REPO / "codegen" / "compose_fleet.py").read_text(encoding="utf-8")
-    assert "&& exec ./container-start" in generated, "a generated bird must stop the same way"
+    assert "&& exec ./container-start" in generated, "a generated vehicle must stop the same way"
 
 
 def test_an_echoed_command_is_never_a_backtick() -> None:

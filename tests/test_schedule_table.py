@@ -98,7 +98,7 @@ def test_the_committed_schedule_is_exactly_the_log() -> None:
     assert stems == log, f"schedule moved: gained {sorted(stems - log)}, lost {sorted(log - stems)}"
 
 
-def test_every_timer_target_is_an_organ_every_vehicle_grows() -> None:
+def test_every_timer_target_is_an_app_every_vehicle_grows() -> None:
     """Every scheduled app is core or a baseline app in the inventory."""
     rows = {row.name: row for row in load_apps()}
     for stem, app in LOG.items():

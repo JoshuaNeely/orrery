@@ -270,7 +270,9 @@ txn, indication = cfdp_put(
 fin = indication or {}
 flat = {k: v for k, v in (fin.get("indication") or fin).items()} if isinstance(fin, dict) else {}
 say(f"cfdp: txn {txn}; file_status={flat.get('file_status')} delivery={flat.get('delivery_code')}")
-assert flat.get("file_status") in ("FILESTORE_SUCCESS", None), f"the craft refused the file: {flat}"
+assert flat.get("file_status") in ("FILESTORE_SUCCESS", None), (
+    f"the spacecraft refused the file: {flat}"
+)
 
 # 2. Load, validate and activate the ATS table.
 connect_interface("GS_TCP_INT")  # idempotent
@@ -316,7 +318,7 @@ while time.monotonic() - started < 90:
     wait(0.5)
 else:
     raise RuntimeError("SC never took the ATS")
-say(f"START_ATS away at sim t~{frame()['SIM_TIME_S']:.0f}; the ground is now a witness")
+say(f"START_ATS away at sim t~{frame()['SIM_TIME_S']:.0f}; the ground is now a monitor")
 
 # 4. Sample telemetry until the mission ends.
 fails: list[str] = []
@@ -356,7 +358,9 @@ while True:
     vals = frame()
     t, spent = vals["SIM_TIME_S"], vals["FUEL_SPENT_KG"]
     if last_t is not None and t < last_t:
-        raise RuntimeError(f"result stream went backwards: {last_t} then {t} (craft restarted?)")
+        raise RuntimeError(
+            f"result stream went backwards: {last_t} then {t} (spacecraft restarted?)"
+        )
     last_t = t
     samples += 1
     r = [vals["R_BN_N_0"], vals["R_BN_N_1"], vals["R_BN_N_2"]]
@@ -383,7 +387,7 @@ while True:
         else:
             below = 0
     if samples % 300 == 0:
-        say(f"  witness: sim t={t:.0f} r={rm:.0f} e={ecc:.2e} fuel={vals['FUEL_REMAINING_KG']:.3f}")
+        say(f"  monitor: sim t={t:.0f} r={rm:.0f} e={ecc:.2e} fuel={vals['FUEL_REMAINING_KG']:.3f}")
     if t >= T3 + 300 or time.monotonic() > due_wall:
         # Outlast burn 3 (240 s commanded) so the end-state checks see it finished.
         break
@@ -425,8 +429,8 @@ require(
     f"eccentricity collapsed with nobody deciding: {e_after:.2e} -> {max(coast_es):.2e}",
 )
 end = frame()
-fcs = {k: hk("FCS_HK_TLM", k) for k in ("BURN_STATE", "BURN_IMPULSE_CLAIMED")}
-burn_src = " (the craft's own claim row)" if SOURCE == "bus" else ""
+fcs = {k: hk("FCS_HK_TLM", k) for k in ("BURN_STATE", "BURN_IMPULSE_REPORTED")}
+burn_src = " (the spacecraft's own claim row)" if SOURCE == "bus" else ""
 require(end["BURN_ID"] == 3.0, f"the third leg flew: BurnId={end['BURN_ID']}{burn_src}")
 require(
     fcs["BURN_STATE"] == 0,
@@ -440,10 +444,10 @@ if SOURCE == "bus":
     # Bus mode checks claimed impulse and fuel; applied impulse is reported from truth, not checked.
     quote = tv()
     require(
-        fcs["BURN_IMPULSE_CLAIMED"] >= 15000
+        fcs["BURN_IMPULSE_REPORTED"] >= 15000
         and end["FUEL_TICKS_STARVED"] > 150
         and end["FUEL_TICKS_THROTTLED"] > 0,
-        f"check stands on downlink bytes alone: {fcs['BURN_IMPULSE_CLAIMED']:.0f} N s claimed, "
+        f"check stands on downlink bytes alone: {fcs['BURN_IMPULSE_REPORTED']:.0f} N s reported, "
         f"{end['FUEL_TICKS_STARVED']:.0f} starved / {end['FUEL_TICKS_THROTTLED']:.0f} throttled "
         f"(applied {quote['BURN_IMPULSE_APPLIED_NS']:.0f} N s QUOTED from the bench, "
         f"not provable from the bus)",
@@ -457,8 +461,8 @@ if SOURCE == "bus":
     )
 else:
     require(
-        fcs["BURN_IMPULSE_CLAIMED"] >= 15000 > end["BURN_IMPULSE_APPLIED_NS"],
-        f"check stands: {fcs['BURN_IMPULSE_CLAIMED']:.0f} N s claimed, "
+        fcs["BURN_IMPULSE_REPORTED"] >= 15000 > end["BURN_IMPULSE_APPLIED_NS"],
+        f"check stands: {fcs['BURN_IMPULSE_REPORTED']:.0f} N s reported, "
         f"{end['BURN_IMPULSE_APPLIED_NS']:.0f} applied, "
         f"{end['FUEL_TICKS_STARVED']} starved / {end['FUEL_TICKS_THROTTLED']} throttled",
     )

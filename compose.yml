@@ -55,7 +55,7 @@ services:
         "bash",
         "-c",
         # $$ defers expansion to bash in the container instead of compose.
-        "scripts/fetch_cfs.sh && cd cfs_mission && if [ -z \"$$ORRERY_VEHICLES\" ]; then echo \"[mission] ORRERY_VEHICLES names no vehicle: say which planes to build (scripts/fleet.sh up <scenario.toml>)\" >&2; exit 1; fi; for v in $$ORRERY_VEHICLES; do echo \"[plane] building $$v\" && ORRERY_VEHICLE=\"$$v\" ./build.sh all || exit 1; done",
+        "scripts/fetch_cfs.sh && cd cfs_mission && if [ -z \"$$ORRERY_VEHICLES\" ]; then echo \"[mission] ORRERY_VEHICLES names no vehicle: say which builds to build (scripts/fleet.sh up <scenario.toml>)\" >&2; exit 1; fi; for v in $$ORRERY_VEHICLES; do echo \"[firmware] building $$v\" && ORRERY_VEHICLE=\"$$v\" ./build.sh all || exit 1; done",
       ]
 
   # Install the Python environment (uv.lock), ephemeris kernels and EDS binding.
@@ -114,7 +114,7 @@ services:
     volumes:
       - ${ORRERY_REPO:-.}:/work
       # This vehicle's build, mounted over the shared build path.
-      - ${ORRERY_PLANE_CHIEF:-./cfs_mission/mission/build-chief}:/work/cfs_mission/mission/build
+      - ${ORRERY_BUILD_CHIEF:-./cfs_mission/mission/build-chief}:/work/cfs_mission/mission/build
     environment:
       HOME: /tmp
       ORRERY_VEHICLE: chief
@@ -159,7 +159,7 @@ services:
     working_dir: /work
     volumes:
       - ${ORRERY_REPO:-.}:/work
-      - ${ORRERY_PLANE_DEPUTY:-./cfs_mission/mission/build-deputy}:/work/cfs_mission/mission/build
+      - ${ORRERY_BUILD_DEPUTY:-./cfs_mission/mission/build-deputy}:/work/cfs_mission/mission/build
     environment:
       HOME: /tmp
       ORRERY_VEHICLE: deputy

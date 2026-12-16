@@ -17,7 +17,7 @@ MISSION_DIR="$HERE/mission"
 ORRERY_VEHICLE="${ORRERY_VEHICLE:-}"
 export ORRERY_VEHICLE
 if [ -n "$ORRERY_VEHICLE" ] && ! [[ "$ORRERY_VEHICLE" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
-    echo "build.sh: ORRERY_VEHICLE=$ORRERY_VEHICLE names no safe plane" \
+    echo "build.sh: ORRERY_VEHICLE=$ORRERY_VEHICLE names no safe build" \
         "(lowercase alphanumerics, - and _)" >&2
     exit 2
 fi
@@ -85,11 +85,11 @@ install() {
     # Remove upstream sc's sample ATS/RTS tables (RTS 1 autostarts); sequences
     # come from the ground.
     rm -f "$BUILD_DIR"/exe/cpu*/cf/sc_ats1.tbl "$BUILD_DIR"/exe/cpu*/cf/sc_rts00[1-4].tbl
-    prune_orphan_organs
+    prune_orphan_apps
 }
 
 # Delete object trees of mission apps no longer in this build's app list.
-prune_orphan_organs() {
+prune_orphan_apps() {
     local frag apps dir name
     frag="$MISSION_DIR/orrery_defs/mission_applist.cmake"
     if [ -f "$BUILD_DIR/orrery_applist_choice" ]; then

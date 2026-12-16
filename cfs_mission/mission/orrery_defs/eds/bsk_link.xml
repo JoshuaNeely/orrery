@@ -80,7 +80,7 @@
 
       <!-- Basilisk -> cFS: modelled GPS receiver fix with a declared, seeded error model. Basilisk has
            no receiver model, so the scenario produces it. TruthState carries the true orbit. -->
-      <ContainerDataType name="NavState" shortDescription="GNSS receiver fix for one sim instant (opinion, not truth)">
+      <ContainerDataType name="NavState" shortDescription="GNSS receiver fix for one sim instant (sensor measurement, not truth)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
@@ -91,14 +91,14 @@
 
       <!-- Basilisk -> ground: FuelTank state sampled every tick; no onboard app subscribes. NaN means
            the tank has not reported. Starved/throttled are the simulation's per-tick counts. -->
-      <ContainerDataType name="FuelState" shortDescription="Fuel tank state for one sim instant (the world's books, sampled)">
+      <ContainerDataType name="FuelState" shortDescription="Fuel tank state for one sim instant (sampled from the simulation)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
-          <Entry name="FuelRemainingKg" type="float64" shortDescription="tank mass now; NaN = books not open" />
+          <Entry name="FuelRemainingKg" type="float64" shortDescription="tank mass now; NaN = no tank" />
           <Entry name="FuelSpentKg" type="float64" shortDescription="declared load minus remaining, clamped at 0 [kg]" />
-          <Entry name="TicksStarved" type="float64" shortDescription="world ticks withheld for a dry tank" />
-          <Entry name="TicksThrottled" type="float64" shortDescription="world ticks squeezed to fit the tank" />
+          <Entry name="TicksStarved" type="float64" shortDescription="simulation ticks withheld for a dry tank" />
+          <Entry name="TicksThrottled" type="float64" shortDescription="simulation ticks shortened to fit the tank" />
         </EntryList>
       </ContainerDataType>
 
@@ -117,7 +117,7 @@
 
       <!-- Basilisk -> ground: electrical budget from the [spacecraft.power] modules. Loads are negative
            (Basilisk convention), so the load fields plus the array sum to NetPowerW. No onboard subscriber. -->
-      <ContainerDataType name="PowerState" shortDescription="Electrical budget for one sim instant (battery books, array earnings, load sides)">
+      <ContainerDataType name="PowerState" shortDescription="Electrical budget for one sim instant (battery, solar array and loads)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
@@ -227,7 +227,7 @@
               <State name="FLAG FILE" value="2" />
             </States>
           </Entry>
-          <Entry name="LastVisible" type="uint64" shortDescription="the latest access result this gateway saw (0 during a force-linked blackout - truth keeps telling)">
+          <Entry name="LastVisible" type="uint64" shortDescription="the latest access result this gateway saw (0 during a force-linked blackout)">
             <States>
               <State name="OUT OF CONTACT" value="0" />
               <State name="IN CONTACT" value="1" />
@@ -241,7 +241,7 @@
 
       <!-- Basilisk -> cFS: star tracker attitude (Basilisk STSensorMsgPayload) with the scenario's
            declared noise sigma. The quaternion is scalar-first. -->
-      <ContainerDataType name="AttitudeState" shortDescription="Star tracker attitude fix for one sim instant (opinion, not truth)">
+      <ContainerDataType name="AttitudeState" shortDescription="Star tracker attitude fix for one sim instant (sensor measurement, not truth)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
@@ -251,7 +251,7 @@
 
       <!-- Basilisk -> cFS: OpNav planet vector estimated from rendered images; the images stay in the
            Basilisk process and no control loop uses this. uint64 flags keep every field 8 bytes (72 B). -->
-      <ContainerDataType name="OpNavState" shortDescription="OpNav planet knowledge for one render instant (opinion, never truth)">
+      <ContainerDataType name="OpNavState" shortDescription="OpNav planet knowledge for one render instant (sensor measurement, not truth)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
@@ -270,7 +270,7 @@
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
-          <Entry name="CameraId" type="uint64" shortDescription="the [[camera]] this bird commands" />
+          <Entry name="CameraId" type="uint64" shortDescription="the [[camera]] this vehicle commands" />
           <Entry name="Shutter" type="uint64" shortDescription="shutter the sim is running (1 open): the module's own field" />
           <Entry name="RenderRateS" type="float64" shortDescription="image interval in use [s] (module nanoseconds converted)" />
           <Entry name="Captured" type="uint64" shortDescription="image responses received since boot (firstPass boot stream included)" />
@@ -371,7 +371,7 @@
       </ContainerDataType>
 
       <!-- Basilisk -> ground truth stream (COSMOS target BSK_TRUTH). Never enters cFS. -->
-      <ContainerDataType name="TruthState" shortDescription="Ideal navigators truth at one sim instant">
+      <ContainerDataType name="TruthState" shortDescription="Simulation truth at one sim instant">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="r_BN_N" type="Vector3" shortDescription="position B from N, inertial [m]" />
@@ -382,7 +382,7 @@
           <Entry name="BurnImpulseAppliedNs" type="float64" shortDescription="|achieved force| x tick summed over applied ticks [N s]" />
           <Entry name="BurnTicksApplied" type="float64" shortDescription="ticks this vehicle actually thrust" />
           <Entry name="BurnTicksSaturated" type="float64" shortDescription="applied ticks the hardware could not fully deliver" />
-          <Entry name="BurnId" type="float64" shortDescription="craft ordinal of the last applied burn (0: never)" />
+          <Entry name="BurnId" type="float64" shortDescription="spacecraft ordinal of the last applied burn (0: never)" />
           <!-- Fuel state. The simulation withholds thrust the tank cannot supply. A vehicle with no tank
                reports NaN for the masses and zero for the event counts. -->
           <Entry name="FuelRemainingKg" type="float64" shortDescription="tank stock at this instant [kg]; NaN when no tank is declared" />
@@ -403,10 +403,10 @@
           <Entry name="RegistryHash" type="uint32" shortDescription="registry semantics digest this world was started with" />
           <!-- Per-instance bits: slot k is the k-th id-carrying frame row (sim/parts.py id_rows), and bit n
                is instance id n+1. Unused slots are zero. -->
-          <Entry name="DeclaredIds0" type="uint32" shortDescription="instance ids claimed, id-row slot 0 (bit n is id n+1)" />
-          <Entry name="DeclaredIds1" type="uint32" shortDescription="instance ids claimed, id-row slot 1; zero is no row in this slot" />
-          <Entry name="DeclaredIds2" type="uint32" shortDescription="instance ids claimed, id-row slot 2; zero is no row in this slot" />
-          <Entry name="DeclaredIds3" type="uint32" shortDescription="instance ids claimed, id-row slot 3; zero is no row in this slot" />
+          <Entry name="DeclaredIds0" type="uint32" shortDescription="instance ids declared, id-row slot 0 (bit n is id n+1)" />
+          <Entry name="DeclaredIds1" type="uint32" shortDescription="instance ids declared, id-row slot 1; zero is no row in this slot" />
+          <Entry name="DeclaredIds2" type="uint32" shortDescription="instance ids declared, id-row slot 2; zero is no row in this slot" />
+          <Entry name="DeclaredIds3" type="uint32" shortDescription="instance ids declared, id-row slot 3; zero is no row in this slot" />
           <!-- Hardware presence: bit i is the i-th type in sim/parts.py equipment_type_list. Finer than the row mask,
                where one bundle row covers several instruments. Mirrored onboard as declared, not checked
                against the bus. -->
@@ -416,7 +416,7 @@
 
       <!-- Link state frame: bsk_link's installed-equipment report, published for obc_hk to mirror.
            Bus-internal like StepAck; codegen/eds2cosmos excludes it from the downlink. -->
-      <ContainerDataType name="EquipmentState" shortDescription="Craft equipment report: result, masks, hashes, presence (bus-internal)">
+      <ContainerDataType name="EquipmentState" shortDescription="Spacecraft equipment report: result, masks, hashes, presence (bus-internal)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time of the tick that carried it [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter (age is measured in these)" />
@@ -436,10 +436,10 @@
           <PaddingEntry sizeInBits="24" shortDescription="64-bit alignment padding" />
           <Entry name="DeclaredBits" type="uint32" shortDescription="frame rows the world declares" />
           <Entry name="StreamedBits" type="uint32" shortDescription="frame rows the bus actually streamed" />
-          <Entry name="SilentBits" type="uint32" shortDescription="claimed and never streamed (absence, named)" />
+          <Entry name="SilentBits" type="uint32" shortDescription="declared but never streamed" />
           <Entry name="DeniedBits" type="uint32" shortDescription="streamed and denied by the manifest (alarm)" />
-          <Entry name="BuiltHash" type="uint32" shortDescription="registry digest this firmware was BUILT with" />
-          <Entry name="WorldHash" type="uint32" shortDescription="registry digest the WORLD started with (0 = no manifest)" />
+          <Entry name="BuiltHash" type="uint32" shortDescription="registry digest this firmware was built with" />
+          <Entry name="WorldHash" type="uint32" shortDescription="registry digest the simulation started with (0 = no manifest)" />
           <Entry name="DeclaredTypes" type="uint64" shortDescription="hardware presence as the world declared it (type mask)" />
         </EntryList>
       </ContainerDataType>
@@ -506,7 +506,7 @@
       <!-- Who commands each effector, with handover counts. There are two commandable effectors, so they
            are named fields; one the vehicle does not have reports UNMOUNTED (0). A command for a missing
            effector or an unknown control mode counts in RefusedNoEffector. -->
-      <ContainerDataType name="AuthorityState" shortDescription="Effector authority table (who commands each effector, asks vs honoured)">
+      <ContainerDataType name="AuthorityState" shortDescription="Effector authority (who commands each effector, requests vs granted)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
@@ -613,7 +613,7 @@
           <Entry name="FilesEvicted" type="uint64" shortDescription="proven-received files recycled to make room" />
           <Entry name="CapturesLost" type="uint64" shortDescription="captures refused at a full recorder" />
           <Entry name="TransfersAcked" type="uint64" shortDescription="files an acknowledged transfer proved received" />
-          <Entry name="State" type="uint8" shortDescription="0 nominal, 1 near full, 2 full, 3 unclaimed" />
+          <Entry name="State" type="uint8" shortDescription="0 nominal, 1 near full, 2 full, 3 unassigned" />
           <Entry name="Pad" type="Bytes7" shortDescription="explicit filler: the wire is sequential" />
         </EntryList>
       </ContainerDataType>
@@ -675,12 +675,12 @@
               <GenericTypeMap name="TelemetryDataType" type="OnboardStateTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="NAV_STATE_TLM" shortDescription="Software bus ingested GNSS receiver fix (opinion, never truth)" type="CFE_SB/Telemetry">
+          <Interface name="NAV_STATE_TLM" shortDescription="Software bus ingested GNSS receiver fix (sensor measurement, not truth)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="NavStateTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="FUEL_STATE_TLM" shortDescription="Software bus ingested fuel tank state (world books, sampled; no onboard reader)" type="CFE_SB/Telemetry">
+          <Interface name="FUEL_STATE_TLM" shortDescription="Software bus ingested fuel tank state (sampled from the simulation; no onboard reader)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="FuelStateTlm" />
             </GenericTypeMapSet>
@@ -695,7 +695,7 @@
               <GenericTypeMap name="TelemetryDataType" type="ContactStateTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="POWER_STATE_TLM" shortDescription="Software bus ingested electrical budget (battery books, array watts, load sides; no onboard reader)" type="CFE_SB/Telemetry">
+          <Interface name="POWER_STATE_TLM" shortDescription="Software bus ingested electrical budget (battery, solar array and loads; no onboard reader)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="PowerStateTlm" />
             </GenericTypeMapSet>
@@ -720,12 +720,12 @@
               <GenericTypeMap name="TelemetryDataType" type="AuthorityStateTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="ATTITUDE_STATE_TLM" shortDescription="Software bus ingested star tracker attitude fix (opinion, never truth)" type="CFE_SB/Telemetry">
+          <Interface name="ATTITUDE_STATE_TLM" shortDescription="Software bus ingested star tracker attitude fix (sensor measurement, not truth)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="AttitudeStateTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="OPNAV_STATE_TLM" shortDescription="Software bus ingested OpNav planet knowledge from rendered images (opinion, never truth)" type="CFE_SB/Telemetry">
+          <Interface name="OPNAV_STATE_TLM" shortDescription="Software bus ingested OpNav planet knowledge from rendered images (sensor measurement, not truth)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="OpNavStateTlm" />
             </GenericTypeMapSet>
@@ -770,7 +770,7 @@
               <GenericTypeMap name="TelemetryDataType" type="EquipmentStateTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="TIME_SET" shortDescription="Set mission elapsed time (obeyed while TIME SYNC is FREEZE; forward-only, EVS-witnessed)" type="CFE_SB/Telecommand">
+          <Interface name="TIME_SET" shortDescription="Set mission elapsed time (obeyed while TIME SYNC is FREEZE; forward-only, EVS-observed)" type="CFE_SB/Telecommand">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelecommandDataType" type="TimeSetPkt" />
             </GenericTypeMapSet>

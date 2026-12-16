@@ -1,13 +1,13 @@
 # deputy - the ground command count, at a glance. Hand-written operator UI: screens
 # are not wire definitions; the generated-defs rule governs cmd/tlm.
 #
-# ONE packet, and it is the craft's own bookkeeping: GS_TCP_VCC_TLM comes from gs_tcp
+# ONE packet, and it is the spacecraft's own bookkeeping: GS_TCP_VCC_TLM comes from gs_tcp
 # at boot, on every re-baseline, on every SEND_VCC, and every 5 s whether anyone asks
 # or not. So this row is the vehicle's account of the ground, not the ground's account
 # of itself - which is the only reason anyone can discover that the two disagree.
 #
 # Three readings an operator should trust without opening a log:
-#   VCC + 1 = STATION_NEXT, GCC_LOST = 0   the ground is in step: every frame the craft
+#   VCC + 1 = STATION_NEXT, GCC_LOST = 0   the ground is in step: every frame the spacecraft
 #                                          read was the next one it was owed
 #   GCC_LOST climbing, GCC_STATION = 0     THIS ground fell out of its window - a retry
 #                                          after a refusal, a station restarted
@@ -21,20 +21,20 @@
 # There are three candidate paths and they are NOT equally reachable - settled on the
 # live station, not reasoned, and re-graded every run:
 #
-#   THE PATH THAT ANSWERS FROM HERE - send the craft its re-baseline command:
+#   THE PATH THAT ANSWERS FROM HERE - send the spacecraft its re-baseline command:
 #       cmd("SAT_DEPUTY", "GS_TCP_RESYNC")
 #   The frame is exempt from the window rule BY MSGID: the tag it carries BECOMES the
 #   window, and the tag is the number this ground has already spent, so one command
 #   brings the vehicle to the station. The row answers RESYNCS +1, VCC = that number,
-#   STATION_NEXT = VCC + 1, and the NEXT command is obeyed (the craft fires EID 20
+#   STATION_NEXT = VCC + 1, and the NEXT command is obeyed (the spacecraft fires EID 20
 #   naming old and new). Measured: vcc 0 -> 6 with a station that had reached 6, then
 #   the following command accepted.
 #       WHAT IT COSTS, and say it out loud before sending: every count between the
 #       vehicle's VCC and the number this ground has reached is skipped - never obeyed,
 #       never recoverable. Read VCC above first. And it needs the wire: out of contact
-#       the craft swallows uplink frames without a word, resync included.
+#       the spacecraft swallows uplink frames without a word, resync included.
 #
-#   THE PATH THAT FORFEITS NOTHING - step the GROUND to the CRAFT, in a COSMOS script:
+#   THE PATH THAT FORFEITS NOTHING - step the GROUND to the SPACECRAFT, in a COSMOS script:
 #       protocol_cmd("GS_TCP2_INT", <index of the stamp protocol>, "GCC_SYNC", <VCC>)
 #   Syncing the stamp protocol changes no packet and skips no count: your next command
 #   simply carries VCC + 1, which is the one number the window will take. The script
@@ -60,7 +60,7 @@
 # THE LIMIT, stated where an operator will read it: the counter refuses a REPLAYED STREAM -
 # the same frame under the count it already carried. A deliberate re-send carries a
 # fresh count and IS obeyed, because deciding whether a maneuver runs twice belongs to
-# the ladder and its sequencing, not to the uplink. A refusal here is never proof that
+# the sequence and its sequencing, not to the uplink. A refusal here is never proof that
 # an operator's intent was duplicated; it is proof that a byte stream was.
 
 SCREEN AUTO AUTO 1.0
@@ -68,7 +68,7 @@ SCREEN AUTO AUTO 1.0
   LABELLINE "deputy - the ground command count: the vehicle's own account of this ground"
 
   HORIZONTALBOX
-    TBOX "The window (what the craft will obey next)"
+    TBOX "The window (what the spacecraft will obey next)"
       LABELVALUE SAT_DEPUTY GS_TCP_VCC_TLM VCC "last ground count obeyed"
       LABELVALUE SAT_DEPUTY GS_TCP_VCC_TLM STATION_NEXT "a valid station would be writing THIS number now"
       LABELVALUE SAT_DEPUTY GS_TCP_VCC_TLM ENFORCEMENT "1 = strict: obey iff gcc == vcc + 1"

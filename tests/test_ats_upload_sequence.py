@@ -1,6 +1,6 @@
-"""The ATS upload ladder waits only on event text the cFS source can emit.
+"""The ATS upload sequence waits only on event text the cFS source can emit.
 
-The rung graph must be a path that ends at START.
+The step graph must be a path that ends at START.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from sim.ground_probe import build_cmd
-from sim.scheduled_flight import ATS_NAME, BAD_FILE, LADDER, Rung, bad_ats_image
+from sim.scheduled_flight import ATS_NAME, BAD_FILE, SEQUENCE, Step, bad_ats_image
 
 CFS = Path(__file__).resolve().parents[1] / "cfs_mission/cFS"
 
@@ -26,26 +26,26 @@ def haystack() -> str:
     return _core_words()
 
 
-def test_the_ladder_waits_only_for_measured_words(haystack: str) -> None:
-    """Each rung's expected words appear literally in the cFS source."""
+def test_the_sequence_waits_only_for_measured_words(haystack: str) -> None:
+    """Each step's expected words appear literally in the cFS source."""
     assert CFS.is_dir(), f"pinned core not where the tripwire expects: {CFS}"
-    for rung in LADDER.values():
-        for word in rung.words:
-            assert word in haystack, f"rung {rung.name} waits on words no source can say: {word!r}"
-        if rung.stuck_word:
-            assert rung.stuck_word in haystack, f"rung {rung.name}: stuck word {rung.stuck_word!r}"
+    for step in SEQUENCE.values():
+        for word in step.words:
+            assert word in haystack, f"step {step.name} waits on words no source can say: {word!r}"
+        if step.stuck_word:
+            assert step.stuck_word in haystack, f"step {step.name}: stuck word {step.stuck_word!r}"
 
 
 def test_start_and_the_app_names_are_not_invented(haystack: str) -> None:
-    """The terminal rung's event text and the CFE_TBL app name exist in the cFS source."""
+    """The terminal step's event text and the CFE_TBL app name exist in the cFS source."""
     assert "Execution Started" in haystack  # sc_atsrq.c: "ATS %c Execution Started"
     assert "Not Loaded" in haystack
     assert "CFE_TBL" in haystack or "CFE_TBL" in ATS_NAME
 
 
-def test_the_ladder_is_a_path_that_ends_at_start() -> None:
-    """Each rung names a command, waits on words, and leads to a successor, ending at START."""
-    assert set(LADDER) == {
+def test_the_sequence_is_a_path_that_ends_at_start() -> None:
+    """Each step names a command, waits on words, and leads to a successor, ending at START."""
+    assert set(SEQUENCE) == {
         "load-bad",
         "result",
         "abort",
@@ -55,16 +55,16 @@ def test_the_ladder_is_a_path_that_ends_at_start() -> None:
     }
     seen = []
     stage = "load-bad"
-    while stage in LADDER:
-        rung: Rung = LADDER[stage]
-        assert rung.command, f"rung {stage} sends no command"
-        assert rung.words, f"rung {stage} waits for nothing at all"
-        assert rung.refusal, f"rung {stage} cannot explain its own silence"
+    while stage in SEQUENCE:
+        step: Step = SEQUENCE[stage]
+        assert step.command, f"step {stage} sends no command"
+        assert step.words, f"step {stage} waits for nothing at all"
+        assert step.refusal, f"step {stage} cannot explain its own silence"
         seen.append(stage)
-        assert stage not in seen[:-1], f"rung graph loops at {stage}"
-        stage = rung.after
-    assert stage == "start", f"ladder ends at {stage}, not at START_ATS"
-    assert len(seen) == len(LADDER), "a rung is unreachable from the first step"
+        assert stage not in seen[:-1], f"step graph loops at {stage}"
+        stage = step.after
+    assert stage == "start", f"sequence ends at {stage}, not at START_ATS"
+    assert len(seen) == len(SEQUENCE), "a step is unreachable from the first step"
 
 
 def test_the_malformed_image_dies_on_form_not_on_bytes() -> None:
@@ -86,6 +86,6 @@ def test_the_malformed_image_dies_on_form_not_on_bytes() -> None:
 
 
 def test_the_broken_filename_is_what_the_bench_stages() -> None:
-    """The malformed image is offered under the file name the ladder loads."""
+    """The malformed image is offered under the file name the sequence loads."""
     assert BAD_FILE.endswith(".tbl")
     assert ATS_NAME == "SC.ATS_TBL1"  # sc's first ATS, the one START_ATS starts

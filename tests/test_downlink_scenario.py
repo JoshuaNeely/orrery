@@ -122,7 +122,7 @@ def flight() -> Flight:
 def test_the_pass_this_file_declares_fits_inside_its_horizon(flight: Flight) -> None:
     """The run covers one full pass: no access, access, then no access."""
     assert not flight.visible[0], (
-        "the site is in view at t=0: the elevation mask no longer hides the craft, so this bench "
+        "the site is in view at t=0: the elevation mask no longer hides the vehicle, so this bench "
         "cannot show a queue waiting on a horizon"
     )
     assert not flight.visible[-1], (
@@ -154,7 +154,7 @@ def test_the_drain_asks_for_nothing_while_the_site_is_dark(flight: Flight) -> No
         "result was false on every one of those steps"
     )
     assert all(flight.queued_bits[i] == pytest.approx(QUEUE_BITS, rel=1.0e-12) for i in dark), (
-        "bytes left the queue before the site could see the craft"
+        "bytes left the queue before the site could see the spacecraft"
     )
     opened = next(
         (i for i in range(flight.first_up, len(flight.times)) if flight.ask_bps[i] > 0.0),
@@ -248,5 +248,5 @@ def test_flying_the_probe_is_cheap() -> None:
     spent = time.monotonic() - started
     assert spent <= WALL_BUDGET_S, (
         f"flying downlink_probe cost {spent:.1f} s of wall, over the {WALL_BUDGET_S:.0f} s "
-        "the yard budgets a scenario bench"
+        "the stack budgets a scenario bench"
     )

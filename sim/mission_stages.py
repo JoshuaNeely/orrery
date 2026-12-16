@@ -148,9 +148,9 @@ def f_attitude(m: Mission) -> None:
         f"torque rows {before_rows} before authority, {after_rows} after enabling; loop ran "
         f"Kp {say_kp(DEFAULT_KP)} ({len(born)} frames agree); asked for Kp "
         f"{say_kp(GROUNDED_KP)} at frame {apply_at}: {len(earlier)} frames held the default "
-        f"before the craft's frame {force_at}, and it now declares "
+        f"before the spacecraft's frame {force_at}, and it now declares "
         f"{say_kp(declared) if declared else 'nothing'} ({len(moved)} inferred frames agree); "
-        f"craft: {tripped or (said or 'silent')}",
+        f"spacecraft: {tripped or (said or 'silent')}",
         ""
         if ok
         else f"rows={before_rows}->{after_rows} born_default={len(born)} held_old={held} "
@@ -192,7 +192,7 @@ def f_scheduled_actions(m: Mission) -> None:
             )
         return seq.image()
 
-    def run_rungs(image: bytes) -> tuple[list[str], int, str, int]:
+    def run_steps(image: bytes) -> tuple[list[str], int, str, int]:
         """Upload the image and send load, validate, activate and start.
 
         Returns (per-step results, frame before upload, last "skipped" event, frames
@@ -206,7 +206,7 @@ def f_scheduled_actions(m: Mission) -> None:
             return [f"put:{str(result.get('condition_code')).lower()}"], read_at, "", -1
         tbl_cmd = m.pkts["CFE_TBL_CMD"]
         words: list[str] = []
-        for rung, packet, needle in (
+        for step, packet, needle in (
             ("load", tbl_load(tbl_cmd, ATS_IMAGE), "Successful load into working buffer"),
             ("validate", tbl_validate(tbl_cmd, ATS_NAME), "Verify ATS Table: command count"),
             ("activate", tbl_activate(tbl_cmd, ATS_NAME), "Successfully Updated"),
@@ -215,7 +215,7 @@ def f_scheduled_actions(m: Mission) -> None:
         ):
             m.send(packet)
             found, took = m.wait_event(35.0, needle)
-            words.append(f"{rung}:{'ok' if found else 'SILENT'}@{int(took)}s")
+            words.append(f"{step}:{'ok' if found else 'SILENT'}@{int(took)}s")
             if not found:
                 break
         cost = m.log.max_frame - read_at
@@ -231,20 +231,20 @@ def f_scheduled_actions(m: Mission) -> None:
         m.record(
             "scheduled actions",
             False,
-            "no sensor frame had reached the craft in 60 s",
-            "the ladder's entries are absolute seconds of the world's clock, and the"
-            " ground learns that clock only from the frames the craft reports",
+            "no sensor frame had reached the spacecraft in 60 s",
+            "the sequence's entries are absolute seconds of the world's clock, and the"
+            " ground learns that clock only from the frames the spacecraft reports",
         )
         return
 
     # Calibration upload: entries already expired, so FSW skips them; measures upload cost.
-    cal_rungs, _read, _skip, cal_cost_raw = run_rungs(build(1.0, None, m.log.max_frame))
+    cal_steps, _read, _skip, cal_cost_raw = run_steps(build(1.0, None, m.log.max_frame))
     cal_cost = max(cal_cost_raw, 0)
-    if not any("start:ok" in w for w in cal_rungs):
+    if not any("start:ok" in w for w in cal_steps):
         m.record(
             "scheduled actions",
             False,
-            f"the calibration ladder never started: {' '.join(cal_rungs)}",
+            f"the calibration sequence never started: {' '.join(cal_steps)}",
             "an entry cannot be due before its image lands, and the chain's cost is"
             " measured here: with no answer there is no schedule to write",
         )
@@ -254,14 +254,14 @@ def f_scheduled_actions(m: Mission) -> None:
     base = m.log.max_frame
     noop_at = base + 2 * cal_cost + ATS_FIRE_GRACE_S
     gain_at = noop_at + ATS_FIRE_GRACE_S
-    rung_words, _read2, skipped, chain_cost = run_rungs(build(noop_at, gain_at, base))
-    landed = m.hash_in_craft(ATS_IMAGE)
+    step_words, _read2, skipped, chain_cost = run_steps(build(noop_at, gain_at, base))
+    landed = m.hash_in_spacecraft(ATS_IMAGE)
 
-    moved_by, gain_rows, ladder_words, ran = 0, [], [], False
+    moved_by, gain_rows, sequence_words, ran = 0, [], [], False
     # None means no SC HK was received, which is different from a delta of zero.
     ats_by: int | None = None
     before_fcs, before_ats = m.fcs_count(), m.ats_count()
-    if any("start:ok" in w for w in rung_words):
+    if any("start:ok" in w for w in step_words):
         # Baselines are read above, before the entries can run.
         ran, _took = m.wait_event(
             chain_cost + 4 * ATS_FIRE_GRACE_S, f"Kp={kp_in_words(SCHEDULED_KP)}"
@@ -280,16 +280,16 @@ def f_scheduled_actions(m: Mission) -> None:
         if before_ats is not None and counted_ats is not None:
             ats_by = counted_ats - before_ats
         gain_rows = [g for _f, g in measured(m) if fits(g, SCHEDULED_KP)]
-    ladder_words = [t for _n, _e, t in m.log.evs_events if narrates_gain(t, SCHEDULED_KP)]
+    sequence_words = [t for _n, _e, t in m.log.evs_events if narrates_gain(t, SCHEDULED_KP)]
     skip = [t for _n, _e, t in m.log.evs_events if "were skipped" in t]
     skipped = skip[-1] if skip else skipped
 
     result_ok = (
         bool(landed)
-        and len(rung_words) == 4
-        and all("ok" in w for w in rung_words)
+        and len(step_words) == 4
+        and all("ok" in w for w in step_words)
         and moved_by >= 1
-        and bool(ladder_words)
+        and bool(sequence_words)
     )
     image_bytes = len(build(noop_at, gain_at, m.log.max_frame))
     report = (
@@ -301,22 +301,22 @@ def f_scheduled_actions(m: Mission) -> None:
         "scheduled actions",
         result_ok,
         f"{image_bytes} B image PUT to {ATS_IMAGE} (sha {landed[:12] or 'unreadable'}), "
-        f"rungs {' '.join(rung_words)}; entries {noop_at:.0f} and {gain_at:.0f} "
+        f"steps {' '.join(step_words)}; entries {noop_at:.0f} and {gain_at:.0f} "
         f"(scheduled from frame {base}, chain cost {chain_cost} frames, calibrated "
         f"{cal_cost}), "
         f"ground silent except one poll: FCS took {moved_by} more commands, {report}, "
-        f"craft said "
-        f"{ladder_words[-1] if ladder_words else skipped or 'nothing about the gain'}"
-        f"; {len(gain_rows)} frames also ran the ladder's gain {say_kp(SCHEDULED_KP)}",
+        f"spacecraft said "
+        f"{sequence_words[-1] if sequence_words else skipped or 'nothing about the gain'}"
+        f"; {len(gain_rows)} frames also ran the sequence's gain {say_kp(SCHEDULED_KP)}",
         ""
         if result_ok
-        else f"landed={bool(landed)} rungs={rung_words} counter_moved={moved_by} "
-        f"narrated={bool(ladder_words)} ran={ran} fcs_moved={moved_by} "
+        else f"landed={bool(landed)} steps={step_words} counter_moved={moved_by} "
+        f"narrated={bool(sequence_words)} ran={ran} fcs_moved={moved_by} "
         f"ats_moved={'unread' if ats_by is None else ats_by} "
         f"scheduled_from={base} "
         f"chain_cost={chain_cost}f calibrated={cal_cost}f "
         f"entries={noop_at:.0f}/{gain_at:.0f}"
-        f"{f' craft said: {skipped}' if skipped else ''}",
+        f"{f' spacecraft said: {skipped}' if skipped else ''}",
     )
     (m.out / "sc_mission.ats").unlink(missing_ok=True)
 

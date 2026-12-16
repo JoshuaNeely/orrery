@@ -157,7 +157,7 @@ def collect(
     world: str,
     scenario: Path,
     out: Path,
-    craft: tuple[str, ...] = (),
+    spacecraft: tuple[str, ...] = (),
     keep_store: bool = True,
 ) -> dict[str, Any]:
     """Collect a finished run's results and write its summary under `out`."""
@@ -189,7 +189,7 @@ def collect(
         },
         "world": closing,
         "store": stores,
-        "craft": [container_facts(runtime, name) for name in craft],
+        "spacecraft": [container_facts(runtime, name) for name in spacecraft],
     }
     write_report(out, payload)
     return payload
@@ -233,7 +233,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scenario", type=Path, help="the simulation that flew")
     ap.add_argument("--out", type=Path, help="where this flight's evidence lands")
     ap.add_argument("--show", type=Path, metavar="DIR", help="print a flight from its report")
-    ap.add_argument("--craft", action="append", default=[], help="craft container (repeatable)")
+    ap.add_argument(
+        "--spacecraft", action="append", default=[], help="spacecraft container (repeatable)"
+    )
     ap.add_argument("--no-store", action="store_true", help="name the frame store, do not copy it")
     args = ap.parse_args(argv)
     if args.show is not None:
@@ -246,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
             world=args.container,
             scenario=args.scenario,
             out=args.out,
-            craft=tuple(args.craft),
+            spacecraft=tuple(args.spacecraft),
             keep_store=not args.no_store,
         )
     except (ReportError, OSError) as exc:

@@ -27,7 +27,7 @@ BENCH = (REPO / "sim" / "command_count.py").read_text(encoding="utf-8")
 
 # Single-spacecraft scenario that starts spinning, has a ground station and no camera.
 SCENARIO = REPO / "sim" / "scenarios" / "chief_contact.toml"
-CRAFT = "orrery-chief"
+SPACECRAFT = "orrery-chief"
 
 # Text of the FCS_ENABLE_INF_EID event that the flight test waits on.
 ENABLE_WORDS = "control loop ENABLED"
@@ -60,10 +60,10 @@ def _fleet(
     )
 
 
-def _console(craft: str = CRAFT) -> str:
+def _console(spacecraft: str = SPACECRAFT) -> str:
     """Return the spacecraft container's console output since boot."""
     return subprocess.run(
-        ["docker", "logs", craft],
+        ["docker", "logs", spacecraft],
         capture_output=True,
         text=True,
         check=False,
@@ -113,7 +113,7 @@ def _send_enable() -> None:
         except OSError as exc:  # gateway socket not open yet
             last = exc
             time.sleep(1.0)
-    raise AssertionError(f"the craft's uplink never listened on {block.uplink}: {last}")
+    raise AssertionError(f"the spacecraft's uplink never listened on {block.uplink}: {last}")
 
 
 @pytest.fixture()
@@ -127,7 +127,7 @@ def armed_flight() -> Iterator[Path]:
         _wait_for(
             lambda: "gs_tcp downlink" in _console(),
             BOOT_TIMEOUT_S,
-            "the craft's ground gateway never opened; its log ends: " + _console()[-400:],
+            "the spacecraft's ground gateway never opened; its log ends: " + _console()[-400:],
         )
         _send_enable()
         _wait_for(
@@ -155,13 +155,15 @@ def test_the_scenario_starts_spinning_and_can_be_commanded() -> None:
 
     with SCENARIO.open("rb") as handle:
         sim = tomllib.load(handle)
-    craft = sim["spacecraft"][0]
-    omega = craft["attitude"]["initial"]["omega_BN_B"]
+    spacecraft = sim["spacecraft"][0]
+    omega = spacecraft["attitude"]["initial"]["omega_BN_B"]
     rate = sum(component * component for component in omega) ** 0.5
     assert rate > 0.05, f"{SCENARIO.name} starts at {rate:.4f} rad/s: nothing to detumble"
-    stations = len(sim.get("ground_station", [])) + len(craft.get("ground_stations", []))
-    assert stations, f"{SCENARIO.name} names no ground station: ENABLE has no route to the craft"
-    assert not (sim.get("camera") or craft.get("camera")), (
+    stations = len(sim.get("ground_station", [])) + len(spacecraft.get("ground_stations", []))
+    assert stations, (
+        f"{SCENARIO.name} names no ground station: ENABLE has no route to the spacecraft"
+    )
+    assert not (sim.get("camera") or spacecraft.get("camera")), (
         f"{SCENARIO.name} draws frames: the flight would wait on a renderer"
     )
 
@@ -185,7 +187,7 @@ def test_fcs_boots_unarmed_so_enable_is_the_step_that_matters() -> None:
     )
 
 
-def test_the_craft_still_says_the_words_the_flight_listens_for() -> None:
+def test_the_spacecraft_still_says_the_words_the_flight_listens_for() -> None:
     """`ENABLE_WORDS` matches the text fcs sends with FCS_ENABLE_INF_EID."""
     assert "#define FCS_ENABLE_INF_EID" in EVENTS_H, "the ENABLE event id is gone from fcs_events.h"
     spoken = re.search(r"CFE_EVS_SendEvent\(\s*FCS_ENABLE_INF_EID.*?\);", APP_C, re.DOTALL)
@@ -205,7 +207,7 @@ def test_ground_enable_arms_the_controller_and_the_spin_damps(armed_flight: Path
     peak = re.search(r"peak torque = ([0-9.]+) N m", log)
     assert peak, f"no peak torque in the world's summary: {log[-400:]}"
     assert float(peak.group(1)) > 0.0, (
-        f"peak torque is {peak.group(1)} N m: the craft received ENABLE and still commanded "
+        f"peak torque is {peak.group(1)} N m: the spacecraft received ENABLE and still commanded "
         "nothing, so the loop never closed"
     )
 

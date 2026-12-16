@@ -164,19 +164,19 @@ class Mission:
         """Return UTC now in the format `docker logs --since` accepts."""
         return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-    def craft_path(self, cf_path: str) -> str:
+    def spacecraft_path(self, cf_path: str) -> str:
         """Translate a CF virtual path (``/cf/...``) into the path inside the FSW container."""
         if cf_path.startswith("/cf/"):
             return CF_ROOT + cf_path[len("/cf") :]
         return cf_path
 
-    def hash_in_craft(self, path: str) -> str:
+    def hash_in_spacecraft(self, path: str) -> str:
         """Return the sha256 of a file inside the FSW container, or "" if unreadable.
 
         Hash before requesting the file: the store is a ring and evicts old images.
         """
         out = sh(
-            self.runtime, "exec", self.container, "sha256sum", self.craft_path(path)
+            self.runtime, "exec", self.container, "sha256sum", self.spacecraft_path(path)
         ).stdout.split()
         return out[0] if out else ""
 
@@ -438,7 +438,7 @@ def f_boot_identity(m: Mission) -> None:
         ok,
         f"boot markers {len(seen)}/3, {frames} sensor frames, "
         f"camera hk read: recorded={hk.get('FramesRecorded')} stored={hk.get('FramesStored')}",
-        "" if ok else "the craft never booted clean, or the world never published",
+        "" if ok else "the spacecraft never booted clean, or the world never published",
     )
 
 
@@ -452,7 +452,7 @@ def f_command_check(m: Mission) -> None:
         m.record(
             "command check",
             False,
-            "the craft never answered with its count log",
+            "the spacecraft never answered with its count log",
             "without a baseline row nothing here can be graded",
         )
         return
@@ -534,7 +534,7 @@ def f_commanded_imaging(m: Mission) -> None:
     m.record(
         "commanded imaging",
         ok,
-        f"shutter pulses counted {before['SnapshotCmds']}->{after['SnapshotCmds']}, frames "
+        f"capture triggers counted {before['SnapshotCmds']}->{after['SnapshotCmds']}, frames "
         f"recorded {before['FramesRecorded']}->{after['FramesRecorded']}",
         "" if ok else "the pulse was not counted, or no frame followed it",
     )
@@ -579,11 +579,11 @@ def f_file_downlink(m: Mission) -> None:
         return
     # Newest file: the store is a ring and may evict the oldest before the request.
     src = rows[-1].split(",")[0].strip()
-    source_hash = m.hash_in_craft(src)
+    source_hash = m.hash_in_spacecraft(src)
     dst = f"{m.prefix}{Path(src).name}"
     eot = m.request(src, dst)
     if "error" in eot:
-        m.record("file downlink", False, str(eot), "the craft never gave a transfer result")
+        m.record("file downlink", False, str(eot), "the spacecraft never gave a transfer result")
         return
     landed = m.bucket("sha256sum", f"{BUCKET_DIR}/{dst}").split()
     ok = bool(landed) and bool(source_hash) and eot["txn_stat"] == 0 and landed[0] == source_hash
@@ -592,11 +592,11 @@ def f_file_downlink(m: Mission) -> None:
         "file downlink",
         ok,
         f"{Path(src).name}: {eot['fsize']} B sha {'identical' if ok else 'DIFFERENT'}, "
-        f"{ground}, craft txn_stat={eot['txn_stat']}",
+        f"{ground}, spacecraft txn_stat={eot['txn_stat']}",
         ""
         if ok
-        else f"craft state={eot.get('state')}/{eot.get('txn_stat')}, "
-        f"craft {source_hash[:12] or 'unreadable'} / ground {(landed or ['none'])[0][:12]}",
+        else f"spacecraft state={eot.get('state')}/{eot.get('txn_stat')}, "
+        f"spacecraft {source_hash[:12] or 'unreadable'} / ground {(landed or ['none'])[0][:12]}",
     )
 
 
@@ -629,7 +629,7 @@ def f_comms_recovery(m: Mission) -> None:
         "comms recovery",
         ok,
         f"link re-dialled={back}, next request txn_stat={eot.get('txn_stat')}, "
-        f"craft restarted={'no' if 'shutdown' not in m.console()[-2000:].lower() else 'yes'}",
+        f"spacecraft restarted={'no' if 'shutdown' not in m.console()[-2000:].lower() else 'yes'}",
         "" if ok else f"recovery result: {eot}",
     )
 
@@ -669,7 +669,9 @@ def f_reboot_recovery(m: Mission) -> None:
     if up and m.started_at() == boot:
         up = False  # the container did not actually restart
     if not up:
-        m.record("reboot recovery", False, f"craft never came back within {BOOT_TIMEOUT_S}s", "")
+        m.record(
+            "reboot recovery", False, f"spacecraft never came back within {BOOT_TIMEOUT_S}s", ""
+        )
         return
     time.sleep(5)
     m.session()
@@ -686,7 +688,7 @@ def f_reboot_recovery(m: Mission) -> None:
         ok,
         f"back in {int(took)}s on a NEW boot stamp, accepted={row.get('Accepted')}, "
         f"camera hk={bool(hk)}",
-        "" if ok else "the craft came back but would not obey, or went silent",
+        "" if ok else "the spacecraft came back but would not obey, or went silent",
     )
 
 
@@ -709,7 +711,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run the mission, or re-print the last run's report."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument(
-        "--container", default="", help="the craft container to fly and to read logs from"
+        "--container", default="", help="the spacecraft container to fly and to read logs from"
     )
     ap.add_argument("--runtime", default="docker")
     ap.add_argument("--out", default=str(REPO / "state" / "mission"))

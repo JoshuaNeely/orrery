@@ -26,16 +26,16 @@
 /** \brief Camera device state (confirmed shutter, rate, captures, store outlet) (part "camstate") */
 #define BSK_LINK_CAM_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_CAM_STATE_TLM_TOPICID)
 
-/** \brief Fuel tank state (the thermodynamic books, on the bus) (part "fuel") */
+/** \brief Fuel tank state (mass, pressure and temperature, on the bus) (part "fuel") */
 #define BSK_LINK_FUEL_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_FUEL_STATE_TLM_TOPICID)
 
-/** \brief Ground access result (the horizon's opinion, on the bus) (part "contact") */
+/** \brief Ground station access (visibility, elevation and range, on the bus) (part "contact") */
 #define BSK_LINK_CONTACT_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_CONTACT_STATE_TLM_TOPICID)
 
 /** \brief sun aspect (coarse sun sensor cosines, on the bus) (part "sunaspect") */
 #define BSK_LINK_SUN_ASPECT_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_SUN_ASPECT_TLM_TOPICID)
 
-/** \brief electrical budget (battery books, array watts, load sides, on the bus) (part "power") */
+/** \brief electrical budget (battery, solar array and loads, on the bus) (part "power") */
 #define BSK_LINK_POWER_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_POWER_STATE_TLM_TOPICID)
 
 /** \brief temperature gauge (one thermometer's report of one node, in Celsius) (part "thermal") */
@@ -44,10 +44,10 @@
 /** \brief hinged appendage (one joint's angle and rate, in degrees) (part "hinge") */
 #define BSK_LINK_HINGE_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_HINGE_STATE_TLM_TOPICID)
 
-/** \brief downlink queue state (bytes waiting, rate moving, counters since t=0) (part "downlink") */
+/** \brief downlink queue state (queued bytes, data rate, cumulative counters) (part "downlink") */
 #define BSK_LINK_DOWNLINK_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_DOWNLINK_STATE_TLM_TOPICID)
 
-/** \brief effector authority table (who commands each effector, asks vs honoured) (part "authority") */
+/** \brief effector authority (who commands each effector, requests vs granted) (part "authority") */
 #define BSK_LINK_AUTHORITY_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_AUTHORITY_STATE_TLM_TOPICID)
 
 #endif /* ORRERY_PART_MSGIDS_H */

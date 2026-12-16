@@ -153,9 +153,7 @@ def main(argv: list[str] | None = None) -> int:
             elif stage == "check-land" and now >= moved_at + SETTLE:
                 line = said(log, "ground command count", 0)
                 if line is None:
-                    reason = (
-                        f"the craft never spoke EID {EID_STAMP} (events: {event_digest(log)[-3:]})"
-                    )
+                    reason = f"no EID {EID_STAMP} from the vehicle; events {event_digest(log)[-3:]}"
                     break
                 if _count(line, "gcc") != 1:
                     reason = f"EID {EID_STAMP} quoted gcc={_count(line, 'gcc')!r}, expected 1"
@@ -223,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
                 if _count(line, "vcc") is None:
                     reason = f"EID {EID_RESYNC} does not quote the old vcc: {line!r}"
                     break
-                print(f"heal is loud, as promised: {line!r}")
+                print(f"heal raised its event: {line!r}")
                 # The previously refused frame is now in sequence.
                 send(build_cmd(fcs_cmd.msgid, FCS_NOOP_FC))
                 stage, moved_at = "check-heal", now
@@ -337,7 +335,7 @@ def _grade(
         return (
             f"row.station_next={shadow!r}, but the anchor recurrence says "
             f"{model} (announced {resync_to}, {reads_since_resync} frames read since): "
-            "the vehicle and the yard disagree about the station's shadow"
+            "the vehicle and the stack disagree about the station's shadow"
         )
     boot = row.get("boot_met")
     if boot is None or int(boot) < 0:

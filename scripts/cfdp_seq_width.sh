@@ -26,12 +26,12 @@ for ms in $MS; do
     fi
     drift=1
     if [ "$CHECK" -eq 1 ]; then
-        echo "  $ms: sequence_number_length=${have:-MISSING} - the craft can only echo $(( (1 << (${have:-0} + 1)) )) ids;" \
+        echo "  $ms: sequence_number_length=${have:-MISSING} - the spacecraft can only echo $(( (1 << (${have:-0} + 1)) )) ids;" \
              "the engine has already spent more than that. Run: bash scripts/cfdp_seq_width.sh" >&2
         continue
     fi
     docker exec "$BUCKET" sh -c "cp -n '$f' '$f.orig-seqwidth' 2>/dev/null || true; \
-        sed -i \"s/entity\\[.sequence_number_length.\\] = [0-9].*/entity['sequence_number_length'] = $WANT # 1 = 2 BYTES: the craft echoes only what the field holds/\" '$f'"
+        sed -i \"s/entity\\[.sequence_number_length.\\] = [0-9].*/entity['sequence_number_length'] = $WANT # 1 = 2 BYTES: the spacecraft echoes only what the field holds/\" '$f'"
     echo "  $ms: widened to $WANT (2 bytes)"
 done
 

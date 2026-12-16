@@ -15,13 +15,13 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # ORRERY_VEHICLE selects mission/build-<vehicle>/; unset selects the all-parts mission/build/.
 ORRERY_VEHICLE="${ORRERY_VEHICLE:-}"
 if [ -n "$ORRERY_VEHICLE" ] && ! [[ "$ORRERY_VEHICLE" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
-    echo "firmware.sh: ORRERY_VEHICLE=$ORRERY_VEHICLE names no plane" \
+    echo "firmware.sh: ORRERY_VEHICLE=$ORRERY_VEHICLE names no build" \
         "(lowercase alphanumerics, - and _)" >&2
     exit 2
 fi
-PLANE_DIR="$REPO/cfs_mission/mission/build${ORRERY_VEHICLE:+-$ORRERY_VEHICLE}"
-EXE_DIR="${EXE_DIR:-$PLANE_DIR/exe/cpu1}"
-STAMP_FILE="${STAMP_FILE:-$PLANE_DIR/orrery_firmware.sha}"
+FIRMWARE_DIR="$REPO/cfs_mission/mission/build${ORRERY_VEHICLE:+-$ORRERY_VEHICLE}"
+EXE_DIR="${EXE_DIR:-$FIRMWARE_DIR/exe/cpu1}"
+STAMP_FILE="${STAMP_FILE:-$FIRMWARE_DIR/orrery_firmware.sha}"
 LOCK="${CFS_LOCK:-$REPO/cfs_mission/cfs.lock}"
 GIT=(git -C "$REPO" -c safe.directory='*')
 
@@ -75,8 +75,8 @@ provenance_inputs() {
                 printf 'cfs_mission/mission/orrery_defs/inc/orrery_store.h\0'
             fi
             # The app-list choice cmake read for this build.
-            if [ -f "${PLANE_DIR#"$REPO"/}/orrery_applist_choice" ]; then
-                printf '%s\0' "${PLANE_DIR#"$REPO"/}/orrery_applist_choice"
+            if [ -f "${FIRMWARE_DIR#"$REPO"/}/orrery_applist_choice" ]; then
+                printf '%s\0' "${FIRMWARE_DIR#"$REPO"/}/orrery_applist_choice"
             fi
         } | LC_ALL=C sort -z
     )

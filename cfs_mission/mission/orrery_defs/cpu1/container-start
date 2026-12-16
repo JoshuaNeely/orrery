@@ -32,7 +32,7 @@ if [ ! -f "$SWEEP" ]; then
     echo "container-start: no store fence at $SWEEP - refusing to boot onto an unswept store" >&2
     exit 1
 fi
-bash "$SWEEP" sweep --who "container-start (${ORRERY_VEHICLE:-craft})" \
+bash "$SWEEP" sweep --who "container-start (${ORRERY_VEHICLE:-spacecraft})" \
     --scenario "${ORRERY_SCENARIO:-}" --stage "$PWD/cf" || {
     echo "container-start: the store fence refused this boot" >&2
     exit 1

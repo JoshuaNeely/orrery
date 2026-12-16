@@ -184,7 +184,7 @@ class TestRfTail:
     """
 
     @staticmethod
-    def _craft_tie(floor: float) -> dict:
+    def _spacecraft_tie(floor: float) -> dict:
         """A ``[[spacecraft.link]]`` entry with an antenna and a minimum CNR."""
         return {
             "station": "site",
@@ -209,7 +209,7 @@ class TestRfTail:
         """Overhead with a link: RF fields are plausible and margin equals CNR minus the floor."""
         body, _ = fly_first_vehicle(
             doc(
-                [vehicle("sc1", 0.0, ["site"], tie=self._craft_tie(20.0))],
+                [vehicle("sc1", 0.0, ["site"], tie=self._spacecraft_tie(20.0))],
                 [station("site", 0.0, radio=True)],
             )
         )
@@ -225,7 +225,7 @@ class TestRfTail:
         """An unreachable CNR floor gives visible 1 with code 2 (below margin)."""
         body, _ = fly_first_vehicle(
             doc(
-                [vehicle("sc1", 0.0, ["site"], tie=self._craft_tie(1.0e6))],
+                [vehicle("sc1", 0.0, ["site"], tie=self._spacecraft_tie(1.0e6))],
                 [station("site", 0.0, radio=True)],
             )
         )
@@ -238,7 +238,7 @@ class TestRfTail:
         """Below the horizon and below margin reports code 1 (horizon)."""
         body, _ = fly_first_vehicle(
             doc(
-                [vehicle("sc1", 180.0, ["site"], tie=self._craft_tie(1.0e6))],
+                [vehicle("sc1", 180.0, ["site"], tie=self._spacecraft_tie(1.0e6))],
                 [station("site", 0.0, radio=True)],
             )
         )

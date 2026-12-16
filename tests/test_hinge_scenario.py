@@ -24,7 +24,7 @@ MASS_KG = 3.0
 COM_DISTANCE_M = 1.15
 STIFFNESS_NM_PER_RAD = 0.21
 ANGLE_DEG = 8.0
-PROMISED_PERIOD_S = (
+EXPECTED_PERIOD_S = (
     2.0 * math.pi * math.sqrt((INERTIA_KG_M2 + MASS_KG * COM_DISTANCE_M**2) / STIFFNESS_NM_PER_RAD)
 )
 
@@ -86,9 +86,9 @@ def test_the_array_beats_at_the_period_its_mass_and_stiffness_promise() -> None:
     theta, _hub, _frames = _fly()
     measured, beats = _period(theta)
     assert beats >= MIN_BEATS, f"the array beat only {beats} times: the horizon wastes the joint"
-    assert abs(measured - PROMISED_PERIOD_S) <= 0.03 * PROMISED_PERIOD_S, (
+    assert abs(measured - EXPECTED_PERIOD_S) <= 0.03 * EXPECTED_PERIOD_S, (
         f"the shipped joint beats every {measured:.3f} s against the "
-        f"{PROMISED_PERIOD_S:.3f} s its inertia, offset mass and stiffness say"
+        f"{EXPECTED_PERIOD_S:.3f} s its inertia, offset mass and stiffness say"
     )
 
 

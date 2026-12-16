@@ -137,7 +137,7 @@ static void CAM_HandleSnap(void)
     CAM_ForwardConfig(1);
 
     CFE_EVS_SendEvent(CAM_SNAP_INF_EID, CFE_EVS_EventType_INFORMATION,
-                      "camera %u shutter pulse forwarded (t=%.1fs frame=%llu)",
+                      "camera %u capture trigger forwarded (t=%.1fs frame=%llu)",
                       (unsigned int)CAM_AppData.CameraId, CAM_AppData.LastSimTimeS,
                       (unsigned long long)CAM_AppData.LastFrame);
 }
@@ -216,9 +216,9 @@ static int32 CAM_AppInit(void)
         {CAM_CMD_MID, "commands"},
         {CAM_SET_CONFIG_MID, "config upload"},
         {CAM_SEND_HK_MID, "housekeeping request"},
-        {BSK_LINK_CAM_STATE_TLM_MID, "cam state (recorded witness)"},
-        {BSK_LINK_CAM_STORAGE_TLM_MID, "image index (stored witness)"},
-        {CF_EOT_TLM_MID, "file transactions (transferred witness)"},
+        {BSK_LINK_CAM_STATE_TLM_MID, "cam state (recorded monitor)"},
+        {BSK_LINK_CAM_STORAGE_TLM_MID, "image index (stored monitor)"},
+        {CF_EOT_TLM_MID, "file transactions (transferred monitor)"},
     };
 
     for (size_t i = 0; i < sizeof(Subscriptions) / sizeof(Subscriptions[0]); ++i)

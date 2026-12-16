@@ -140,7 +140,7 @@ def _channel(name: str, sink: list[np.ndarray]) -> LockstepChannel:
 
 def test_channel_publishes_only_registered_topics() -> None:
     """A channel rejects an observer topic that is not an implemented registry part."""
-    with pytest.raises(ValueError, match="not landed registry parts"):
+    with pytest.raises(ValueError, match="not implemented registry parts"):
         LockstepChannel(
             name="bogus",
             gyro=lambda: np.zeros(3),

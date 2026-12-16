@@ -141,14 +141,14 @@ def test_the_command_count_screen_is_the_account(
         )
         assert "GS_TCP_VCC_TLM" in defs_by_target[target], "the defs do not carry the count row"
         for needle, claim in [
-            ("GS_TCP_RESYNC", "the cure that answers is a real command, per-bird via the defs"),
+            ("GS_TCP_RESYNC", "the cure that answers is a real command, per-vehicle via the defs"),
             (
                 "WHAT IT COSTS",
                 "a re-baseline says out loud what it skips before an operator spends it",
             ),
             (
                 f'protocol_cmd("{interface}"',
-                "the cure that skips nothing is named on THIS bird's interface",
+                "the cure that skips nothing is named on THIS vehicle's interface",
             ),
             (
                 "unauthorized",
@@ -166,7 +166,7 @@ def test_the_command_count_screen_is_the_account(
             ("replayed", "the limit is stated: a stream is refused, not a decision"),
             (
                 "WRITTEN, never OBEYED",
-                "the command reply is no result: it says bytes left, not that the craft obeyed",
+                "the command reply is no result: it says bytes left, not that the vehicle obeyed",
             ),
         ]:
             assert needle in text, f"{target}: {claim} ({needle!r})"

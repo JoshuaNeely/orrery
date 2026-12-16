@@ -4,7 +4,7 @@
 #   scripts/verify.sh                      all tiers
 #   scripts/verify.sh --tier offline       tests, lint, format, types (~10 s)
 #   scripts/verify.sh --tier build         cFS pin, EDS database, vehicle firmware builds
-#   scripts/verify.sh --tier live          mission.sh and planes_proof.sh (needs Docker)
+#   scripts/verify.sh --tier live          mission.sh and check_fleet_firmware.sh (needs Docker)
 #   scripts/verify.sh --list               print the plan
 #   scripts/verify.sh --only mission       run checks whose name matches (comma-separated)
 #   --keep-going   continue past failures   --allow-dirty   run live checks on a dirty tree
@@ -38,9 +38,9 @@ CHECKS=(
     "offline|types|no untyped drift in the harness|uv run ty check .|"
     "build|cfs-pin|the core on disk IS the pinned core: right commit, pristine, complete|bash scripts/fetch_cfs.sh --verify|"
     "build|edslink|EDS database + binding: each container's REAL size, checked against struct.pack|bash edslink/build.sh all|"
-    "build|mission-build|the planes the live checks boot build from this tree and stamp themselves; chief's list is the whole shipped inventory|bash scripts/planes_build.sh|"
-    "live|mission|one satellite, ten features, one report: identity, the loop, the command check, imaging, the store, a file down, the ladder, comms, scope, reboot|bash scripts/mission.sh|"
-    "live|planes|two birds boot two binaries: each container's own compile list, stamp and wake table, read inside the container|bash scripts/planes_proof.sh|"
+    "build|mission-build|the builds the live checks boot build from this tree and stamp themselves; chief's list is the whole shipped inventory|bash scripts/build_fleet_firmware.sh|"
+    "live|mission|one satellite, ten features, one report: identity, the loop, the command check, imaging, the store, a file down, the sequence, comms, scope, reboot|bash scripts/mission.sh|"
+    "live|fleet-firmware|two vehicles boot two binaries: each container's own compile list, stamp and wake table, read inside the container|bash scripts/check_fleet_firmware.sh|"
 )
 
 declare -A TIER_RANK=([offline]=1 [build]=2 [live]=3)
@@ -121,15 +121,15 @@ fi
 LOCK="${VERIFY_LOCK:-$STATE_DIR/verify.lock}"
 if ! command -v flock >/dev/null 2>&1; then
     echo "verify.sh: no flock(1) on this host, and an unenforced lock is not a lock." >&2
-    echo "          Install util-linux, or run one ladder by hand." >&2
+    echo "          Install util-linux, or run one sequence by hand." >&2
     exit 2
 fi
 mkdir -p "$STATE_DIR"
 exec 9>"$LOCK"
 if ! flock -n 9; then
     holder="$(cat "$LOCK" 2>/dev/null || true)"
-    echo "verify.sh: another ladder holds $LOCK (pid ${holder:-unnamed})," >&2
-    echo "          and two ladders fight over one fleet: wait for that pid, or stop it." >&2
+    echo "verify.sh: another sequence holds $LOCK (pid ${holder:-unnamed})," >&2
+    echo "          and two sequences fight over one fleet: wait for that pid, or stop it." >&2
     exit 2
 fi
 printf '%s\n' "$$" >&9
@@ -176,7 +176,7 @@ restore_fleet() {
         }
     fi
     if [ -n "$STOPPED_AT" ]; then
-        echo "verify.sh: stopped at '$STOPPED_AT'; the rest of the ladder did not run"
+        echo "verify.sh: stopped at '$STOPPED_AT'; the rest of the sequence did not run"
     fi
     echo "logs: $LOG_DIR"
     exit "$code"
@@ -293,7 +293,7 @@ done < <(selected | tee "$LOG_DIR/check-plan.txt")
 PLANNED=$(grep -c . "$LOG_DIR/check-plan.txt" 2>/dev/null || echo 0)
 if [ "$PLANNED" -ne "$RAN" ]; then
     if [ -n "$STOPPED_AT" ]; then
-        echo "verify.sh: the ladder STOPPED at '$STOPPED_AT' with the plan short -"
+        echo "verify.sh: the sequence STOPPED at '$STOPPED_AT' with the plan short -"
         echo "           plan had $PLANNED, $RAN ran, $((PLANNED - RAN)) checks never flew."
     else
         echo "verify.sh: the runner lost checks UNDECLARED - plan had $PLANNED, $RAN ran."

@@ -88,7 +88,7 @@ def test_digest_moves_with_wire_semantics_only(tmp_path: Path) -> None:
             ),
         ),
         ("size", _registry_text("container_bytes = 64", "container_bytes = 72")),
-        ("evs voice", _registry_text("evs_info_id = 15", "evs_info_id = 19")),
+        ("evs event", _registry_text("evs_info_id = 15", "evs_info_id = 19")),
         # The hardware type list sets the type mask's bit order.
         (
             "presence types",
@@ -120,7 +120,7 @@ def test_declared_mask_reads_the_manifest_not_the_wire() -> None:
     assert wheels_and_nav == bit("onboard") | bit("gnss")
     assert declared_mask([], None, rows) == 0
     # A type no row covers sets no bit.
-    assert declared_mask(["someDeviceNobodyLanded"], None, rows) == 0
+    assert declared_mask(["someDeviceNobodyImplemented"], None, rows) == 0
 
     # The onboard bundle covers the devices whose readings it carries; IMU data is in SENSOR.
     assert by_name["onboard"].bskforge_types == (

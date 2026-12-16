@@ -45,7 +45,7 @@ def test_the_lock_names_a_full_commit_at_an_https_home() -> None:
 def test_the_required_paths_are_a_generator_and_its_assets() -> None:
     """The lock's [verify] paths include Cargo.lock, the binary source and the asset manifest."""
     paths = _required_paths()
-    assert "Cargo.lock" in paths, "an unlocked build resolves dependencies the yard never ran"
+    assert "Cargo.lock" in paths, "an unlocked build resolves dependencies the stack never ran"
     assert "crates/scryer/src/main.rs" in paths, "the lock's binary must be in the tree"
     assert "assets/MANIFEST" in paths, "a generator with no bodies draws a blank sky"
 

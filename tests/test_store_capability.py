@@ -19,7 +19,7 @@ SCENARIOS = REPO / "sim" / "scenarios"
 FAKE_REGISTRY = """
 [[part]]
 name = "reel"
-display = "Synthetic tape recorder (this test's world only)"
+display = "Synthetic recording recorder (this test's world only)"
 zmq_topic = "REELSTATE"
 eds_container = "BSK_LINK/ReelState"
 container_bytes = 32
@@ -29,7 +29,7 @@ mid_name = "BSK_LINK_REEL_STATE_TLM"
 consumer = "bsk_link"
 
 [part.store]
-payload = "tape"
+payload = "recording"
 rate_block = "recorder"
 rate_field = "write_rate"
 """
@@ -72,7 +72,7 @@ def test_real_scenarios_keep_their_rows_exact(tmp_path: Path) -> None:
 
 
 def test_a_foreign_part_flights_the_whole_rule(tmp_path: Path) -> None:
-    """A synthetic tape-recorder part produces its store row with no camera-specific code."""
+    """A synthetic recording-recorder part produces its store row with no camera-specific code."""
     reg, scen = (
         _registry(tmp_path),
         _scenario(
@@ -84,13 +84,13 @@ write_rate = 2
 
 [[store]]
 parent = "probe"
-payload = "tape"
+payload = "recording"
 capacity_bytes = 4096
 capacity_files = 8
 """,
         ),
     )
-    assert store_rows(scen, registry=load_registry(reg)) == [("probe", "tape", 4096, 8)]
+    assert store_rows(scen, registry=load_registry(reg)) == [("probe", "recording", 4096, 8)]
 
 
 def test_a_writer_without_a_recorder_is_refused(tmp_path: Path) -> None:
@@ -106,7 +106,7 @@ write_rate = 2
 """,
         ),
     )
-    with pytest.raises(StoreConfigError, match=r"tape.*no sized recorder.*probe"):
+    with pytest.raises(StoreConfigError, match=r"recording.*no sized recorder.*probe"):
         store_rows(scen, registry=load_registry(reg))
 
 
@@ -149,7 +149,7 @@ def test_sizing_rules_survive_the_generalization(tmp_path: Path) -> None:
             """
 [[store]]
 parent = "probe"
-payload = "tape"
+payload = "recording"
 capacity_bytes = 4096
 capacity_files = 513
 """,
@@ -161,13 +161,13 @@ capacity_files = 513
         """
 [[store]]
 parent = "probe"
-payload = "tape"
+payload = "recording"
 capacity_bytes = 4096
 capacity_files = 8
 
 [[store]]
 parent = "probe"
-payload = "tape"
+payload = "recording"
 capacity_bytes = 8192
 capacity_files = 8
 """,

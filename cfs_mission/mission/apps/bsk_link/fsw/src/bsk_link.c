@@ -1598,7 +1598,7 @@ static void BSK_Link_StoreUpdateState(void)
     uint64 Pct;
     uint8  State = BSK_LINK_STORE_NOMINAL;
 
-    if (!BSK_LinkAppData.StoreClaimed)
+    if (!BSK_LinkAppData.StoreAssigned)
     {
         return; /* no recorder: no bound, no percentages, no divide by zero */
     }
@@ -1840,7 +1840,7 @@ static void BSK_Link_StoreResolve(void)
                               (unsigned)BSK_LINK_STORE_INDEX_MAX);
             return;
         }
-        BSK_LinkAppData.StoreClaimed       = 1;
+        BSK_LinkAppData.StoreAssigned       = 1;
         BSK_LinkAppData.StoreCapacityBytes = OrreryStore_Rows[At].CapacityBytes;
         BSK_LinkAppData.StoreCapacityFiles = OrreryStore_Rows[At].CapacityFiles;
         CFE_EVS_SendEvent(BSK_LINK_STORE_INF_EID, CFE_EVS_EventType_INFORMATION,
@@ -1855,7 +1855,7 @@ static void BSK_Link_StoreResolve(void)
 
 /* CF transfer request. Only acknowledged (class 2, CF value 1) transfers are tracked;
  * an overflowing table drops the entry and the file stays unacknowledged. */
-static void BSK_Link_WitnessCfCommand(const CFE_SB_Buffer_t *BufPtr, size_t Size)
+static void BSK_Link_RecordCfCommand(const CFE_SB_Buffer_t *BufPtr, size_t Size)
 {
     const CfTxFileCmd_t *Tx = (const CfTxFileCmd_t *)BufPtr;
     CFE_MSG_FcnCode_t    FcnCode = 0;
@@ -1888,7 +1888,7 @@ static void BSK_Link_WitnessCfCommand(const CFE_SB_Buffer_t *BufPtr, size_t Size
 }
 
 /* CF end-of-transaction. TX with NO_ERROR for a tracked path means the ground received the file. */
-static void BSK_Link_WitnessEot(const CFE_SB_Buffer_t *BufPtr, size_t Size)
+static void BSK_Link_RecordEot(const CFE_SB_Buffer_t *BufPtr, size_t Size)
 {
     const CfEotTlm_t *Eot = (const CfEotTlm_t *)BufPtr;
     uint32            Held = 0;
@@ -1958,7 +1958,7 @@ static void BSK_Link_EmitCamStorage(void)
     BSK_LinkAppData.CamStorageTlm.Payload.CapturesLost  = BSK_LinkAppData.CapturesLost;
     BSK_LinkAppData.CamStorageTlm.Payload.TransfersAcked = BSK_LinkAppData.TransfersAcked;
     BSK_LinkAppData.CamStorageTlm.Payload.State =
-        BSK_LinkAppData.StoreClaimed ? BSK_LinkAppData.StoreState : (uint8)BSK_LINK_STORE_UNCLAIMED;
+        BSK_LinkAppData.StoreAssigned ? BSK_LinkAppData.StoreState : (uint8)BSK_LINK_STORE_UNASSIGNED;
     CFE_SB_TimeStampMsg(CFE_MSG_PTR(BSK_LinkAppData.CamStorageTlm.TelemetryHeader));
     if (CFE_SB_TransmitMsg(CFE_MSG_PTR(BSK_LinkAppData.CamStorageTlm.TelemetryHeader), true) != CFE_SUCCESS)
     {
@@ -2005,7 +2005,7 @@ static void BSK_Link_IngestImageChunk(const void* Data, size_t Size)
             OS_close(BSK_LinkAppData.StoreFd);
             BSK_LinkAppData.StoreFd = OS_OBJECT_ID_UNDEFINED;
         }
-        if (BSK_LinkAppData.StoreClaimed && !BSK_Link_StoreHasRoom())
+        if (BSK_LinkAppData.StoreAssigned && !BSK_Link_StoreHasRoom())
         {
             /* Store full with nothing acknowledged: refuse and count; report the first and every 100th. */
             BSK_LinkAppData.CapturesLost++;
@@ -2100,7 +2100,7 @@ static void BSK_Link_IngestImageChunk(const void* Data, size_t Size)
     }
     BSK_LinkAppData.FilesStored++;
     BSK_LinkAppData.BytesStored += BSK_LinkAppData.StoreBytes;
-    if (BSK_LinkAppData.StoreClaimed)
+    if (BSK_LinkAppData.StoreAssigned)
     {
         BSK_Link_StoreLand(FinalPath, BSK_LinkAppData.StoreBytes);
     }
@@ -2403,14 +2403,14 @@ static int32 BSK_Link_AppInit(void)
     if (Status != CFE_SUCCESS)
     {
         CFE_EVS_SendEvent(BSK_LINK_SUBSCRIBE_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "cf command witness subscribe failed, status=%08x; recorder cannot recycle",
+                          "cf command monitor subscribe failed, status=%08x; recorder cannot recycle",
                           (unsigned int)Status);
     }
     Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(CF_EOT_TLM_MID), BSK_LinkAppData.CmdPipe);
     if (Status != CFE_SUCCESS)
     {
         CFE_EVS_SendEvent(BSK_LINK_SUBSCRIBE_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "eot witness subscribe failed, status=%08x; recorder cannot recycle",
+                          "eot monitor subscribe failed, status=%08x; recorder cannot recycle",
                           (unsigned int)Status);
     }
 
@@ -2744,11 +2744,11 @@ void BSK_LINK_AppMain(void)
                     }
                     else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)CF_CMD_MID)
                     {
-                        BSK_Link_WitnessCfCommand(BufPtr, MsgSize);
+                        BSK_Link_RecordCfCommand(BufPtr, MsgSize);
                     }
                     else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)CF_EOT_TLM_MID)
                     {
-                        BSK_Link_WitnessEot(BufPtr, MsgSize);
+                        BSK_Link_RecordEot(BufPtr, MsgSize);
                     }
                     /* Other MsgIds are counted in MsgRecvCount only. */
 

@@ -67,7 +67,7 @@ def _sun_side_control(tmp_path: Path) -> Path:
     return path
 
 
-def test_the_panel_falls_once_the_craft_is_in_shadow() -> None:
+def test_the_panel_falls_once_the_spacecraft_is_in_shadow() -> None:
     """The panel warms early and then cools by at least 2 C in eclipse."""
     _ctx, _body, truth, _reported = _fly(SHIPPED)
     peak = max(truth)
@@ -119,7 +119,7 @@ def test_the_wire_carries_the_gauge_and_not_the_node() -> None:
 
 
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
-def test_a_craft_that_declares_no_degrees_ships_no_thermal_frame() -> None:
+def test_a_spacecraft_that_declares_no_degrees_ships_no_thermal_frame() -> None:
     """A vehicle without thermal has no THERMALSTATE observer and no thermal bit."""
     config = load_scenario(BURN)
     (sc_cfg,) = config.spacecraft
@@ -127,7 +127,7 @@ def test_a_craft_that_declares_no_degrees_ships_no_thermal_frame() -> None:
     ctx = built.context
     body = fz.ForgeBody(ctx, sc_cfg, control_period_s=float(config.simulation.dt.fsw))
     observers = fz.sim_observers(body, lambda: (0.0, 0))
-    assert "THERMALSTATE" not in observers, "a silent craft published degrees"
+    assert "THERMALSTATE" not in observers, "a silent spacecraft published degrees"
     assert body.declared_equipment() & equipment_bit("thermal") == 0, (
-        "a silent craft claimed a gauge"
+        "a silent spacecraft claimed a gauge"
     )

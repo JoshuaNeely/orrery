@@ -238,7 +238,7 @@ def test_the_sequence_loads_the_file_this_client_uploaded() -> None:
     from sim.burn_probe import BurnLog, burn_packet
     from sim.ground_probe import CFS, MISSION_DEFS, GroundClient
     from sim.hohmann_ats import said
-    from sim.rendezvous_ats import ATS_FILE, build_ladder
+    from sim.rendezvous_ats import ATS_FILE, build_sequence
 
     assert ATS_FILE != hohmann.ATS_FILE
 
@@ -251,13 +251,13 @@ def test_the_sequence_loads_the_file_this_client_uploaded() -> None:
     assert sum(ATS_HDR_BYTES + len(packet) for _, packet in seq.entries) == 112
     sent: list[bytes] = []
     fake_client = cast(GroundClient, SimpleNamespace(send_packet=sent.append))
-    rungs, ladder_next = build_ladder(2, 112)
+    steps, sequence_next = build_sequence(2, 112)
 
-    rungs["load"].command(pkts, fake_client)
+    steps["load"].command(pkts, fake_client)
     assert b"sc_ats_rendz" in sent[-1], "the load packet does not name this client's file"
     assert b"hohmann" not in sent[-1], "the load packet reaches for another mission's table"
 
-    (word,) = rungs["validate"].words
+    (word,) = steps["validate"].words
     assert word == "Verify ATS Table: command count = 2, byte count = 112"
 
     def log_saying(text: str) -> BurnLog:
@@ -270,7 +270,7 @@ def test_the_sequence_loads_the_file_this_client_uploaded() -> None:
     assert wrong is None
     right = said(log_saying("Verify ATS Table: command count = 2, byte count = 112"), word, 0)
     assert right
-    assert ladder_next["validate"] == "activate"
+    assert sequence_next["validate"] == "activate"
 
 
 # ------------------------------------------------------------------------ fuel
@@ -296,7 +296,7 @@ def test_the_plan_prices_fuel_per_nozzle_not_per_newton() -> None:
 # ---------------------------------------------------------------- pointing record
 
 
-def test_the_stare_witness_scores_same_second_pairs_or_says_nothing() -> None:
+def test_the_stare_monitor_scores_same_second_pairs_or_says_nothing() -> None:
     """`stare_sample` scores only same-second chief/deputy pairs and returns None otherwise.
 
     The deputy moves ~7.5 km/s, so a stale sample swings the line of sight by tens of degrees.

@@ -1,4 +1,4 @@
-"""`codegen/emit_screens.py` writes each vehicle's `carries.txt` equipment screen.
+"""`codegen/emit_screens.py` writes each vehicle's `equipment.txt` equipment screen.
 
 Widgets reference only items in the generated defs. Checks: each pair vehicle lists its own
 mounts, every widget item exists, a synthetic non-camera part generates correctly, and a
@@ -22,9 +22,9 @@ SCENARIOS = REPO / "sim" / "scenarios"
 def _part(**over: Any) -> Part:  # noqa: ANN401 - arbitrary Part field overrides
     base: dict[str, Any] = dict(
         name="reel",
-        display="Synthetic tape drive (this test's world only)",
+        display="Synthetic recording drive (this test's world only)",
         kind="opinion",
-        landed=True,
+        implemented=True,
         bskforge_types=("reeldrive",),
         bsk_output_msg="",
         zmq_topic="REELSTATE",
@@ -46,7 +46,7 @@ REEL_DEFS = """TELEMETRY SAT_PROBE BSK_LINK_REEL_STATE_TLM BIG_ENDIAN "reel stat
   APPEND_ID_ITEM PKTID 16 UINT 2260 "the packet id the stream classifies on"
   APPEND_ITEM SECONDS 32 UINT "auto-generated from EDS"
   APPEND_ITEM PAD_ALIGN 16 UINT "alignment padding"
-  APPEND_ITEM TAPE_WRITES 32 UINT "auto-generated from EDS"
+  APPEND_ITEM RECORDING_WRITES 32 UINT "auto-generated from EDS"
 """
 
 
@@ -74,11 +74,11 @@ def test_padding_never_shows(tmp_path: Path) -> None:
     (defs / "x_tlm_def.txt").write_text(REEL_DEFS, encoding="utf-8")
     pkts = read_tlm_packets(defs)
     items = pkts["BSK_LINK_REEL_STATE_TLM"].items
-    assert "TAPE_WRITES" in items and "PAD_ALIGN" not in items
+    assert "RECORDING_WRITES" in items and "PAD_ALIGN" not in items
 
 
 def test_a_reel_world_forgets_the_camera(tmp_path: Path) -> None:
-    """A synthetic tape-drive part and store generate a stable screen without camera code."""
+    """A synthetic recording-drive part and store generate a stable screen without camera code."""
     scen, plugin = _scratch_world(
         tmp_path,
         """
@@ -87,23 +87,27 @@ name = "probe"
 
 [[spacecraft.effectors]]
 type = "reeldrive"
-name = "tape1"
+name = "recording1"
 
 [[store]]
 parent = "probe"
-payload = "tape"
+payload = "recording"
 capacity_bytes = 4096
 capacity_files = 9
 """,
     )
     parts = [
-        _part(store=StoreCapability(payload="tape", rate_block="recorder", rate_field="write_rate"))
+        _part(
+            store=StoreCapability(
+                payload="recording", rate_block="recorder", rate_field="write_rate"
+            )
+        )
     ]
     landed = write_screens(scen, parts=parts, plugin=plugin)
     text = landed[0].read_text(encoding="utf-8")
-    assert "SAT_PROBE BSK_LINK_REEL_STATE_TLM TAPE_WRITES" in text
+    assert "SAT_PROBE BSK_LINK_REEL_STATE_TLM RECORDING_WRITES" in text
     assert "[reel]" in text
-    assert "recorder outlet: tape payload, 4096 bytes / 9 files" in text
+    assert "recorder outlet: recording payload, 4096 bytes / 9 files" in text
     # A second run writes identical bytes.
     again = write_screens(scen, parts=parts, plugin=plugin)
     assert again[0].read_text(encoding="utf-8") == text
@@ -130,9 +134,9 @@ name = "g1"
     )
     with pytest.raises(ScreenDefError, match=r"ghost.*BSK_LINK_GHOST_STATE_TLM.*stale"):
         write_screens(scen, parts=[ghost], plugin=plugin)
-    unlanded = dataclasses.replace(ghost, landed=False)
-    with pytest.raises(ScreenDefError, match="not landed"):
-        write_screens(scen, parts=[unlanded], plugin=plugin)
+    unimplemented = dataclasses.replace(ghost, implemented=False)
+    with pytest.raises(ScreenDefError, match="not implemented"):
+        write_screens(scen, parts=[unimplemented], plugin=plugin)
 
 
 def test_missing_defs_refuse(tmp_path: Path) -> None:
@@ -159,8 +163,8 @@ def test_pair_and_camera_scenarios_catalog_their_own_mounts(tmp_path: Path) -> N
     """Each vehicle's screen lists its own camera rows and store sizing."""
     plugin = _ship_scratch(tmp_path, "SAT_CHIEF", "SAT_DEPUTY")
     write_screens(SCENARIOS / "pair_ops.toml", plugin=plugin)
-    chief = (plugin / "targets" / "SAT_CHIEF" / "screens" / "carries.txt").read_text()
-    deputy = (plugin / "targets" / "SAT_DEPUTY" / "screens" / "carries.txt").read_text()
+    chief = (plugin / "targets" / "SAT_CHIEF" / "screens" / "equipment.txt").read_text()
+    deputy = (plugin / "targets" / "SAT_DEPUTY" / "screens" / "equipment.txt").read_text()
     # Both GEO vehicles carry a camera, sun sensors and a sized store.
     assert "[attitude]" in chief
     for name, text in (("chief", chief), ("deputy", deputy)):
@@ -171,7 +175,7 @@ def test_pair_and_camera_scenarios_catalog_their_own_mounts(tmp_path: Path) -> N
         )
 
     write_screens(SCENARIOS / "camera_record.toml", plugin=plugin)
-    chief_camera = (plugin / "targets" / "SAT_CHIEF" / "screens" / "carries.txt").read_text()
+    chief_camera = (plugin / "targets" / "SAT_CHIEF" / "screens" / "equipment.txt").read_text()
     assert "[opnav]" in chief_camera and "[camstate]" in chief_camera
     assert "recorder outlet: cam payload, 67108864 bytes / 512 files" in chief_camera
 
@@ -183,7 +187,7 @@ def test_every_widget_references_a_real_item(tmp_path: Path) -> None:
         write_screens(scen, plugin=plugin)
     for target in ("SAT_CHIEF", "SAT_DEPUTY"):
         defs = read_tlm_packets(PLUGIN / "targets" / target / "cmd_tlm")
-        screen = plugin / "targets" / target / "screens" / "carries.txt"
+        screen = plugin / "targets" / target / "screens" / "equipment.txt"
         n = 0
         for line in screen.read_text(encoding="utf-8").splitlines():
             if not line.strip().startswith("LABELVALUE"):
@@ -205,6 +209,6 @@ def test_the_store_line_follows_the_scenario(tmp_path: Path) -> None:
     scen = tmp_path / "small_store.toml"
     scen.write_text(text, encoding="utf-8")
     write_screens(scen, plugin=plugin)
-    screen = (plugin / "targets" / "SAT_CHIEF" / "screens" / "carries.txt").read_text()
+    screen = (plugin / "targets" / "SAT_CHIEF" / "screens" / "equipment.txt").read_text()
     assert "recorder outlet: cam payload, 4096 bytes / 9 files" in screen
     assert "67108864" not in screen

@@ -27,7 +27,7 @@ from sim import forge_scenario as fz
 CHECK_BENCH = fz.DEFAULT_SCENARIO.parent / "contact_window.toml"
 SCENARIO_DIR = fz.DEFAULT_SCENARIO.parent
 
-CRAFT = "chief"
+SPACECRAFT = "chief"
 SITE = "bench_gate"
 
 # The queue empties well inside the station pass over the 120 s run at dt 0.1.
@@ -84,7 +84,7 @@ def _variant(
     text += (
         "\n[[downlinks]]\n"
         'name = "feed"\n'
-        f'parent = "{CRAFT}"\n'
+        f'parent = "{SPACECRAFT}"\n'
         f'station = "{SITE}"\n'
         f"bits_available = {bits}\n"
         f"bit_rate_request = {rate}\n"
@@ -103,13 +103,13 @@ def _context(
 ) -> tuple[SimContext, Callable[[], Any], Callable[[], Any], Callable[[], Any]]:
     """Build a variant; return its context and the downlink, storage and access readers."""
     context = fz.ScenarioRunner(load_scenario(path)).build().context
-    drain = context.modules_by_tag[f"{CRAFT}_feed"]
-    queue = context.modules_by_tag[f"{CRAFT}_feed_queue"]
+    drain = context.modules_by_tag[f"{SPACECRAFT}_feed"]
+    queue = context.modules_by_tag[f"{SPACECRAFT}_feed_queue"]
     return (
         context,
         drain.downlinkOutMsg.addSubscriber(),
         queue.storageUnitDataOutMsg.addSubscriber(),
-        context.ground_access_msgs[(SITE, CRAFT)].addSubscriber(),
+        context.ground_access_msgs[(SITE, SPACECRAFT)].addSubscriber(),
     )
 
 
@@ -282,7 +282,7 @@ def test_a_site_that_never_rises_receives_nothing_and_keeps_every_bit(tmp_path: 
     log = _fly(_variant(tmp_path, "occulted", station_long=180.0))
     assert log.access_steps == 0, (
         f"the site was in view for {log.access_steps} steps: the variant no longer "
-        "declares a station the craft cannot see"
+        "declares a station the spacecraft cannot see"
     )
     assert log.elevation_max_deg < 0.0, (
         f"the best elevation all horizon was {log.elevation_max_deg:+.3f} deg: the site "
@@ -293,7 +293,7 @@ def test_a_site_that_never_rises_receives_nothing_and_keeps_every_bit(tmp_path: 
         "access result was false on every step"
     )
     assert log.queue_left == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
-        "a site that never saw the craft left the vehicle lighter by "
+        "a site that never saw the spacecraft left the vehicle lighter by "
         f"{QUEUE_BITS - log.queue_left:.6g} bits"
     )
 
@@ -305,10 +305,10 @@ def test_the_contact_rf_tail_is_a_free_space_ratio_not_an_access_prediction(
     """CONTACTSTATE ``CnrDb`` is a free-space ratio, positive even with the station behind Earth."""
     far = _variant(tmp_path, "tail", station_long=180.0)
     config = load_scenario(far)
-    sc_cfg = next(sc for sc in config.spacecraft if sc.name == CRAFT)
+    sc_cfg = next(sc for sc in config.spacecraft if sc.name == SPACECRAFT)
     context, _report, _level, _access = _context(far)
     body = fz.ForgeBody(context, sc_cfg, control_period_s=float(config.simulation.dt.fsw))
-    budget = context.link_budgets[(SITE, CRAFT)]
+    budget = context.link_budgets[(SITE, SPACECRAFT)]
     context.sim.InitializeSimulation()
     ticks = 20
     overhead = _fly(_variant(tmp_path, "tail_overhead"))
@@ -328,7 +328,7 @@ def test_the_contact_rf_tail_is_a_free_space_ratio_not_an_access_prediction(
     assert overhead.cnr_max - shipped.cnr_db > 25.0, (
         "distance no longer costs the link anything: this tail is not a free-space ratio"
     )
-    assert budget.ModelTag == f"{CRAFT}_{SITE}_linkBudget", (
+    assert budget.ModelTag == f"{SPACECRAFT}_{SITE}_linkBudget", (
         "the frame's tail no longer comes from the tie's own budget, so read the meaning again"
     )
 
@@ -351,7 +351,7 @@ def test_only_the_probe_hands_the_check_a_job() -> None:
     events = len(context.sim.activeEvents())
     assert events == 0, (
         f"the default sim carries {events} events, so the scan's added pass is no longer "
-        "empty and every digest quoted from this yard needs a re-flight"
+        "empty and every digest quoted from this checkout needs a re-flight"
     )
 
 
