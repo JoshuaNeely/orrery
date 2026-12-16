@@ -16,6 +16,25 @@ fsw = 1.0
 
 [world]
 central_body = "earth"
+# The kernels place the Sun, Moon and Earth's rotation; pair_ops flies the same epoch.
+epoch = "2026-03-20 12:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[world.sun]
+# The kernels' Sun position at the epoch.
+position = [1.489772e11, -1.139155e9, -4.944177e8]
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+[[world.gravities]]
+name = "moon"
+
+[[world.gravities]]
+name = "sun"
 
 [[spacecraft]]
 name = "sat01"
