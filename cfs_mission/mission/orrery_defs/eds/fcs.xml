@@ -206,7 +206,7 @@
           <Entry name="Unused" type="BASE_TYPES/uint8" shortDescription="alignment" />
           <Entry name="SensorFramesReceived" type="BASE_TYPES/uint32" shortDescription="ingested sensor frames" />
           <Entry name="TorqueCommandsIssued" type="BASE_TYPES/uint32" shortDescription="torque frames issued" />
-          <PaddingEntry sizeInBits="32" shortDescription="64-bit alignment padding" />
+          <Entry name="SensorFramesBadLen" type="BASE_TYPES/uint32" shortDescription="sensor frames refused for a bad length" />
           <Entry name="LastSimTimeS" type="BSK_LINK/float64" shortDescription="sim time of the last sensor frame [s]" />
           <Entry name="LastTorqueB" type="BSK_LINK/Vector3" shortDescription="last issued body torque [N m]" />
           <Entry name="Kp" type="BSK_LINK/Vector3" shortDescription="current per-axis gain [N m per rad/s]" />

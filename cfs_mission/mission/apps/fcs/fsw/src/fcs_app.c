@@ -19,6 +19,16 @@ FCS_AppData_t FCS_AppData;
 /* --------------------------------------------------------------------------
  */
 
+/** Latch SAFE from ENABLED; a trip cancels staged gain and authority commands. */
+static void FCS_TripToSafe(void)
+{
+    FCS_AppData.Mode               = FCS_MODE_SAFE;
+    FCS_AppData.ModeTrips++;
+    FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_SAFE;
+    FCS_AppData.PendingValid       = 0;
+    FCS_AppData.PendingAuthValid   = 0;
+}
+
 /** Run the sensor-stall watchdog, then send housekeeping. */
 static void FCS_SendHk(void)
 {
@@ -35,11 +45,7 @@ static void FCS_SendHk(void)
         }
         if (FCS_AppData.SensorSilenceBeats >= FCS_SENSOR_STALL_BEATS && FCS_AppData.Mode == FCS_MODE_ENABLED)
         {
-            FCS_AppData.Mode               = FCS_MODE_SAFE;
-            FCS_AppData.ModeTrips++;
-            FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_SAFE;
-            FCS_AppData.PendingValid       = 0;
-            FCS_AppData.PendingAuthValid   = 0; /* a trip cancels staged commands */
+            FCS_TripToSafe();
             CFE_EVS_SendEvent(FCS_SENSOR_STALL_ERR_EID, CFE_EVS_EventType_ERROR,
                               "rate feed stalled: frame %llu unchanged for %u housekeeping beats: "
                               "ENABLED->SAFE, torque stopped, ground recovery required",
@@ -189,14 +195,14 @@ static void FCS_EgressBurnFrame(const BskSensorFrame_Payload_t *Sensor)
         FCS_AppData.HkTlm.Payload.BurnFramesForwarded = FCS_AppData.BurnFramesForwarded;
         FCS_AppData.HkTlm.Payload.BurnImpulseReported  = FCS_AppData.BurnImpulseReported;
     }
-    else if (FCS_AppData.PublishFailCount == 0)
+    else
     {
-        CFE_EVS_SendEvent(FCS_BURN_TLM_ERR_EID, CFE_EVS_EventType_ERROR, "burn frame publish rejected: 0x%08X",
-                          (unsigned int)Status);
-    }
-    if (Status != CFE_SUCCESS)
-    {
-        FCS_AppData.PublishFailCount++;
+        if (FCS_AppData.BurnPublishFailCount == 0)
+        {
+            CFE_EVS_SendEvent(FCS_BURN_TLM_ERR_EID, CFE_EVS_EventType_ERROR,
+                              "burn frame publish rejected: 0x%08X", (unsigned int)Status);
+        }
+        FCS_AppData.BurnPublishFailCount++;
     }
 }
 
@@ -372,11 +378,7 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
     /* Supervisor first: no torque on the frame that shows a wheel at its limit. */
     if (FCS_AppData.Mode == FCS_MODE_ENABLED && FCS_OnboardFresh(Sensor->Frame) && FCS_WheelsAtLimit())
     {
-        FCS_AppData.Mode               = FCS_MODE_SAFE;
-        FCS_AppData.ModeTrips++;
-        FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_SAFE;
-        FCS_AppData.PendingValid       = 0;
-        FCS_AppData.PendingAuthValid   = 0; /* a trip cancels staged commands */
+        FCS_TripToSafe();
         CFE_EVS_SendEvent(FCS_MODE_SAFE_ERR_EID, CFE_EVS_EventType_ERROR,
                           "wheel %+.1f rad/s at limit %.1f (t=%.1fs frame=%llu): ENABLED->SAFE, torque stopped, "
                           "ground recovery required",
@@ -403,14 +405,14 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
             FCS_AppData.TorqueCommandsIssued++;
             FCS_AppData.HkTlm.Payload.TorqueCommandsIssued = FCS_AppData.TorqueCommandsIssued;
         }
-        else if (FCS_AppData.PublishFailCount == 0)
+        else
         {
-            CFE_EVS_SendEvent(FCS_TORQUE_ERR_EID, CFE_EVS_EventType_ERROR, "torque publish rejected: 0x%08X",
-                              (unsigned int)Status);
-        }
-        if (Status != CFE_SUCCESS)
-        {
-            FCS_AppData.PublishFailCount++;
+            if (FCS_AppData.TorquePublishFailCount == 0)
+            {
+                CFE_EVS_SendEvent(FCS_TORQUE_ERR_EID, CFE_EVS_EventType_ERROR,
+                                  "torque publish rejected: 0x%08X", (unsigned int)Status);
+            }
+            FCS_AppData.TorquePublishFailCount++;
         }
     }
 
@@ -991,6 +993,7 @@ void FCS_AppMain(void)
                     else
                     {
                         FCS_AppData.SensorFramesBadLen++;
+                        FCS_AppData.HkTlm.Payload.SensorFramesBadLen = FCS_AppData.SensorFramesBadLen;
                     }
                     break;
 
@@ -1005,7 +1008,7 @@ void FCS_AppMain(void)
                         FCS_AppData.OnboardFrame = State->Payload.Frame;
                         memcpy(FCS_AppData.OnboardWheelSpeeds, State->Payload.WheelSpeeds,
                                sizeof(FCS_AppData.OnboardWheelSpeeds));
-                        for (uint8 Sensor = 0; Sensor < 4; ++Sensor)
+                        for (uint8 Sensor = 0; Sensor < ORRERY_CSS_COUNT; ++Sensor)
                         {
                             /* HK reports the largest sun-sensor cosine. */
                             if (State->Payload.CssCos[Sensor] > Sun)

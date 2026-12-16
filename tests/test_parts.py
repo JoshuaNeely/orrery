@@ -125,6 +125,20 @@ def test_topic_offsets_and_mids_are_unique_across_the_registry() -> None:
     )
 
 
+def test_part_event_ids_are_not_shared_with_other_bsk_link_events() -> None:
+    """Each part's EVS id is held by exactly one define in bsk_link_events.h."""
+    events = (APPS / "bsk_link" / "fsw" / "src" / "bsk_link_events.h").read_text()
+    defines = re.findall(r"#define (\w+_EID)\s+(\d+)", events)
+    for part in PARTS:
+        if not part.evs_info:
+            continue
+        holders = [name for name, value in defines if int(value) == part.evs_info_id]
+        assert holders == [part.evs_info], (
+            f"{part.name}: EVS id {part.evs_info_id} expected only on {part.evs_info}, "
+            f"held by {holders}"
+        )
+
+
 @pytest.mark.parametrize("part", LANDED, ids=lambda p: p.name)
 def test_identity_surfaces_agree(part: Part) -> None:
     """Each implemented part's topic id, MsgId and EVS id agree across XML and C headers."""

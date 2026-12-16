@@ -120,7 +120,7 @@ def test_the_bench_grades_events_the_spacecraft_owns() -> None:
     bench = (REPO / "sim/command_count.py").read_text(encoding="utf-8")
     for symbol, want, needle, bench_name in (
         ("GS_TCP_GCC_STAMP_EID", 17, "ground command count", "EID_STAMP"),
-        ("GS_TCP_GCC_BARE_INF_EID", 18, "no ground command count", "EID_BARE"),
+        ("GS_TCP_GCC_BARE_ERR_EID", 18, "no ground command count", "EID_BARE"),
         ("GS_TCP_GCC_REJ_ERR_EID", 19, "CMD REJECTED", "EID_REJECT"),
         ("GS_TCP_GCC_RESYNC_ERR_EID", 20, "re-baselined", "EID_RESYNC"),
     ):

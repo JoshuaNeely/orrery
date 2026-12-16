@@ -33,8 +33,6 @@ typedef struct
     uint8  CameraId;         /* 0 = never configured this boot */
     double RenderRateCmd;    /* last commanded image interval [s] */
 
-    uint32 CommandCounter;
-    uint32 CommandErrorCounter;
     uint32 ConfigFramesForwarded;  /* accepted configs sent to the sim  */
     uint32 ConfigFwdFailCount;     /* failed config publishes          */
     uint32 SnapshotsCmds;          /* accepted SNAP triggers           */

@@ -19,6 +19,9 @@ typedef struct
     uint64   Frame;      /* sim frame counter                   */
 } __attribute__((packed)) BskSensorFrame_Payload_t;
 
+/* Coarse sun sensors in BSK_LINK/OnboardState (CssCos arraySize in bsk_link.xml). */
+#define ORRERY_CSS_COUNT 4
+
 /* BSK_LINK/OnboardState: wheel, star tracker, CSS and magnetometer readings. */
 typedef struct
 {
@@ -26,7 +29,7 @@ typedef struct
     uint64   Frame;        /* sim frame counter                      */
     double   WheelSpeeds[3]; /* wheel speeds, body-axis set [rad/s]  */
     double   StQuatBn[4];  /* ST quaternion, scalar-first            */
-    double   CssCos[4];    /* CSS cosine outputs [-]                 */
+    double   CssCos[ORRERY_CSS_COUNT]; /* CSS cosine outputs [-]     */
     double   MagB[3];      /* measured field, body frame [T]         */
 } __attribute__((packed)) BskOnboardState_Payload_t;
 
@@ -75,8 +78,8 @@ typedef struct
     BskStepAck_Payload_t      Payload;
 } BskStepAckTlm_t;
 
-/* BSK_LINK/EquipmentState: installed-equipment report, published by bsk_link when the
- * handshake result changes so obc_hk can mirror it into housekeeping. */
+/* BSK_LINK/EquipmentState: installed-equipment report, published by bsk_link when any field
+ * other than SimTimeS and Frame changes, so obc_hk can mirror it into housekeeping. */
 typedef struct
 {
     double   SimTimeS;      /* sim time of the tick that carried it [s]   */
@@ -263,7 +266,7 @@ typedef struct
     uint8  Unused;
     uint32 SensorFramesReceived;
     uint32 TorqueCommandsIssued;
-    uint8  AlignPad[4];
+    uint32 SensorFramesBadLen;
     double LastSimTimeS;
     double LastTorqueB[3];
     double Kp[3];

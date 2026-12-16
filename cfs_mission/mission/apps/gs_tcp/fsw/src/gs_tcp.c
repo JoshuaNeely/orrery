@@ -27,6 +27,7 @@
 #include "gs_tcp_events.h"
 #include "orrery_bus_msg.h"
 #include "orrery_msgids.h"
+#include "orrery_port.h"
 #include "cfe_time.h"
 #include "orrery_part_msgids.h"
 
@@ -383,7 +384,7 @@ static size_t GS_TCP_PacketLength(const uint8 *Header)
 static void GS_TCP_CloseClient(GS_TCP_Client_t *Client, const char *Role, const char *Why,
                                uint32 *PoolCount)
 {
-    CFE_EVS_SendEvent(GS_TCP_CLIENT_DISCONNECT, CFE_EVS_EventType_INFORMATION,
+    CFE_EVS_SendEvent(GS_TCP_CLIENT_DISCONNECT_INF_EID, CFE_EVS_EventType_INFORMATION,
                       "%s client closed (%s, rx=%lu)", Role, Why, (unsigned long)Client->RxPackets);
     close(Client->Fd);
     Client->Fd      = -1;
@@ -526,26 +527,49 @@ static void GS_TCP_ServiceCommands(void)
 /* -------------------------------------------------------------------------- */
 
 /*
+ * Drop the byte at the head of the uplink buffer and everything up to the next
+ * command-count tag, where the next stamped frame starts.
+ */
+static void GS_TCP_ResyncUplink(GS_TCP_Client_t *Client)
+{
+    size_t Skip = 1;
+
+    while (Skip < (size_t)Client->Backlog &&
+           (Client->Partial[Skip] & GS_TCP_GCC_TAG_MASK) != GS_TCP_GCC_TAG)
+    {
+        Skip++;
+    }
+    Client->RxBadCount++;
+    Client->Backlog -= (int)Skip;
+    if (Client->Backlog > 0)
+    {
+        memmove(Client->Partial, &Client->Partial[Skip], (size_t)Client->Backlog);
+    }
+}
+
+/*
  * Service one UPLINK client: accumulate frames, inject every whole one.
  */
 static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
 {
-    uint8   Chunk[GS_TCP_RX_CHUNK];
     ssize_t Got;
     size_t  Need;
     size_t  Total;
+    size_t  Space;
 
-    Got = recv(Client->Fd, Chunk, sizeof(Chunk), 0);
+    if ((size_t)Client->Backlog == sizeof(Client->Partial))
+    {
+        GS_TCP_ResyncUplink(Client); /* a full buffer holds no whole frame */
+    }
+    Space = sizeof(Client->Partial) - (size_t)Client->Backlog;
+    if (Space > GS_TCP_RX_CHUNK)
+    {
+        Space = GS_TCP_RX_CHUNK;
+    }
+    Got = recv(Client->Fd, &Client->Partial[Client->Backlog], Space, 0);
     if (Got > 0)
     {
-        if ((size_t)Got + (size_t)Client->Backlog > sizeof(Client->Partial))
-        {
-            Client->RxBadCount++; /* garbage length or peer flood: reset */
-            Client->Backlog = 0;
-            return;
-        }
-        memcpy(&Client->Partial[Client->Backlog], Chunk, (size_t)Got);
-        Client->Backlog += (size_t)Got;
+        Client->Backlog += (int)Got;
     }
     else if (Got == 0)
     {
@@ -601,9 +625,8 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
         Total = GS_TCP_PacketLength(Client->Partial);
         if (Total > sizeof(Client->Partial))
         {
-            Client->RxBadCount++;
-            Client->Backlog = 0; /* cannot be a real packet: discard */
-            return;
+            GS_TCP_ResyncUplink(Client); /* cannot be a real packet */
+            continue;
         }
         if ((size_t)Client->Backlog < Total)
         {
@@ -640,7 +663,7 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
             GS_TCP_AppData.GccStation++;
             if (!GS_TCP_BareNamed(ControlModeMsgId))
             {
-                CFE_EVS_SendEvent(GS_TCP_GCC_BARE_INF_EID, CFE_EVS_EventType_ERROR,
+                CFE_EVS_SendEvent(GS_TCP_GCC_BARE_ERR_EID, CFE_EVS_EventType_ERROR,
                                   "uplink frame carried no ground command count (msgid=%04X):"
                                   " refused, no count no obey (bare=%lu stamped=%lu)",
                                   (unsigned int)ControlModeMsgId,
@@ -728,7 +751,7 @@ static void GS_TCP_AcquireClients(int ListenFd, GS_TCP_Client_t *Pool, const cha
                 Pool[Slot].Backlog = 0;
                 (*PoolCount)++;
                 GS_TCP_AppData.ConnectCount++;
-                CFE_EVS_SendEvent(GS_TCP_CLIENT_CONNECT_INF, CFE_EVS_EventType_INFORMATION,
+                CFE_EVS_SendEvent(GS_TCP_CLIENT_CONNECT_INF_EID, CFE_EVS_EventType_INFORMATION,
                                   "%s client connected on slot %u (total %lu)", Role,
                                   (unsigned int)Slot, (unsigned long)GS_TCP_AppData.ConnectCount);
                 break;
@@ -777,24 +800,6 @@ static void GS_TCP_ServiceTcp(void)
 }
 
 /* -------------------------------------------------------------------------- */
-
-/* Port from \p EnvName if valid, else the default; lets spacecraft share a host. */
-static uint16 GS_TCP_ResolvePort(const char *EnvName, uint16 CompiledDefault)
-{
-    const char *Env   = getenv(EnvName);
-    long        Value;
-
-    if (Env == NULL || Env[0] == '\0')
-    {
-        return CompiledDefault;
-    }
-    Value = strtol(Env, NULL, 10);
-    if (Value <= 0 || Value > 65535)
-    {
-        return CompiledDefault;
-    }
-    return (uint16)Value;
-}
 
 /** Bind a nonblocking listener; returns the fd, or -1 after an error event. */
 static int GS_TCP_BindListener(uint16 Port)
@@ -897,7 +902,7 @@ static int32 GS_TCP_AppInit(void)
         {
             Sink = GS_TCP_AppData.EvtPipe;
         }
-        else if (strncmp(ORRERY_MID_TABLE[i].Name, "BSK_LINK_", 9) == 0)
+        else if (strncmp(ORRERY_MID_TABLE[i].Name, GS_TCP_HOT_PREFIX, sizeof(GS_TCP_HOT_PREFIX) - 1) == 0)
         {
             Sink = GS_TCP_AppData.HotPipe;
         }
@@ -946,15 +951,16 @@ static int32 GS_TCP_AppInit(void)
     GS_TCP_AppData.GccMetAtBoot = CFE_TIME_GetMETseconds();
     GS_TCP_EmitVccTlm();
 
-    GS_TCP_AppData.TlmPort = GS_TCP_ResolvePort("ORRERY_TLM_PORT", GS_TCP_TLM_PORT);
-    GS_TCP_AppData.CmdPort = GS_TCP_ResolvePort("ORRERY_CMD_PORT", GS_TCP_CMD_PORT);
+    GS_TCP_AppData.TlmPort = ORRERY_PortFromEnv("ORRERY_TLM_PORT", GS_TCP_TLM_PORT);
+    GS_TCP_AppData.CmdPort = ORRERY_PortFromEnv("ORRERY_CMD_PORT", GS_TCP_CMD_PORT);
 
     /* Contact bypass: the env sets the boot value; the flag file, if configured, overrides it. */
-    GS_TCP_AppData.Bypass = (getenv("ORRERY_LINK_CONTACT") != NULL &&
-                             strcmp(getenv("ORRERY_LINK_CONTACT"), "force-link") == 0);
-    GS_TCP_AppData.BypassSource = GS_TCP_AppData.Bypass ? 1 : 0;
     {
-        const char *Flag = getenv("ORRERY_LINK_CONTACT_FILE");
+        const char *Contact = getenv("ORRERY_LINK_CONTACT");
+        const char *Flag    = getenv("ORRERY_LINK_CONTACT_FILE");
+
+        GS_TCP_AppData.Bypass       = (Contact != NULL && strcmp(Contact, "force-link") == 0);
+        GS_TCP_AppData.BypassSource = GS_TCP_AppData.Bypass ? 1 : 0;
         if (Flag != NULL && Flag[0] != '\0')
         {
             strncpy(GS_TCP_AppData.FlagPath, Flag, sizeof(GS_TCP_AppData.FlagPath) - 1);
@@ -965,6 +971,10 @@ static int32 GS_TCP_AppInit(void)
     GS_TCP_AppData.CmdListenFd = GS_TCP_BindListener(GS_TCP_AppData.CmdPort);
     if (GS_TCP_AppData.TlmListenFd < 0 || GS_TCP_AppData.CmdListenFd < 0)
     {
+        CFE_EVS_SendEvent(GS_TCP_INIT_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "no ground listener on :%u/:%u: app exits",
+                          (unsigned int)GS_TCP_AppData.TlmPort,
+                          (unsigned int)GS_TCP_AppData.CmdPort);
         return CFE_STATUS_EXTERNAL_RESOURCE_FAIL;
     }
 
@@ -1016,7 +1026,7 @@ static int GS_TCP_ServicePipe(CFE_SB_PipeId_t Pipe, int Timeout, uint64 *Empty, 
                 (*Odd)++;
                 if (*Odd == 1)
                 {
-                    CFE_EVS_SendEvent(GS_TCP_PACE_INF_EID, CFE_EVS_EventType_ERROR,
+                    CFE_EVS_SendEvent(GS_TCP_PACE_ERR_EID, CFE_EVS_EventType_ERROR,
                                       "downlink drain stopped on status %08X after %d rows: neither a "
                                       "wait timeout nor an empty poll, so the queue may still hold "
                                       "rows, and a full queue drops them without asking",
@@ -1065,7 +1075,7 @@ void GS_TCP_AppMain(void)
     int              TlmRows;
     int              WaitIdx   = 0;    /* pipe that gets this pass's blocking read */
     int              HotRows;
-    uint32           GapPeekMs   = 0;  /* longest in-pass span, idle wait included  */
+    uint32           SpanPeakMs   = 0;  /* longest in-pass span, idle wait included  */
     uint32           AwayPeakMs  = 0;  /* longest span with the pipe NOT in hand    */
     uint32           WorkPeakMs  = 0;  /* longest post-read work span              */
     uint64           RowsDrained = 0;  /* rows taken from both queues overall      */
@@ -1085,7 +1095,11 @@ void GS_TCP_AppMain(void)
     struct timespec  T1;
 
     Status = GS_TCP_AppInit();
-    if (Status == CFE_SUCCESS)
+    if (Status != CFE_SUCCESS)
+    {
+        RunStatus = CFE_ES_RunStatus_APP_ERROR;
+    }
+    else
     {
         while (CFE_ES_RunLoop(&RunStatus))
         {
@@ -1114,7 +1128,7 @@ void GS_TCP_AppMain(void)
             /* Drain all three pipes, then service the sockets. The blocking read
              * rotates between pipes; the others are polled. */
             int Wait = WaitIdx;
-            WaitIdx = (WaitIdx + 1) % 3;
+            WaitIdx = (WaitIdx + 1) % GS_TCP_PIPE_COUNT;
 
             EvtRows = GS_TCP_ServicePipe(GS_TCP_AppData.EvtPipe,
                                          Wait == 0 ? GS_TCP_SB_TIMEOUT : CFE_SB_POLL, &Empties,
@@ -1158,15 +1172,15 @@ void GS_TCP_AppMain(void)
                 uint32 WorkMs = (uint32)((T1.tv_sec - Tread.tv_sec) * 1000 +
                                          (T1.tv_nsec - Tread.tv_nsec) / 1000000);
 
-                RowsDrained += (uint64)(EvtRows + TlmRows);
+                RowsDrained += (uint64)(EvtRows + HotRows + TlmRows);
                 if (WorkMs > WorkPeakMs)
                 {
                     WorkPeakMs = WorkMs;
                 }
 
-                if (Ms > GapPeekMs)
+                if (Ms > SpanPeakMs)
                 {
-                    GapPeekMs = Ms;
+                    SpanPeakMs = Ms;
                 }
                 if ((uint32)Rows > BurstPeak)
                 {
@@ -1203,9 +1217,9 @@ void GS_TCP_AppMain(void)
                                       (unsigned long long)(RowsDrained - PaceEventBase),
                                       (unsigned)GS_TCP_PACE_EVENT_S, (unsigned long long)EvtTotal,
                                       (unsigned long long)TlmTotal, (unsigned int)BurstPeak,
-                                      (unsigned int)AwayPeakMs, (unsigned int)GapPeekMs,
+                                      (unsigned int)AwayPeakMs, (unsigned int)SpanPeakMs,
                                       (unsigned int)WorkPeakMs,
-                                      (unsigned int)(GS_TCP_PIPE_DEPTH * 3),
+                                      (unsigned int)(GS_TCP_PIPE_DEPTH * GS_TCP_PIPE_COUNT),
                                       (unsigned long long)Empties, (unsigned long long)OddStops);
                     PaceEventBase = RowsDrained;
                     PaceEventAt   = Now + GS_TCP_PACE_EVENT_S;
@@ -1227,7 +1241,7 @@ void GS_TCP_AppMain(void)
                          (unsigned long)GS_TCP_AppData.UplinkRefused,
                          (unsigned long)GS_TCP_AppData.BlackoutCount,
                          (unsigned long long)RowsDrained, (unsigned int)BurstPeak,
-                         (unsigned int)AwayPeakMs, (unsigned int)GapPeekMs,
+                         (unsigned int)AwayPeakMs, (unsigned int)SpanPeakMs,
                          (unsigned int)WorkPeakMs);
 
     CFE_ES_ExitApp(RunStatus);

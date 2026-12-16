@@ -56,6 +56,7 @@ typedef struct
 
     uint32 TxPdus;           /* CF PDUs written to the socket                 */
     uint32 TxLinkDownDrops;  /* PDUs dropped because nobody was connected     */
+    uint32 TxOversizeDrops;  /* PDUs dropped for exceeding CF_TCP_PDU_MAX     */
     uint32 TxErrCount;       /* socket writes that failed after connect       */
     uint32 ConnectCount;     /* ground peers accepted since boot              */
     uint32 LinkEvents;       /* up/down transitions, for event throttling */

@@ -32,6 +32,7 @@ typedef struct
     uint32 OnboardFramesSeen;
     uint32 TorquePacketsSeen;
     uint32 BadLenCount; /* packets with a size the schema rejects */
+    uint32 UnknownMsgIdCount; /* packets on a MsgId this app does not handle */
 
     /* Freshest bus reports, mirrored for the HK image. */
     double LastSensorSimTimeS;

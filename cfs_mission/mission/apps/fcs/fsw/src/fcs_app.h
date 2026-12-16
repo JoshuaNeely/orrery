@@ -84,14 +84,16 @@ typedef struct
 
     uint32 CommandCounter;
     uint32 CommandErrorCounter;
-    uint32 SensorFramesReceived;    uint32 SensorFramesBadLen;   /* counted, never fatal */
+    uint32 SensorFramesReceived;
+    uint32 SensorFramesBadLen;   /* counted, never fatal */
     uint32 TorqueCommandsIssued;
     uint32 StepAcksIssued;       /* lockstep acks (every frame)               */
     uint32 StepAckFailCount;     /* failed ack publishes; the sim will hang  */
     uint32 StepAckResends;       /* re-acks of an already-processed frame    */
     uint64 LastFrameNumber;      /* highest frame this boot; a lower frame
                                   * means the simulation restarted           */
-    uint32 PublishFailCount;
+    uint32 TorquePublishFailCount;
+    uint32 BurnPublishFailCount;
 
     double LastSimTimeS;
     double LastTorqueB[FCS_AXES];

@@ -48,7 +48,7 @@ static void OBC_HK_SendHk(void)
     OBC_HK_AppData.HkTlm.Payload.AgeSensorTicks  = OBC_HK_Age(Watermark, OBC_HK_AppData.LastFrameSensor);
     OBC_HK_AppData.HkTlm.Payload.AgeOnboardTicks = OBC_HK_Age(Watermark, OBC_HK_AppData.LastFrameOnboard);
     OBC_HK_AppData.HkTlm.Payload.AgeEquipmentTicks     = OBC_HK_Age(Watermark, OBC_HK_AppData.LastFrameEquipment);
-    OBC_HK_AppData.HkTlm.Payload.AgeMaxFrame     = (uint32)Watermark;
+    OBC_HK_AppData.HkTlm.Payload.AgeMaxFrame     = (uint32)(Watermark & 0xFFFFFFFFull); /* low 32 bits */
 
     CFE_SB_TimeStampMsg(CFE_MSG_PTR(OBC_HK_AppData.HkTlm.TelemetryHeader));
     CFE_SB_TransmitMsg(CFE_MSG_PTR(OBC_HK_AppData.HkTlm.TelemetryHeader), true);
@@ -161,8 +161,9 @@ static int32 OBC_HK_AppInit(void)
     OBC_HK_AppData.HkTlm.Payload.InstalledThermal          = 255;
 
     CFE_EVS_SendEvent(OBC_HK_INIT_INF_EID, CFE_EVS_EventType_INFORMATION,
-                      "OBC HK App Initialized. Version %u.%u.%u, listening on 7 MsgIds", OBC_HK_APP_VERSION,
-                      OBC_HK_APP_REV_MAJOR, OBC_HK_APP_REV_MINOR);
+                      "OBC HK App Initialized. Version %u.%u.%u, listening on %u MsgIds", OBC_HK_APP_VERSION,
+                      OBC_HK_APP_REV_MAJOR, OBC_HK_APP_REV_MINOR,
+                      (unsigned int)(sizeof(Subscriptions) / sizeof(Subscriptions[0])));
 
     return CFE_SUCCESS;
 }
@@ -233,7 +234,7 @@ void OBC_HK_AppMain(void)
                             OBC_HK_AppData.WheelSpeeds[Axis] = State->Payload.WheelSpeeds[Axis];
                             Field += State->Payload.MagB[Axis] * State->Payload.MagB[Axis];
                         }
-                        for (uint8 Sensor = 0; Sensor < 4; ++Sensor)
+                        for (uint8 Sensor = 0; Sensor < ORRERY_CSS_COUNT; ++Sensor)
                         {
                             if (State->Payload.CssCos[Sensor] > Sun)
                             {
@@ -339,16 +340,19 @@ void OBC_HK_AppMain(void)
 
                 default:
                     /* Unsubscribed MsgId: count it, no event. */
-                    OBC_HK_AppData.BadLenCount++;
+                    OBC_HK_AppData.UnknownMsgIdCount++;
                     break;
             }
         }
     }
 
-    CFE_ES_WriteToSysLog("OBC_HK exit: sensor=%lu onboard=%lu torque=%lu fcs_mode=%u\n",
+    CFE_ES_WriteToSysLog("OBC_HK exit: sensor=%lu onboard=%lu torque=%lu fcs_mode=%u bad_len=%lu "
+                         "unknown_mid=%lu\n",
                          (unsigned long)OBC_HK_AppData.SensorFramesSeen,
                          (unsigned long)OBC_HK_AppData.OnboardFramesSeen,
-                         (unsigned long)OBC_HK_AppData.TorquePacketsSeen, (unsigned int)OBC_HK_AppData.FcsMode);
+                         (unsigned long)OBC_HK_AppData.TorquePacketsSeen, (unsigned int)OBC_HK_AppData.FcsMode,
+                         (unsigned long)OBC_HK_AppData.BadLenCount,
+                         (unsigned long)OBC_HK_AppData.UnknownMsgIdCount);
 
     CFE_ES_ExitApp(RunStatus);
 }

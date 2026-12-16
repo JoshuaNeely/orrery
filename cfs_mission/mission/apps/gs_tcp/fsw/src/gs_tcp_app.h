@@ -28,6 +28,12 @@
 /** SB pipe depth for the telemetry input. */
 #define GS_TCP_PIPE_DEPTH 50
 
+/** Pipes drained per pass: events, bsk_link rows and telemetry. */
+#define GS_TCP_PIPE_COUNT 3
+
+/** MsgId table names with this prefix go to the bsk_link (hot) pipe. */
+#define GS_TCP_HOT_PREFIX "BSK_LINK_"
+
 _Static_assert(GS_TCP_PIPE_DEPTH <= OS_QUEUE_MAX_DEPTH,
                "the downlink's pipe cannot be deeper than OSAL's queue ceiling");
 

@@ -414,8 +414,9 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Link state frame: bsk_link's installed-equipment report, published for obc_hk to mirror.
-           Bus-internal like StepAck; codegen/eds2cosmos excludes it from the downlink. -->
+      <!-- Link state frame: bsk_link's installed-equipment report, published for obc_hk to mirror
+           whenever a field other than SimTimeS and Frame changes. Bus-internal like StepAck;
+           codegen/eds2cosmos excludes it from the downlink. -->
       <ContainerDataType name="EquipmentState" shortDescription="Spacecraft equipment report: result, masks, hashes, presence (bus-internal)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time of the tick that carried it [s]" />

@@ -20,6 +20,7 @@
 
 #include "cfe.h"
 #include "cf_msgids.h"
+#include "orrery_port.h"
 
 CF_TCP_AppData_t CF_TCP_AppData;
 
@@ -38,23 +39,6 @@ static uint8 CF_TCP_TxFrame[CF_TCP_LEN_BYTES + CF_TCP_ID_BYTES + CF_TCP_PDU_MAX]
 
 /* --------------------------------------------------------------------------
  */
-
-static uint16 CF_TCP_ResolvePort(const char *EnvName, uint16 CompiledDefault)
-{
-    const char *Env   = getenv(EnvName);
-    long        Value;
-
-    if (Env == NULL || Env[0] == '\0')
-    {
-        return CompiledDefault;
-    }
-    Value = strtol(Env, NULL, 10);
-    if (Value <= 0 || Value > 65535)
-    {
-        return CompiledDefault; /* invalid env falls back to the default */
-    }
-    return (uint16)Value;
-}
 
 static int CF_TCP_BindListener(uint16 Port)
 {
@@ -156,7 +140,7 @@ static void CF_TCP_SendFrame(CF_TCP_Client_t *Client, const uint8 *Pdu, size_t P
 
 /**
  * Hand one complete inbound PDU to the bus on the CF channel RX MID. */
-static void CF_TCP_InjectPdu(const uint8 *Pdu, size_t PduLen)
+static void CF_TCP_InjectPdu(CF_TCP_Client_t *Client, const uint8 *Pdu, size_t PduLen)
 {
     CFE_Status_t Status;
 
@@ -170,8 +154,8 @@ static void CF_TCP_InjectPdu(const uint8 *Pdu, size_t PduLen)
     Status = CFE_SB_TransmitMsg(&CF_TCP_RxScratch.Buf.Msg, true);
     if (Status != CFE_SUCCESS)
     {
-        CF_TCP_AppData.Client[0].RxDropCount++;
-        if (CF_TCP_AppData.Client[0].RxDropCount == 1)
+        Client->RxDropCount++;
+        if (Client->RxDropCount == 1)
         {
             CFE_EVS_SendEvent(CF_TCP_PUBLISH_ERR_EID, CFE_EVS_EventType_ERROR,
                               "PDU inject rejected, status=%08X len=%u", (unsigned int)Status,
@@ -258,7 +242,7 @@ static void CF_TCP_DrainFrames(CF_TCP_Client_t *Client, bool Eof)
                 }
                 return;
             }
-            CF_TCP_InjectPdu(&Body[CF_TCP_ID_BYTES], PduLen);
+            CF_TCP_InjectPdu(Client, &Body[CF_TCP_ID_BYTES], PduLen);
             Client->RxPdus++;
             Client->RxInjected++;
 
@@ -414,10 +398,12 @@ static int32 CF_TCP_AppInit(void)
         return Status;
     }
 
-    Port                      = CF_TCP_ResolvePort(CF_TCP_PORT_ENV, CF_TCP_DEFAULT_PORT);
+    Port                      = ORRERY_PortFromEnv(CF_TCP_PORT_ENV, CF_TCP_DEFAULT_PORT);
     CF_TCP_AppData.ListenFd   = CF_TCP_BindListener(Port);
     if (CF_TCP_AppData.ListenFd < 0)
     {
+        CFE_EVS_SendEvent(CF_TCP_INIT_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "no cfdp listener on :%u: app exits", (unsigned int)Port);
         return CFE_STATUS_EXTERNAL_RESOURCE_FAIL;
     }
 
@@ -439,7 +425,11 @@ void CF_TCP_AppMain(void)
     CFE_Status_t     Status;
 
     Status = CF_TCP_AppInit();
-    if (Status == CFE_SUCCESS)
+    if (Status != CFE_SUCCESS)
+    {
+        RunStatus = CFE_ES_RunStatus_APP_ERROR;
+    }
+    else
     {
         while (CFE_ES_RunLoop(&RunStatus))
         {
@@ -450,17 +440,29 @@ void CF_TCP_AppMain(void)
             if (Status == CFE_SUCCESS)
             {
                 CFE_MSG_GetSize(&BufPtr->Msg, &MsgSize);
-                if (MsgSize > CF_TCP_TX_HDR &&
-                    (size_t)(MsgSize - CF_TCP_TX_HDR) <= CF_TCP_PDU_MAX &&
-                    CF_TCP_AppData.Client[0].Used)
+                if (MsgSize > CF_TCP_TX_HDR)
                 {
-                    CF_TCP_SendFrame(&CF_TCP_AppData.Client[0],
-                                     &((const uint8 *)&BufPtr->Msg)[CF_TCP_TX_HDR],
-                                     (size_t)MsgSize - CF_TCP_TX_HDR);
-                }
-                else if (MsgSize > CF_TCP_TX_HDR)
-                {
-                    CF_TCP_AppData.TxLinkDownDrops++;
+                    size_t PduLen = (size_t)MsgSize - CF_TCP_TX_HDR;
+
+                    if (PduLen > CF_TCP_PDU_MAX)
+                    {
+                        CF_TCP_AppData.TxOversizeDrops++;
+                        if (CF_TCP_AppData.TxOversizeDrops == 1)
+                        {
+                            CFE_EVS_SendEvent(CF_TCP_TX_ERR_EID, CFE_EVS_EventType_ERROR,
+                                              "CF PDU of %u B exceeds the %u B frame limit: dropped",
+                                              (unsigned)PduLen, (unsigned)CF_TCP_PDU_MAX);
+                        }
+                    }
+                    else if (CF_TCP_AppData.Client[0].Used)
+                    {
+                        CF_TCP_SendFrame(&CF_TCP_AppData.Client[0],
+                                         &((const uint8 *)&BufPtr->Msg)[CF_TCP_TX_HDR], PduLen);
+                    }
+                    else
+                    {
+                        CF_TCP_AppData.TxLinkDownDrops++;
+                    }
                 }
             }
 
@@ -468,11 +470,12 @@ void CF_TCP_AppMain(void)
         }
     }
 
-        CFE_ES_WriteToSysLog("CF_TCP exit: connects=%lu tx=%lu linkdown_drops=%lu tx_err=%lu "
-                         "rx_pdus=%lu rx_bad=%lu link_events=%lu\n",
+    CFE_ES_WriteToSysLog("CF_TCP exit: connects=%lu tx=%lu linkdown_drops=%lu oversize_drops=%lu "
+                         "tx_err=%lu rx_pdus=%lu rx_bad=%lu link_events=%lu\n",
                          (unsigned long)CF_TCP_AppData.ConnectCount,
                          (unsigned long)CF_TCP_AppData.TxPdus,
                          (unsigned long)CF_TCP_AppData.TxLinkDownDrops,
+                         (unsigned long)CF_TCP_AppData.TxOversizeDrops,
                          (unsigned long)CF_TCP_AppData.TxErrCount,
                          (unsigned long)CF_TCP_AppData.Client[0].RxPdus,
                          (unsigned long)CF_TCP_AppData.Client[0].RxDropCount,

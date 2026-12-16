@@ -125,7 +125,7 @@ static void CAM_HandleSnap(void)
     if (CAM_AppData.CameraId == 0)
     {
         CAM_AppData.HkTlm.Payload.CommandErrorCounter++;
-        CFE_EVS_SendEvent(CAM_SNAP_INF_EID, CFE_EVS_EventType_ERROR,
+        CFE_EVS_SendEvent(CAM_SNAP_ERR_EID, CFE_EVS_EventType_ERROR,
                           "SNAP refused: no camera commanded yet (CameraId 0) - configure first");
         return;
     }
@@ -333,7 +333,8 @@ void CAM_AppMain(void)
     }
 
     CFE_ES_WriteToSysLog("CAM exit: cmds=%lu errs=%lu camera=%u shutter=%u rate=%.3f fwd=%lu/%lu\n",
-                         (unsigned long)CAM_AppData.CommandCounter, (unsigned long)CAM_AppData.CommandErrorCounter,
+                         (unsigned long)CAM_AppData.HkTlm.Payload.CommandCounter,
+                         (unsigned long)CAM_AppData.HkTlm.Payload.CommandErrorCounter,
                          (unsigned int)CAM_AppData.CameraId, (unsigned int)CAM_AppData.Shutter,
                          CAM_AppData.RenderRateCmd, (unsigned long)CAM_AppData.ConfigFramesForwarded,
                          (unsigned long)CAM_AppData.ConfigFwdFailCount);
