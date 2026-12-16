@@ -5,8 +5,8 @@ ATS image are computed here, uploaded by CFDP, loaded and started over GS_TCP_IN
 and checked from telemetry (TRUTH_CHIEF + SAT_CHIEF). After START_ATS no further
 commands are sent.
 
-Preconditions: the hohmann scenario running unpaced (scripts/fleet.sh up
-sim/scenarios/hohmann.toml) and COSMOS with GS_TCP_INT and CFDP_INT connected.
+Preconditions: the hohmann scenario running unpaced (python -m control up hohmann
+--unpaced --until-stopped) and COSMOS with GS_TCP_INT and CFDP_INT connected.
 The mission is ~3,320 sim seconds, about 30 wall minutes.
 
 HOHMANN_SOURCE=truth (default) checks against the truth stream; =bus checks

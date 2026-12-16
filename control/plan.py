@@ -1,0 +1,134 @@
+"""Plan a run: everything each service needs, derived from the scenario file alone.
+
+Spacecraft *n* (block order) flies in flight slot *n* with port block *n*
+(``sim/fleet.py``). Its build inputs are its app-list fragment and the scenario's
+store header; its startup table boots exactly the apps its parts need.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from codegen.emit_applist import render as render_applist
+from codegen.emit_applist import vehicle_apps
+from codegen.emit_startup import AppRow, StartupTableError, load_apps, startup_table
+from codegen.emit_store import StoreConfigError, store_rows
+from codegen.emit_store import render as render_store
+from sim.fleet import Ports, scenario_vehicles
+from sim.parts import Part, load_registry
+
+#: A spacecraft name the build and the flight computers accept.
+VEHICLE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+#: World options a scenario file does not declare, by scenario stem.
+WORLD_OPTIONS: dict[str, dict[str, str]] = {
+    # Target-tracking pointing (sim/pointing.py): the deputy tracks the chief from t=0.
+    "lunar_pair": {"pointing": "deputy:chief:0"},
+}
+
+
+class PlanError(ValueError):
+    """The scenario cannot fly: a bad spacecraft name, an app a part needs, or store sizes."""
+
+
+@dataclass(frozen=True)
+class VehiclePlan:
+    """One spacecraft: its slot, ports, firmware inputs and startup table."""
+
+    name: str
+    slot: int
+    ports: Ports
+    apps: list[str]
+    applist: str
+    startup_table: str
+
+    def core_env(self, world_host: str) -> dict[str, str]:
+        """Return the environment the spacecraft's cFS core boots with."""
+        return {
+            "ORRERY_TLM_PORT": str(self.ports.downlink),
+            "ORRERY_CMD_PORT": str(self.ports.uplink),
+            "ORRERY_ZMQ_SENSOR_ENDPOINT": f"tcp://{world_host}:{self.ports.sensor}",
+            "ORRERY_ZMQ_CMD_ENDPOINT": f"tcp://{world_host}:{self.ports.link_cmd}",
+        }
+
+
+@dataclass(frozen=True)
+class RunPlan:
+    """A scenario's run: its spacecraft, shared store header and world options."""
+
+    stem: str
+    vehicles: list[VehiclePlan]
+    store_header: str
+    cameras: int
+    world_options: dict[str, str]
+
+
+def plan_scenario(path: Path) -> RunPlan:
+    """Return the plan for the scenario at ``path``; raise :class:`PlanError` if it cannot fly."""
+    doc = tomllib.loads(path.read_text(encoding="utf-8"))
+    parts = load_registry()
+    registry = load_apps()
+    try:
+        header = render_store(store_rows(path, parts), path.name)
+    except StoreConfigError as exc:
+        raise PlanError(f"store sizes: {exc}") from exc
+    vehicles = [
+        _vehicle(path, v.name, v.instance, v.ports, registry, parts)
+        for v in scenario_vehicles(path)
+    ]
+    if not vehicles:
+        raise PlanError(f"{path.name} has no [[spacecraft]] blocks")
+    return RunPlan(
+        stem=path.stem,
+        vehicles=vehicles,
+        store_header=header,
+        cameras=len(doc.get("camera", [])),
+        world_options=dict(WORLD_OPTIONS.get(path.stem, {})),
+    )
+
+
+def _vehicle(
+    path: Path, name: str, slot: int, ports: Ports, registry: list[AppRow], parts: list[Part]
+) -> VehiclePlan:
+    if not VEHICLE_NAME.match(name):
+        raise PlanError(
+            f"spacecraft name '{name}' must be lowercase letters, digits, '_' or '-',"
+            " starting with a letter or digit"
+        )
+    try:
+        apps = vehicle_apps(registry, parts, path, name)
+        table = startup_table(registry, parts, path, name)
+    except StartupTableError as exc:
+        raise PlanError(str(exc)) from exc
+    return VehiclePlan(
+        name=name,
+        slot=slot,
+        ports=ports,
+        apps=apps,
+        applist=render_applist(apps, name),
+        startup_table=table,
+    )
+
+
+def summarize(text: str) -> dict[str, Any]:
+    """Return the facts a scenario list shows, tolerating text that does not parse."""
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        return {"parse_error": str(exc)}
+    sim = doc.get("simulation", {}) if isinstance(doc.get("simulation"), dict) else {}
+    spacecraft = [s for s in doc.get("spacecraft", []) if isinstance(s, dict)]
+    cameras = [c for c in doc.get("camera", []) if isinstance(c, dict)]
+    return {
+        "title": sim.get("name"),
+        "duration": sim.get("duration"),
+        "spacecraft": [str(s.get("name", "?")) for s in spacecraft],
+        "cameras": [
+            {"camera_id": c.get("camera_id", 1), "parent": c.get("parent")} for c in cameras
+        ],
+        "ground_stations": len(doc.get("ground_station", []) or []),
+    }

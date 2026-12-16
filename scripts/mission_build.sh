@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Build the cFS mission inside orrery-cfs:dev as the host user, with the repo at /work.
+# Build the cFS mission in this checkout, inside the firmware service's image (its
+# toolchain) as the host user, with the repo at /work.
 #
 #   scripts/mission_build.sh [prep|build|install|all|run]   (default: all)
 #   ORRERY_VEHICLE=chief scripts/mission_build.sh all       (one vehicle's build)
 #
-# Builds the image if missing, fetches the cFS core (scripts/fetch_cfs.sh), then
+# Needs the image (docker compose build firmware). Fetches the cFS core (scripts/fetch_cfs.sh), then
 # runs cfs_mission/build.sh, which stamps firmware provenance. Container only:
 # the cmake cache records /work. --user keeps the tree writable by the host user;
 # fixed --hostname and USER keep cFE's compiled-in build identity reproducible.
@@ -12,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUNTIME="${RUNTIME:-docker}"
-CFS_IMAGE="${CFS_IMAGE:-orrery-cfs:dev}"
+CFS_IMAGE="${CFS_IMAGE:-orrery-firmware:dev}"
 VERB="${1:-all}"
 
 case "$VERB" in
@@ -29,9 +30,8 @@ if ! "$RUNTIME" info >/dev/null 2>&1; then
 fi
 
 if ! "$RUNTIME" image inspect "$CFS_IMAGE" >/dev/null 2>&1; then
-    echo "mission_build: no $CFS_IMAGE here yet - building it from docker/cfs.Dockerfile"
-    echo "               (once, a couple of minutes: scripts/image.sh)"
-    CFS_IMAGE="$CFS_IMAGE" bash "$REPO/scripts/image.sh" cfs
+    echo "mission_build: no $CFS_IMAGE here: docker compose build firmware" >&2
+    exit 1
 fi
 
 # bsk_link includes the generated store header; write the default one if absent.

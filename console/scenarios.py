@@ -2,8 +2,8 @@
 
 A scenario is addressed as ``<library>/<stem>``. Every write is atomic and guarded by
 an entity tag (the SHA-256 of the file's bytes), so two editors cannot silently
-overwrite each other. ``fleet.sh`` names flights and compose overlays by the file stem,
-so stems are restricted to characters that are safe in those names.
+overwrite each other. Control names flight records and run workspaces by the file
+stem, so stems are restricted to characters that are safe in those names.
 """
 
 from __future__ import annotations
@@ -12,12 +12,12 @@ import hashlib
 import os
 import re
 import tempfile
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from console.config import Settings
+from control.plan import summarize
 
 STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 MAX_BYTES = 1 << 20
@@ -103,26 +103,6 @@ class ScenarioFile:
 def etag_of(data: bytes) -> str:
     """Return the entity tag for file contents."""
     return hashlib.sha256(data).hexdigest()
-
-
-def summarize(text: str) -> dict[str, Any]:
-    """Return the facts a scenario list shows, tolerating text that does not parse."""
-    try:
-        doc = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        return {"parse_error": str(exc)}
-    sim = doc.get("simulation", {}) if isinstance(doc.get("simulation"), dict) else {}
-    spacecraft = [s for s in doc.get("spacecraft", []) if isinstance(s, dict)]
-    cameras = [c for c in doc.get("camera", []) if isinstance(c, dict)]
-    return {
-        "title": sim.get("name"),
-        "duration": sim.get("duration"),
-        "spacecraft": [str(s.get("name", "?")) for s in spacecraft],
-        "cameras": [
-            {"camera_id": c.get("camera_id", 1), "parent": c.get("parent")} for c in cameras
-        ],
-        "ground_stations": len(doc.get("ground_station", []) or []),
-    }
 
 
 class ScenarioStore:

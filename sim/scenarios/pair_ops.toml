@@ -2,7 +2,7 @@
 # Each [[spacecraft]] runs its own cFS container. Block index sets the port slot
 # (sim/fleet.py) and block name the COSMOS targets (SAT_<NAME>, TRUTH_<NAME>).
 #
-#   scripts/fleet.sh up sim/scenarios/pair_ops.toml
+#   uv run python -m control run pair_ops
 #
 # Both spacecraft share one geostationary orbit above ground station hq, so
 # contact is continuous. deputy starts 110 m along-track and station-keeps at

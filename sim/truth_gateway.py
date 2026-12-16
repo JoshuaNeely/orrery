@@ -374,7 +374,7 @@ class TruthGateway:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run one gateway; fleet.sh starts one per vehicle with --instance."""
+    """Run one gateway; the world service starts one per spacecraft with --instance."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--instance", type=int, default=0, help="fleet port block to serve")
     ap.add_argument("--name", default="", help="vehicle name for log lines")

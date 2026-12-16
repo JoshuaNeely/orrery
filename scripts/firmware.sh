@@ -164,7 +164,6 @@ case "$cmd" in
         if [ ! -x "$EXE_DIR/core-cpu1" ]; then
             echo "firmware: nothing built at $EXE_DIR"
             echo "          build it:  ORRERY_VEHICLE=${ORRERY_VEHICLE:-<vehicle>} scripts/mission_build.sh all"
-            echo "          or fly the world that names it: scripts/fleet.sh up <scenario.toml>"
             exit 1
         fi
         if [ ! -f "$STAMP_FILE" ]; then

@@ -1,0 +1,298 @@
+"""The terminal client for the control service: fly, watch, stop and inspect runs."""
+
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+REPO = Path(__file__).resolve().parents[1]
+SCENARIOS = REPO / "sim" / "scenarios"
+TERMINAL = {"succeeded", "failed", "stopped", "interrupted"}
+
+
+class CliError(Exception):
+    """A request the client cannot carry out; the message is printed."""
+
+
+class Client:
+    """Requests to the control service; stdlib only, so it runs in any environment."""
+
+    def __init__(self, url: str) -> None:
+        """Talk to the service at ``url``."""
+        self.url = url.rstrip("/")
+
+    def _open(
+        self, method: str, path: str, body: object, timeout: float | None
+    ) -> http.client.HTTPResponse:
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        request = urllib.request.Request(
+            f"{self.url}{path}",
+            data=data,
+            method=method,
+            headers={"Content-Type": "application/json"} if data is not None else {},
+        )
+        try:
+            return urllib.request.urlopen(request, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            text = exc.read().decode("utf-8", errors="replace")
+            try:
+                detail = json.loads(text).get("detail", text)
+            except ValueError:
+                detail = text
+            raise CliError(f"{method} {path}: {exc.code} {detail}") from exc
+        except OSError as exc:
+            raise CliError(f"control does not answer at {self.url}: {exc}") from exc
+
+    def call(self, method: str, path: str, body: object = None, timeout: float | None = 60) -> Any:  # noqa: ANN401 - a JSON answer
+        """Send a request and return its JSON answer, raising the service's refusal."""
+        with self._open(method, path, body, timeout) as response:
+            raw = response.read()
+        return json.loads(raw) if raw else None
+
+    def events(self, run_id: str) -> Iterator[tuple[str, dict[str, Any]]]:
+        """Yield a run's events, replayed from its start, until it ends."""
+        with self._open("GET", f"/api/runs/{run_id}/events", None, None) as response:
+            kind = "message"
+            for raw in response:
+                line = raw.decode("utf-8").rstrip("\r\n")
+                if line.startswith("event: "):
+                    kind = line[7:]
+                elif line.startswith("data: "):
+                    yield kind, json.loads(line[6:])
+                    if kind == "end":
+                        return
+
+
+def scenario_file(name: str) -> Path:
+    """Resolve a scenario path or a stem under sim/scenarios/."""
+    path = Path(name)
+    if path.suffix == ".toml" and path.is_file():
+        return path
+    candidate = SCENARIOS / f"{name.removesuffix('.toml')}.toml"
+    if candidate.is_file():
+        return candidate
+    raise CliError(f"no scenario {name!r} (a path, or a stem under {SCENARIOS})")
+
+
+def _body(args: argparse.Namespace) -> dict[str, Any]:
+    path = scenario_file(args.scenario)
+    return {
+        "scenario_id": str(path),
+        "stem": path.stem,
+        "text": path.read_text(encoding="utf-8"),
+        "duration": args.duration,
+        "run_until_stopped": args.until_stopped,
+        "pace": None if args.unpaced else args.pace,
+        "equipment": {
+            "equipment_declare": args.equipment_declare,
+            "equipment_hide": args.equipment_hide,
+            "equipment_declare_id": args.equipment_declare_id,
+            "equipment_digest": args.equipment_digest,
+        },
+    }
+
+
+def _active(client: Client) -> dict[str, Any] | None:
+    return client.call("GET", "/api/system").get("active_run")
+
+
+def _print_event(kind: str, data: dict[str, Any]) -> None:
+    if kind == "log":
+        print(f"{data.get('source', '?'):>10} | {data.get('line', '')}", flush=True)
+    elif kind == "status":
+        print(f"{'':>10} * {data.get('status')}", flush=True)
+
+
+def _follow(client: Client, run_id: str, until_flying: bool) -> dict[str, Any]:
+    try:
+        for kind, data in client.events(run_id):
+            _print_event(kind, data)
+            if kind == "status" and until_flying and data.get("status") == "flying":
+                break
+    except KeyboardInterrupt:
+        print("stopping the run (its flight record is kept)...", file=sys.stderr)
+        client.call("POST", f"/api/runs/{run_id}/stop")
+        for kind, data in client.events(run_id):
+            if kind == "status":
+                _print_event(kind, data)
+    return client.call("GET", f"/api/runs/{run_id}")
+
+
+def _result(record: dict[str, Any]) -> int:
+    flight = record.get("flight") or {}
+    print(
+        f"run {record['id']} {record['status']}"
+        + (f": {record['error']}" if record.get("error") else "")
+        + (f"; verdict {flight.get('verdict')}" if flight else "")
+        + (f"; record {record['flight_dir']}" if record.get("flight_dir") else "")
+    )
+    return 0 if record["status"] == "succeeded" else 1
+
+
+def cmd_run(client: Client, args: argparse.Namespace) -> int:
+    """Fly a scenario to its end."""
+    record = client.call("POST", "/api/runs", _body(args))
+    return _result(_follow(client, record["id"], until_flying=False))
+
+
+def cmd_up(client: Client, args: argparse.Namespace) -> int:
+    """Fly a scenario and return once it is flying."""
+    record = client.call("POST", "/api/runs", _body(args))
+    record = _follow(client, record["id"], until_flying=True)
+    if record["status"] in TERMINAL:
+        return _result(record)
+    print(f"run {record['id']} is flying; 'python -m control wait' follows it")
+    return 0
+
+
+def cmd_wait(client: Client, _args: argparse.Namespace) -> int:
+    """Follow the active run to its end."""
+    active = _active(client)
+    if active is None:
+        raise CliError("no run is active")
+    return _result(_follow(client, active["id"], until_flying=False))
+
+
+def cmd_down(client: Client, _args: argparse.Namespace) -> int:
+    """Stop the active run; it keeps its flight record."""
+    active = _active(client)
+    if active is None:
+        print("no run is active")
+        return 0
+    client.call("POST", f"/api/runs/{active['id']}/stop")
+    for kind, data in client.events(active["id"]):
+        if kind == "status":
+            _print_event(kind, data)
+    return _result(client.call("GET", f"/api/runs/{active['id']}"))
+
+
+def cmd_status(client: Client, _args: argparse.Namespace) -> int:
+    """Show every service, every slot and the active run."""
+    facts = client.call("GET", "/api/system")
+    for name, health in facts["services"].items():
+        state = "ok" if health.get("ok") else f"DOWN ({health.get('error', '?')})"
+        print(f"{name:<10} {state}")
+    for computer in facts["flight_computers"]:
+        where = computer.get("slots") or computer.get("error")
+        print(f"{'fsw':<10} {computer['url']} slots {where}")
+    for slot in facts["slots"]:
+        print(f"  slot {slot['slot']:<3} {slot['state']:<8} {slot.get('vehicle') or ''}")
+    active = facts.get("active_run")
+    print(f"active run: {active['id']} {active['stem']} {active['status']}" if active else "no run")
+    return 0
+
+
+def cmd_plan(client: Client, args: argparse.Namespace) -> int:
+    """Show where each spacecraft flies and whether its firmware is built."""
+    path = scenario_file(args.scenario)
+    body = {"scenario_id": str(path), "stem": path.stem, "text": path.read_text(encoding="utf-8")}
+    plan = client.call("POST", "/api/plan", body)
+    for v in plan["vehicles"]:
+        fw = v["firmware"]
+        state = "in the store" if fw["stored"] else "builds at launch"
+        print(
+            f"{v['name']:<10} slot {v['slot']} on {v['computer'] or 'NO COMPUTER'}"
+            f"  :{v['downlink']}/:{v['uplink']}  firmware {fw['stamp'][:12]} {state}"
+        )
+        print(f"{'':<10} apps {' '.join(v['apps'])}")
+    return 0
+
+
+def cmd_build(client: Client, args: argparse.Namespace) -> int:
+    """Build the firmware scenarios fly, and wait for it."""
+    for name in args.scenario:
+        path = scenario_file(name)
+        body = {"scenario_id": str(path), "stem": path.stem, "text": path.read_text("utf-8")}
+        print(f"firmware for {path.stem} ...", flush=True)
+        built = client.call("POST", "/api/builds", body, timeout=None)
+        for vehicle, stamp in built["stamps"].items():
+            print(f"  {vehicle:<10} {stamp}")
+    return 0
+
+
+def cmd_flights(client: Client, _args: argparse.Namespace) -> int:
+    """List flight records, newest first."""
+    for flight in client.call("GET", "/api/flights")["flights"]:
+        summary = flight.get("flight") or {}
+        frames = sum(flight.get("cameras", {}).values())
+        print(
+            f"{flight['name']:<40} {summary.get('verdict', '?'):<8}"
+            f" t={summary.get('sim_time_s')} frames={frames}"
+        )
+    return 0
+
+
+def cmd_contact(client: Client, args: argparse.Namespace) -> int:
+    """Set ground contact for a spacecraft of the active run."""
+    active = _active(client)
+    if active is None:
+        raise CliError("no run is active: contact is set on a flying run")
+    body = {"vehicle": args.vehicle, "state": args.state, "note": args.note}
+    done = client.call("POST", f"/api/runs/{active['id']}/contact", body)
+    print(f"contact {', '.join(done['vehicles'])} -> {done['state']}")
+    return 0
+
+
+def cmd_reset(client: Client, _args: argparse.Namespace) -> int:
+    """Return every service to idle."""
+    print(client.call("POST", "/api/system/reset")["output"])
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="python -m control", description=__doc__)
+    sub = ap.add_subparsers(dest="verb", required=True)
+    for verb, func in (("run", cmd_run), ("up", cmd_up)):
+        p = sub.add_parser(verb, help=func.__doc__)
+        p.add_argument("scenario", help="a scenario path, or a stem under sim/scenarios/")
+        p.add_argument("--duration", type=float, help="simulated seconds (default: the file's)")
+        p.add_argument("--until-stopped", action="store_true", help="fly until stopped")
+        p.add_argument("--pace", type=float, default=1.0, help="simulated s per wall s")
+        p.add_argument("--unpaced", action="store_true", help="fly as fast as possible")
+        equipment = p.add_argument_group("equipment-handshake tests")
+        equipment.add_argument("--equipment-declare", action="append", default=[], metavar="PART")
+        equipment.add_argument("--equipment-hide", action="append", default=[], metavar="PART")
+        equipment.add_argument(
+            "--equipment-declare-id", action="append", default=[], metavar="ROW=ID"
+        )
+        equipment.add_argument("--equipment-digest", metavar="HEX")
+        p.set_defaults(func=func)
+    for verb, func in (
+        ("wait", cmd_wait),
+        ("down", cmd_down),
+        ("status", cmd_status),
+        ("flights", cmd_flights),
+        ("reset", cmd_reset),
+    ):
+        sub.add_parser(verb, help=func.__doc__).set_defaults(func=func)
+    p = sub.add_parser("plan", help=cmd_plan.__doc__)
+    p.add_argument("scenario")
+    p.set_defaults(func=cmd_plan)
+    p = sub.add_parser("build", help=cmd_build.__doc__)
+    p.add_argument("scenario", nargs="+")
+    p.set_defaults(func=cmd_build)
+    p = sub.add_parser("contact", help=cmd_contact.__doc__)
+    p.add_argument("vehicle", help="a spacecraft name, or 'all'")
+    p.add_argument("state", choices=["enforce", "force-link"])
+    p.add_argument("note", nargs="?", default="")
+    p.set_defaults(func=cmd_contact)
+    return ap
+
+
+def main(argv: list[str]) -> int:
+    """Run one client verb."""
+    args = _parser().parse_args(argv)
+    client = Client(os.environ.get("ORRERY_CONTROL_URL", "http://localhost:8400"))
+    try:
+        return int(args.func(client, args))
+    except CliError as exc:
+        print(f"control: {exc}", file=sys.stderr)
+        return 2

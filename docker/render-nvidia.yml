@@ -1,7 +1,0 @@
-# Render on an NVIDIA GPU. Used with RENDER_GPU=nvidia; needs the NVIDIA
-# Container Toolkit, which renderer.sh checks for.
-services:
-  render:
-    runtime: nvidia
-    devices:
-      - /dev/dri

@@ -5,8 +5,7 @@ import type { LogLine } from '@/api/types'
 
 const props = withDefaults(defineProps<{ lines: LogLine[]; max?: number }>(), { max: 3000 })
 
-const SOURCES = ['all', 'fleet', 'build', 'world', 'console'] as const
-const source = ref<(typeof SOURCES)[number]>('all')
+const source = ref('all')
 const query = ref('')
 const follow = ref(true)
 const box = ref<HTMLElement | null>(null)
@@ -16,6 +15,9 @@ const counts = computed(() => {
   for (const l of props.lines) c[l.source] = (c[l.source] ?? 0) + 1
   return c
 })
+
+/** 'all', then each source in the order it first logged: services and every spacecraft. */
+const sources = computed(() => ['all', ...Object.keys(counts.value)])
 
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -58,7 +60,7 @@ function jump(): void {
     <header>
       <div class="tabs" role="tablist" aria-label="Log source">
         <button
-          v-for="s in SOURCES"
+          v-for="s in sources"
           :key="s"
           role="tab"
           :aria-selected="source === s"

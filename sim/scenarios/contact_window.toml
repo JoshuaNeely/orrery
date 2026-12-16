@@ -2,7 +2,7 @@
 #
 # chief's 7000 km equatorial orbit with a site 2.5 deg east and a 75 deg minimum
 # elevation: contact opens at t ~= 19.8 s and closes at t ~= 67 s. The later
-# runs exercise `fleet.sh link-contact` force-link and release while out of contact.
+# runs exercise `python -m control contact` force-link and release out of contact.
 # The narrow window is chosen for test speed. The controller stays off until the
 # ground sends FCS ENABLE.
 [simulation]

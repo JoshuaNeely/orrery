@@ -82,43 +82,36 @@ compiled.
 
 ## 4. Fly it
 
+With the services up (`docker compose up -d`), fly from the console at
+<http://localhost:8470>, or from a terminal:
+
 ```bash
-scripts/fleet.sh up sim/scenarios/my_mission.toml       # derive, build, launch, wait
-scripts/fleet.sh status sim/scenarios/my_mission.toml   # containers, latest world log line, last flight record
-scripts/fleet.sh down                                   # stop; the world prints its digests as it ends
+uv run python -m control plan sim/scenarios/my_mission.toml   # slots, ports, apps, firmware
+uv run python -m control run sim/scenarios/my_mission.toml    # build, boot, fly, record, stop
+uv run python -m control up sim/scenarios/my_mission.toml --until-stopped
+uv run python -m control down                                 # stop; the world prints its digests
 ```
 
-`DURATION=300 scripts/fleet.sh run sim/scenarios/my_mission.toml` flies 300 s,
-saves the log, frames and a flight record under `state/flights/`, then stops
-the fleet.
+`run --duration 300` flies 300 s instead of the file's duration. Every run ends
+with a flight record (`python -m control flights`): the world log, the report
+and the camera frames.
 
-`up`, in order:
+A run, in order:
 
-1. writes each spacecraft's startup table;
-2. writes each spacecraft's app list, failing if a part needs an app the
-   spacecraft cannot run;
-3. builds and stamps any firmware that is out of date and launches;
+1. plans each spacecraft: its flight slot and ports, its app list (failing if a
+   part needs an app the spacecraft cannot run) and its startup table;
+2. asks the firmware service for each spacecraft's build, which compiles only
+   what its store does not already hold;
+3. boots the renderer if there are cameras, the world, then each core on its
+   own build, startup table and ports;
 4. waits for each spacecraft to log that it booted its own startup table.
 
-Each spacecraft flies firmware built for it at
-`cfs_mission/mission/build-<vehicle>`, mounted over its container's build
-path, and is checked against its own provenance stamp. The init service
-refuses an empty vehicle list, so starting compose without `fleet.sh` fails
-instead of building the wrong firmware. `scripts/check_fleet_firmware.sh` checks this
-from inside the running containers.
-
-`down` removes the per-scenario build fragments and resets the store header.
-Builds are kept: the next `up` rebuilds only firmware whose inputs changed.
-
-A spacecraft name used by several scenarios often needs different firmware in
-each: a camera adds `cam`, and `[[store]]` rows (with the scenario file name)
-are compiled in. `up` therefore keeps every finished build in
-`cfs_mission/mission/firmware-cache/<vehicle>/<stamp>/`
-(`scripts/firmware_cache.sh`). When the build a scenario needs is cached, `up`
-swaps it into `build-<vehicle>` instead of compiling; otherwise it caches a copy
-of the current build and rebuilds in place. Each spacecraft keeps its newest
-eight cached builds (`ORRERY_FIRMWARE_CACHE_KEEP`);
-`scripts/firmware_cache.sh list` names them and their sizes.
+Builds are keyed by a stamp over the flight-software source and the
+generated inputs: the app list, the startup-table choice and the store header,
+which carries the scenario's `[[store]]` rows and file name. A spacecraft name
+used by several scenarios often needs different firmware in each; each
+variant is built once and kept, so returning to a scenario compiles nothing.
+`scripts/check_fleet_firmware.sh` checks that each slot flies its own build.
 
 ## 5. Acceptance
 

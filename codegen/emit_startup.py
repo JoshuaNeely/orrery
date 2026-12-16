@@ -15,7 +15,7 @@ generator's all-apps list (tests/test_startup_table.py).
     uv run python -m codegen.emit_startup                       # the all-apps table
     uv run python -m codegen.emit_startup --scenario s.toml --vehicle chief
     uv run python -m codegen.emit_startup --scenario s.toml --vehicle chief \
-        --write cfs_mission/mission/build-chief/exe/cpu1/cf   # as fleet.sh runs it
+        --write cfs_mission/mission/build-chief/exe/cpu1/cf
 """
 
 from __future__ import annotations
@@ -197,7 +197,7 @@ def table_path(out_dir: Path, vehicle: str) -> Path:
 def write_tables(out_dir: Path, scenario: Path, vehicles: list[str] | None = None) -> list[Path]:
     """Write every vehicle's startup table after deleting stale ones from the directory.
 
-    ``vehicles`` limits writing to those vehicles; fleet.sh writes each into its
+    ``vehicles`` limits writing to those vehicles; a launcher writes each into its
     own build directory. Stale tables for any vehicle are still removed.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -255,9 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         "--vehicle",
         help="one vehicle: print its table, or narrow --write/--check to it (the factory face)",
     )
-    parser.add_argument(
-        "--write", type=Path, metavar="DIR", help="write per-vehicle tables (run by fleet.sh up)"
-    )
+    parser.add_argument("--write", type=Path, metavar="DIR", help="write per-vehicle tables")
     parser.add_argument(
         "--check", type=Path, metavar="DIR", help="recompute and compare the written tables"
     )

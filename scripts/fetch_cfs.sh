@@ -165,7 +165,7 @@ fetch() {
         *[Cc]ertificate* | *SSL*)
             die "clone failed: TLS could not be verified.
          In the build container this means the image carries no CA bundle —
-         rebuild it with ca-certificates: scripts/image.sh cfs --rebuild"
+         rebuild it with ca-certificates: docker compose build firmware"
             ;;
         esac
         die "clone failed: $PIN_REPO"

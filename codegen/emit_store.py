@@ -54,8 +54,8 @@ static const OrreryStoreRow_t OrreryStore_Rows[] = {{
 
 _UNION_NOTE = """ *
  * No scenario was named when this landed, so no vehicle claims a recorder.
- * A stack that boots a scenario gets this file rewritten by scripts/fleet.sh
- * before the image builds."""
+ * A flown scenario has this file generated for it before its firmware
+ * builds."""
 
 _ROW_NOTE = """ *
  * Written for {scenario}: {count} recorder row(s). The outlets that write

@@ -1,5 +1,0 @@
-# Render on the host GPU through Mesa (/dev/dri). Used with RENDER_GPU=dri.
-services:
-  render:
-    devices:
-      - /dev/dri

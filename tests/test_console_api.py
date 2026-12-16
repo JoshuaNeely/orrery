@@ -5,25 +5,22 @@ A fake fleet backend stands in for Docker; it writes frames and log lines like a
 
 from __future__ import annotations
 
-import asyncio
 import json
-import time
 from collections.abc import Iterator
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
 pytest.importorskip("fastapi")
 pytest.importorskip("tomlkit")
 
+import httpx
 from fastapi.testclient import TestClient
 
 from console.api import create_app
-from console.backend_local import LocalFleetBackend
 from console.config import Settings
-from console.runs import Outcome, RunBusy, RunContext, RunOptions, RunRecord
+from console.firmware import FirmwarePlan, FirmwarePlanner
 from console.schema import scenario_schema
 
 REPO = Path(__file__).resolve().parent.parent
@@ -31,57 +28,51 @@ FIXTURE = REPO / "console" / "web" / "src" / "schema" / "__fixtures__" / "scenar
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
-class FakeFleet:
-    """Flies instantly, or until stopped when ``hold`` is set."""
+class FakeControl:
+    """Answers the console's forwarded requests as the control service would."""
 
-    name = "fake"
+    def __init__(self, *, down: bool = False) -> None:
+        """Answer every request, or refuse every connection when ``down``."""
+        self.down = down
+        self.started: list[dict[str, Any]] = []
+        self.seen: list[str] = []
 
-    def __init__(self, *, hold: bool = False, busy: bool = False) -> None:
-        """Hold the flight open until stopped, or refuse to start, as asked."""
-        self.hold = hold
-        self.busy = busy
-        self.flown: list[str] = []
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        """Record the request and answer it."""
+        if self.down:
+            raise httpx.ConnectError("connection refused", request=request)
+        self.seen.append(f"{request.method} {request.url.path}")
+        if request.method == "POST" and request.url.path == "/api/runs":
+            body = json.loads(request.content)
+            self.started.append(body)
+            return httpx.Response(201, json={"id": "r1", "status": "queued", "stem": body["stem"]})
+        if request.url.path == "/api/runs/r1/frames/001-cam1.png":
+            return httpx.Response(200, content=PNG, headers={"content-type": "image/png"})
+        return httpx.Response(
+            200, json={"path": request.url.path, "query": request.url.query.decode()}
+        )
 
-    async def preflight(self) -> None:
-        """Refuse when ``busy`` stands in for a foreign fleet."""
-        if self.busy:
-            raise RunBusy("another fleet is running")
 
-    async def fly(self, ctx: RunContext) -> Outcome:
-        """Record the snapshot, log a line, write three frames and finish."""
-        self.flown.append(ctx.scenario_path.read_text(encoding="utf-8"))
-        ctx.phase("booting")
-        ctx.log("fleet", "\x1b[32mworld up (fake)\x1b[0m")
-        ctx.phase("flying")
-        ctx.frames_dir.mkdir(parents=True, exist_ok=True)
-        for i in range(3):
-            (ctx.frames_dir / f"{i:03d}-cam1.png").write_bytes(PNG)
-        if self.hold:
-            await ctx.stopping.wait()
-            return Outcome("stopped", exit_code=0)
-        await asyncio.sleep(0.6)
-        return Outcome("succeeded", exit_code=0)
+class NoFirmware(FirmwarePlanner):
+    """A planner with no firmware service: every spacecraft reads as current."""
 
-    async def stop(self, ctx: RunContext) -> None:
-        """End a held flight."""
-        ctx.stopping.set()
+    def __init__(self) -> None:
+        """Need no service."""
 
-    async def describe(self) -> dict[str, Any]:
-        """Name the backend."""
-        return {"backend": self.name}
-
-    async def stop_fleet(self) -> tuple[int, str]:
-        """Succeed without a fleet to stop."""
-        return 0, ""
+    def plan(self, text: str, stem: str, scratch: Path) -> FirmwarePlan:
+        """Return an empty plan."""
+        return FirmwarePlan(vehicles=[], cfs_pin=None, core_fetched=True)
 
 
 def _settings(tmp_path: Path) -> Settings:
     return Settings(
         repo=REPO,
-        state_dir=tmp_path / "state",
-        library_dir=tmp_path / "state" / "console" / "scenarios",
+        data_dir=tmp_path / "console",
+        library_dir=tmp_path / "console" / "scenarios",
         examples_dir=REPO / "sim" / "scenarios",
         examples_writable=False,
+        control_url="http://control.invalid:8400",
+        firmware_url="http://firmware.invalid:8480",
         host="127.0.0.1",
         port=0,
         web_dist=tmp_path / "no-dist",
@@ -89,25 +80,23 @@ def _settings(tmp_path: Path) -> Settings:
 
 
 @pytest.fixture()
-def fleet() -> FakeFleet:
-    """A backend that finishes each run at once."""
-    return FakeFleet()
+def control() -> FakeControl:
+    """A control service that accepts every run."""
+    return FakeControl()
+
+
+def _console(tmp_path: Path, control: FakeControl) -> TestClient:
+    upstream = httpx.AsyncClient(
+        transport=httpx.MockTransport(control.handle), base_url="http://control.invalid:8400"
+    )
+    return TestClient(create_app(_settings(tmp_path), upstream, NoFirmware()))
 
 
 @pytest.fixture()
-def client(tmp_path: Path, fleet: FakeFleet) -> Iterator[TestClient]:
-    """The app on a scratch state directory, with the shipped scenarios as examples."""
-    with TestClient(create_app(_settings(tmp_path), fleet)) as c:
+def client(tmp_path: Path, control: FakeControl) -> Iterator[TestClient]:
+    """The console on a scratch data directory, with the shipped scenarios as examples."""
+    with _console(tmp_path, control) as c:
         yield c
-
-
-def _wait_status(client: TestClient, run_id: str, statuses: set[str]) -> dict[str, Any]:
-    for _ in range(100):
-        record = client.get(f"/api/runs/{run_id}").json()
-        if record["status"] in statuses:
-            return record
-        time.sleep(0.05)
-    raise AssertionError(f"run {run_id} never reached {statuses}: {record['status']}")
 
 
 def test_the_examples_are_listed_read_only(client: TestClient) -> None:
@@ -168,64 +157,81 @@ def test_validation_locates_a_misspelt_field(client: TestClient) -> None:
     assert broken.splitlines()[errors[0]["line"] - 1].startswith("duraton"), errors[0]
 
 
-def test_a_run_flies_the_saved_snapshot_and_serves_its_frames(
-    client: TestClient, fleet: FakeFleet
+def test_a_launch_sends_control_the_saved_text_and_the_firmware_plan(
+    client: TestClient, control: FakeControl
 ) -> None:
-    """A run snapshots the scenario, ends succeeded, keeps its log and lists camera frames."""
-    started = client.post("/api/runs", json={"scenario_id": "examples/pair_cam", "duration": 5})
+    """The console validates the saved scenario, then hands control its text and options."""
+    started = client.post(
+        "/api/runs", json={"scenario_id": "examples/pair_cam", "duration": 5, "pace": None}
+    )
     assert started.status_code == 201, started.text
-    run_id = started.json()["id"]
-    record = _wait_status(client, run_id, {"succeeded", "failed"})
-    assert record["status"] == "succeeded", record
-    assert record["options"]["duration"] == 5
-    assert fleet.flown == [client.get(f"/api/runs/{run_id}/scenario").json()["text"]]
-    frames = client.get(f"/api/runs/{run_id}/frames").json()["cameras"]
-    assert frames["1"]["count"] == 3, frames
-    name = frames["1"]["frames"][-1]["name"]
-    assert client.get(f"/api/runs/{run_id}/frames/{name}").content == PNG
-    assert client.get(f"/api/runs/{run_id}/frames/..%2F..%2Fsecret").status_code == 404
+    assert started.json()["id"] == "r1"
+    [sent] = control.started
+    assert sent["text"] == (REPO / "sim" / "scenarios" / "pair_cam.toml").read_text("utf-8")
+    assert (sent["stem"], sent["duration"], sent["pace"]) == ("pair_cam", 5, None)
+    assert sent["firmware"]["vehicles"] == []
 
 
-def test_a_scenario_with_errors_does_not_fly(client: TestClient, fleet: FakeFleet) -> None:
-    """Launching an invalid scenario answers 422 with the report and starts nothing."""
+def test_a_scenario_with_errors_does_not_fly(client: TestClient, control: FakeControl) -> None:
+    """Launching an invalid scenario answers 422 with the report and sends control nothing."""
     client.post("/api/scenarios", json={"stem": "bad", "text": "[simulation]\nduraton = 1\n"})
     refused = client.post("/api/runs", json={"scenario_id": "mine/bad"})
     assert refused.status_code == 422, refused.text
     assert refused.json()["report"]["diagnostics"], refused.json()
-    assert fleet.flown == []
+    assert control.started == []
 
 
-def test_one_run_at_a_time_and_stop_ends_it(tmp_path: Path) -> None:
-    """A second launch while one flies is refused; stop ends the first as stopped."""
-    fleet = FakeFleet(hold=True)
-    with TestClient(create_app(_settings(tmp_path), fleet)) as client:
-        first = client.post("/api/runs", json={"scenario_id": "examples/pair_cam"}).json()
-        _wait_status(client, first["id"], {"flying"})
-        second = client.post("/api/runs", json={"scenario_id": "examples/pair_cam"})
-        assert second.status_code == 409, second.text
-        client.post(f"/api/runs/{first['id']}/stop")
-        assert _wait_status(client, first["id"], {"stopped"})["status"] == "stopped"
+def test_a_stale_etag_does_not_fly(client: TestClient, control: FakeControl) -> None:
+    """A launch naming an older version of the file is refused before control hears of it."""
+    refused = client.post("/api/runs", json={"scenario_id": "examples/pair_cam", "etag": "0"})
+    assert refused.status_code == 409, refused.text
+    assert control.started == []
 
 
-def test_a_foreign_fleet_blocks_a_launch(tmp_path: Path) -> None:
-    """When the backend sees another fleet, the launch is refused with 409."""
-    with TestClient(create_app(_settings(tmp_path), FakeFleet(busy=True))) as client:
-        refused = client.post("/api/runs", json={"scenario_id": "examples/pair_cam"})
-        assert refused.status_code == 409, refused.text
+@pytest.mark.parametrize("pace", [0, -1, 5000])
+def test_an_impossible_pace_is_refused(
+    client: TestClient, control: FakeControl, pace: float
+) -> None:
+    """A pace that is not a positive rate up to 1000 is rejected before control hears of it."""
+    refused = client.post("/api/runs", json={"scenario_id": "examples/pair_cam", "pace": pace})
+    assert refused.status_code == 422, refused.text
+    assert control.started == []
 
 
-def test_the_run_log_streams_with_escapes_removed(client: TestClient) -> None:
-    """Run events replay the log lines a backend wrote, without terminal colour codes."""
-    run_id = client.post("/api/runs", json={"scenario_id": "examples/pair_cam"}).json()["id"]
-    _wait_status(client, run_id, {"succeeded"})
-    with client.stream("GET", f"/api/runs/{run_id}/events") as stream:
-        lines: list[str] = []
-        for line in stream.iter_lines():
-            lines.append(line)
-            if line.startswith("data:") and "world up" in line:
-                break
-    logged = [json.loads(line[5:]) for line in lines if line.startswith("data:")]
-    assert any(e.get("line") == "world up (fake)" for e in logged), logged
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/runs"),
+        ("GET", "/api/runs/r1"),
+        ("POST", "/api/runs/r1/stop"),
+        ("GET", "/api/flights"),
+        ("GET", "/api/flights/pair_cam-20261216T000000Z/log"),
+        ("GET", "/api/system"),
+        ("POST", "/api/system/reset"),
+    ],
+)
+def test_runs_flights_and_system_are_control_s(
+    client: TestClient, control: FakeControl, method: str, path: str
+) -> None:
+    """The console forwards run, flight and system requests to control unchanged."""
+    answer = client.request(method, path, params={"since": "3"})
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"path": path, "query": "since=3"}
+    assert control.seen == [f"{method} {path}"]
+
+
+def test_a_frame_passes_through_as_an_image(client: TestClient) -> None:
+    """Frames forwarded from control keep their bytes and content type."""
+    frame = client.get("/api/runs/r1/frames/001-cam1.png")
+    assert frame.content == PNG and frame.headers["content-type"] == "image/png"
+
+
+def test_control_down_is_a_502_that_names_it(tmp_path: Path) -> None:
+    """When control does not answer, the console says so instead of failing blankly."""
+    with _console(tmp_path, FakeControl(down=True)) as client:
+        answer = client.get("/api/runs")
+        assert answer.status_code == 502, answer.text
+        assert "control does not answer" in answer.json()["detail"]
 
 
 def test_the_frontend_schema_fixture_matches_bskforge() -> None:
@@ -236,50 +242,3 @@ def test_the_frontend_schema_fixture_matches_bskforge() -> None:
         "uv run --group console python -c 'import json; from console.schema import "
         "scenario_schema; print(json.dumps(scenario_schema(), indent=2))' > <that file>"
     )
-
-
-@pytest.mark.parametrize(("pace", "kept"), [(5, 5.0), (None, None), (0.5, 0.5)])
-def test_a_run_keeps_its_pace(client: TestClient, pace: float | None, kept: float | None) -> None:
-    """The requested pace, or None for unpaced, is stored with the run."""
-    body = {"scenario_id": "examples/pair_cam", "pace": pace}
-    started = client.post("/api/runs", json=body)
-    assert started.status_code == 201, started.text
-    assert started.json()["options"]["pace"] == kept
-
-
-@pytest.mark.parametrize("pace", [0, -1, 5000])
-def test_an_impossible_pace_is_refused(client: TestClient, fleet: FakeFleet, pace: float) -> None:
-    """A pace that is not a positive rate up to 1000 is rejected before anything flies."""
-    refused = client.post("/api/runs", json={"scenario_id": "examples/pair_cam", "pace": pace})
-    assert refused.status_code == 422, refused.text
-    assert fleet.flown == []
-
-
-@pytest.mark.parametrize(("pace", "arg"), [(1.0, "--pace 1"), (12.5, "--pace 12.5"), (None, "")])
-def test_the_local_backend_hands_the_pace_to_the_world(
-    tmp_path: Path, pace: float | None, arg: str
-) -> None:
-    """ORRERY_PACE_ARG carries the rate to compose; empty starts the world unpaced."""
-    settings = _settings(tmp_path)
-    record = SimpleNamespace(options=RunOptions(duration=30.0, pace=pace))
-    ctx = SimpleNamespace(record=record, frames_dir=settings.state_dir / "console" / "f")
-    env = LocalFleetBackend(settings).environment(cast(RunContext, ctx))
-    assert env["ORRERY_PACE_ARG"] == arg
-
-
-def test_a_record_with_an_option_the_console_dropped_still_loads() -> None:
-    """Run records keep loading when they carry an option the console no longer offers."""
-    record = RunRecord.from_json(
-        {
-            "id": "r1",
-            "scenario_id": "examples/camera_snap",
-            "stem": "camera_snap",
-            "title": None,
-            "vehicles": ["chief"],
-            "cameras": [],
-            "status": "succeeded",
-            "created": "2026-12-16T00:00:00+00:00",
-            "options": {"duration": 20.0, "renderer": "host", "gpu": "", "pace": 1.0},
-        }
-    )
-    assert record.options == RunOptions(duration=20.0, gpu="", pace=1.0)

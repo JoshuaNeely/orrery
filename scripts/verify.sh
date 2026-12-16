@@ -3,12 +3,14 @@
 #
 #   scripts/verify.sh                      all tiers
 #   scripts/verify.sh --tier offline       tests, lint, format, types (~10 s)
-#   scripts/verify.sh --tier build         cFS pin, EDS database, vehicle firmware builds
-#   scripts/verify.sh --tier live          mission.sh and check_fleet_firmware.sh (needs Docker)
+#   scripts/verify.sh --tier build         cFS pin, EDS database, firmware service builds
+#   scripts/verify.sh --tier live          mission.sh and check_fleet_firmware.sh
+#
+# The build and live tiers need the services running: docker compose up -d.
 #   scripts/verify.sh --list               print the plan
 #   scripts/verify.sh --only mission       run checks whose name matches (comma-separated)
 #   --keep-going   continue past failures   --allow-dirty   run live checks on a dirty tree
-#   --no-restore   leave a running fleet down afterwards
+#   --no-restore   leave a run that was flying stopped afterwards
 #
 # Tiers are cumulative. Logs go to $STATE_DIR/checks/<UTC stamp>/, one per check.
 set -uo pipefail
@@ -38,9 +40,9 @@ CHECKS=(
     "offline|types|no untyped drift in the harness|uv run ty check .|"
     "build|cfs-pin|the core on disk IS the pinned core: right commit, pristine, complete|bash scripts/fetch_cfs.sh --verify|"
     "build|edslink|EDS database + binding: each container's REAL size, checked against struct.pack|bash edslink/build.sh all|"
-    "build|mission-build|the builds the live checks boot build from this tree and stamp themselves; chief's list is the whole shipped inventory|bash scripts/build_fleet_firmware.sh|"
+    "build|mission-build|the firmware service builds what the live checks fly from its source; chief's list is the whole shipped inventory|uv run python -m control build camera_downlink pair_cam|"
     "live|mission|one satellite, ten features, one report: identity, the loop, the command check, imaging, the store, a file down, the sequence, comms, scope, reboot|bash scripts/mission.sh|"
-    "live|fleet-firmware|two vehicles boot two binaries: each container's own compile list, stamp and wake table, read inside the container|bash scripts/check_fleet_firmware.sh|"
+    "live|fleet-firmware|two spacecraft boot two binaries: each slot's own apps, stamp and startup table, read from the slot that flies it|bash scripts/check_fleet_firmware.sh|"
 )
 
 declare -A TIER_RANK=([offline]=1 [build]=2 [live]=3)
@@ -116,7 +118,7 @@ if [ "$LIST_ONLY" -eq 1 ]; then
 fi
 
 # --- preflight --------------------------------------------------------------
-# One run at a time, since runs share the fleet. The lock is held on fd 9, so a
+# One run at a time, since runs share the services. The lock is held on fd 9, so a
 # killed run releases it. VERIFY_LOCK overrides the path (tests run nested).
 LOCK="${VERIFY_LOCK:-$STATE_DIR/verify.lock}"
 if ! command -v flock >/dev/null 2>&1; then
@@ -129,7 +131,7 @@ exec 9>"$LOCK"
 if ! flock -n 9; then
     holder="$(cat "$LOCK" 2>/dev/null || true)"
     echo "verify.sh: another sequence holds $LOCK (pid ${holder:-unnamed})," >&2
-    echo "          and two sequences fight over one fleet: wait for that pid, or stop it." >&2
+    echo "          and two sequences fight over one set of services: wait for that pid, or stop it." >&2
     exit 2
 fi
 printf '%s\n' "$$" >&9
@@ -145,7 +147,10 @@ SWEPT=0
 FLEET_AT_START=0
 STOPPED_AT=""
 
-fleet_count() { docker ps --filter name=orrery- --format '{{.Names}}' 2>/dev/null | grep -c . || true; }
+# 1 when control has a run flying, else 0.
+active_runs() {
+    uv run python -m control status 2>/dev/null </dev/null | grep -c '^active run:' || true
+}
 
 # Ground checks need the orrery targets loaded, not just a COSMOS that answers.
 cosmos_answers() {
@@ -168,11 +173,12 @@ if missing:
 restore_fleet() {
     local code=$?
     if [ "$SWEPT" -eq 1 ] && [ "$NO_RESTORE" -eq 0 ] && [ "$FLEET_AT_START" -gt 0 ]; then
-        echo "--- restoring the standing fleet ($PERPETUAL, perpetual) ---"
-        DURATION=inf bash scripts/fleet.sh up "$PERPETUAL" >"$STATE_DIR/checks_restore.log" 2>&1 || {
+        echo "--- restoring the standing run ($PERPETUAL, until stopped) ---"
+        uv run python -m control up "$PERPETUAL" --until-stopped </dev/null \
+            >"$STATE_DIR/checks_restore.log" 2>&1 || {
             echo "verify.sh: RESTORE FAILED - see $STATE_DIR/checks_restore.log" >&2
-            echo "          the fleet is EMPTY until this succeeds; re-run:" >&2
-            echo "          DURATION=inf bash scripts/fleet.sh up $PERPETUAL" >&2
+            echo "          nothing is flying until this succeeds; re-run:" >&2
+            echo "          uv run python -m control up $PERPETUAL --until-stopped" >&2
         }
     fi
     if [ -n "$STOPPED_AT" ]; then
@@ -186,9 +192,9 @@ trap restore_fleet EXIT
 echo "=== orrery checks: tiers up to $TIER, logs $LOG_DIR ==="
 
 if [ "$WANTED_TIER" -ge 3 ]; then
-    FLEET_AT_START="$(fleet_count)"
+    FLEET_AT_START="$(active_runs)"
     if [ "$FLEET_AT_START" -gt 0 ] && [ "$KEEP_GOING" -eq 0 ]; then
-        echo "note: $FLEET_AT_START container(s) already running; they will be torn down and restored"
+        echo "note: a run is flying; it will be stopped, and $PERPETUAL flown again afterwards"
     fi
     if [ -n "$(git status --porcelain)" ] && [ "$ALLOW_DIRTY" -eq 0 ]; then
         echo "verify.sh: the tree is DIRTY, and live checks record 'git status' as their report."
@@ -198,9 +204,9 @@ if [ "$WANTED_TIER" -ge 3 ]; then
         STOPPED_AT="dirty tree"
         exit 1
     fi
-    if ! docker info >/dev/null 2>&1; then
-        echo "verify.sh: docker is not answering, and every live check is a container" >&2
-        STOPPED_AT="no docker"
+    if ! uv run python -m control status >/dev/null 2>&1 </dev/null; then
+        echo "verify.sh: the control service is not answering: docker compose up -d" >&2
+        STOPPED_AT="no control service"
         exit 1
     fi
 fi
@@ -238,7 +244,7 @@ while IFS='|' read -r tier name proves cmd tag; do
     [ -n "$tier" ] || continue
 
     # Live checks need the build tier, even under --keep-going; report them
-    # BLOCKED before the teardown so a broken build leaves the fleet running.
+    # BLOCKED before the teardown so a broken build leaves the run flying.
     if [ "$tier" = live ] && [ -n "$BUILD_BROKEN" ]; then
         printf '%-7s %-13s %-14s  the build tier did not pass (%s)\n' \
             "$tier" "$name" "BLOCKED" "$BUILD_BROKEN"
@@ -250,8 +256,8 @@ while IFS='|' read -r tier name proves cmd tag; do
     RAN=$((RAN + 1))
 
     if [ "$tier" = live ] && [ "$SWEPT" -eq 0 ]; then
-        echo "--- tearing down the fleet (digest checks must anchor against nothing) ---"
-        bash scripts/fleet.sh down </dev/null >"$LOG_DIR/sweep.log" 2>&1 || true
+        echo "--- stopping any run (digest checks must anchor against nothing) ---"
+        uv run python -m control down </dev/null >"$LOG_DIR/sweep.log" 2>&1 || true
         SWEPT=1
     fi
 
@@ -312,7 +318,7 @@ for result in "${RESULTS[@]}"; do
 done
 if [ "$BLOCKED" -gt 0 ]; then
     echo "BLOCKED: $BLOCKED check(s) never ran - the build tier failed ($BUILD_BROKEN)"
-    echo "         Fix the build; the fleet was left as it was."
+    echo "         Fix the build; the services were left as they were."
     exit 1
 fi
 if [ "$SKIPPED" -gt 0 ]; then

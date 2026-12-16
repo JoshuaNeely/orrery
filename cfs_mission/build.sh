@@ -2,12 +2,14 @@
 # Prep, build, install and stamp the orrery cFS mission against the unmodified
 # core that scripts/fetch_cfs.sh fetches.
 #
-# Run inside orrery-cfs:dev as the host user (scripts/mission_build.sh does this);
-# a root-owned tree breaks PSP boot. Host needs fs.mqueue.msg_max >= 32.
+# Run inside orrery-firmware:dev, as the firmware service does, or as the host user
+# (scripts/mission_build.sh); a root-owned tree breaks PSP boot. Host needs
+# fs.mqueue.msg_max >= 32.
 #
 # usage: build.sh [prep|build|install|all|run]
 # Environment: CFS_DIR, ORRERY_VEHICLE, BUILD_DIR, JOBS, EDSLINK_BUILD_DIR,
-#              CFE_EDS_ENABLED.
+#              CFE_EDS_ENABLED, INSTALL_DEST (where install puts exe/, default
+#              BUILD_DIR), ORRERY_NO_STAMP=1 (the caller stamps; services/firmware.py).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,6 +24,7 @@ if [ -n "$ORRERY_VEHICLE" ] && ! [[ "$ORRERY_VEHICLE" =~ ^[a-z0-9][a-z0-9_-]*$ ]
     exit 2
 fi
 BUILD_DIR="${BUILD_DIR:-$MISSION_DIR/build${ORRERY_VEHICLE:+-$ORRERY_VEHICLE}}"
+INSTALL_DEST="${INSTALL_DEST:-$BUILD_DIR}"
 JOBS="${JOBS:-$(nproc)}"
 EDSLINK_BUILD_DIR="${EDSLINK_BUILD_DIR:-$HERE/../edslink/build}"
 
@@ -80,11 +83,11 @@ prep() {
 build()   { cmake --build "$BUILD_DIR" --target mission-all -j "$JOBS"; }
 install() {
     # cmake install never prunes, so clear old app modules first.
-    rm -f "$BUILD_DIR"/exe/cpu*/cf/*.so
-    DESTDIR="$BUILD_DIR" cmake --build "$BUILD_DIR" --target mission-install
+    rm -f "$INSTALL_DEST"/exe/cpu*/cf/*.so
+    DESTDIR="$INSTALL_DEST" cmake --build "$BUILD_DIR" --target mission-install
     # Remove upstream sc's sample ATS/RTS tables (RTS 1 autostarts); sequences
     # come from the ground.
-    rm -f "$BUILD_DIR"/exe/cpu*/cf/sc_ats1.tbl "$BUILD_DIR"/exe/cpu*/cf/sc_rts00[1-4].tbl
+    rm -f "$INSTALL_DEST"/exe/cpu*/cf/sc_ats1.tbl "$INSTALL_DEST"/exe/cpu*/cf/sc_rts00[1-4].tbl
     prune_orphan_apps
 }
 
@@ -112,6 +115,7 @@ run()     { cd "$BUILD_DIR/exe/cpu1" && ./container-start; }
 
 # Write the provenance stamp launchers check (scripts/firmware.sh).
 stamp() {
+    [ "${ORRERY_NO_STAMP:-0}" = 1 ] && return 0
     STAMP_FILE="$BUILD_DIR/orrery_firmware.sha" \
         bash "$HERE/../scripts/firmware.sh" stamp
 }

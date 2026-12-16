@@ -340,34 +340,15 @@ def test_the_override_flies_with_a_banner(tmp_path: Path) -> None:
     assert "STALE FLYING" in result.stdout
 
 
-def test_every_container_launcher_demands_provenance() -> None:
-    """Every script that starts flight containers calls `firmware.sh check`."""
-    # Launch forms: `./container-start` and `$COMPOSE up`. `render` runs no flight firmware.
-    launchers = sorted(
-        p
-        for p in SCRIPTS.glob("*.sh")
-        if "./container-start" in (text := p.read_text())
-        or any("$COMPOSE up" in line and "render" not in line for line in text.splitlines())
+def test_a_flight_computer_boots_only_a_build_named_by_its_stamp() -> None:
+    """Control boots the stamp the firmware service built; the slot runs only that build."""
+    fsw = (REPO / "services" / "fsw.py").read_text(encoding="utf-8")
+    assert "STAMP.match(stamp)" in fsw, "a slot accepts a build that names no stamp"
+    assert "self.firmware.unpacked(stamp)" in fsw, "a slot boots a build it did not fetch by stamp"
+    backend = (REPO / "control" / "backend.py").read_text(encoding="utf-8")
+    assert '"stamp": flight.stamps[v.name]' in backend, (
+        "control boots a stamp other than the one the firmware service built for the spacecraft"
     )
-    assert launchers, "no script launches a spacecraft: this guard's subject has moved, name where"
-    assert "fleet.sh" in [p.name for p in launchers], "orrery's check raises spacecraft"
-
-    forgotten = [
-        p.name
-        for p in launchers
-        if "firmware.sh" not in p.read_text() or 'firmware.sh" check' not in p.read_text()
-    ]
-    assert not forgotten, f"launchers that would fly unverified firmware: {forgotten}"
-
-
-def test_fleet_sh_guards_launch_not_shutdown() -> None:
-    """fleet.sh checks provenance on launch but never on `down`."""
-    text = (SCRIPTS / "fleet.sh").read_text()
-    down = text.index("    down)")
-    down_branch = text[down : text.index("    status)")]
-    assert "firmware.sh" not in down_branch, "the down path grew a trap"
-    launch = text[: text.index("legacy_pids_down()")]
-    assert 'firmware.sh" check' in launch, "the launch path lost its provenance check"
 
 
 def test_the_mission_build_stamps_itself() -> None:
@@ -451,25 +432,3 @@ def test_a_guard_with_no_vehicle_grades_the_all_parts_build() -> None:
     assert first.returncode == 0 and first.stdout == second.stdout
     listed = _guard("inputs").stdout.split()
     assert not any("mission_applist_" in p for p in listed)
-
-
-def test_a_build_is_a_launcher_fact_not_a_mount_accident() -> None:
-    """fleet.sh and compose.yml declare each vehicle's own build directory and check its stamp."""
-    fleet = (SCRIPTS / "fleet.sh").read_text()
-    assert 'ORRERY_VEHICLE="$_v" bash "$REPO/scripts/firmware.sh" check' in fleet
-    assert "emit_applist --sweep-all" in fleet, "down left build fragments standing"
-    assert "ORRERY_FACTORY" not in fleet, "a flag still chooses between build faces"
-    assert "ORRERY_VEHICLES=" in fleet, "the launcher no longer names the builds to build"
-    assert "ORRERY_BUILD_" in fleet and "mission/build-" in fleet, (
-        "fleet.sh no longer declares each vehicle's build: the build would be chosen by "
-        "which build directory happens to be on disk"
-    )
-    compose = (REPO / "compose.yml").read_text(encoding="utf-8")
-    assert (
-        "${ORRERY_BUILD_CHIEF:-./cfs_mission/mission/build-chief}"
-        ":/work/cfs_mission/mission/build" in compose
-    ), "compose no longer mounts the declared build: a vehicle would boot another's binary"
-    # The boot wait requires the scenario startup table message.
-    assert 'grep -q "startup table: scenario table"' in fleet, (
-        "the boot wait stopped demanding the scenario table"
-    )

@@ -21,6 +21,7 @@ from codegen.emit_startup import (
     table_path,
     write_tables,
 )
+from control.plan import plan_scenario
 from sim.parts import REPO, load_registry
 
 SCENARIOS = REPO / "sim" / "scenarios"
@@ -314,23 +315,25 @@ def test_check_stack_refuses_a_vehicle_booting_the_fallback(tmp_path: Path) -> N
     assert any("deputy" in line and "not written" in line for line in problems)
 
 
-# --- fleet.sh integration -----------------------------------------------------
+# --- the launch path ------------------------------------------------------------
 
 
-def test_the_stack_check_lands_tables_and_waits_for_the_sentence() -> None:
-    """fleet.sh writes the tables before `up` and waits for the startup-table boot line.
+def test_each_spacecraft_boots_on_its_own_table_and_says_so() -> None:
+    """Control plans one table per spacecraft, the core announces it, and boot waits for that.
 
     The mission run's ``scope`` stage verifies this live.
     """
-    fleet = (REPO / "scripts" / "fleet.sh").read_text(encoding="utf-8")
-    assert "codegen.emit_startup" in fleet and "--write" in fleet
-    assert "startup table: scenario table" in fleet
+    plan = plan_scenario(REAL_SCENARIO)
+    for vehicle in plan.vehicles:
+        assert vehicle.startup_table == startup_table(
+            load_apps(), load_registry(), REAL_SCENARIO, vehicle.name
+        ), f"{vehicle.name} would boot another table than the one emit_startup renders"
     boot = (REPO / "cfs_mission/mission/orrery_defs/cpu1/container-start").read_text(
         encoding="utf-8"
     )
     assert "ORRERY_VEHICLE" in boot and "startup table:" in boot
-    compose = (REPO / "compose.yml").read_text(encoding="utf-8")
-    assert compose.count("ORRERY_VEHICLE:") == 2, "every spacecraft service names its table"
+    backend = (REPO / "control" / "backend.py").read_text(encoding="utf-8")
+    assert "startup table: scenario table" in backend, "boot does not wait for the table line"
 
 
 def test_write_stack_scoped_to_one_vehicle_lands_only_its_table(tmp_path: Path) -> None:

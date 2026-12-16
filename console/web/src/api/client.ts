@@ -109,5 +109,5 @@ export const api = {
   flightLog: (name: string) => request<{ text: string }>('GET', `/api/flights/${enc(name)}/log`),
 
   system: () => request<SystemFacts>('GET', '/api/system'),
-  stopFleet: () => request<{ exit_code: number; output: string }>('POST', '/api/system/fleet/stop'),
+  reset: () => request<{ exit_code: number; output: string }>('POST', '/api/system/reset'),
 }

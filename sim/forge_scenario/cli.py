@@ -146,13 +146,10 @@ def main(argv: list[str] | None = None) -> int:
         # Printed before init, which blocks until the renderer connects.
         print(
             f"recording ordered: {args.viz_record} - the renderer on the viz socket"
-            " is this mode's peer; boot it first (scripts/renderer.sh stage <scenario>,"
-            " or scripts/fleet.sh up, which stages it)",
+            " is this mode's peer; the render service starts it for runs with cameras",
             flush=True,
         )
 
-    # The store staging directory is reset by the FSW container at boot
-    # (scripts/store_stage.sh), not here: resetting after boot erases its inventory.
     names = scenario_spacecraft(args.scenario)
     if args.pointing is not None:
         try:

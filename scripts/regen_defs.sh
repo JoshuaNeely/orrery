@@ -68,7 +68,6 @@ echo "regen complete: $targets"
 # A changed C table means the built firmware is stale.
 if git -C "$REPO" status --short \
         cfs_mission/mission/apps/gs_tcp/fsw/src/rs_mid_table.h 2>/dev/null | grep -q .; then
-    echo "NOTE: C tables changed on disk - REBUILD THE MISSION before flying:"
-    echo "      docker run --rm -v \"\$PWD:/work\" --user \"\$(id -u):\$(id -g)\" -e HOME=/tmp \\"
-    echo "        orrery-cfs:dev bash -c 'cd /work && cfs_mission/build.sh all'"
+    echo "NOTE: C tables changed on disk: rebuild the firmware image before flying:"
+    echo "      docker compose build firmware && docker compose up -d firmware"
 fi

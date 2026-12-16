@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { CircleCheck, CircleX, LoaderCircle, RefreshCw, Square } from 'lucide-vue-next'
-import { onMounted, ref } from 'vue'
+import { CircleCheck, CircleX, LoaderCircle, RefreshCw, RotateCcw } from 'lucide-vue-next'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '@/api/client'
 import type { SystemFacts } from '@/api/types'
@@ -10,8 +10,16 @@ import { useToasts } from '@/stores/toasts'
 const toasts = useToasts()
 const facts = ref<SystemFacts | null>(null)
 const loading = ref(false)
-const confirmStop = ref(false)
-const stopping = ref(false)
+const confirmReset = ref(false)
+const resetting = ref(false)
+
+const ROLES: Record<string, string> = {
+  firmware: 'builds flight software and keeps finished builds by stamp',
+  world: 'runs the Basilisk world and the truth gateways',
+  render: 'runs scryer for scenarios with cameras',
+}
+
+const busySlots = computed(() => (facts.value?.slots ?? []).filter((s) => s.state !== 'idle'))
 
 async function refresh(): Promise<void> {
   loading.value = true
@@ -24,18 +32,18 @@ async function refresh(): Promise<void> {
   }
 }
 
-async function stopFleet(): Promise<void> {
-  stopping.value = true
+async function reset(): Promise<void> {
+  resetting.value = true
   try {
-    const result = await api.stopFleet()
-    if (result.exit_code === 0) toasts.success('Fleet stopped')
-    else toasts.error(new Error(result.output.trim().split('\n').at(-1) ?? `exit ${result.exit_code}`), 'fleet.sh down')
-    confirmStop.value = false
+    const result = await api.reset()
+    if (result.exit_code === 0) toasts.success('Every service is idle')
+    else toasts.error(new Error(result.output.trim().split('\n').at(-1) ?? `exit ${result.exit_code}`), 'Reset')
+    confirmReset.value = false
     await refresh()
   } catch (err) {
-    toasts.error(err, 'Stop failed')
+    toasts.error(err, 'Reset failed')
   } finally {
-    stopping.value = false
+    resetting.value = false
   }
 }
 
@@ -47,7 +55,7 @@ onMounted(refresh)
     <div class="page-header">
       <div>
         <h1>System</h1>
-        <p>What this host needs to fly a fleet, and what is running on it now.</p>
+        <p>The services that fly scenarios, and the flight slots spacecraft boot in.</p>
       </div>
       <button class="btn" :disabled="loading" @click="refresh">
         <LoaderCircle v-if="loading" class="spin" /><RefreshCw v-else />Refresh
@@ -56,82 +64,77 @@ onMounted(refresh)
 
     <div v-if="facts" class="grid">
       <section class="card box">
-        <h2>Docker</h2>
-        <div class="row">
-          <component :is="facts.docker?.ok ? CircleCheck : CircleX" :class="facts.docker?.ok ? 'ok' : 'bad'" />
-          <span>{{ facts.docker?.ok ? `Engine ${facts.docker.detail}` : facts.docker?.detail || 'not answering' }}</span>
-        </div>
-        <div class="row">
-          <component :is="facts.cfs_core_fetched ? CircleCheck : CircleX" :class="facts.cfs_core_fetched ? 'ok' : 'warn'" />
-          <span>{{ facts.cfs_core_fetched ? 'cFS core fetched at the cfs.lock pin' : 'cFS core not fetched: the first build fetches it' }}</span>
-        </div>
-        <p class="faint small">Backend: <code>{{ facts.backend }}</code> (scripts/fleet.sh on this host)</p>
-      </section>
-
-      <section class="card box">
-        <h2>Images</h2>
+        <h2>Services</h2>
         <table class="table">
           <tbody>
-            <tr v-for="img in facts.images ?? []" :key="img.image">
+            <tr v-for="(health, name) in facts.services" :key="name">
               <td>
-                <component :is="img.present ? CircleCheck : CircleX" :class="img.present ? 'ok' : 'warn'" class="icon" />
+                <component :is="health.ok ? CircleCheck : CircleX" :class="health.ok ? 'ok' : 'bad'" class="icon" />
               </td>
               <td>
-                <div class="mono">{{ img.image }}</div>
-                <div class="faint small">{{ img.role }}</div>
+                <div class="mono">{{ name }}</div>
+                <div class="faint small">{{ health.ok ? (ROLES[name] ?? '') : health.error }}</div>
               </td>
-              <td class="faint small">{{ img.present ? new Date(img.created!).toLocaleDateString() : 'built at first launch' }}</td>
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section class="card box">
+        <h2>Flight computers</h2>
+        <table class="table">
+          <tbody>
+            <tr v-for="c in facts.flight_computers" :key="c.url">
+              <td>
+                <component :is="c.error ? CircleX : CircleCheck" :class="c.error ? 'bad' : 'ok'" class="icon" />
+              </td>
+              <td class="mono">{{ c.url }}</td>
+              <td class="faint small">{{ c.error ?? `slots ${c.slots?.[0]}–${c.slots?.[1]}` }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="faint small">
+          {{ facts.slot_count }} slot{{ facts.slot_count === 1 ? '' : 's' }}: a scenario flies at most that many
+          spacecraft.
+        </p>
       </section>
 
       <section class="card box wide">
         <div class="head">
-          <h2>Running fleet</h2>
+          <h2>Flight slots</h2>
           <button
-            v-if="facts.containers?.length && !facts.active_run"
+            v-if="busySlots.length && !facts.active_run"
             class="btn btn-danger btn-sm"
-            @click="confirmStop = true"
+            @click="confirmReset = true"
           >
-            <Square />Stop fleet
+            <RotateCcw />Reset
           </button>
         </div>
         <p v-if="facts.active_run" class="small">
-          Flying <RouterLink :to="`/runs/${facts.active_run.id}`">{{ facts.active_run.stem }}</RouterLink> from the console.
+          Flying <RouterLink :to="`/runs/${facts.active_run.id}`">{{ facts.active_run.stem }}</RouterLink>.
         </p>
-        <table v-if="facts.containers?.length" class="table">
+        <table class="table">
           <tbody>
-            <tr v-for="c in facts.containers" :key="c.name">
-              <td class="mono">{{ c.name }}</td>
-              <td class="muted">{{ c.status }}</td>
+            <tr v-for="s in facts.slots" :key="s.slot">
+              <td class="mono">slot {{ s.slot }}</td>
+              <td class="muted">{{ s.state }}</td>
+              <td>{{ s.vehicle ?? '' }}</td>
+              <td class="mono faint small">{{ s.stamp?.slice(0, 12) ?? '' }}</td>
+              <td class="faint small">{{ s.boots > 1 ? `${s.boots} boots` : '' }}</td>
             </tr>
           </tbody>
         </table>
-        <p v-else class="faint">No orrery containers are running.</p>
-        <p v-if="facts.containers?.length && !facts.active_run" class="faint small">
-          These were started outside the console. A new run refuses to start while they are up.
+        <p v-if="busySlots.length && !facts.active_run" class="faint small">
+          These cores belong to no active run. Reset stops them, the world and the renderer.
         </p>
-      </section>
-
-      <section class="card box wide">
-        <h2>Paths</h2>
-        <dl>
-          <dt>orrery</dt>
-          <dd class="mono">{{ facts.paths.repo }}</dd>
-          <dt>state</dt>
-          <dd class="mono">{{ facts.paths.state }}</dd>
-          <dt>my scenarios</dt>
-          <dd class="mono">{{ facts.paths.library }}</dd>
-        </dl>
       </section>
     </div>
 
-    <Modal :open="confirmStop" title="Stop the running fleet" @close="confirmStop = false">
-      <p>Run <code>scripts/fleet.sh down</code>? The world stops at a tick boundary and every orrery container is removed.</p>
+    <Modal :open="confirmReset" title="Reset the services" @close="confirmReset = false">
+      <p>Stop every core, the world and the renderer? The services keep running and flight records are kept.</p>
       <template #footer>
-        <button class="btn" @click="confirmStop = false">Cancel</button>
-        <button class="btn btn-danger" :disabled="stopping" @click="stopFleet"><Square />Stop fleet</button>
+        <button class="btn" @click="confirmReset = false">Cancel</button>
+        <button class="btn btn-danger" :disabled="resetting" @click="reset"><RotateCcw />Reset</button>
       </template>
     </Modal>
   </div>
@@ -157,12 +160,6 @@ onMounted(refresh)
   align-items: center;
   justify-content: space-between;
 }
-.row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.row svg,
 .icon {
   width: 18px;
   height: 18px;
@@ -170,28 +167,12 @@ onMounted(refresh)
 .ok {
   color: var(--success);
 }
-.warn {
-  color: var(--warning);
-}
 .bad {
   color: var(--danger);
 }
 .small {
   font-size: 12px;
   margin: 0;
-}
-dl {
-  display: grid;
-  grid-template-columns: 120px 1fr;
-  gap: var(--space-2);
-  margin: 0;
-}
-dt {
-  color: var(--text-faint);
-}
-dd {
-  margin: 0;
-  word-break: break-all;
 }
 @media (max-width: 900px) {
   .grid {

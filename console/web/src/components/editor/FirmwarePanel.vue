@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArchiveRestore, CircleCheck, Cpu, Hammer, LoaderCircle, OctagonX, RefreshCw } from 'lucide-vue-next'
+import { CircleCheck, Cpu, Hammer, LoaderCircle, OctagonX, RefreshCw } from 'lucide-vue-next'
 import { computed } from 'vue'
 import type { FirmwarePlan, VehiclePlan } from '@/api/types'
 
@@ -14,14 +14,15 @@ const props = defineProps<{
 const emit = defineEmits<{ refresh: [] }>()
 
 const meta: Record<VehiclePlan['status'], { label: string; tone: string; icon: unknown }> = {
-  current: { label: 'up to date', tone: 'success', icon: CircleCheck },
-  cached: { label: 'cached', tone: 'success', icon: ArchiveRestore },
+  current: { label: 'built', tone: 'success', icon: CircleCheck },
   rebuild: { label: 'rebuilds', tone: 'warning', icon: Hammer },
   build: { label: 'first build', tone: 'warning', icon: Hammer },
   blocked: { label: 'blocked', tone: 'danger', icon: OctagonX },
 }
 
-const cachedCount = computed(() => props.plan?.vehicles.filter((v) => v.status === 'cached').length ?? 0)
+const building = computed(
+  () => props.plan?.vehicles.filter((v) => v.status === 'build' || v.status === 'rebuild').length ?? 0,
+)
 
 function short(hash: string | null): string {
   return hash ? hash.slice(0, 12) : '—'
@@ -49,19 +50,14 @@ function short(hash: string | null): string {
       <p v-if="stale" class="stale faint">Out of date: rechecked when the scenario is valid.</p>
       <p class="lead" :class="plan.needs_build ? 'warn' : 'ok'">
         <template v-if="plan.needs_build && launched">
-          This run compiled {{ plan.vehicles.filter((v) => v.status === 'build' || v.status === 'rebuild').length }}
-          of {{ plan.vehicles.length }} firmware builds before boot, in <code>orrery-cfs:dev</code>.
+          The firmware service compiled {{ building }} of {{ plan.vehicles.length }} builds before boot.
         </template>
         <template v-else-if="plan.needs_build">
-          Launching compiles {{ plan.vehicles.filter((v) => v.status === 'build' || v.status === 'rebuild').length }}
-          of {{ plan.vehicles.length }} firmware builds first, inside the <code>orrery-cfs:dev</code> builder image.
+          Launching has the firmware service compile {{ building }} of {{ plan.vehicles.length }} builds first.
         </template>
-        <template v-else-if="cachedCount">
-          No compiling: {{ cachedCount === 1 ? 'one cached build' : `${cachedCount} cached builds` }}
-          {{ launched ? (cachedCount === 1 ? 'was' : 'were') : cachedCount === 1 ? 'is' : 'are' }}
-          swapped in before boot.
+        <template v-else>
+          Every spacecraft {{ launched ? 'booted' : 'boots' }} a build the firmware service already holds.
         </template>
-        <template v-else>Every spacecraft {{ launched ? 'booted' : 'boots' }} its existing build.</template>
       </p>
       <ul :class="{ dim: stale }">
         <li v-for="v in plan.vehicles" :key="v.vehicle" class="vehicle">
@@ -80,7 +76,7 @@ function short(hash: string | null): string {
             >{{ app }}</span>
             <span v-for="app in v.apps_removed" :key="`-${app}`" class="app mono removed">{{ app }}</span>
           </div>
-          <p v-if="!compact && v.predicted" class="hash faint mono" :title="`predicted ${v.predicted}\nstamped ${v.stamped ?? 'none'}`">
+          <p v-if="!compact && v.predicted" class="hash faint mono" :title="`this build ${v.predicted}\nlast build ${v.stamped ?? 'none'}`">
             {{ short(v.stamped) }} → {{ short(v.predicted) }}
           </p>
         </li>

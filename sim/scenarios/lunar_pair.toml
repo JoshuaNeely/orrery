@@ -13,7 +13,7 @@
 #   The Sun is also the renderer's light source.
 # - The epoch sets power: here the Sun is 1.35 deg off inertial -X and the run
 #   is eclipse-free (both arrays ~756 W); other dates put the arc in shadow.
-# - deputy's camera tracks chief: scripts/fleet.sh adds --pointing deputy:chief:0
+# - deputy's camera tracks chief: control adds --pointing deputy:chief:0
 #   for this scenario (sim/pointing.py), because the bearing turns 0.064 deg/s
 #   against a 0.286 deg half-field. The first two captures are sky.
 # - Optics: chief's 2.0 m bus through 0.01 rad on 512 px is about

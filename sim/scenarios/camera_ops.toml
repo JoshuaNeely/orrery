@@ -1,11 +1,11 @@
 # chief with a rendered camera (CAM) for optical navigation.
 #
 #   uv run python -m sim.forge_scenario --scenario sim/scenarios/camera_ops.toml
-#   scripts/fleet.sh up sim/scenarios/camera_ops.toml   (starts the scryer renderer)
+#   uv run python -m control run camera_ops   (the render service starts scryer)
 #
 # Differences from chief.toml: a 25 000 km orbit so Earth's limb fits the 50 deg
 # field, a nadir-pointed attitude with the camera on body +Z, and a [[camera]]
-# section, which makes scripts/renderer.sh start scryer on tcp/5556. The camera
+# section, which makes the render service start scryer on tcp/5556. The camera
 # produces no torque and must not change the trajectory digest. If the renderer
 # is down, the camera blocks the tick and the lockstep loop reports the stall.
 

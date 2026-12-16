@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -78,6 +79,14 @@ def _resolve_control_period(
     return fsw_s
 
 
+def _aim_renderer(ctx: Any) -> None:  # noqa: ANN401 - a bskforge build context
+    """Point the viz interface at ``ORRERY_RENDER_HOST``, the renderer's network name."""
+    host = os.environ.get("ORRERY_RENDER_HOST", "")
+    viz = getattr(ctx, "viz", None)
+    if host and viz is not None:
+        viz.reqComAddress = host
+
+
 class _ForgeWorld:
     """Scenario loading, the Basilisk build and the lockstep counters both worlds share."""
 
@@ -106,6 +115,7 @@ class _ForgeWorld:
         )
 
         built = ScenarioRunner(config).build()
+        _aim_renderer(built.context)
         self.clock_offset_s = float(clock_offset_s)
         if self.clock_offset_s:
             print(

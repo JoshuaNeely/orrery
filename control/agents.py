@@ -1,0 +1,251 @@
+"""Clients for the services control drives: firmware, flight computers, world and render."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+
+class AgentError(RuntimeError):
+    """A service refused a request, or did not answer."""
+
+
+async def _call(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    timeout: float = 30,
+    json: object = None,
+    params: Mapping[str, str | int | float] | None = None,
+) -> Any:  # noqa: ANN401 - answers are JSON or bytes
+    try:
+        response = await client.request(method, url, timeout=timeout, json=json, params=params)
+    except httpx.HTTPError as exc:
+        raise AgentError(f"{method} {url}: {type(exc).__name__}: {exc}") from exc
+    if response.status_code >= 400:
+        try:
+            detail = response.json().get("error", response.text)
+        except ValueError:
+            detail = response.text
+        raise AgentError(f"{method} {url}: {response.status_code} {detail}")
+    if response.headers.get("content-type", "").startswith("application/json"):
+        return response.json()
+    return response.content
+
+
+async def follow_lines(
+    client: httpx.AsyncClient,
+    url: str,
+    emit: Callable[[str], None],
+    *,
+    every: float = 0.5,
+) -> None:
+    """Poll a ``{"lines", "next"}`` log endpoint and emit each new line until cancelled."""
+    since = 0
+    while True:
+        try:
+            got = await _call(client, "GET", url, params={"since": since}, timeout=10)
+            for line in got.get("lines", []):
+                emit(line)
+            since = int(got.get("next", since))
+        except AgentError:
+            pass
+        await asyncio.sleep(every)
+
+
+@dataclass
+class Firmware:
+    """The firmware service."""
+
+    client: httpx.AsyncClient
+    url: str
+
+    async def health(self) -> dict[str, Any]:
+        """Return the service's health answer."""
+        return await _call(self.client, "GET", f"{self.url}/health", timeout=5)
+
+    async def stamp(self, vehicle: str, applist: str, store_header: str) -> dict[str, Any]:
+        """Return the stamp these inputs have and whether the store holds it."""
+        body = {"vehicle": vehicle, "applist": applist, "store_header": store_header}
+        return await _call(self.client, "POST", f"{self.url}/stamps", json=body)
+
+    async def build(self, vehicle: str, applist: str, store_header: str) -> dict[str, Any]:
+        """Request a build; the answer is ready at once when the store has it."""
+        body = {"vehicle": vehicle, "applist": applist, "store_header": store_header}
+        return await _call(self.client, "POST", f"{self.url}/builds", json=body)
+
+    async def job(self, job_id: str) -> dict[str, Any]:
+        """Return a build's progress."""
+        return await _call(self.client, "GET", f"{self.url}/builds/{job_id}")
+
+    def log_url(self, job_id: str) -> str:
+        """Return the build's log endpoint."""
+        return f"{self.url}/builds/{job_id}/log"
+
+    async def builds(self) -> list[dict[str, Any]]:
+        """Return the stored builds, newest first."""
+        return (await _call(self.client, "GET", f"{self.url}/firmware", timeout=10))["builds"]
+
+
+@dataclass
+class FlightComputer:
+    """One flight-computer container and the slots it owns."""
+
+    client: httpx.AsyncClient
+    url: str
+    first: int
+    last: int
+
+    def owns(self, slot: int) -> bool:
+        """True when this computer hosts ``slot``."""
+        return self.first <= slot <= self.last
+
+    async def start(self, slot: int, body: dict[str, Any]) -> dict[str, Any]:
+        """Start a core in ``slot``; fetching firmware may take a while on first use."""
+        return await _call(self.client, "PUT", f"{self.url}/slots/{slot}", json=body, timeout=120)
+
+    async def stop(self, slot: int) -> dict[str, Any]:
+        """Stop the core in ``slot``."""
+        return await _call(self.client, "DELETE", f"{self.url}/slots/{slot}", timeout=30)
+
+    async def slot(self, slot: int) -> dict[str, Any]:
+        """Return the slot's state."""
+        return await _call(self.client, "GET", f"{self.url}/slots/{slot}", timeout=10)
+
+    async def slots(self) -> list[dict[str, Any]]:
+        """Return every slot's state."""
+        return (await _call(self.client, "GET", f"{self.url}/slots", timeout=10))["slots"]
+
+    def log_url(self, slot: int) -> str:
+        """Return the core's log endpoint."""
+        return f"{self.url}/slots/{slot}/log"
+
+    async def call(self, method: str, path: str, params: dict[str, str]) -> dict[str, Any]:
+        """Send a request to one of this computer's endpoints."""
+        return await _call(self.client, method, f"{self.url}{path}", params=params, timeout=60)
+
+    async def contact(self, slot: int, state: str, note: str) -> dict[str, Any]:
+        """Set the core's contact flag."""
+        body = {"state": state, "note": note}
+        return await _call(self.client, "PUT", f"{self.url}/slots/{slot}/contact", json=body)
+
+
+class Fleet:
+    """Every flight computer, found by asking each configured address which slots it owns."""
+
+    def __init__(self, client: httpx.AsyncClient, urls: tuple[str, ...]) -> None:
+        """Know the computers' addresses; ``discover`` asks them about their slots."""
+        self.client = client
+        self.urls = urls
+        self.computers: list[FlightComputer] = []
+        self.unreachable: dict[str, str] = {}
+
+    async def discover(self) -> list[FlightComputer]:
+        """Ask every flight computer for its slot range."""
+        found: list[FlightComputer] = []
+        missing: dict[str, str] = {}
+
+        async def ask(url: str) -> None:
+            try:
+                health = await _call(self.client, "GET", f"{url}/health", timeout=5)
+                first, last = health["slots"]
+                found.append(FlightComputer(self.client, url, int(first), int(last)))
+            except (AgentError, KeyError, ValueError, TypeError) as exc:
+                missing[url] = str(exc)
+
+        await asyncio.gather(*(ask(url) for url in self.urls))
+        self.computers = sorted(found, key=lambda c: c.first)
+        self.unreachable = missing
+        return self.computers
+
+    def computer(self, slot: int) -> FlightComputer | None:
+        """Return the computer that hosts ``slot``."""
+        return next((c for c in self.computers if c.owns(slot)), None)
+
+    @property
+    def slot_count(self) -> int:
+        """How many slots the reachable computers offer."""
+        return sum(c.last - c.first + 1 for c in self.computers)
+
+
+@dataclass
+class World:
+    """The world service."""
+
+    client: httpx.AsyncClient
+    url: str
+
+    async def health(self) -> dict[str, Any]:
+        """Return the service's health answer."""
+        return await _call(self.client, "GET", f"{self.url}/health", timeout=5)
+
+    async def start(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Start a world for a run."""
+        return await _call(self.client, "PUT", f"{self.url}/run", json=body, timeout=60)
+
+    async def state(self) -> dict[str, Any]:
+        """Return the hosted run's state."""
+        return await _call(self.client, "GET", f"{self.url}/run", timeout=10)
+
+    async def stop(self) -> dict[str, Any]:
+        """Ask the world to finish at its next tick; returns once it has exited."""
+        return await _call(self.client, "POST", f"{self.url}/run/stop", timeout=90)
+
+    def log_url(self) -> str:
+        """Return the world log endpoint."""
+        return f"{self.url}/run/log"
+
+    async def full_log(self) -> str:
+        """Return the world's whole log."""
+        raw = await _call(self.client, "GET", f"{self.url}/run/world.log", timeout=60)
+        return raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+
+    async def store(self, name: str) -> bytes:
+        """Return one camera store as a tar archive."""
+        return await _call(self.client, "GET", f"{self.url}/run/stores/{name}.tar", timeout=300)
+
+    async def contact(self, vehicle: str, state: str, note: str) -> dict[str, Any]:
+        """Set a truth gateway's contact flag."""
+        body = {"state": state, "note": note}
+        return await _call(self.client, "PUT", f"{self.url}/run/contact/{vehicle}", json=body)
+
+
+@dataclass
+class Render:
+    """The render service."""
+
+    client: httpx.AsyncClient
+    url: str
+
+    async def health(self) -> dict[str, Any]:
+        """Return the service's health answer."""
+        return await _call(self.client, "GET", f"{self.url}/health", timeout=5)
+
+    async def start(self) -> dict[str, Any]:
+        """Start a fresh scryer; returns once it listens."""
+        return await _call(self.client, "PUT", f"{self.url}/run", timeout=60)
+
+    async def stop(self) -> dict[str, Any]:
+        """Stop scryer."""
+        return await _call(self.client, "POST", f"{self.url}/run/stop", timeout=30)
+
+    async def state(self) -> dict[str, Any]:
+        """Return scryer's state."""
+        return await _call(self.client, "GET", f"{self.url}/run", timeout=10)
+
+    async def frames(self) -> list[str]:
+        """Return the frame file names dumped so far."""
+        return (await _call(self.client, "GET", f"{self.url}/frames", timeout=10))["frames"]
+
+    async def frame(self, name: str) -> bytes:
+        """Return one frame."""
+        return await _call(self.client, "GET", f"{self.url}/frames/{name}", timeout=30)
+
+    def log_url(self) -> str:
+        """Return scryer's log endpoint."""
+        return f"{self.url}/run/log"

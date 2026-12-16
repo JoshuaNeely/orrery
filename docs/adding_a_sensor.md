@@ -236,7 +236,7 @@ Or individually:
 ```bash
 uv run pytest -q && uv run ruff check && uv run ruff format --check && uv run ty check
 ORRERY_SCENARIO=sim/scenarios/pair_ops.toml uv run python -m sim.truth_checks
-bash scripts/fleet.sh up sim/scenarios/pair_ops.toml
+uv run python -m control run pair_ops       # with the services up: docker compose up -d
 ```
 
 A new sensor must not change the trajectory digest, a hash of `(tick, |omega|)`
@@ -299,8 +299,8 @@ Fault injection, always announced in the world log:
 ```bash
 # A report appears only when the injection disagrees with the scenario. For
 # EQUIPMENT SILENT, copy the scenario and delete the device's block first.
-EQUIPMENT_HIDE=gnss       bash scripts/fleet.sh up sim/scenarios/pair_ops.toml   # streams, manifest denies
-EQUIPMENT_DIGEST=deadbeef bash scripts/fleet.sh up sim/scenarios/pair_ops.toml   # wrong registry digest: EQUIPMENT ABORT
+uv run python -m control run pair_ops --equipment-hide gnss         # streams, manifest denies
+uv run python -m control run pair_ops --equipment-digest deadbeef   # wrong registry digest: EQUIPMENT ABORT
 ```
 
 ## Troubleshooting

@@ -18,8 +18,6 @@ cfs_mission/cFS/
 # cFS build outputs (mission is built inside docker)
 cfs_mission/build*/
 cfs_mission/**/build*/
-# finished vehicle builds kept for reuse (scripts/firmware_cache.sh)
-cfs_mission/mission/firmware-cache/
 
 # EdsLib runtime-database build (edslink/build.sh)
 edslink/build*/
@@ -49,8 +47,6 @@ ROADMAP.md
 logs/
 .rate-dump
 
-# The stack's own directory (STATE_DIR): pid files, sim and truth logs, the
-# generated compose overlay, renderer records, contact flags, mission
-# evidence. `fleet.sh` writes it, `fleet.sh down` sweeps the parts that belong
-# to one flight - never tracked, never shipped, never a scenario fact.
+# Local run state (STATE_DIR): control's runs and flight records when it runs on
+# the host, console scenarios, check logs and mission evidence.
 state/

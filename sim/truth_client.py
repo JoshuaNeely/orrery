@@ -109,7 +109,7 @@ def _silence_error(
     elif have == 0:
         named += (
             " no link frame either: the world is up but quiet, or this port is "
-            "not the vehicle you meant (check 'bash scripts/fleet.sh status')"
+            "not the vehicle you meant (check 'python -m control status')"
         )
     else:
         named += " the stream stalled mid-count (a gateway that drops says so; check its log)"
@@ -126,7 +126,7 @@ def connect(host: str, port: int, timeout_s: float) -> socket.socket:
         sock.close()
         raise TruthClientError(
             f"cannot reach the truth wire at {host}:{port} ({exc}): is the fleet up "
-            "('bash scripts/fleet.sh status'), and is that port published to this host?"
+            "('python -m control status'), and is that port published to this host?"
         ) from exc
     return sock
 

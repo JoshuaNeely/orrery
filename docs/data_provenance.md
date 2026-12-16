@@ -44,7 +44,7 @@ The contact state also **controls both links**: `gs_tcp` and the truth gateway
 stop telemetry and refuse uplink while the spacecraft is out of contact,
 logging to the mission console and nothing onboard. It is the only packet field
 either bridge reads. The bypass is a flag file written by
-`scripts/fleet.sh link-contact`, not a command, because uplink is what is blocked.
+`python -m control contact`, not a command, because uplink is what is blocked.
 
 Each sensor reading is a row in `registry/parts.toml` (container, MsgId, event
 id, check). Its acceptance bound is read from the scenario block that built the

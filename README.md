@@ -5,7 +5,7 @@ TOML scenario file; orrery flies them with NASA cFS flight software in closed
 loop against a Basilisk physics simulation, with OpenC3 COSMOS as the ground
 station and scryer rendering what the cameras see.
 
-Each spacecraft runs its own flight-software container with its own ground
+Each spacecraft runs its own cFS core in a flight slot, with its own ground
 link. One Basilisk process (the *world*) simulates every spacecraft and steps
 only when every flight computer has acknowledged the tick (lockstep). Ports,
 COSMOS targets, command and telemetry definitions, startup tables and
@@ -22,10 +22,14 @@ New to scenarios? Start with [docs/your_first_mission.md](docs/your_first_missio
 ```bash
 git clone https://github.com/stephen-ritter/orrery && cd orrery
 
-scripts/fleet.sh up sim/scenarios/pair_ops.toml       # build if needed, launch 2 spacecraft
-scripts/fleet.sh status sim/scenarios/pair_ops.toml   # containers, world log, last flight record
-scripts/fleet.sh run sim/scenarios/pair_ops.toml      # launch, fly the duration, save results, stop
-scripts/fleet.sh down                                 # stop; the world prints its trajectory digest
+docker compose build                       # build the images (once, and after source changes)
+docker compose up -d                       # start the services
+open http://localhost:8470                 # the console: edit, fly and watch scenarios
+
+uv run python -m control run pair_ops      # or from a terminal: fly 2 spacecraft to the end
+uv run python -m control up pair_ops --until-stopped   # fly until `control down`
+uv run python -m control status            # services, flight slots, the active run
+uv run python -m control down              # stop; the world prints its trajectory digest
 ```
 
 Optional ground station:
@@ -37,49 +41,44 @@ scripts/cosmos_stack.sh    # fetch COSMOS at the cosmos.lock pin, start it, load
 
 ## How a launch works
 
-`scripts/fleet.sh` is the entry point. It derives ports from the scenario,
-writes each spacecraft's startup table and app list, starts `compose.yml`, and
-waits until each spacecraft logs that it booted its own startup table on its
-own ports. Two init services run first:
+`compose.yml` declares a fixed set of long-running services; nothing in it
+changes per scenario, and no service starts containers. Flying a scenario
+starts processes inside them ([docs/architecture.md](docs/architecture.md)):
 
-1. **`mission`** builds `orrery-cfs:dev`, fetches the cFS core pinned by
-   `cfs_mission/cfs.lock`, builds each spacecraft's firmware
-   (`cfs_mission/mission/build-<vehicle>`) from the app list its scenario
-   implies, and stamps it with a hash of its sources. Unchanged builds are
-   reused, and earlier builds are cached by stamp, so returning to a
-   scenario swaps its firmware back in instead of compiling
-   (`scripts/firmware_cache.sh`).
-2. **`sync`** builds the Basilisk image, installs `uv.lock` into the engine
-   volume, and builds the EdsLib Python binding.
+| Service | Does |
+| --- | --- |
+| `control` | plans and runs each flight; the API the console and `python -m control` use |
+| `console` | the web app: scenario editing and validation; forwards runs to `control` |
+| `firmware` | builds each spacecraft's cFS firmware on request and keeps it by stamp |
+| `fsw-<i>` | a flight computer: runs one cFS core per flight slot it owns |
+| `world` | the Basilisk world and the truth gateways |
+| `render` | scryer, for scenarios with `[[camera]]` |
 
-A scenario with `[[camera]]` also starts **`render`**: scryer, built into
-`orrery-render:dev` at the commit `scryer.lock` pins, and staged by
-`scripts/renderer.sh`. It renders headless with Mesa's software rasterizer, so
-no GPU is required. `RENDER_GPU=dri` or `RENDER_GPU=nvidia` passes a host GPU to
-the container, and `RENDERER=scryer-host` runs a local scryer build instead.
+A run goes: **plan** (each spacecraft's slot, ports, app list, startup table
+and the scenario's store header), **firmware** (the firmware service builds
+what its store does not already hold, stamped by a hash of the flight-software
+source plus those generated inputs), **boot** (renderer, world, then each core
+on its own build, startup table and ports), **fly**, and **finish** (the world
+log, report and camera frames become a flight record in `control`'s volume).
 
-`fleet.sh run` (or `fleet.sh wait` for a fleet started elsewhere) copies the
-world log, camera frames and a flight record to `state/flights/<stem>-<utc>/`
-before teardown, because the frames live inside the world container.
+Spacecraft *n* in block order flies in slot *n*. `fsw-<i>` owns slots
+`i*K … i*K+K-1`, where `K` is its `ORRERY_FSW_SLOTS`; add flight computers or
+slots in `compose.yml` to fly larger scenarios. The render service uses Mesa's
+software rasterizer, so no GPU is required; `compose.gpu.yml` passes a host GPU.
+`compose.dev.yml` runs this checkout's Python code in the services without a
+rebuild.
 
-Running `docker compose up` directly needs the host ids exported, and skips the
-checks `fleet.sh` performs:
-
-```bash
-export ORRERY_UID="$(id -u)" ORRERY_GID="$(id -g)"
-```
-
-`scripts/mission_build.sh` builds the flight software on its own.
+`scripts/mission_build.sh` compiles the flight software in this checkout, using
+the firmware image's toolchain.
 
 ## Features
 
 Every feature below is covered by `bash scripts/verify.sh`: offline tests, the
 build, and an end-to-end mission (`scripts/mission.sh`, about five minutes).
 
-- **Fleets from one file.** Each `[[spacecraft]]` block gets its own container,
-  ports and COSMOS targets. Names not in `compose.yml` get generated services.
-  `DURATION=inf` runs until `down`, which stops at a tick boundary and prints
-  the digest.
+- **Fleets from one file.** Each `[[spacecraft]]` block gets its own flight
+  slot, firmware, ports and COSMOS targets. A run until stopped ends at a tick
+  boundary and prints the digest.
 - **Closed-loop flight software.** Attitude control with a supervisor that
   detects faults, rejects invalid commands and recovers. Burn requests are
   validated before they reach the simulation. Stored command sequences (NASA's
@@ -110,8 +109,8 @@ build, and an end-to-end mission (`scripts/mission.sh`, about five minutes).
   identical trajectory digests (a hash of `(tick, |omega|)`, defined in
   `sim/lockstep.py`): two identical runs match, a contact run matches its plain
   counterpart, a scheduled run repeats itself, and camera traffic leaves the
-  digest unchanged. Launches refuse firmware whose provenance stamp does not
-  match the tree.
+  digest unchanged. Each core boots the build whose provenance stamp the
+  firmware service computed for its inputs.
 
 ## Data paths and ports
 
@@ -126,10 +125,10 @@ inbound bytes are counted, refused and logged. See
 link gated by that station's horizon, and, with a `[[spacecraft.link]]`, by
 Basilisk's `LinkBudget` margin. Out of contact, `gs_tcp` sends no telemetry and
 refuses uplink, and the flight software is not told. The truth stream keeps
-reporting contact state. `scripts/fleet.sh link-contact <vehicle|all>
+reporting contact state. `python -m control contact <vehicle|all>
 <enforce|force-link>` bypasses contact with a flag file re-read about once a
-second; `fleet.sh down` removes it, and COSMOS shows it as `LINK_STATE_TLM` on
-the truth target. A spacecraft with no station is always in contact. The
+second; every run starts enforcing, and COSMOS shows the state as
+`LINK_STATE_TLM` on the truth target. A spacecraft with no station is always in contact. The
 horizon cycle is not covered by a live check, only by offline tests.
 
 **Downlink traffic.** `[[downlinks]]` queues data on a station link and drains
@@ -138,8 +137,9 @@ request, delivered rate, queued bits and cumulative counters. The flight
 software sees neither the queue nor the contact state.
 `sim/scenarios/downlink_probe.toml` tests this offline.
 
-Ports for the first spacecraft (`chief`); block *N* adds `2N` to the ground
-ports and `20N` to the link ports (`sim/fleet.py`).
+Ports for the spacecraft in slot 0; slot *N* adds `2N` to the ground ports and
+`20N` to the link ports (`sim/fleet.py`). The ground and truth ports are
+published on the host; the rest stay on the services' network.
 
 | Port | Side | What |
 | --- | --- | --- |
@@ -197,24 +197,16 @@ report (`state/mission/bundle.json`). It takes about 4.5 minutes.
 | `reboot recovery` | a new boot stamp, counted commands, camera answering again |
 
 Order matters: attitude runs before the command check because the command
-check's `FCS_ENABLE` is what produces torque. The world runs unpaced
-(`ORRERY_PACE_ARG=`) because every criterion is in simulation time. The check
-always tears down any running fleet first.
+check's `FCS_ENABLE` is what produces torque. The world runs unpaced because
+every criterion is in simulation time. The check always stops any active run
+first.
 
-## Fleet state
+## Run state
 
-orrery keeps working files in `state/` (gitignored): pid files, logs,
-generated compose overlays, renderer records and the mission report. Containers
-see it as `/state`. `fleet.sh down` removes per-run files; `STATE_DIR=<path>`
-moves it.
-
-**Each spacecraft boots with an empty onboard store.** `/cf/img` and its
-manifest live in the host build tree and survive `down`, so
-`scripts/store_stage.sh` empties them before boot. Both `fleet.sh up` and each
-spacecraft's `container-start` call it, so containers started outside `up` are
-covered. To keep a seeded store, run `FRESH_STORE=0 fleet.sh up <scenario>`; this
-writes `cf/KEEP_STORE` for that scenario only, and `fleet.sh down` removes it.
-`scripts/store_stage.sh status` shows what a boot would find.
+`control` keeps runs and flight records in its volume; `python -m control
+flights` lists them and the console shows them. Every run starts each core on a
+fresh copy of its firmware, so a spacecraft boots with an empty onboard store.
+Locally, `state/` (gitignored) holds check logs and the mission report.
 
 ## Parts registry
 
@@ -234,10 +226,13 @@ type.
 | `sim/scenarios/` | example scenarios: `pair_ops.toml` (two spacecraft), `chief.toml` (one), `burn.toml`, `fuel.toml`, `hohmann.toml` (thrust and fuel), and more |
 | `cfs_mission/` | cFS mission: orrery apps (`fcs`, `bsk_link`, `gs_tcp`, …), mission defs, and config for unmodified upstream apps (`sc`, `cf`, `sch_lab`); the cFS core is fetched to `cfs.lock`'s pin |
 | `registry/` | `parts.toml` (parts: byte layout, identity, required app, acceptance check) and `apps.toml` (apps cFE can start) |
-| `codegen/` | generators for COSMOS definitions, the ICD workbook, C tables, startup tables, app lists and compose overlays |
+| `codegen/` | generators for COSMOS definitions, the ICD workbook, C tables, startup tables, app lists and store headers |
 | `edslink/` | the mission EDS compiled to an EdsLib runtime database and Python binding |
 | `cosmos_plugin/` | the COSMOS plugin: `SAT_<vehicle>` and `TRUTH_<vehicle>` targets, screens, interfaces |
-| `scripts/` | `fleet.sh` (entry point), `cosmos_stack.sh`, `mission.sh` (end-to-end check), `verify.sh` (all checks) |
-| `docs/` | [your first mission](docs/your_first_mission.md), [adding a scenario](docs/adding_a_scenario.md), [adding a sensor](docs/adding_a_sensor.md), [adding a spacecraft](docs/adding_a_spacecraft.md), [what the scenario decides](docs/what_the_scenario_rules.md), [data provenance](docs/data_provenance.md), and `ICD.xlsx` (generated interface control document) |
+| `control/` | the control service and its terminal client (`python -m control`) |
+| `services/` | the agents inside the firmware, flight-computer, world and render services |
+| `console/` | the web console (FastAPI backend, Vue app in `console/web`) |
+| `scripts/` | `cosmos_stack.sh`, `mission.sh` (end-to-end check), `verify.sh` (all checks) |
+| `docs/` | [architecture](docs/architecture.md), [your first mission](docs/your_first_mission.md), [adding a scenario](docs/adding_a_scenario.md), [adding a sensor](docs/adding_a_sensor.md), [adding a spacecraft](docs/adding_a_spacecraft.md), [what the scenario decides](docs/what_the_scenario_rules.md), [data provenance](docs/data_provenance.md), and `ICD.xlsx` (generated interface control document) |
 | `tests/` | offline tests: units, wire formats, codegen idempotence, trajectory baselines |
-| `docker/` | image recipes for cFS, Basilisk and scryer, built by the init services or `scripts/image.sh` |
+| `docker/` | image recipes, built by `docker compose build` |

@@ -67,7 +67,7 @@ export interface EditOp {
 
 export interface VehiclePlan {
   vehicle: string
-  status: 'current' | 'cached' | 'rebuild' | 'build' | 'blocked'
+  status: 'current' | 'rebuild' | 'build' | 'blocked'
   apps: string[]
   predicted: string | null
   stamped: string | null
@@ -98,7 +98,6 @@ export type RunStatus =
 
 export interface RunOptions {
   duration: number | null
-  gpu: '' | 'dri' | 'nvidia'
   /** Simulated seconds per wall second; null runs as fast as the host allows. */
   pace?: number | null
 }
@@ -147,14 +146,31 @@ export interface FlightRecord {
   cameras: Record<string, number>
 }
 
+export interface ServiceHealth {
+  ok: boolean
+  error?: string
+  [fact: string]: unknown
+}
+
+export interface FlightSlot {
+  slot: number
+  vehicle: string | null
+  stamp: string | null
+  state: 'idle' | 'running' | 'restarting' | 'exited'
+  boots: number
+  apps: string[]
+  contact: string | null
+  computer: string
+}
+
 export interface SystemFacts {
   backend: string
-  docker?: { ok: boolean; detail: string }
-  images?: { image: string; role: string; present: boolean; created: string | null }[]
-  containers?: { name: string; status: string }[]
+  services: Record<string, ServiceHealth>
+  flight_computers: { url: string; slots?: [number, number]; error?: string }[]
+  slots: FlightSlot[]
+  slot_count: number
   active_run: RunRecord | null
-  cfs_core_fetched: boolean
-  paths: { repo: string; state: string; library: string }
+  paths: { state: string }
 }
 
 export interface RegistryPart {

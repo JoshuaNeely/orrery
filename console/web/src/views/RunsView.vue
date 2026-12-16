@@ -85,7 +85,7 @@ function flightStem(name: string): string {
 
     <div class="section-head">
       <h2>Flight records</h2>
-      <p class="muted">Everything <code>fleet.sh run</code> and <code>fleet.sh wait</code> saved to <code>state/flights</code>, including runs started from a terminal.</p>
+      <p class="muted">Every flight control has recorded, including runs started with <code>python -m control</code>.</p>
     </div>
     <section class="card">
       <table v-if="flights.length" class="table">

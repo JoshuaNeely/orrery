@@ -1,8 +1,8 @@
-"""Collect a finished run's results out of its containers into a run summary.
+"""Build and summarise a finished flight's record: the world's verdict, digests and stores.
 
-`fleet.sh wait` calls this after the world container exits: it copies the exit
-code, world log and camera store to the host and writes ``report.json`` last.
-The result follows the exit code; the log's closing lines are kept as context.
+The control service collects the world's exit code, log and camera stores and calls
+``build_report``; ``report.json`` is written last, so its presence means the record is
+complete. The result follows the exit code; the log's closing lines are kept as context.
 Camera store paths come from ``mkdtemp`` and may contain uppercase letters.
 """
 
@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,47 +28,6 @@ _PACE = re.compile(r"pace: declared (\S+), achieved (\S+) sim-s per wall-s")
 _STOPPED = re.compile(r"stopped on request at sim time (\d+) s")
 _MARKERS = ("FLEET RUN OK", "DETUMBLE OK", "DETUMBLE FAILED", "LOCKSTEP STALL")
 _LINK_KEYS = ("stale", "foreign", "bad", "retransmits")
-
-
-class ReportError(RuntimeError):
-    """Raised when run results cannot be read; no summary is written."""
-
-
-def sh(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run a host command, capturing output, without raising on a nonzero exit."""
-    return subprocess.run(args, capture_output=True, text=True, check=False)
-
-
-def container_facts(runtime: str, container: str) -> dict[str, Any]:
-    """Inspect a container: exit code, finish time, id and run labels."""
-    proc = sh(runtime, "inspect", "--format", "{{json .}}", container)
-    if proc.returncode != 0:
-        raise ReportError(f"{runtime} cannot inspect {container}: {proc.stderr.strip()}")
-    return facts_from_inspect(container, json.loads(proc.stdout))
-
-
-def facts_from_inspect(container: str, raw: dict[str, Any]) -> dict[str, Any]:
-    """Extract the summary fields from one container's `inspect` output."""
-    env = dict(e.split("=", 1) for e in raw.get("Config", {}).get("Env", []) if "=" in e)
-    argv = [str(a) for a in raw.get("Args", [])]
-    duration = argv[argv.index("--duration") + 1] if "--duration" in argv else ""
-    state: dict[str, Any] = raw.get("State", {})
-    return {
-        "name": container,
-        "id": str(raw.get("Id", ""))[:12],
-        "exit_code": state.get("ExitCode"),
-        "finished_utc": str(state.get("FinishedAt", "")),
-        "declared_scenario": env.get("ORRERY_SCENARIO", ""),
-        "declared_duration": duration,
-    }
-
-
-def read_log(runtime: str, container: str) -> str:
-    """Return the world container's full log, stdout and stderr combined."""
-    proc = sh(runtime, "logs", container)
-    if proc.returncode != 0:
-        raise ReportError(f"{runtime} cannot read {container}'s log: {proc.stderr.strip()}")
-    return proc.stdout + proc.stderr
 
 
 def parse_closing(text: str) -> dict[str, Any]:
@@ -124,22 +82,6 @@ def healthy_for(result: str, link: dict[str, int] | None) -> bool | None:
     return result == "ok" and link["stale"] == 0 and link["foreign"] == 0 and link["bad"] == 0
 
 
-def copy_store(runtime: str, container: str, source: str, parent: Path) -> dict[str, Any]:
-    """Copy one container camera directory into `parent`, recording any failure."""
-    parent.mkdir(parents=True, exist_ok=True)
-    proc = sh(runtime, "cp", f"{container}:{source}", str(parent))
-    if proc.returncode != 0:
-        return {"source": source, "error": proc.stderr.strip() or f"{runtime} cp refused"}
-    landed = parent / Path(source).name
-    files = [p for p in landed.rglob("*") if p.is_file()]
-    return {
-        "source": source,
-        "path": str(landed),
-        "files": len(files),
-        "bytes": sum(p.stat().st_size for p in files),
-    }
-
-
 def sim_sha256(path: Path) -> str:
     """Hash the scenario file so the summary identifies the exact configuration run."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -155,47 +97,37 @@ def write_report(out: Path, payload: dict[str, Any]) -> Path:
     return side
 
 
-def collect(
-    runtime: str,
-    world: str,
+def build_report(
+    *,
     scenario: Path,
-    out: Path,
-    spacecraft: tuple[str, ...] = (),
-    keep_store: bool = True,
+    world: dict[str, Any],
+    log: str,
+    stores: list[dict[str, Any]],
+    spacecraft: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Collect a finished run's results and write its summary under `out`."""
-    facts = container_facts(runtime, world)
-    log = read_log(runtime, world)
+    """Return a flight's report from the world's facts, its log, its stores and its spacecraft.
+
+    ``world`` carries ``id``, ``exit_code``, ``finished_utc`` and ``declared_duration``.
+    """
     closing = parse_closing(log)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "world.log").write_text(log, encoding="utf-8")
-    stores: list[dict[str, Any]] = []
-    for store in closing["stores"]:
-        if keep_store:
-            entry = copy_store(runtime, world, store["source"], out / "store")
-            stores.append({**entry, "camera": store["camera"]})
-        else:
-            stores.append(dict(store))
-    result = result_for(facts["exit_code"], closing["markers"])
-    payload: dict[str, Any] = {
+    result = result_for(world.get("exit_code"), closing["markers"])
+    return {
         "flight": {
             "sim": str(scenario),
             "sim_sha256": sim_sha256(scenario) if scenario.is_file() else None,
-            "declared_duration": facts["declared_duration"],
+            "declared_duration": world.get("declared_duration", ""),
             "sim_time_s": closing["sim_time_s"],
-            "world_id": facts["id"],
-            "exit_code": facts["exit_code"],
-            "finished_utc": facts["finished_utc"],
+            "world_id": world.get("id", ""),
+            "exit_code": world.get("exit_code"),
+            "finished_utc": world.get("finished_utc", ""),
             "result": result,
             "healthy": healthy_for(result, closing["link"]),
             "stamp_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         },
         "world": closing,
         "store": stores,
-        "spacecraft": [container_facts(runtime, name) for name in spacecraft],
+        "spacecraft": spacecraft,
     }
-    write_report(out, payload)
-    return payload
 
 
 def summary_line(payload: dict[str, Any]) -> str:
@@ -217,7 +149,7 @@ def summary_line(payload: dict[str, Any]) -> str:
 
 
 def show(out: Path) -> int:
-    """Print the one-line summary `fleet.sh status` shows for a finished run."""
+    """Print a flight record's one-line summary."""
     side = out / "report.json"
     if not side.is_file():
         print(f"flight_report: no report.json under {out}", file=sys.stderr)
@@ -229,36 +161,10 @@ def show(out: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point: collect one finished run's results into `--out`."""
+    """Print a flight record's one-line summary."""
     ap = argparse.ArgumentParser(prog="flight_report", description=__doc__.splitlines()[0])
-    ap.add_argument("--runtime", default="docker")
-    ap.add_argument("--container", default="orrery-world")
-    ap.add_argument("--scenario", type=Path, help="the simulation that flew")
-    ap.add_argument("--out", type=Path, help="where this flight's evidence lands")
-    ap.add_argument("--show", type=Path, metavar="DIR", help="print a flight from its report")
-    ap.add_argument(
-        "--spacecraft", action="append", default=[], help="spacecraft container (repeatable)"
-    )
-    ap.add_argument("--no-store", action="store_true", help="name the frame store, do not copy it")
-    args = ap.parse_args(argv)
-    if args.show is not None:
-        return show(args.show)
-    if args.scenario is None or args.out is None:
-        ap.error("--scenario and --out are both needed to collect a flight")
-    try:
-        payload = collect(
-            runtime=args.runtime,
-            world=args.container,
-            scenario=args.scenario,
-            out=args.out,
-            spacecraft=tuple(args.spacecraft),
-            keep_store=not args.no_store,
-        )
-    except (ReportError, OSError) as exc:
-        print(f"flight_report: {exc}", file=sys.stderr)
-        return 2
-    print(f"[{args.scenario.stem}] report: {summary_line(payload)}")
-    return 0
+    ap.add_argument("flight", type=Path, help="a flight record directory")
+    return show(ap.parse_args(argv).flight)
 
 
 if __name__ == "__main__":

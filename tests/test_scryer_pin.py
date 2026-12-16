@@ -1,8 +1,8 @@
 """scryer.lock is the only record of the renderer version, as a full 40-hex commit.
 
 scryer publishes no tags, so a commit is the only stable version. Checks: the lock is valid,
-no build file copies the commit, the image build takes the pin as build args and verifies the
-checkout, and the renderer defaults to the container image.
+the Dockerfile copies no commit, the image build reads the pin from the lock and verifies the
+checkout, and the render service records the identity of the scryer it runs.
 """
 
 from __future__ import annotations
@@ -13,9 +13,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 LOCK = REPO / "scryer.lock"
 DOCKERFILE = REPO / "docker" / "render.Dockerfile"
-IMAGE_SH = REPO / "scripts" / "image.sh"
-RENDERER_SH = REPO / "scripts" / "renderer.sh"
-FLEET_SH = REPO / "scripts" / "fleet.sh"
+RENDER_SERVICE = REPO / "services" / "render.py"
 
 
 def _lock_field(field: str) -> str:
@@ -53,42 +51,31 @@ def test_the_required_paths_are_a_generator_and_its_assets() -> None:
 # --- the pin lives only in scryer.lock -----------------------------------------
 
 
-def test_neither_build_file_copies_the_commit() -> None:
-    """Neither the Dockerfile nor image.sh hard-codes a commit."""
-    for path in (DOCKERFILE, IMAGE_SH):
-        cited = re.findall(r"\b[0-9a-f]{40}\b", path.read_text(encoding="utf-8"))
-        assert not cited, f"{path.name} hard-codes {cited[0]}: scryer.lock is the version"
+def test_the_dockerfile_copies_no_commit() -> None:
+    """The Dockerfile hard-codes no commit."""
+    cited = re.findall(r"\b[0-9a-f]{40}\b", DOCKERFILE.read_text(encoding="utf-8"))
+    assert not cited, f"render.Dockerfile hard-codes {cited[0]}: scryer.lock is the version"
 
 
-def test_the_build_takes_the_pin_as_args_and_checks_the_checkout() -> None:
-    """image.sh passes the pin as a build arg; the Dockerfile verifies the checkout and paths."""
-    image = IMAGE_SH.read_text(encoding="utf-8")
-    assert "scryer_pin commit" in image, "the build reads the commit from scryer.lock"
-    assert '--build-arg "SCRYER_REV=$scryer_rev"' in image, "the lock reaches the build"
+def test_the_build_reads_the_lock_and_checks_the_checkout() -> None:
+    """The Dockerfile reads the pin from scryer.lock, then verifies the checkout and paths."""
     dockerfile = DOCKERFILE.read_text(encoding="utf-8")
-    assert re.search(r"^ARG SCRYER_REV$", dockerfile, re.MULTILINE), (
-        "an ARG default here is a pin that survives an edited lock"
+    assert "COPY scryer.lock" in dockerfile, "the build reads the commit from scryer.lock"
+    assert not re.search(r"^ARG SCRYER_REV", dockerfile, re.MULTILINE), (
+        "a build argument is a second place the version could come from"
     )
-    assert 'rev-parse HEAD)" = "$SCRYER_REV"' in dockerfile, "a checkout off the pin is a failure"
+    assert 'rev-parse HEAD)" = "$rev"' in dockerfile, "a checkout off the pin is a failure"
     for path in _required_paths():
         assert path in dockerfile, f"scryer.lock requires {path}; the build never looks for it"
 
 
-# --- default renderer backend ------------------------------------------------
+# --- the renderer's identity in the flight record -------------------------------
 
 
-def test_the_image_is_the_default_generator_and_the_host_build_is_named() -> None:
-    """renderer.sh defaults to the container backend; fleet.sh selects the host build explicitly."""
-    renderer = RENDERER_SH.read_text(encoding="utf-8")
-    assert 'BACKEND="${RENDERER_BACKEND:-container}"' in renderer, (
-        "the default backend must be the one the image carries"
-    )
-    assert 'RENDER_IMAGE="${RENDER_IMAGE:-orrery-render:dev}"' in renderer
-    assert "up -d render" in renderer, "the fleet starts the generator as the composed service"
-    assert '"backend":"container"' in renderer and '"device":"%s"' in renderer, (
-        "a flight record says which generator and which device drew it"
-    )
-
-    fleet = FLEET_SH.read_text(encoding="utf-8")
-    assert "scryer | scryer-host)" in fleet, "a seat's own build is a named choice, not a fallback"
-    assert "export RENDERER_BACKEND=host" in fleet, "and it reaches the stage through the backend"
+def test_the_render_service_records_which_scryer_drew_the_frames() -> None:
+    """The render service reports scryer's version, commit, binary hash and device."""
+    dockerfile = DOCKERFILE.read_text(encoding="utf-8")
+    assert "> /opt/scryer-VERSION" in dockerfile, "the image records the commit it built"
+    service = RENDER_SERVICE.read_text(encoding="utf-8")
+    for key in ('"version"', '"commit"', '"sha256"', '"device"'):
+        assert key in service, f"the renderer record lacks {key}"

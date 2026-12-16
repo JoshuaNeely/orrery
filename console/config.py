@@ -15,50 +15,38 @@ def _flag(name: str) -> bool:
 
 @dataclass(frozen=True)
 class Settings:
-    """Where the console reads and writes, and how it is served.
-
-    ``state_dir`` must be the directory ``scripts/fleet.sh`` uses (``STATE_DIR``), because
-    run snapshots and frame dumps live under it and the containers mount it as ``/state``.
-    """
+    """Where the console keeps scenarios, where control and firmware answer, how it is served."""
 
     repo: Path
-    state_dir: Path
+    data_dir: Path
     library_dir: Path
     examples_dir: Path
     examples_writable: bool
+    control_url: str
+    firmware_url: str
     host: str
     port: int
     web_dist: Path
 
     @property
-    def console_dir(self) -> Path:
-        """Root of everything the console itself writes."""
-        return self.state_dir / "console"
-
-    @property
-    def runs_dir(self) -> Path:
-        """One directory per run: snapshot, log, record and frames."""
-        return self.console_dir / "runs"
-
-    @property
     def scratch_dir(self) -> Path:
         """Short-lived files for validating unsaved text."""
-        return self.console_dir / "scratch"
+        return self.data_dir / "scratch"
 
     @classmethod
     def from_env(cls) -> Settings:
-        """Read settings from ``ORRERY_CONSOLE_*`` and ``STATE_DIR``."""
+        """Read settings from ``ORRERY_CONSOLE_*``, ``ORRERY_CONTROL_URL`` and friends."""
         repo = Path(os.environ.get("ORRERY_CONSOLE_REPO", REPO)).resolve()
-        state = Path(os.environ.get("STATE_DIR", repo / "state")).resolve()
-        library = Path(
-            os.environ.get("ORRERY_CONSOLE_LIBRARY", state / "console" / "scenarios")
-        ).resolve()
+        data = Path(os.environ.get("ORRERY_CONSOLE_DATA", repo / "state" / "console")).resolve()
+        library = Path(os.environ.get("ORRERY_CONSOLE_LIBRARY", data / "scenarios")).resolve()
         return cls(
             repo=repo,
-            state_dir=state,
+            data_dir=data,
             library_dir=library,
             examples_dir=repo / "sim" / "scenarios",
             examples_writable=_flag("ORRERY_CONSOLE_EXAMPLES_WRITABLE"),
+            control_url=os.environ.get("ORRERY_CONTROL_URL", "http://localhost:8400").rstrip("/"),
+            firmware_url=os.environ.get("ORRERY_FIRMWARE_URL", "http://localhost:8480").rstrip("/"),
             host=os.environ.get("ORRERY_CONSOLE_HOST", "127.0.0.1"),
             port=int(os.environ.get("ORRERY_CONSOLE_PORT", "8470")),
             web_dist=Path(
@@ -68,5 +56,5 @@ class Settings:
 
     def ensure_dirs(self) -> None:
         """Create the directories the console writes into."""
-        for path in (self.library_dir, self.runs_dir, self.scratch_dir):
+        for path in (self.library_dir, self.scratch_dir):
             path.mkdir(parents=True, exist_ok=True)

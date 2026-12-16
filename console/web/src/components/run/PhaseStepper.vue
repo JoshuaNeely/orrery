@@ -8,11 +8,11 @@ const props = defineProps<{ run: RunRecord; now: number }>()
 
 const STEPS: { key: RunStatus; label: string; hint: string }[] = [
   { key: 'preparing', label: 'Prepare', hint: 'startup tables, app lists, store sizes, renderer' },
-  { key: 'building', label: 'Firmware', hint: 'the mission service compiles stale builds in orrery-cfs:dev' },
+  { key: 'building', label: 'Firmware', hint: 'the firmware service compiles builds it does not hold yet' },
   { key: 'booting', label: 'Boot', hint: 'each spacecraft boots its own startup table on its own ports' },
   { key: 'flying', label: 'Fly', hint: 'the world steps every spacecraft in lockstep' },
   { key: 'collecting', label: 'Collect', hint: 'world log, camera store and flight record' },
-  { key: 'finishing', label: 'Tear down', hint: 'fleet.sh down' },
+  { key: 'finishing', label: 'Tear down', hint: 'cores, world and renderer stop; the flight record is written' },
 ]
 const ORDER = STEPS.map((s) => s.key)
 const finished = computed(() => ['succeeded', 'failed', 'stopped', 'interrupted'].includes(props.run.status))

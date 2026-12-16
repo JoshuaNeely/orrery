@@ -14,8 +14,10 @@ scripts/fetch_cfs.sh            # fetch the pinned core (idempotent)
 scripts/fetch_cfs.sh --verify   # check the checkout against the pin
 ```
 
-Build with `scripts/mission_build.sh`, or `./build.sh [prep|build|install|all|run]`
-inside `orrery-cfs:dev` with the repo at `/work`, running as your host user.
+The firmware service (`services/firmware.py`) builds each spacecraft's
+firmware for a run. To build in this checkout, use `scripts/mission_build.sh`, or
+`./build.sh [prep|build|install|all|run]` inside `orrery-firmware:dev` with the
+repo at `/work`, running as your host user.
 `ORRERY_VEHICLE=<name>` builds into `mission/build-<name>/`; otherwise
 `mission/build/`. The executable is `exe/cpu1/core-cpu1`, started by
 `./container-start`; app modules and tables are installed to `exe/cpu1/cf/`.

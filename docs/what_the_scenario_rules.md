@@ -62,7 +62,7 @@ or an app whose `requires` are not met.
 
 1. **Startup**: each spacecraft boots its own generated startup table, and
    `container-start` logs which one. Without a vehicle table it boots the
-   build's all-parts table, and `fleet.sh up` treats that as a failed boot. A
+   build's all-parts table, and the control service treats that as a failed boot. A
    hand-run `cfs_mission/build.sh` with no vehicle compiles the all-parts list.
 2. **Ground dictionary**: `eds2cosmos --scope-scenario` drops commands for apps
    a spacecraft does not start. `CFE_*` commands always stay, as do frames on
@@ -71,12 +71,11 @@ or an app whose `requires` are not met.
    so leaving an app out never strands a scheduled message;
    `tests/test_schedule_table.py` checks this. Payload housekeeping is polled
    from the ground.
-3. **Firmware**: `fleet.sh up` writes one build fragment per spacecraft and the
-   mission init service builds one firmware per spacecraft. A spacecraft
-   without a camera has no `cam` object. The fragment and the store header are
-   provenance stamp inputs, so firmware built for one spacecraft fails
-   another's check, and `down` removes the fragments.
-   `scripts/check_fleet_firmware.sh` checks this from inside the running containers.
+3. **Firmware**: the control service plans one app list per spacecraft and the
+   firmware service builds one firmware per spacecraft. A spacecraft without a
+   camera has no `cam` object. The app list and the store header are provenance
+   stamp inputs, so each spacecraft boots the build stamped for its own inputs.
+   `scripts/check_fleet_firmware.sh` checks this from the slot each one flies in.
 
 ## Clocks for scheduled commands
 

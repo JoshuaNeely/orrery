@@ -420,7 +420,7 @@ def _git_stamp() -> str:
 def _renderer_stamp() -> dict[str, str]:
     """Renderer identity from the JSON at ``ORRERY_RENDERER_RECORD``, else ``unknown``.
 
-    ``scripts/renderer.sh`` writes that file when it stages the renderer.
+    The world service writes that file from the render service's identity.
     """
     where = os.environ.get("ORRERY_RENDERER_RECORD", "")
     if where:

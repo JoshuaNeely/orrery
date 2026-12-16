@@ -19,8 +19,8 @@
 # The control is the shell, never this screen: during a blackout the uplink IS
 # the refused thing, so a toggle that rode the gated path would be a switch
 # that only works when it is not needed.
-#   bash scripts/fleet.sh link-contact deputy <enforce|force-link> [note]
-#   bash scripts/fleet.sh status sim/scenarios/<sim>.toml   # link per vehicle
+#   uv run python -m control contact deputy <enforce|force-link> [note]
+#   (or the console's run view)
 #
 # Out of contact the spacecraft is not told (a real radio blackout is silent
 # onboard too), and commands sent from COSMOS time out with no answer - the
@@ -55,6 +55,6 @@ SCREEN AUTO AUTO 1.0
   LABELLINE "FORCE-LINK with VISIBLE = OUT OF CONTACT is the debugging picture the bench wants: comms held open, truth still telling"
   LABELLINE "link rows NEVER RECEIVED during a dark stretch is the honest reading of enforce-out-of-contact, not a gateway that died"
   LABELLINE "FRAMES_DROPPED is the link's own log: frames this gateway suppressed because the horizon said no"
-  LABELLINE "the shell is the control (scripts/fleet.sh link-contact); this screen is the indicator; fleet.sh down clears the bypass"
+  LABELLINE "the shell is the control (python -m control contact); this screen is the indicator; every run starts enforcing"
 
 END

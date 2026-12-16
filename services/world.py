@@ -1,0 +1,312 @@
+"""The world agent: run one scenario's Basilisk world and its truth gateways on request.
+
+A run gets a fresh workspace holding the scenario, the renderer record, each
+spacecraft's contact flag and the camera stores (the world's ``TMPDIR``). The world
+ends at its duration or at its next tick after SIGTERM; the truth gateways are
+stopped with it. Logs, facts and stores are served to the control service.
+
+    python -m services.world
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+import os
+import re
+import shutil
+import sys
+import tarfile
+import threading
+import time
+from dataclasses import dataclass
+from http import HTTPStatus
+from pathlib import Path
+from typing import Any
+
+from services.agent import (
+    HttpError,
+    Process,
+    Reply,
+    Request,
+    Server,
+    configure_logging,
+    env_int,
+    lines_reply,
+    require,
+    stop_all,
+)
+
+log = logging.getLogger("orrery.world")
+
+STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+VEHICLE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+STORE = re.compile(r"^cam_store_\w+$")
+#: World options a run may pass through, by flag; values are checked by the world itself.
+WORLD_FLAGS = {
+    "port_base": "--port-base",
+    "pointing": "--pointing",
+    "equipment_digest": "--equipment-digest",
+}
+#: The world's stop grace: it finishes the tick it is on and writes its record.
+STOP_GRACE = 35
+TRUTH = (sys.executable, "-m", "sim.truth_gateway")
+CONTACT = ("enforce", "force-link")
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Where runs live and where the API listens."""
+
+    work: Path
+    host: str
+    port: int
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        """Read ``ORRERY_WORLD_WORK``, ``HOST`` and ``PORT``."""
+        return cls(
+            work=Path(os.environ.get("ORRERY_WORLD_WORK", "/var/lib/orrery/world")),
+            host=os.environ.get("HOST", "0.0.0.0"),
+            port=env_int("PORT", 8491),
+        )
+
+
+class Run:
+    """One scenario's world, its truth gateways and its workspace."""
+
+    def __init__(self, root: Path, stem: str, vehicles: list[tuple[str, int]]) -> None:
+        """A run keeps everything under ``root``."""
+        self.root = root
+        self.stem = stem
+        self.vehicles = vehicles
+        self.world: Process | None = None
+        self.truth: dict[str, Process] = {}
+        self.argv: list[str] = []
+        self.started = time.time()
+        self.finished: float | None = None
+
+    @property
+    def scenario(self) -> Path:
+        """The scenario file the world flies."""
+        return self.root / f"{self.stem}.toml"
+
+    @property
+    def stores(self) -> Path:
+        """The world's TMPDIR, where camera stores land."""
+        return self.root / "tmp"
+
+    def contact_flag(self, vehicle: str) -> Path:
+        """Return the contact flag file the vehicle's truth gateway reads."""
+        return self.root / "contact" / vehicle / "link_contact"
+
+    def describe(self) -> dict[str, Any]:
+        """Return the run's state for an API response."""
+        world = self.world.describe() if self.world else None
+        return {
+            "stem": self.stem,
+            "state": "running" if self.world and self.world.running else "finished",
+            "world": world,
+            "argv": self.argv,
+            "started": self.started,
+            "finished": self.finished,
+            "truth": {name: proc.describe() for name, proc in self.truth.items()},
+            "stores": sorted(p.name for p in self.stores.glob("cam_store_*") if p.is_dir()),
+        }
+
+
+class World:
+    """The single run this agent hosts at a time."""
+
+    def __init__(self, settings: Settings) -> None:
+        """Start idle."""
+        self.settings = settings
+        self.run: Run | None = None
+        self.lock = threading.Lock()
+
+    def current(self) -> Run:
+        """Return the hosted run, refusing with 404 when there is none."""
+        if self.run is None:
+            raise HttpError(HTTPStatus.NOT_FOUND, "no run on this world")
+        return self.run
+
+    def start(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Start a world for the scenario in ``body``, replacing any finished run."""
+        stem = require(body, "stem", str)
+        text = require(body, "scenario", str)
+        raw_vehicles = require(body, "vehicles", list)
+        if not STEM.match(stem):
+            raise HttpError(HTTPStatus.BAD_REQUEST, f"'{stem}' is not a scenario stem")
+        vehicles: list[tuple[str, int]] = []
+        for item in raw_vehicles:
+            if not isinstance(item, dict) or not VEHICLE.match(str(item.get("name", ""))):
+                raise HttpError(HTTPStatus.BAD_REQUEST, "each vehicle needs a name and instance")
+            vehicles.append((str(item["name"]), int(item.get("instance", 0))))
+        with self.lock:
+            if self.run is not None and self.run.world and self.run.world.running:
+                raise HttpError(HTTPStatus.CONFLICT, f"the world is flying {self.run.stem}")
+            if self.run is not None:
+                stop_all(self.run.truth.values(), 5)
+            root = self.settings.work / "run"
+            shutil.rmtree(root, ignore_errors=True)
+            run = Run(root, stem, vehicles)
+            run.stores.mkdir(parents=True)
+            run.scenario.write_text(text, encoding="utf-8")
+            record = body.get("renderer")
+            env = {
+                **os.environ,
+                "OMP_NUM_THREADS": "1",
+                "PYTHONUNBUFFERED": "1",
+                "TMPDIR": str(run.stores),
+            }
+            if isinstance(record, dict):
+                (root / "renderer.json").write_text(json.dumps(record), encoding="utf-8")
+                env["ORRERY_RENDERER_RECORD"] = str(root / "renderer.json")
+            render_host = body.get("render_host")
+            if isinstance(render_host, str) and render_host:
+                env["ORRERY_RENDER_HOST"] = render_host
+            run.argv = self._argv(run, body)
+            for name, instance in vehicles:
+                flag = run.contact_flag(name)
+                flag.parent.mkdir(parents=True, exist_ok=True)
+                gateway = Process(
+                    f"truth-{name}",
+                    [*TRUTH, "--instance", str(instance), "--name", name],
+                    cwd=Path.cwd(),
+                    env={**env, "ORRERY_LINK_CONTACT_FILE": str(flag)},
+                    log_path=root / f"truth-{name}.log",
+                )
+                gateway.start()
+                run.truth[name] = gateway
+            run.world = Process(
+                "world", run.argv, cwd=Path.cwd(), env=env, log_path=root / "world.log"
+            )
+            run.world.start()
+            threading.Thread(target=self._reap, args=(run,), daemon=True).start()
+            self.run = run
+            log.info("world: %s with %d spacecraft", stem, len(vehicles))
+            return run.describe()
+
+    @staticmethod
+    def _argv(run: Run, body: dict[str, Any]) -> list[str]:
+        duration = body.get("duration")
+        argv = [sys.executable, "-m", "sim.forge_scenario", "--scenario", str(run.scenario)]
+        argv += ["--duration", "inf" if duration is None else f"{float(duration):g}", "--zmq"]
+        pace = body.get("pace", 1.0)
+        if pace is not None:
+            argv += ["--pace", f"{float(pace):g}"]
+        for key, flag in WORLD_FLAGS.items():
+            value = body.get(key)
+            if value not in (None, ""):
+                argv += [flag, str(value)]
+        for part in body.get("equipment_declare", []) or []:
+            argv += ["--equipment-declare", str(part)]
+        for part in body.get("equipment_hide", []) or []:
+            argv += ["--equipment-hide", str(part)]
+        for claim in body.get("equipment_declare_id", []) or []:
+            argv += ["--equipment-declare-id", str(claim)]
+        return argv
+
+    def _reap(self, run: Run) -> None:
+        """Stop the truth gateways once the world has exited."""
+        assert run.world is not None
+        run.world.wait()
+        run.finished = time.time()
+        stop_all(run.truth.values(), 5)
+
+    def stop(self) -> dict[str, Any]:
+        """Ask the world to finish at its next tick; it writes its record on the way out."""
+        run = self.current()
+        if run.world is not None and run.world.running:
+            run.world.stop(grace=STOP_GRACE)
+        stop_all(run.truth.values(), 5)
+        return run.describe()
+
+    def set_contact(self, vehicle: str, state: str, note: str) -> dict[str, Any]:
+        """Write the vehicle's contact flag, which its truth gateway re-reads."""
+        run = self.current()
+        if state not in CONTACT:
+            raise HttpError(HTTPStatus.BAD_REQUEST, f"contact must be one of {', '.join(CONTACT)}")
+        if vehicle not in run.truth:
+            raise HttpError(HTTPStatus.NOT_FOUND, f"no spacecraft {vehicle} in this run")
+        run.contact_flag(vehicle).write_text(f"{state}\n{note}\n", encoding="utf-8")
+        return run.describe()
+
+    def store_archive(self, name: str) -> bytes:
+        """Return one camera store as an uncompressed tar."""
+        run = self.current()
+        source = run.stores / name
+        if not STORE.match(name) or not source.is_dir():
+            raise HttpError(HTTPStatus.NOT_FOUND, f"no camera store {name}")
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w") as tar:
+            tar.add(source, arcname=name)
+        return buffer.getvalue()
+
+
+def build_server(world: World) -> Server:
+    """Return the HTTP API over ``world``."""
+    server = Server("world")
+
+    @server.route("GET", "/health")
+    def health(_: Request) -> Reply:
+        flying = world.run is not None and world.run.world is not None and world.run.world.running
+        return Reply(json={"service": "world", "ok": True, "flying": flying})
+
+    @server.route("PUT", "/run")
+    def start(request: Request) -> Reply:
+        return Reply(json=world.start(request.json()))
+
+    @server.route("GET", "/run")
+    def show(_: Request) -> Reply:
+        return Reply(json=world.current().describe())
+
+    @server.route("POST", "/run/stop")
+    def stop(_: Request) -> Reply:
+        return Reply(json=world.stop())
+
+    @server.route("GET", "/run/log")
+    def world_log(request: Request) -> Reply:
+        return lines_reply(world.current().world, request.query.get("since"))
+
+    @server.route("GET", "/run/world.log")
+    def world_log_file(_: Request) -> Reply:
+        return Reply(file=world.current().root / "world.log", content_type="text/plain")
+
+    @server.route("GET", "/run/truth/(?P<vehicle>[a-z0-9][a-z0-9_-]*)/log")
+    def truth_log(request: Request) -> Reply:
+        return lines_reply(
+            world.current().truth.get(request.params["vehicle"]), request.query.get("since")
+        )
+
+    @server.route("PUT", "/run/contact/(?P<vehicle>[a-z0-9][a-z0-9_-]*)")
+    def contact(request: Request) -> Reply:
+        body = request.json()
+        note = body.get("note", "")
+        return Reply(
+            json=world.set_contact(
+                request.params["vehicle"],
+                require(body, "state", str),
+                note if isinstance(note, str) else "",
+            )
+        )
+
+    @server.route("GET", "/run/stores/(?P<name>cam_store_\\w+)\\.tar")
+    def store(request: Request) -> Reply:
+        return Reply(
+            body=world.store_archive(request.params["name"]), content_type="application/x-tar"
+        )
+
+    return server
+
+
+def main() -> None:
+    """Serve the world API."""
+    configure_logging()
+    settings = Settings.from_env()
+    build_server(World(settings)).serve(settings.host, settings.port)
+
+
+if __name__ == "__main__":
+    main()

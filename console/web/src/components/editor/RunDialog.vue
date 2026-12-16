@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Camera, PlaneTakeoff } from 'lucide-vue-next'
+import { PlaneTakeoff } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api, ApiError } from '@/api/client'
@@ -17,7 +17,6 @@ const runs = useRunsStore()
 
 const duration = ref('')
 const untilStopped = ref(false)
-const gpu = ref<'' | 'dri' | 'nvidia'>('')
 const PACES = [1, 2, 5, 10] as const
 const pace = ref<number | null>(1)
 const paceText = ref('1')
@@ -25,7 +24,6 @@ const error = ref<string | null>(null)
 const busy = ref(false)
 
 const doc = computed(() => (editor.doc ?? {}) as Record<string, unknown>)
-const cameras = computed(() => (Array.isArray(doc.value.camera) ? doc.value.camera.length : 0))
 const declared = computed(() => {
   const sim = doc.value.simulation as Record<string, unknown> | undefined
   return typeof sim?.duration === 'number' ? sim.duration : null
@@ -91,7 +89,6 @@ async function launch(): Promise<void> {
       etag: editor.etag,
       duration: untilStopped.value ? undefined : Number(duration.value),
       run_until_stopped: untilStopped.value,
-      gpu: gpu.value,
       pace: pace.value,
     })
     runs.upsert(record)
@@ -108,7 +105,7 @@ async function launch(): Promise<void> {
   <Modal :open="open" title="Fly scenario" width="600px" @close="emit('close')">
     <div class="form">
       <div v-if="runs.active" class="notice warn">
-        One fleet flies at a time on this host, and
+        One scenario flies at a time, and
         <RouterLink :to="`/runs/${runs.active.id}`">{{ runs.active.stem }}</RouterLink> is {{ runs.active.status }}.
       </div>
       <div v-if="blocked" class="notice error">
@@ -176,17 +173,6 @@ async function launch(): Promise<void> {
             A rate the host cannot keep up with runs flat out; the world log reports the pace achieved.
           </template>
         </p>
-      </div>
-
-      <div v-if="cameras" class="row">
-        <div class="col">
-          <label class="label" for="run-gpu"><Camera class="inline" />Rendering GPU for {{ cameras }} camera{{ cameras > 1 ? 's' : '' }}</label>
-          <select id="run-gpu" v-model="gpu" class="select">
-            <option value="">software (lavapipe)</option>
-            <option value="dri">host GPU (/dev/dri)</option>
-            <option value="nvidia">NVIDIA runtime</option>
-          </select>
-        </div>
       </div>
 
       <FirmwarePanel

@@ -1,9 +1,9 @@
 #!/bin/bash
 # Boot this vehicle's cFS core on its own startup table.
 #
-# With ORRERY_VEHICLE set (compose.yml sets it), copy cf/cfe_es_startup.<vehicle>.scr
-# over the default table and log "scenario table", which scripts/fleet.sh waits for.
-# Otherwise boot the build's all-parts table.
+# With ORRERY_VEHICLE set, copy cf/cfe_es_startup.<vehicle>.scr over the default
+# table and log "scenario table", which the control service waits for. Otherwise
+# boot the build's all-parts table.
 
 TABLE="cf/cfe_es_startup.scr"
 if [ -n "${ORRERY_VEHICLE:-}" ] && [ -f "cf/cfe_es_startup.${ORRERY_VEHICLE}.scr" ]; then
@@ -16,27 +16,5 @@ else
     echo "container-start: startup table: build default"
 fi
 
-# Empty the onboard store before the core starts (scripts/store_stage.sh): the
-# store publishes its manifest at boot. Find the script by walking up from $PWD.
-SWEEP=""
-probe="$PWD"
-while [ -n "$probe" ] && [ "$probe" != "/" ]; do
-    if [ -f "$probe/scripts/store_stage.sh" ]; then
-        SWEEP="$probe/scripts/store_stage.sh"
-        break
-    fi
-    probe="$(dirname "$probe")"
-done
-[ -n "$SWEEP" ] || SWEEP="/work/scripts/store_stage.sh"
-if [ ! -f "$SWEEP" ]; then
-    echo "container-start: no store fence at $SWEEP - refusing to boot onto an unswept store" >&2
-    exit 1
-fi
-bash "$SWEEP" sweep --who "container-start (${ORRERY_VEHICLE:-spacecraft})" \
-    --scenario "${ORRERY_SCENARIO:-}" --stage "$PWD/cf" || {
-    echo "container-start: the store fence refused this boot" >&2
-    exit 1
-}
-
-# exec so the container's SIGTERM reaches the core.
+# exec so a stop signal reaches the core.
 exec ./core-cpu1

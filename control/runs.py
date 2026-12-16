@@ -1,8 +1,8 @@
-"""Run scenarios: snapshot the file, hand it to a fleet backend, record what happened.
+"""Run scenarios: snapshot the text, hand it to a backend, record what happened.
 
 A run flies an immutable snapshot (``runs/<id>/<stem>.toml``), so editing the scenario
-during a flight changes nothing in the air. One run is active at a time: a host's fleet
-shares fixed container names, host-network ports and the renderer's scene socket.
+during a flight changes nothing in the air. One run is active at a time: the services
+host one world, one renderer and a fixed set of flight slots.
 """
 
 from __future__ import annotations
@@ -21,9 +21,9 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from console.config import Settings
-from console.events import Channel
-from console.frames import dump_frames
+from control.config import Settings
+from control.events import Channel
+from control.frames import dump_frames
 
 log = logging.getLogger(__name__)
 
@@ -56,8 +56,14 @@ class RunError(Exception):
     status = 400
 
 
+class SlotMissing(RunError):
+    """No flight computer hosts the slot asked for."""
+
+    status = 404
+
+
 class RunBusy(RunError):
-    """Another run, or a fleet started elsewhere, owns the host."""
+    """Another run owns the services."""
 
     status = 409
 
@@ -73,12 +79,13 @@ class RunOptions:
     """How to fly a run.
 
     ``duration`` is in simulated seconds (None runs until stopped); ``pace`` is simulated
-    seconds per wall second (None runs as fast as the host allows).
+    seconds per wall second (None runs as fast as the host allows). ``equipment`` holds
+    the world's equipment-handshake test options (``EquipmentOptions`` in control/api.py).
     """
 
     duration: float | None
-    gpu: Literal["", "dri", "nvidia"] = ""
     pace: float | None = 1.0
+    equipment: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -157,7 +164,7 @@ class RunContext:
 
     @property
     def scenario_path(self) -> Path:
-        """The snapshot the fleet flies."""
+        """The snapshot the run flies."""
         return self.run_dir / f"{self.record.stem}.toml"
 
     @property
@@ -178,8 +185,8 @@ class RunContext:
             self._set_status(status)
 
 
-class FleetBackend(Protocol):
-    """Builds firmware and flies a fleet for one run; the local backend wraps ``fleet.sh``."""
+class Backend(Protocol):
+    """Builds firmware and flies one run on the services (``control/backend.py``)."""
 
     name: str
 
@@ -196,18 +203,18 @@ class FleetBackend(Protocol):
         ...
 
     async def describe(self) -> dict[str, Any]:
-        """Report the backend's name, readiness and any fleet it can see running."""
+        """Report the backend's name, every service's health and every slot's state."""
         ...
 
-    async def stop_fleet(self) -> tuple[int, str]:
-        """Tear down a fleet the console did not start; return exit code and output."""
+    async def reset(self) -> tuple[int, str]:
+        """Return every service to idle; return an exit code and what was stopped."""
         ...
 
 
 class RunManager:
     """Start, stop, list and observe runs."""
 
-    def __init__(self, settings: Settings, backend: FleetBackend) -> None:
+    def __init__(self, settings: Settings, backend: Backend) -> None:
         """Load run records from disk; runs left active by a previous server are interrupted."""
         self.settings = settings
         self.backend = backend
@@ -236,7 +243,7 @@ class RunManager:
                 continue
             if record.active:
                 record.status = "interrupted"
-                record.error = "the console stopped while this run was active"
+                record.error = "control stopped while this run was active"
                 record.finished = record.finished or now_iso()
                 self._save(record)
             self._records[record.id] = record
@@ -260,6 +267,14 @@ class RunManager:
         except KeyError:
             raise RunNotFound(f"no run {run_id!r}") from None
 
+    def context(self, run_id: str) -> RunContext:
+        """Return an active run's context, refusing a finished one."""
+        self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        if ctx is None:
+            raise RunError(f"run {run_id} is not active")
+        return ctx
+
     def records(self) -> list[RunRecord]:
         """Return every run, newest first."""
         return sorted(self._records.values(), key=lambda r: r.id, reverse=True)
@@ -274,7 +289,7 @@ class RunManager:
         channel = self._channels.get(run_id)
         if channel is None:
             channel = Channel()
-            log_file = self.run_dir(run_id) / "console.log"
+            log_file = self.run_dir(run_id) / "run.log"
             if log_file.is_file():
                 for line in log_file.read_text("utf-8", errors="replace").splitlines()[-5000:]:
                     source, _, text = line.partition("\t")
@@ -355,7 +370,7 @@ class RunManager:
             raise RunError(f"run {run_id} is not active")
         if not ctx.stopping.is_set():
             ctx.stopping.set()
-            ctx.log("console", "stop requested")
+            ctx.log("control", "stop requested")
             await self.backend.stop(ctx)
         return record
 
@@ -392,7 +407,7 @@ class RunManager:
         self._tasks.pop(record.id, None)
 
     def _log(self, record: RunRecord, channel: Channel, source: str, line: str) -> None:
-        with (self.run_dir(record.id) / "console.log").open("a", encoding="utf-8") as fh:
+        with (self.run_dir(record.id) / "run.log").open("a", encoding="utf-8") as fh:
             fh.write(f"{source}\t{line}\n")
         channel.publish("log", {"source": source, "line": line})
 

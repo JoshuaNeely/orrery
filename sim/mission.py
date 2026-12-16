@@ -33,15 +33,17 @@ import struct
 import subprocess
 import sys
 import time
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from codegen.eds2cosmos import build_eds  # noqa: E402
+from control.cli import Client, CliError  # noqa: E402
 from sim import gcc_link, mission_stages  # noqa: E402
 from sim.cam_probe import set_config as cam_set_config  # noqa: E402
 from sim.cam_probe import snap as cam_snap  # noqa: E402
@@ -59,7 +61,6 @@ GROUND_ENTITY = int(os.environ.get("ORRERY_CFDP_GROUND_ENTITY", "23"))
 DOWNLINK_CLASS = int(os.environ.get("ORRERY_CFDP_CLASS", "1"))
 BUCKET = "cosmos-openc3-buckets-1"
 BUCKET_DIR = "/data/config/DEFAULT/targets_modified/CFDP/tmp"
-CF_ROOT = "/work/cfs_mission/mission/build/exe/cpu1/cf"  # /cf inside the FSW container
 EOT_WAIT_S = 45  # CF channel timer (30 s) plus margin
 BOOT_TIMEOUT_S = 150
 
@@ -72,9 +73,10 @@ def sh(*args: str) -> subprocess.CompletedProcess[str]:
 class Mission:
     """Ground session, collected telemetry and results for one mission run."""
 
-    def __init__(self, container: str, out: Path, runtime: str = "docker") -> None:
-        """Bind to one FSW container, its EDS model, and the evidence directory."""
-        self.container = container
+    def __init__(self, control: str, slot: int, out: Path, runtime: str = "docker") -> None:
+        """Bind to one spacecraft's slot through control, its EDS model, and the evidence."""
+        self.control = Client(control)
+        self.slot = slot
         self.runtime = runtime
         self.out = out
         self.out.mkdir(parents=True, exist_ok=True)
@@ -128,57 +130,50 @@ class Mission:
                 break
         return got
 
+    def _slot(self, method: str, rest: str = "") -> dict[str, Any]:
+        return self.control.call(method, f"/api/slots/{self.slot}{rest}")
+
+    def console_since(self, mark: str) -> str:
+        """Return the flight software's log from line ``mark`` on."""
+        return "\n".join(self._slot("GET", f"/log?since={int(mark)}")["lines"])
+
     def console(self) -> str:
-        """Return the FSW container's recent log output."""
-        return sh(self.runtime, "logs", "--tail", "4000", self.container).stdout
+        """Return the flight software's recent log output."""
+        return self.console_since("0")
 
     def started_at(self) -> str:
-        """Return the container's last start time.
-
-        `docker logs` spans restarts, so this is how a restart is detected.
-        """
-        return sh(
-            self.runtime, "inspect", "-f", "{{.State.StartedAt}}", self.container
-        ).stdout.strip()
-
-    def console_since(self, stamp: str) -> str:
-        """Return the FSW console output since ``stamp``."""
-        return sh(self.runtime, "logs", "--since", stamp, "--tail", "2000", self.container).stdout
+        """Return the core's boot count, which a restart advances."""
+        return str(self._slot("GET")["boots"])
 
     def wait_console_after(
-        self, stamp: str, patterns: list[str], timeout: float
+        self, mark: str, patterns: list[str], timeout: float
     ) -> tuple[bool, float]:
-        """Wait for every pattern to appear in the console since `stamp`; return (found, seconds).
-
-        Take `stamp` just before the restart, not from the previous boot.
-        """
+        """Wait for every pattern to appear in the log after ``mark``; return (found, seconds)."""
         began = time.monotonic()
         while time.monotonic() - began < timeout:
-            log = self.console_since(stamp)
+            log = self.console_since(mark)
             if all(re.search(p, log) for p in patterns):
                 return True, time.monotonic() - began
             time.sleep(1.0)
         return False, time.monotonic() - began
 
     def boot_stamp_now(self) -> str:
-        """Return UTC now in the format `docker logs --since` accepts."""
-        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        """Return the number of the next log line, a mark for ``console_since``."""
+        return str(self._slot("GET", "/log?since=999999999")["next"])
 
-    def spacecraft_path(self, cf_path: str) -> str:
-        """Translate a CF virtual path (``/cf/...``) into the path inside the FSW container."""
-        if cf_path.startswith("/cf/"):
-            return CF_ROOT + cf_path[len("/cf") :]
-        return cf_path
+    def restart(self) -> None:
+        """Power-cycle the spacecraft's core; its store and CDS survive."""
+        self._slot("POST", "/restart")
 
     def hash_in_spacecraft(self, path: str) -> str:
-        """Return the sha256 of a file inside the FSW container, or "" if unreadable.
+        """Return the sha256 of a ``/cf`` file onboard, or "" if unreadable.
 
         Hash before requesting the file: the store is a ring and evicts old images.
         """
-        out = sh(
-            self.runtime, "exec", self.container, "sha256sum", self.spacecraft_path(path)
-        ).stdout.split()
-        return out[0] if out else ""
+        try:
+            return str(self._slot("GET", f"/sha256?path={urllib.parse.quote(path)}")["sha256"])
+        except CliError:
+            return ""
 
     def ask_hk(self) -> None:
         """Ask for fresh instrument and flight-software housekeeping."""
@@ -659,15 +654,15 @@ def f_scope(m: Mission) -> None:
 
 
 def f_reboot_recovery(m: Mission) -> None:
-    """Restart the FSW container and check it accepts commands again."""
+    """Restart the spacecraft's core and check it accepts commands again."""
     boot = m.started_at()
     floor = m.boot_stamp_now()
-    sh(m.runtime, "restart", m.container)
+    m.restart()
     up, took = m.wait_console_after(
         floor, [r"gs_tcp downlink", r"CAM App Initialized"], BOOT_TIMEOUT_S
     )
     if up and m.started_at() == boot:
-        up = False  # the container did not actually restart
+        up = False  # the core did not actually restart
     if not up:
         m.record(
             "reboot recovery", False, f"spacecraft never came back within {BOOT_TIMEOUT_S}s", ""
@@ -711,9 +706,12 @@ def main(argv: list[str] | None = None) -> int:
     """Run the mission, or re-print the last run's report."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument(
-        "--container", default="", help="the spacecraft container to fly and to read logs from"
+        "--control",
+        default=os.environ.get("ORRERY_CONTROL_URL", "http://localhost:8400"),
+        help="the control service, through which the spacecraft's log and files are read",
     )
-    ap.add_argument("--runtime", default="docker")
+    ap.add_argument("--slot", type=int, default=0, help="the spacecraft's flight slot")
+    ap.add_argument("--runtime", default="docker", help="runs the ground station's commands")
     ap.add_argument("--out", default=str(REPO / "state" / "mission"))
     ap.add_argument("--only", default="", help="comma list of feature names to run (debugging)")
     ap.add_argument(
@@ -746,11 +744,14 @@ def main(argv: list[str] | None = None) -> int:
             f"  features: {', '.join(name for name, _fn in FEATURES)}"
         )
         return 2
-    if not args.container:
-        print("sim.mission: --container is required (scripts/mission.sh raises the simulation)")
-        return 2
-
-    m = Mission(args.container, out, args.runtime)
+    m = Mission(args.control, args.slot, out, args.runtime)
+    up, took = m.wait_console_after(
+        "0", [r"gs_tcp downlink", r"FCS App Initialized", r"CAM App Initialized"], BOOT_TIMEOUT_S
+    )
+    if not up:
+        print(f"sim.mission: the spacecraft did not finish booting within {BOOT_TIMEOUT_S}s")
+        return 1
+    print(f"spacecraft up ({took:.0f}s)")
     m.session()
     m.ensure_link()
     print(f"\n=== ONE MISSION: one satellite, {len(FEATURES)} features, one report ===")

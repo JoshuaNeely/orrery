@@ -61,18 +61,3 @@ def test_cam_holds_no_clerk_left_to_wake() -> None:
     text = CAM_C.read_text() + "\n" + CAM_C.with_suffix(".h").read_text()
     for residue in ("CAM_MANIFEST", "ManifestWrite", "HandleManifest", "FormatUtc"):
         assert residue not in text, f"the retired clerk left {residue} behind in cam"
-
-
-def test_the_fleet_check_boots_every_world_on_an_empty_store() -> None:
-    """fleet.sh clears each vehicle's store directory during `up` via scripts/store_stage.sh.
-
-    The store directory lives in the host build tree and survives `fleet down`, so a new scenario
-    would otherwise inherit old files. test_store_stage.py covers the sweep itself.
-    """
-    fleet = (REPO / "scripts" / "fleet.sh").read_text(encoding="utf-8")
-    assert '--stage "cfs_mission/mission/build-$_v/exe/cpu1/cf"' in fleet, (
-        "the sweep is not aimed at each vehicle's own build"
-    )
-    assert re.search(r"store_stage\.sh sweep", fleet), (
-        "fleet.sh no longer sweeps the store stage inside up"
-    )

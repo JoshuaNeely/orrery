@@ -18,21 +18,25 @@ into each spacecraft's flight software.
 
 ## What you need
 
-Docker and [uv](https://docs.astral.sh/uv/). The first run fetches and builds
-the pinned cFS, Basilisk and renderer (a few minutes, once). It also downloads
-the ephemeris kernels `lunar_pair.toml` uses (about 114 MiB);
-`uv run python -m sim.kernels --check` shows where they are and what is missing.
+Docker and [uv](https://docs.astral.sh/uv/). The image build fetches and
+builds the pinned cFS, Basilisk and renderer, and the ephemeris kernels
+`lunar_pair.toml` uses (a few minutes, once):
 
 ```bash
 git clone https://github.com/stephen-ritter/orrery && cd orrery
+docker compose build
+docker compose up -d     # the services; the console is at http://localhost:8470
 ```
 
 ## Run an example first
 
+Open the console, pick `pair_ops` under Examples and press Fly, or from a
+terminal:
+
 ```bash
-scripts/fleet.sh up sim/scenarios/pair_ops.toml       # build, launch, wait for both spacecraft to boot
-scripts/fleet.sh status sim/scenarios/pair_ops.toml   # containers, the world's latest log line, the last flight record
-scripts/fleet.sh down                                 # stop; the world logs its trajectory digest
+uv run python -m control up pair_ops --until-stopped   # build, boot both spacecraft, fly
+uv run python -m control status                        # services, flight slots, the active run
+uv run python -m control down                          # stop; the world logs its trajectory digest
 ```
 
 To watch from a ground station, run `scripts/cosmos_stack.sh`. COSMOS starts
@@ -128,18 +132,18 @@ name = "mag"
 Save it as `sim/scenarios/my_first_spacecraft.toml` and launch:
 
 ```bash
-scripts/fleet.sh up sim/scenarios/my_first_spacecraft.toml
+uv run python -m control up sim/scenarios/my_first_spacecraft.toml --until-stopped
 ```
 
 The launch output shows each step:
 
-- `generated services: wren`: compose services were generated for the new name.
-- `[firmware] building wren`: firmware is built for this spacecraft.
+- `wren: slot 0, downlink :5050 uplink :5051, apps …`: where it flies and what it runs.
+- `wren: building firmware …`: firmware is built for this spacecraft.
 - `startup table: scenario table (wren)`: the flight software booted the app
   list derived from its hardware.
 - `gs_tcp downlink :5050`: the ground link is open.
 
-Use `fleet.sh status` while it flies and `fleet.sh down` when done.
+Use `python -m control status` while it flies and `python -m control down` when done.
 `scripts/regen_defs.sh sim/scenarios/my_first_spacecraft.toml` writes the
 COSMOS definitions for `SAT_WREN` and its equipment screen.
 
@@ -200,31 +204,32 @@ set, so reorder blocks only on purpose.
 ## Fly it
 
 ```bash
-scripts/fleet.sh up sim/scenarios/my_mission.toml
+uv run python -m control run sim/scenarios/my_mission.toml
 ```
 
-`up` derives each spacecraft's startup table and app list, refuses a device
-that needs an app the spacecraft cannot run, builds and stamps the firmware,
-launches, and waits until every spacecraft reports booting its own startup
-table.
+A run derives each spacecraft's startup table and app list, refuses a device
+that needs an app the spacecraft cannot run, has the firmware service build
+what it does not already hold, boots, and waits until every spacecraft reports
+booting its own startup table.
 
 When the world ends it prints a trajectory digest, a hash of the simulated
 attitude history. An unchanged scenario gives the same digest every run.
 
-`scripts/fleet.sh run <scenario>` flies the full duration, saves the world log,
-camera frames and a flight record under `state/flights/`, then stops the fleet.
-The frames live inside the world container, so they are copied before the
-teardown. `fleet.sh wait` does the save step for a fleet started elsewhere.
+`run` flies the full duration and stops; every run, however it ends, leaves a
+flight record with the world log, the report and the camera frames
+(`python -m control flights`, or Runs in the console).
 
 ## Errors
 
 | Message | Meaning |
 | --- | --- |
-| `ORRERY_VEHICLES names no vehicle` | compose was started without `scripts/fleet.sh`; use `scripts/fleet.sh up <scenario.toml>` |
+| `control does not answer` | the services are not up; run `docker compose up -d` |
 | unknown device `type` | the type is not in `registry/parts.toml`; check the `bskforge_type` spelling |
 | too many mounts of one type | the registry limits that part per spacecraft |
 | a missing-dependency error at `up` | a device needs an app the spacecraft cannot run; the message names both |
-| ports in use | another fleet is running; run `scripts/fleet.sh down` |
+| `run … is still flying` | another run is active; `python -m control down` stops it |
+| `the world is flying a run control did not start` | `python -m control reset` returns every service to idle |
+| `no flight slot for …` | the scenario has more spacecraft than the flight computers offer slots |
 | the trajectory digest changed | the physics changed; see [data provenance](data_provenance.md) |
 
 ## Next

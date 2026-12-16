@@ -2,7 +2,7 @@
 # file store. Without record_rate the digest matches camera_ops. Stored files
 # are not downlinkable here (downlink defaults to false).
 #
-#   scripts/fleet.sh up sim/scenarios/camera_record.toml   (starts the scryer renderer)
+#   uv run python -m control run camera_record   (the render service starts scryer)
 #
 # Shares camera_ops.toml's orbit, attitude and renderer setup.
 

@@ -1,8 +1,7 @@
 """``codegen/emit_store`` compiles the scenario's [[store]] rows into a header for the build.
 
 The firmware hash changes with store sizes. A writer with no sized store is rejected before
-compiling, duplicating bskforge's schema rule. With no scenario the header declares no store,
-and fleet.sh writes the header on `up` and resets it on `down`.
+compiling, duplicating bskforge's schema rule. With no scenario the header declares no store.
 """
 
 from __future__ import annotations
@@ -15,7 +14,6 @@ from codegen.emit_store import StoreConfigError, render, store_rows, write_heade
 
 REPO = Path(__file__).resolve().parents[1]
 SCENARIOS = REPO / "sim" / "scenarios"
-FLEET = REPO / "scripts" / "fleet.sh"
 
 FORMATION_CAMERA = SCENARIOS / "formation_camera.toml"
 TWO_CAMERAS = SCENARIOS / "two_cameras.toml"
@@ -85,15 +83,3 @@ def test_the_union_default_claims_no_recorder() -> None:
     header = render([], None)
     assert '{"", "", 0ULL, 0U}' in header
     assert "no vehicle claims a recorder" in header
-
-
-def test_the_stack_check_lands_the_sizes_and_clears_them_on_the_way_down() -> None:
-    """fleet.sh writes the header on `up` and rewrites it empty on `down`.
-
-    `down` keeps the file so a direct cmake build has `orrery_store.h` to include.
-    """
-    fleet = FLEET.read_text()
-    assert "codegen.emit_store --scenario" in fleet, "the fleet builds without the sizes"
-    down = fleet[fleet.index("fleet_down() {") : fleet.index("scenario_status() {")]
-    assert "codegen.emit_store --sweep" not in down, "a deleted header strands a hand-run cmake"
-    assert "codegen.emit_store >/dev/null" in down, "a dead scenario's sizes survive"

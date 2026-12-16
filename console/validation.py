@@ -19,12 +19,12 @@ from typing import Any, Literal
 from bskforge.schema import ScenarioConfig
 from pydantic import ValidationError
 
-from codegen.compose_fleet import unknown as unknown_vehicles
 from codegen.emit_applist import checked_vehicle
 from codegen.emit_startup import StartupTableError, load_apps, select_apps
 from codegen.emit_store import StoreConfigError, store_rows
 from console.schema import SchemaIndex
 from console.tomledit import PathPart, path_lines
+from control.plan import VEHICLE_NAME
 from sim.fleet import scenario_vehicles
 from sim.parts import load_registry, mount_rule_violations
 
@@ -213,12 +213,14 @@ def _orrery_checks(
     try:
         path = workdir / f"{stem}.toml"
         path.write_text(text, encoding="utf-8")
-        try:
-            unknown_vehicles(scenario_vehicles(path))
-        except ValueError as exc:
-            out.append(
-                Diagnostic("error", "orrery", str(exc), ["spacecraft"], locate(["spacecraft"]))
-            )
+        for index, vehicle in enumerate(scenario_vehicles(path)):
+            if not VEHICLE_NAME.match(vehicle.name):
+                where = ["spacecraft", index, "name"]
+                message = (
+                    f"spacecraft name '{vehicle.name}' must be lowercase letters, digits,"
+                    " '_' or '-', starting with a letter or digit"
+                )
+                out.append(Diagnostic("error", "orrery", message, where, locate(where)))
         apps = load_apps()
         parts = load_registry()
         for index, vehicle in enumerate(spacecraft):

@@ -1,11 +1,9 @@
 # Adding a spacecraft
 
 A new spacecraft is one `[[spacecraft]]` block in a scenario. `sim/fleet.py`
-assigns its ports from the block's position, and `scripts/fleet.sh up`
-generates its container services (`codegen/compose_fleet.py`). `compose.yml`
-holds the hand-written services for the stock pair, `chief` and `deputy`
-(`sim/scenarios/pair_ops.toml`), and is the template the generated services
-copy. You do not edit it to add a spacecraft.
+assigns its flight slot and ports from the block's position, and the control
+service boots it in that slot on a flight computer. Nothing in `compose.yml`
+names a spacecraft, so adding one is a scenario edit only.
 
 This guide adds a third spacecraft, `relay`.
 
@@ -26,29 +24,27 @@ truth TCP `5150+2N`, sensor `5580+20N`, command `5581+20N`, truth ZMQ
 `5590+20N`. The third block (N=2) gets telemetry `5054`, uplink `5055`, truth
 TCP `5154`, sensor `5620` and command `5621`.
 
-## 2. Generated services
+## 2. Flight slots
 
-For each name `compose.yml` does not define, `up` writes an overlay under
-`state/compose/` with two services, `orrery-<name>` and
-`orrery-truth-<name>`, and prints what it added. They copy chief's services,
-changing the name, container name, `ORRERY_VEHICLE`, the `<NAME>_*` port
-variables, the truth gateway's `--instance`, and the mounted firmware build
-(`cfs_mission/mission/build-<name>`). The overlay is regenerated on every `up`;
-do not edit it.
+Block N flies in slot N. `compose.yml` declares the flight computers: `fsw-<i>`
+hosts slots `i*K … i*K+K-1` (`ORRERY_FSW_SLOTS=K`) and publishes their ground
+ports. `python -m control status` shows how many slots the services offer; a
+scenario with more spacecraft than slots is refused before anything builds.
+To fly more, raise `ORRERY_FSW_SLOTS` or add an `fsw-<i>` service, publish its
+slots' ground ports, list it in `control`'s `ORRERY_FSW_URLS`, and publish the
+world's truth ports for the new slots.
 
-Names that collide with orrery services (`world`, `sync`, `mission`, `camera`,
-anything starting with `truth`, and others in `codegen/compose_fleet.py`) or
-with a stock spacecraft's port variables (`deputy-x` would read `DEPUTY_X_*`)
-are rejected before launch.
+Spacecraft names must be lowercase letters, digits, `_` or `-`, starting with a
+letter or digit; the console and `control` reject others before launch.
 
 ## 3. Fly it
 
 ```bash
-scripts/fleet.sh up sim/scenarios/pair_ops.toml    # or your scenario file
-scripts/fleet.sh status sim/scenarios/pair_ops.toml
-scripts/fleet.sh down
+uv run python -m control plan sim/scenarios/pair_ops.toml   # or your scenario file
+uv run python -m control run sim/scenarios/pair_ops.toml
+uv run python -m control status
 ```
 
-`tests/test_compose_fleet.py` covers the generated services and
+`tests/test_control_plan.py` covers slots and ports, and
 `tests/test_compose_contract.py` covers `compose.yml`; `uv run pytest` reports
 a broken rule before anything launches.

@@ -1,41 +1,36 @@
-"""HTTP API and static web app for the orrery console."""
+"""HTTP API and static web app for the orrery console.
+
+The console owns scenario editing and validation; it forwards runs, flight records and
+system requests to the control service.
+"""
 
 from __future__ import annotations
 
 import asyncio
-import json
-import re
 import tomllib
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
-from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from codegen.emit_startup import load_apps
-from console.backend_local import LocalFleetBackend
 from console.config import Settings
-from console.events import Channel
-from console.firmware import FirmwareError, FirmwarePlanner
-from console.frames import dump_frames, resolve_frame, store_frames
-from console.runs import (
-    FleetBackend,
-    RunError,
-    RunManager,
-    RunOptions,
-    read_flight_summary,
-    strip_ansi,
-)
-from console.scenarios import BLANK_TEMPLATE, STEM, LibraryError, ScenarioStore, summarize
+from console.firmware import FirmwarePlanner
+from console.scenarios import BLANK_TEMPLATE, STEM, LibraryError, ScenarioStore
 from console.schema import SchemaIndex, scenario_schema
 from console.tomledit import EditError, Op, apply_ops, parse_ops
 from console.validation import validate_text
 from sim.parts import load_registry
 
-_FLIGHT = re.compile(r"^[A-Za-z0-9_-]+-\d{8}T\d{6}Z$")
+#: Request headers the console passes on to control.
+_FORWARD_HEADERS = ("content-type", "accept", "last-event-id")
+#: Response headers the console passes back from control; the body is passed decoded.
+_RETURN_HEADERS = ("content-type", "cache-control", "x-accel-buffering")
 
 
 class SaveBody(BaseModel):
@@ -76,7 +71,6 @@ class RunBody(BaseModel):
     etag: str | None = None
     duration: float | None = Field(default=None, gt=0)
     run_until_stopped: bool = False
-    gpu: Literal["", "dri", "nvidia"] = ""
     pace: float | None = Field(default=1.0, gt=0, le=1000, description="None runs unpaced")
 
 
@@ -119,57 +113,31 @@ def _child_node(index: SchemaIndex, path: tuple[Any, ...], doc: object) -> Mappi
     return props.get(key)
 
 
-async def _sse(channel: Channel, since: int, request: Request) -> AsyncIterator[str]:
-    stream = channel.subscribe(since)
-    yield "retry: 2000\n\n"
-    while True:
-        try:
-            event = await asyncio.wait_for(anext(stream), timeout=15)
-        except TimeoutError:
-            if await request.is_disconnected():
-                return
-            yield ": keep-alive\n\n"
-            continue
-        except StopAsyncIteration:
-            yield "event: end\ndata: {}\n\n"
-            return
-        payload = json.dumps(event.data, separators=(",", ":"))
-        yield f"id: {event.seq}\nevent: {event.kind}\ndata: {payload}\n\n"
-
-
-def _sse_response(channel: Channel, since: int, request: Request) -> StreamingResponse:
-    return StreamingResponse(
-        _sse(channel, since, request),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
-
-
-def create_app(settings: Settings | None = None, backend: FleetBackend | None = None) -> FastAPI:
-    """Build the console application; ``backend`` defaults to the local Docker backend."""
+def create_app(
+    settings: Settings | None = None,
+    control: httpx.AsyncClient | None = None,
+    planner: FirmwarePlanner | None = None,
+) -> FastAPI:
+    """Build the console application; run requests go to control through ``control``."""
     settings = settings or Settings.from_env()
     settings.ensure_dirs()
     store = ScenarioStore(settings)
-    planner = FirmwarePlanner(settings.repo)
-    fleet = backend if backend is not None else LocalFleetBackend(settings)
-    runs = RunManager(settings, fleet)
+    planner = planner or FirmwarePlanner(settings.firmware_url)
+    upstream = control or httpx.AsyncClient(
+        base_url=settings.control_url, timeout=httpx.Timeout(30, read=None)
+    )
     index = SchemaIndex()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         yield
-        await runs.shutdown()
+        await upstream.aclose()
 
     app = FastAPI(title="orrery console", lifespan=lifespan)
     app.state.settings = settings
-    app.state.runs = runs
 
     @app.exception_handler(LibraryError)
     async def _library_error(_request: Request, exc: LibraryError) -> JSONResponse:
-        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
-
-    @app.exception_handler(RunError)
-    async def _run_error(_request: Request, exc: RunError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
     @app.exception_handler(EditError)
@@ -180,7 +148,7 @@ def create_app(settings: Settings | None = None, backend: FleetBackend | None = 
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        return {"ok": True, "backend": fleet.name}
+        return {"ok": True, "control": settings.control_url}
 
     @app.get("/api/schema")
     def schema() -> dict[str, Any]:
@@ -276,17 +244,34 @@ def create_app(settings: Settings | None = None, backend: FleetBackend | None = 
             return planner.plan(body.text, stem, settings.scratch_dir).to_json()
         except tomllib.TOMLDecodeError as exc:
             raise HTTPException(422, f"the TOML does not parse: {exc}") from exc
-        except FirmwareError as exc:
-            raise HTTPException(500, str(exc)) from exc
 
-    # ---- runs ----------------------------------------------------------------------
+    # ---- runs: validated here, flown by control -------------------------------------
 
-    @app.get("/api/runs")
-    def list_runs() -> dict[str, Any]:
-        return {"runs": [r.to_json() for r in runs.records()]}
+    async def forward(request: Request, path: str) -> Response:
+        """Pass a request to control and stream its answer back."""
+        sent = upstream.build_request(
+            request.method,
+            path,
+            params=request.query_params,
+            content=await request.body(),
+            headers={k: v for k, v in request.headers.items() if k.lower() in _FORWARD_HEADERS},
+        )
+        try:
+            answer = await upstream.send(sent, stream=True)
+        except httpx.HTTPError as exc:
+            return JSONResponse(
+                {"detail": f"control does not answer at {settings.control_url}: {exc}"},
+                status_code=502,
+            )
+        return StreamingResponse(
+            answer.aiter_bytes(),
+            status_code=answer.status_code,
+            headers={k: v for k, v in answer.headers.items() if k.lower() in _RETURN_HEADERS},
+            background=BackgroundTask(answer.aclose),
+        )
 
     @app.post("/api/runs", status_code=201, response_model=None)
-    async def start_run(body: RunBody) -> dict[str, Any] | JSONResponse:
+    async def start_run(body: RunBody) -> Response:
         library, stem = _split_id(body.scenario_id)
         found = store.read(library, stem)
         if body.etag is not None and body.etag != found.etag:
@@ -299,123 +284,50 @@ def create_app(settings: Settings | None = None, backend: FleetBackend | None = 
                 {"detail": "the scenario has errors", "report": report.to_json()}, status_code=422
             )
         plan = await asyncio.to_thread(planner.plan, found.text, stem, settings.scratch_dir)
-        summary = summarize(found.text)
-        duration = None if body.run_until_stopped else (body.duration or summary.get("duration"))
-        if duration is None and not body.run_until_stopped:
-            raise HTTPException(422, "give a duration, or run until stopped")
-        record = await runs.start(
-            scenario_id=found.id,
-            stem=stem,
-            text=found.text,
-            summary=summary,
-            options=RunOptions(
-                duration=float(duration) if duration is not None else None,
-                gpu=body.gpu,
-                pace=body.pace,
-            ),
-            firmware=plan.to_json(),
-        )
-        return record.to_json()
+        try:
+            answer = await upstream.post(
+                "/api/runs",
+                json={
+                    "scenario_id": found.id,
+                    "stem": stem,
+                    "text": found.text,
+                    "duration": body.duration,
+                    "run_until_stopped": body.run_until_stopped,
+                    "pace": body.pace,
+                    "firmware": plan.to_json(),
+                },
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"control does not answer: {exc}") from exc
+        return JSONResponse(answer.json(), status_code=answer.status_code)
 
-    @app.get("/api/runs/{run_id}")
-    def get_run(run_id: str) -> dict[str, Any]:
-        return runs.get(run_id).to_json()
+    @app.api_route("/api/runs", methods=["GET"])
+    async def list_runs(request: Request) -> Response:
+        return await forward(request, "/api/runs")
 
-    @app.post("/api/runs/{run_id}/stop")
-    async def stop_run(run_id: str) -> dict[str, Any]:
-        return (await runs.stop(run_id)).to_json()
-
-    @app.delete("/api/runs/{run_id}", status_code=204)
-    def delete_run(run_id: str) -> None:
-        runs.delete(run_id)
-
-    @app.get("/api/runs/{run_id}/events")
-    def run_events(run_id: str, request: Request, since: int = Query(0, ge=0)) -> StreamingResponse:
-        last = request.headers.get("last-event-id")
-        start = int(last) if last and last.isdigit() else since
-        return _sse_response(runs.channel(run_id), start, request)
-
-    @app.get("/api/runs/{run_id}/scenario")
-    def run_scenario(run_id: str) -> dict[str, Any]:
-        record = runs.get(run_id)
-        path = runs.run_dir(run_id) / f"{record.stem}.toml"
-        return {"text": path.read_text("utf-8") if path.is_file() else ""}
-
-    @app.get("/api/runs/{run_id}/frames")
-    def run_frames(run_id: str) -> dict[str, Any]:
-        runs.get(run_id)
-        return _frames_json(dump_frames(runs.run_dir(run_id) / "frames"))
-
-    @app.get("/api/runs/{run_id}/frames/{name:path}")
-    def run_frame(run_id: str, name: str) -> FileResponse:
-        runs.get(run_id)
-        return _frame_file(runs.run_dir(run_id) / "frames", name)
+    @app.api_route("/api/runs/{rest:path}", methods=["GET", "POST", "DELETE"])
+    async def run_routes(request: Request, rest: str) -> Response:
+        return await forward(request, f"/api/runs/{rest}")
 
     @app.get("/api/events")
-    def global_events(request: Request) -> StreamingResponse:
-        return _sse_response(runs.updates, 0, request)
+    async def global_events(request: Request) -> Response:
+        return await forward(request, "/api/events")
 
-    # ---- flight records written by fleet.sh -----------------------------------------
+    @app.api_route("/api/flights", methods=["GET"])
+    async def list_flights(request: Request) -> Response:
+        return await forward(request, "/api/flights")
 
-    flights_root = settings.state_dir / "flights"
+    @app.api_route("/api/flights/{rest:path}", methods=["GET"])
+    async def flight_routes(request: Request, rest: str) -> Response:
+        return await forward(request, f"/api/flights/{rest}")
 
-    def flight_dir(name: str) -> Path:
-        if not _FLIGHT.match(name) or not (flights_root / name).is_dir():
-            raise HTTPException(404, f"no flight record {name!r}")
-        return flights_root / name
+    @app.api_route("/api/system", methods=["GET"])
+    async def system(request: Request) -> Response:
+        return await forward(request, "/api/system")
 
-    @app.get("/api/flights")
-    def list_flights() -> dict[str, Any]:
-        out = []
-        if flights_root.is_dir():
-            for entry in sorted(flights_root.iterdir(), reverse=True):
-                if not _FLIGHT.match(entry.name) or not entry.is_dir():
-                    continue
-                cameras = store_frames(entry / "store")
-                out.append(
-                    {
-                        "name": entry.name,
-                        "flight": read_flight_summary(str(entry)),
-                        "cameras": {cam: len(frames) for cam, frames in cameras.items()},
-                    }
-                )
-        return {"flights": out}
-
-    @app.get("/api/flights/{name}/frames")
-    def flight_frames(name: str) -> dict[str, Any]:
-        return _frames_json(store_frames(flight_dir(name) / "store"))
-
-    @app.get("/api/flights/{name}/frames/{frame:path}")
-    def flight_frame(name: str, frame: str) -> FileResponse:
-        return _frame_file(flight_dir(name) / "store", frame)
-
-    @app.get("/api/flights/{name}/log")
-    def flight_log(name: str) -> dict[str, Any]:
-        path = flight_dir(name) / "world.log"
-        text = path.read_text("utf-8", errors="replace") if path.is_file() else ""
-        return {"text": strip_ansi(text)}
-
-    # ---- system --------------------------------------------------------------------
-
-    @app.get("/api/system")
-    async def system() -> dict[str, Any]:
-        facts = await fleet.describe()
-        active = runs.active()
-        facts["active_run"] = active.to_json() if active else None
-        facts["cfs_core_fetched"] = await asyncio.to_thread(planner.core_fetched)
-        facts["paths"] = {
-            "repo": str(settings.repo),
-            "state": str(settings.state_dir),
-            "library": str(settings.library_dir),
-        }
-        return facts
-
-    @app.post("/api/system/fleet/stop")
-    async def stop_foreign_fleet() -> dict[str, Any]:
-        if runs.active() is not None:
-            raise HTTPException(409, "a console run is active: stop it from its run page")
-        rc, out = await fleet.stop_fleet()
-        return {"exit_code": rc, "output": out[-4000:]}
+    @app.api_route("/api/system/{rest:path}", methods=["POST"])
+    async def system_routes(request: Request, rest: str) -> Response:
+        return await forward(request, f"/api/system/{rest}")
 
     # ---- the web app ---------------------------------------------------------------
 
@@ -433,19 +345,3 @@ def create_app(settings: Settings | None = None, backend: FleetBackend | None = 
         return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
-
-
-def _frames_json(cameras: dict[str, list[Any]]) -> dict[str, Any]:
-    return {
-        "cameras": {
-            camera: {"count": len(frames), "frames": [f.to_json() for f in frames]}
-            for camera, frames in sorted(cameras.items(), key=lambda kv: kv[0])
-        }
-    }
-
-
-def _frame_file(root: Path, name: str) -> FileResponse:
-    path = resolve_frame(root, name)
-    if path is None:
-        raise HTTPException(404, f"no frame {name!r}")
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "max-age=86400"})

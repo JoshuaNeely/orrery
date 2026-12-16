@@ -3,8 +3,7 @@
 # copied unchanged. chief's trajectory digest matches lunar_pair's; deputy's
 # differs because, with no camera, it holds attitude instead of tracking.
 #
-#   ORRERY_PACE_ARG=--pace=1000 DURATION=900 \
-#     scripts/fleet.sh run sim/scenarios/lunar_speed.toml
+#   uv run python -m control run lunar_speed --pace 1000 --duration 900
 #     -> "pace: declared 1000x, achieved N sim-s per wall-s"   <- N is the ceiling
 #
 # The pacer can only sleep, so a rate above the host's limit runs flat out and

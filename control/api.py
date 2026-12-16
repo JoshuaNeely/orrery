@@ -1,0 +1,356 @@
+"""The control API: start, watch and stop runs; read flight records; check the services.
+
+Clients send scenario text, not paths: control flies a snapshot of exactly what it was
+given. Routes live under ``/api`` so the console can forward them unchanged.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import tempfile
+import tomllib
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from control.agents import AgentError
+from control.backend import Failed, ServicesBackend
+from control.config import Settings
+from control.events import Channel
+from control.frames import dump_frames, resolve_frame, store_frames
+from control.plan import PlanError, RunPlan, plan_scenario, summarize
+from control.runs import RunError, RunManager, RunOptions, read_flight_summary, strip_ansi
+
+_FLIGHT = re.compile(r"^[A-Za-z0-9_-]+-\d{8}T\d{6}Z$")
+STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+class RunBody(BaseModel):
+    """Fly scenario text as ``<stem>.toml``."""
+
+    scenario_id: str = Field(description="where the text came from, e.g. 'examples/pair_ops'")
+    stem: str
+    text: str
+    duration: float | None = Field(default=None, gt=0)
+    run_until_stopped: bool = False
+    pace: float | None = Field(default=1.0, gt=0, le=1000, description="None runs unpaced")
+    firmware: dict[str, Any] | None = Field(default=None, description="the caller's prediction")
+    equipment: EquipmentOptions | None = None
+
+
+class EquipmentOptions(BaseModel):
+    """Equipment-handshake tests: what the world declares, hides or claims as the registry."""
+
+    equipment_declare: list[str] = []
+    equipment_hide: list[str] = []
+    equipment_declare_id: list[str] = []
+    equipment_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{1,64}$")
+
+
+class ContactBody(BaseModel):
+    """Set a spacecraft's ground contact: ``enforce`` gates it, ``force-link`` bypasses."""
+
+    vehicle: str = "all"
+    state: Literal["enforce", "force-link"]
+    note: str = ""
+
+
+def _equipment(options: EquipmentOptions | None) -> dict[str, Any]:
+    return options.model_dump(exclude_defaults=True) if options else {}
+
+
+async def _sse(channel: Channel, since: int, request: Request) -> AsyncIterator[str]:
+    stream = channel.subscribe(since)
+    yield "retry: 2000\n\n"
+    while True:
+        try:
+            event = await asyncio.wait_for(anext(stream), timeout=15)
+        except TimeoutError:
+            if await request.is_disconnected():
+                return
+            yield ": keep-alive\n\n"
+            continue
+        except StopAsyncIteration:
+            yield "event: end\ndata: {}\n\n"
+            return
+        payload = json.dumps(event.data, separators=(",", ":"))
+        yield f"id: {event.seq}\nevent: {event.kind}\ndata: {payload}\n\n"
+
+
+def _sse_response(channel: Channel, since: int, request: Request) -> StreamingResponse:
+    return StreamingResponse(
+        _sse(channel, since, request),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def create_app(settings: Settings | None = None, backend: ServicesBackend | None = None) -> FastAPI:
+    """Build the control application over ``backend`` (the services, by default)."""
+    settings = settings or Settings.from_env()
+    settings.ensure_dirs()
+    services = backend if backend is not None else ServicesBackend(settings)
+    runs = RunManager(settings, services)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        yield
+        await runs.shutdown()
+
+    app = FastAPI(title="orrery control", lifespan=lifespan)
+    app.state.settings = settings
+    app.state.runs = runs
+
+    @app.exception_handler(RunError)
+    async def _run_error(_request: Request, exc: RunError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"ok": True, "service": "control", "backend": services.name}
+
+    # ---- runs ----------------------------------------------------------------------
+
+    @app.get("/api/runs")
+    def list_runs() -> dict[str, Any]:
+        return {"runs": [r.to_json() for r in runs.records()]}
+
+    @app.post("/api/runs", status_code=201)
+    async def start_run(body: RunBody) -> dict[str, Any]:
+        if not STEM.match(body.stem):
+            raise HTTPException(422, f"{body.stem!r} is not a scenario stem")
+        try:
+            tomllib.loads(body.text)
+        except tomllib.TOMLDecodeError as exc:
+            raise HTTPException(422, f"the TOML does not parse: {exc}") from exc
+        summary = summarize(body.text)
+        duration = None if body.run_until_stopped else (body.duration or summary.get("duration"))
+        if duration is None and not body.run_until_stopped:
+            raise HTTPException(422, "give a duration, or run until stopped")
+        record = await runs.start(
+            scenario_id=body.scenario_id,
+            stem=body.stem,
+            text=body.text,
+            summary=summary,
+            options=RunOptions(
+                duration=float(duration) if duration is not None else None,
+                pace=body.pace,
+                equipment=_equipment(body.equipment),
+            ),
+            firmware=body.firmware,
+        )
+        return record.to_json()
+
+    @app.get("/api/runs/{run_id}")
+    def get_run(run_id: str) -> dict[str, Any]:
+        return runs.get(run_id).to_json()
+
+    @app.post("/api/runs/{run_id}/stop")
+    async def stop_run(run_id: str) -> dict[str, Any]:
+        return (await runs.stop(run_id)).to_json()
+
+    @app.post("/api/runs/{run_id}/contact")
+    async def contact(run_id: str, body: ContactBody) -> dict[str, Any]:
+        ctx = runs.context(run_id)
+        names = await services.contact(ctx, body.vehicle, body.state, body.note)
+        return {"vehicles": names, "state": body.state}
+
+    @app.delete("/api/runs/{run_id}", status_code=204)
+    def delete_run(run_id: str) -> None:
+        runs.delete(run_id)
+
+    @app.get("/api/runs/{run_id}/events")
+    def run_events(run_id: str, request: Request, since: int = Query(0, ge=0)) -> StreamingResponse:
+        last = request.headers.get("last-event-id")
+        start = int(last) if last and last.isdigit() else since
+        return _sse_response(runs.channel(run_id), start, request)
+
+    @app.get("/api/runs/{run_id}/scenario")
+    def run_scenario(run_id: str) -> dict[str, Any]:
+        record = runs.get(run_id)
+        path = runs.run_dir(run_id) / f"{record.stem}.toml"
+        return {"text": path.read_text("utf-8") if path.is_file() else ""}
+
+    @app.get("/api/runs/{run_id}/frames")
+    def run_frames(run_id: str) -> dict[str, Any]:
+        runs.get(run_id)
+        return _frames_json(dump_frames(runs.run_dir(run_id) / "frames"))
+
+    @app.get("/api/runs/{run_id}/frames/{name:path}")
+    def run_frame(run_id: str, name: str) -> FileResponse:
+        runs.get(run_id)
+        return _frame_file(runs.run_dir(run_id) / "frames", name)
+
+    # ---- slots: the flight computers' own endpoints, for ground tools -------------
+
+    @app.get("/api/slots/{slot}/log")
+    async def slot_log(slot: int, since: int = Query(0, ge=0)) -> dict[str, Any]:
+        return await _slot(services, slot, "GET", "/log", {"since": str(since)})
+
+    @app.get("/api/slots/{slot}/sha256")
+    async def slot_sha256(slot: int, path: str) -> dict[str, Any]:
+        return await _slot(services, slot, "GET", "/sha256", {"path": path})
+
+    @app.get("/api/slots/{slot}")
+    async def slot_state(slot: int) -> dict[str, Any]:
+        return await _slot(services, slot, "GET", "", {})
+
+    @app.post("/api/slots/{slot}/restart")
+    async def slot_restart(slot: int) -> dict[str, Any]:
+        return await _slot(services, slot, "POST", "/restart", {})
+
+    @app.get("/api/events")
+    def global_events(request: Request) -> StreamingResponse:
+        return _sse_response(runs.updates, 0, request)
+
+    # ---- planning --------------------------------------------------------------------
+
+    @app.post("/api/plan")
+    async def plan(body: RunBody) -> dict[str, Any]:
+        """Return each spacecraft's slot, ports, apps and firmware stamp, without flying."""
+        return await _plan_json(services, body.stem, body.text, settings)
+
+    @app.post("/api/builds")
+    async def build(body: RunBody) -> dict[str, Any]:
+        """Build every spacecraft's firmware for scenario text and wait; return the stamps."""
+        plan = await _plan(body.stem, body.text, settings)
+        lines: list[str] = []
+        try:
+            stamps = await services.build(plan, lines.append)
+        except (Failed, AgentError) as exc:
+            raise HTTPException(502, f"{exc}\n" + "\n".join(lines[-40:])) from exc
+        return {"stamps": stamps, "log": lines}
+
+    # ---- flight records ------------------------------------------------------------
+
+    flights_root = settings.flights_dir
+
+    def flight_dir(name: str) -> Path:
+        if not _FLIGHT.match(name) or not (flights_root / name).is_dir():
+            raise HTTPException(404, f"no flight record {name!r}")
+        return flights_root / name
+
+    @app.get("/api/flights")
+    def list_flights() -> dict[str, Any]:
+        out = []
+        if flights_root.is_dir():
+            for entry in sorted(flights_root.iterdir(), reverse=True):
+                if not _FLIGHT.match(entry.name) or not entry.is_dir():
+                    continue
+                cameras = store_frames(entry / "store")
+                out.append(
+                    {
+                        "name": entry.name,
+                        "flight": read_flight_summary(str(entry)),
+                        "cameras": {cam: len(frames) for cam, frames in cameras.items()},
+                    }
+                )
+        return {"flights": out}
+
+    @app.get("/api/flights/{name}/frames")
+    def flight_frames(name: str) -> dict[str, Any]:
+        return _frames_json(store_frames(flight_dir(name) / "store"))
+
+    @app.get("/api/flights/{name}/frames/{frame:path}")
+    def flight_frame(name: str, frame: str) -> FileResponse:
+        return _frame_file(flight_dir(name) / "store", frame)
+
+    @app.get("/api/flights/{name}/log")
+    def flight_log(name: str) -> dict[str, Any]:
+        path = flight_dir(name) / "world.log"
+        text = path.read_text("utf-8", errors="replace") if path.is_file() else ""
+        return {"text": strip_ansi(text)}
+
+    @app.get("/api/flights/{name}/report")
+    def flight_report(name: str) -> dict[str, Any]:
+        path = flight_dir(name) / "report.json"
+        if not path.is_file():
+            raise HTTPException(404, f"{name} has no report")
+        return json.loads(path.read_text("utf-8"))
+
+    # ---- system --------------------------------------------------------------------
+
+    @app.get("/api/system")
+    async def system() -> dict[str, Any]:
+        facts = await services.describe()
+        active = runs.active()
+        facts["active_run"] = active.to_json() if active else None
+        facts["paths"] = {"state": str(settings.state_dir)}
+        return facts
+
+    @app.post("/api/system/reset")
+    async def reset() -> dict[str, Any]:
+        if runs.active() is not None:
+            raise HTTPException(409, "a run is active: stop it first")
+        rc, out = await services.reset()
+        return {"exit_code": rc, "output": out[-4000:]}
+
+    return app
+
+
+async def _slot(
+    services: ServicesBackend, slot: int, method: str, rest: str, params: dict[str, str]
+) -> dict[str, Any]:
+    try:
+        return await services.slot_call(slot, method, rest, params)
+    except AgentError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+async def _plan(stem: str, text: str, settings: Settings) -> RunPlan:
+    if not STEM.match(stem):
+        raise HTTPException(422, f"{stem!r} is not a scenario stem")
+    scratch = settings.state_dir / "scratch"
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+        path = Path(tmp) / f"{stem}.toml"
+        path.write_text(text, encoding="utf-8")
+        try:
+            return await asyncio.to_thread(plan_scenario, path)
+        except (PlanError, tomllib.TOMLDecodeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+
+async def _plan_json(
+    services: ServicesBackend, stem: str, text: str, settings: Settings
+) -> dict[str, Any]:
+    plan = await _plan(stem, text, settings)
+    await services.fleet.discover()
+    vehicles = []
+    for v in plan.vehicles:
+        computer = services.fleet.computer(v.slot)
+        vehicles.append(
+            {
+                "name": v.name,
+                "slot": v.slot,
+                "computer": computer.url if computer else None,
+                "downlink": v.ports.downlink,
+                "uplink": v.ports.uplink,
+                "apps": v.apps,
+                "firmware": await services.firmware.stamp(v.name, v.applist, plan.store_header),
+            }
+        )
+    return {"stem": plan.stem, "cameras": plan.cameras, "vehicles": vehicles}
+
+
+def _frames_json(cameras: dict[str, list[Any]]) -> dict[str, Any]:
+    return {
+        "cameras": {
+            camera: {"count": len(frames), "frames": [f.to_json() for f in frames]}
+            for camera, frames in sorted(cameras.items(), key=lambda kv: kv[0])
+        }
+    }
+
+
+def _frame_file(root: Path, name: str) -> FileResponse:
+    path = resolve_frame(root, name)
+    if path is None:
+        raise HTTPException(404, f"no frame {name!r}")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "max-age=86400"})

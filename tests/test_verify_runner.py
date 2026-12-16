@@ -91,11 +91,11 @@ def test_every_check_target_exists() -> None:
         ).stdout.strip(), f"{check['name']}: child shell cannot resolve {first!r}"
 
 
-def test_the_blocked_rule_runs_before_the_fleet_is_touched() -> None:
-    """The live tier reports BLOCKED for a broken build before tearing down the fleet."""
+def test_the_blocked_rule_runs_before_any_run_is_stopped() -> None:
+    """The live tier reports BLOCKED for a broken build before stopping the flying run."""
     blocked = TEXT.index('"BLOCKED"')
-    teardown = TEXT.index("tearing down the fleet")
-    assert blocked < teardown, "the live-tier BLOCKED check must precede the fleet teardown"
+    teardown = TEXT.index("stopping any run")
+    assert blocked < teardown, "the live-tier BLOCKED check must precede stopping the run"
     assert "BUILD_BROKEN" in TEXT
 
 

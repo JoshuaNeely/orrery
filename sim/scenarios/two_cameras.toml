@@ -4,7 +4,7 @@
 # first camera's estimate only. The trajectory digest must equal
 # camera_record.toml's: cameras do not affect the dynamics.
 #
-#   scripts/fleet.sh up sim/scenarios/two_cameras.toml
+#   uv run python -m control run two_cameras
 
 [simulation]
 name = "chief with two cameras (multi-instance camera sim)"

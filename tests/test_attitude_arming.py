@@ -1,8 +1,8 @@
 """The attitude controller produces torque only after the ground sends ENABLE.
 
-``fcs`` boots in ``FCS_MODE_DISABLED`` and ``scripts/fleet.sh`` sends no commands, so a
-spinning scenario flown through ``fleet.sh`` alone prints ``DETUMBLE FAILED``. The
-static checks are free; the Docker flight is opt-in:
+``fcs`` boots in ``FCS_MODE_DISABLED`` and the control service sends no commands, so a
+spinning scenario flown with no ground prints ``DETUMBLE FAILED``. The static checks are
+free; the flight is opt-in and needs the services up (``docker compose up -d``):
 
     ORRERY_FLEET_TESTS=1 .venv/bin/pytest -q tests/test_attitude_arming.py
 """
@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+
+from control.cli import Client
 
 REPO = Path(__file__).resolve().parents[1]
 FCS_DIR = REPO / "cfs_mission" / "mission" / "apps" / "fcs" / "fsw" / "src"
@@ -27,7 +28,6 @@ BENCH = (REPO / "sim" / "command_count.py").read_text(encoding="utf-8")
 
 # Single-spacecraft scenario that starts spinning, has a ground station and no camera.
 SCENARIO = REPO / "sim" / "scenarios" / "chief_contact.toml"
-SPACECRAFT = "orrery-chief"
 
 # Text of the FCS_ENABLE_INF_EID event that the flight test waits on.
 ENABLE_WORDS = "control loop ENABLED"
@@ -39,45 +39,31 @@ FLIGHT_TIMEOUT_S = 420.0
 FLIGHT = os.environ.get("ORRERY_FLEET_TESTS") == "1"
 needs_fleet = pytest.mark.skipif(
     not FLIGHT,
-    reason="flies the full stack in Docker: set ORRERY_FLEET_TESTS=1 (needs a built "
-    "mission and sole use of the stack)",
+    reason="flies the full stack: set ORRERY_FLEET_TESTS=1 (needs the services up and "
+    "sole use of them)",
 )
+CONTROL = os.environ.get("ORRERY_CONTROL_URL", "http://localhost:8400")
+TERMINAL = {"succeeded", "failed", "stopped", "interrupted"}
 
 
-def _fleet(
-    *args: str, env: dict[str, str] | None = None, timeout: int = 600
-) -> subprocess.CompletedProcess[str]:
-    """Run `scripts/fleet.sh` with captured output; a non-zero return does not raise."""
-    merged = {**os.environ, **(env or {})}
-    return subprocess.run(
-        ["bash", str(REPO / "scripts" / "fleet.sh"), *args],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        check=False,
-        env=merged,
-        timeout=timeout,
-    )
+def _control() -> Client:
+    return Client(CONTROL)
 
 
-def _console(spacecraft: str = SPACECRAFT) -> str:
-    """Return the spacecraft container's console output since boot."""
-    return subprocess.run(
-        ["docker", "logs", spacecraft],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout
+def _console(slot: int = 0) -> str:
+    """Return the spacecraft's flight-software log since boot."""
+    return "\n".join(_control().call("GET", f"/api/slots/{slot}/log")["lines"])
 
 
-def _world_running() -> bool:
-    state = subprocess.run(
-        ["docker", "inspect", "-f", "{{.State.Status}}", "orrery-world"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    return state == "running"
+def _stop_active() -> None:
+    active = _control().call("GET", "/api/system").get("active_run")
+    if active is not None:
+        _control().call("POST", f"/api/runs/{active['id']}/stop")
+        _wait_for(
+            lambda: _control().call("GET", f"/api/runs/{active['id']}")["status"] in TERMINAL,
+            120.0,
+            "the run flying before this test never stopped",
+        )
 
 
 def _wait_for(said: Callable[[], bool], limit: float, why: str) -> None:
@@ -117,12 +103,20 @@ def _send_enable() -> None:
 
 
 @pytest.fixture()
-def armed_flight() -> Iterator[Path]:
-    """Fly a spinning scenario with the controller enabled from the ground; yield its run dir."""
-    before = set((REPO / "state" / "flights").glob(f"{SCENARIO.stem}-*"))
-    _fleet("down")
-    up = _fleet("up", str(SCENARIO.relative_to(REPO)), env={"DURATION": "180"})
-    assert up.returncode == 0, f"the fleet would not start: {up.stdout}{up.stderr}"
+def armed_flight() -> Iterator[str]:
+    """Fly a spinning scenario with the controller enabled from the ground; yield its world log."""
+    _stop_active()
+    record = _control().call(
+        "POST",
+        "/api/runs",
+        {
+            "scenario_id": str(SCENARIO),
+            "stem": SCENARIO.stem,
+            "text": SCENARIO.read_text(encoding="utf-8"),
+            "duration": 180,
+        },
+    )
+    run = f"/api/runs/{record['id']}"
     try:
         _wait_for(
             lambda: "gs_tcp downlink" in _console(),
@@ -135,18 +129,16 @@ def armed_flight() -> Iterator[Path]:
             90.0,
             "fcs never reported the controller armed; its log ends: " + _console()[-400:],
         )
-        _wait_for(lambda: not _world_running(), FLIGHT_TIMEOUT_S, "the flying world never stopped")
-        # `wait` copies the world's logs out before teardown; the test checks the result.
-        _fleet("wait", str(SCENARIO.relative_to(REPO)), timeout=300)
-        landed = [
-            run
-            for run in (REPO / "state" / "flights").glob(f"{SCENARIO.stem}-*")
-            if run not in before
-        ]
-        assert landed, "the flight landed no evidence directory under state/flights"
-        yield max(landed, key=lambda p: p.name)
+        _wait_for(
+            lambda: _control().call("GET", run)["status"] in TERMINAL,
+            FLIGHT_TIMEOUT_S,
+            "the flying world never stopped",
+        )
+        flight_dir = _control().call("GET", run).get("flight_dir")
+        assert flight_dir, "the flight landed no flight record"
+        yield _control().call("GET", f"/api/flights/{Path(flight_dir).name}/log")["text"]
     finally:
-        _fleet("down")
+        _stop_active()
 
 
 def test_the_scenario_starts_spinning_and_can_be_commanded() -> None:
@@ -198,11 +190,11 @@ def test_the_spacecraft_still_says_the_words_the_flight_listens_for() -> None:
 
 
 @needs_fleet
-def test_ground_enable_arms_the_controller_and_the_spin_damps(armed_flight: Path) -> None:
+def test_ground_enable_arms_the_controller_and_the_spin_damps(armed_flight: str) -> None:
     """One ground ENABLE makes fcs command torque, and the rate falls below the acceptance ratio."""
     from sim.detumble_scenario import CONVERGENCE_RATIO
 
-    log = (armed_flight / "world.log").read_text(encoding="utf-8", errors="replace")
+    log = armed_flight
 
     peak = re.search(r"peak torque = ([0-9.]+) N m", log)
     assert peak, f"no peak torque in the world's summary: {log[-400:]}"
