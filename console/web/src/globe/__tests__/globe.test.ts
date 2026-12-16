@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   apply,
   densify,
+  splitAtSeams,
   fromRic,
   geodetic,
   hermite,
@@ -177,5 +178,19 @@ describe('ground lines', () => {
       expect(Math.abs(line[i][1] - line[i - 1][1])).toBeLessThanOrEqual(1 + 1e-9)
     }
     expect(line.length).toBe(27)
+  })
+  it('cuts a line where it crosses the antimeridian instead of circling the globe', () => {
+    const parts = splitAtSeams([[179, 69], [179.9, 69], [-180, 68.9], [-179, 68.8]])
+    expect(parts).toEqual([
+      [[179, 69], [179.9, 69]],
+      [[-180, 68.9], [-179, 68.8]],
+    ])
+  })
+
+  it('drops the edge that runs along a pole', () => {
+    expect(splitAtSeams([[-180, -84], [-180, -90], [178.6, -90], [178.6, -84]])).toEqual([
+      [[-180, -84], [-180, -90]],
+      [[178.6, -90], [178.6, -84]],
+    ])
   })
 })

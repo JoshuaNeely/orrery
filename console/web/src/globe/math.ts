@@ -159,6 +159,23 @@ export function geodetic(p: Vec3): { lat: number; lon: number; alt: number } {
   return { lat: (lat * 180) / Math.PI, lon: (lon * 180) / Math.PI, alt }
 }
 
+/** A `[lon, lat]` line cut where it crosses ±180° or runs along a pole, the seams of the map data. */
+export function splitAtSeams(line: number[][]): number[][][] {
+  const out: number[][][] = []
+  let part: number[][] = []
+  line.forEach((p, i) => {
+    const prev = line[i - 1]
+    const seam = prev && (Math.abs(p[0] - prev[0]) > 180 || (Math.abs(p[1]) > 89.9 && Math.abs(prev[1]) > 89.9))
+    if (seam) {
+      if (part.length > 1) out.push(part)
+      part = []
+    }
+    part.push(p)
+  })
+  if (part.length > 1) out.push(part)
+  return out
+}
+
 /** A `[lon, lat]` line with points added so no segment spans more than `maxDeg` degrees. */
 export function densify(line: number[][], maxDeg = 1): number[][] {
   const out: number[][] = []

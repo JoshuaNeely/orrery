@@ -11,7 +11,7 @@ import 'cesium/Build/Cesium/Widgets/CesiumWidget/CesiumWidget.css'
 import { mesh } from 'topojson-client'
 import type { GeometryCollection, Topology } from 'topojson-specification'
 import countries from 'world-atlas/countries-50m.json'
-import { apply, densify, fromRic, norm, normalize, ricBasis, scale, sub, toRic, type Mat3, type Vec3 } from './math'
+import { apply, densify, fromRic, splitAtSeams, norm, normalize, ricBasis, scale, sub, toRic, type Mat3, type Vec3 } from './math'
 import { epochDate } from './time'
 import type { Track } from './track'
 
@@ -269,6 +269,13 @@ export class GlobeScene {
     this.cameraFrame = null
   }
 
+  /** Stop following and put the camera back over the whole Earth. */
+  showEarth(): void {
+    this.tracking = null
+    this.cameraFrame = null
+    this.home = true
+  }
+
   get followed(): number | null {
     return this.tracking
   }
@@ -511,8 +518,7 @@ export class GlobeScene {
   /** Lines just above the ellipsoid, high enough that no chord dips under it. */
   private groundLines(lines: number[][][], c: Cesium.Color, width: number): Cesium.PolylineCollection {
     const collection = new Cesium.PolylineCollection()
-    for (const line of lines) {
-      if (line.length < 2) continue
+    for (const line of lines.flatMap(splitAtSeams)) {
       collection.add({
         positions: Cesium.Cartesian3.fromDegreesArrayHeights(densify(line).flatMap(([lon, lat]) => [lon, lat, LINE_HEIGHT_M])),
         width,

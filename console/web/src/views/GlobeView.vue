@@ -4,14 +4,17 @@ import {
   CircleAlert,
   Crosshair,
   LoaderCircle,
+  LocateFixed,
   PanelRightClose,
   PanelRightOpen,
   Pause,
   Play,
   Radio,
+  Search,
   SkipBack,
+  X,
 } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import RicPlot from '@/components/globe/RicPlot.vue'
 import { apply, geodetic, norm } from '@/globe/math'
@@ -127,6 +130,16 @@ function release(): void {
   followed.value = null
   scene.value?.release()
   dirty = true
+}
+
+/** Back to the selected spacecraft, or to the whole Earth when none is selected. */
+function recenter(): void {
+  if (selected.value !== null) follow(selected.value)
+  else {
+    followed.value = null
+    scene.value?.showEarth()
+    dirty = true
+  }
 }
 
 // ---- time -----------------------------------------------------------------------------
@@ -259,6 +272,7 @@ function onKey(event: KeyboardEvent): void {
     event.preventDefault()
     togglePlay()
   } else if (event.key === 'Escape') release()
+  else if (event.key === 'c') recenter()
 }
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
@@ -284,7 +298,29 @@ const rows = computed(() => {
     }
   })
 })
+const query = ref('')
+const visibleRows = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  return q ? rows.value.filter((r) => r.name.toLowerCase().includes(q)) : rows.value
+})
+const list = ref<HTMLElement | null>(null)
+
+function followFirstMatch(): void {
+  const first = visibleRows.value[0]
+  if (first) follow(first.index)
+}
+
+watch(selected, async (index) => {
+  await nextTick()
+  list.value?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: 'nearest' })
+})
+
 const reference = computed(() => selected.value ?? 0)
+const recenterLabel = computed(() => {
+  const names = track.value?.header.spacecraft ?? []
+  if (selected.value !== null) return `Recenter on ${names[selected.value]}`
+  return options.frame === 'ric' ? `Recenter on ${names[reference.value]}` : 'Recenter on the Earth'
+})
 const elapsed = computed(() => formatElapsed(slowT.value))
 const calendar = computed(() => epochLabel(track.value?.header.epoch ?? null, slowT.value))
 const title = computed(() => track.value?.header.scenario ?? props.name ?? props.id ?? '')
@@ -318,6 +354,15 @@ const fmt = (n: number, digits = 1) => n.toFixed(digits)
         <span v-if="calendar" class="faint">{{ calendar }}</span>
       </div>
       <button
+        v-if="hasSamples"
+        class="btn btn-ghost btn-icon"
+        :aria-label="recenterLabel"
+        :title="`${recenterLabel} (C)`"
+        @click="recenter"
+      >
+        <LocateFixed />
+      </button>
+      <button
         class="btn btn-ghost btn-icon"
         :aria-label="panelOpen ? 'Hide the panel' : 'Show the panel'"
         @click="panelOpen = !panelOpen"
@@ -337,11 +382,28 @@ const fmt = (n: number, digits = 1) => n.toFixed(digits)
 
     <aside v-if="panelOpen && track" class="panel glass">
       <section>
-        <div class="panel-title">Spacecraft</div>
-        <ul class="craft">
+        <div class="panel-title">
+          Spacecraft
+          <span v-if="query" class="faint count">{{ visibleRows.length }} of {{ rows.length }}</span>
+        </div>
+        <label class="search">
+          <Search />
+          <input
+            v-model="query"
+            type="search"
+            placeholder="Find a spacecraft"
+            aria-label="Find a spacecraft"
+            @keydown.enter="followFirstMatch"
+            @keydown.esc.stop="query = ''"
+          />
+          <button v-if="query" class="clear" aria-label="Clear the search" @click="query = ''"><X /></button>
+        </label>
+        <ul ref="list" class="craft" aria-label="Spacecraft">
+          <li v-if="!visibleRows.length" class="none faint">No spacecraft match “{{ query }}”.</li>
           <li
-            v-for="r in rows"
+            v-for="r in visibleRows"
             :key="r.index"
+            :data-index="r.index"
             :class="{ on: selected === r.index }"
             tabindex="0"
             @click="select(r.index)"
@@ -366,7 +428,9 @@ const fmt = (n: number, digits = 1) => n.toFixed(digits)
             </button>
           </li>
         </ul>
-        <p class="hint faint">Click to select, double-click to follow. Esc stops following.</p>
+        <p class="hint faint">
+          Click to select, double-click to follow; click empty space to clear. Esc stops following, C recenters.
+        </p>
       </section>
 
       <section>
@@ -552,13 +616,86 @@ h1 {
   flex-direction: column;
   gap: var(--space-2);
 }
+.count {
+  float: right;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.search > svg {
+  position: absolute;
+  left: 9px;
+  width: 14px;
+  height: 14px;
+  color: #9aa3b8;
+  pointer-events: none;
+}
+.search input {
+  width: 100%;
+  height: 30px;
+  padding: 0 28px 0 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+}
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+.search input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus);
+}
+.search .clear {
+  position: absolute;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: #9aa3b8;
+  cursor: pointer;
+}
+.search .clear:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+.search .clear svg {
+  width: 13px;
+  height: 13px;
+}
 .craft {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 2px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  max-height: 248px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: var(--radius-sm);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+.craft li.none {
+  cursor: default;
+  font-size: 12px;
+}
+.craft li.none:hover {
+  background: none;
 }
 .craft li {
   display: flex;
