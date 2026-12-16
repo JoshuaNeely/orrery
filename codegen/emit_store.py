@@ -66,8 +66,8 @@ class StoreDoorError(ValueError):
     """Raised when a scenario's store configuration is invalid."""
 
 
-#: Maximum file count the flight store index holds (BSK_LINK_STORE_LEDGER_MAX).
-LEDGER_REACH = 512
+#: Maximum file count the flight store index holds (BSK_LINK_STORE_INDEX_MAX).
+STORE_INDEX_MAX = 512
 
 
 def store_rows(
@@ -98,10 +98,10 @@ def store_rows(
                 f"{scenario.name}: store {vehicle}/{payload} is not sized "
                 f"({nbytes} bytes, {nfiles} files)"
             )
-        if nfiles > LEDGER_REACH:
+        if nfiles > STORE_INDEX_MAX:
             raise StoreDoorError(
                 f"{scenario.name}: store {vehicle}/{payload} claims {nfiles} "
-                f"files; the onboard ledger indexes {LEDGER_REACH} - a recorder "
+                f"files; the onboard index holds {STORE_INDEX_MAX} - a recorder "
                 "beyond its own index cannot honor its bounds"
             )
         rows.append((vehicle, payload, nbytes, nfiles))

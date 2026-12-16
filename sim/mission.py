@@ -452,7 +452,7 @@ def f_command_door(m: Mission) -> None:
         m.record(
             "command door",
             False,
-            "the craft never answered with its count ledger",
+            "the craft never answered with its count log",
             "without a baseline row nothing here can be graded",
         )
         return
@@ -652,7 +652,7 @@ def f_scope(m: Mission) -> None:
     m.record(
         "scope",
         ok,
-        f"plant declares {declared}, console names {sorted(named) or 'chief by table'}, "
+        f"sim declares {declared}, console names {sorted(named) or 'chief by table'}, "
         f"camera ids seen on the wire={sorted(cams) or 'none'}",
         "" if ok else f"a second vehicle appeared: {named}",
     )
@@ -745,7 +745,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     if not args.container:
-        print("sim.mission: --container is required (scripts/mission.sh raises the plant)")
+        print("sim.mission: --container is required (scripts/mission.sh raises the simulation)")
         return 2
 
     m = Mission(args.container, out, args.runtime)

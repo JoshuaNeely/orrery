@@ -49,7 +49,7 @@ run_cli setpassword >/dev/null 2>&1 || true
 
 # Always unload then load: a same-version load skips plugin.txt reprocessing.
 # Bump GEM_VERSION whenever plugin.txt or the generated defs change.
-GEM_VERSION=0.1.42
+GEM_VERSION=0.1.43
 rm -f "$REPO/cosmos_plugin"/openc3-cosmos-orrery-*.gem \
       # an old gem here would be bundled into the new one
 docker run --rm -v "$REPO/cosmos_plugin:/p" --user "$(id -u):$(id -g)" ruby:3.4-slim \

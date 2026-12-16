@@ -32,7 +32,7 @@ def test_a_loaded_plugin_must_be_SERVING_before_the_script_says_loaded() -> None
     assert "SERVING" in tail, "the closing sentence says loaded without saying served"
 
 
-def test_the_crash_and_the_lie_still_refuse() -> None:
+def test_the_crash_and_the_bad_value_still_refuse() -> None:
     """The script checks for a crash backtrace and a stale registry message."""
     text = STACK.read_text(encoding="utf-8")
     assert "in '<main>'" in text, "the crash signature check is gone"

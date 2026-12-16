@@ -8,7 +8,7 @@
 # At 0.1 s a T+0.3 ATS tag lands exactly three frames later.
 
 [simulation]
-name = "sub-second capability plant"
+name = "sub-second capability sim"
 duration = 90.0
 
 [simulation.dt]

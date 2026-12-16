@@ -86,7 +86,7 @@ export_env() {
     for _fact in "${FLEET[@]}"; do
         read -r _name _inst _b _u _s _c <<<"$_fact"
         _var="$(tr '[:lower:]' '[:upper:]' <<<"$_name")"
-        export "${_var}_LINK_GATE_FILE=/work/state/plants/${STEM}/${_name}/link_gate"
+        export "${_var}_LINK_GATE_FILE=/work/state/sims/${STEM}/${_name}/link_gate"
         # compose mounts this build at the same container path for every vehicle
         export "ORRERY_PLANE_${_var}=$REPO/cfs_mission/mission/build-$_name"
         _names+="$_name "
@@ -355,12 +355,12 @@ fleet_down() {
     # Remove per-vehicle startup tables so a later boot cannot pick up a stale one.
     rm -f cfs_mission/mission/build*/exe/cpu1/cf/cfe_es_startup.*.scr 2>/dev/null || true
     # Remove contact-gate bypass flags so the next run enforces contact.
-    if [ -d "$REPO/state/plants" ]; then
+    if [ -d "$REPO/state/sims" ]; then
         local swept
-        swept="$(find "$REPO/state/plants" -name link_gate -type f 2>/dev/null || true)"
+        swept="$(find "$REPO/state/sims" -name link_gate -type f 2>/dev/null || true)"
         if [ -n "$swept" ]; then
-            find "$REPO/state/plants" -name link_gate -type f -delete
-            echo "[down] swept link-gate flag files (the next plant enforces):" >&2
+            find "$REPO/state/sims" -name link_gate -type f -delete
+            echo "[down] swept link-gate flag files (the next sim enforces):" >&2
             printf '         %s\n' $swept >&2
         fi
     fi
@@ -382,7 +382,7 @@ scenario_status() {
     echo "== $SCENARIO: ${#FLEET[@]} vehicles, world: $world =="
     for fact in "${FLEET[@]}"; do
         read -r name _x <<<"$fact"
-        flag="$REPO/state/plants/$STEM/$name/link_gate"
+        flag="$REPO/state/sims/$STEM/$name/link_gate"
         if [ -f "$flag" ]; then
             gate="$(head -1 "$flag") ($(sed -n '2p' "$flag"))"
         else
@@ -402,7 +402,7 @@ flight_news() {
     # Show the newest flight record for this scenario (named by finish time).
     local newest
     newest="$(ls -1d "$STATE_DIR"/flights/"${STEM}"-*/ 2>/dev/null | tail -1 || true)"
-    [ -n "$newest" ] || { echo "    no receipt: this plant has never finished a flight here"; return 0; }
+    [ -n "$newest" ] || { echo "    no receipt: this sim has never finished a flight here"; return 0; }
     uv run python -m sim.flight_receipt --show "${newest%/}" 2>/dev/null ||
         echo "    receipt unreadable: ${newest%/}"
 }
@@ -417,7 +417,7 @@ scenario_from_world() {
         /work/*) SCENARIO="$REPO/${declared#/work/}" ;;
         /state/*) SCENARIO="$STATE_DIR/${declared#/state/}" ;;
         *)
-            echo "fleet.sh wait: no flying world to name a plant - say which scenario ended" >&2
+            echo "fleet.sh wait: no flying world to name a simulation - say which scenario ended" >&2
             exit 2
             ;;
     esac
@@ -462,7 +462,7 @@ scenario_run() {
 }
 
 # Scenario stem of the running world, from ORRERY_SCENARIO or, for single-vehicle
-# benches, from ORRERY_LINK_GATE_FILE (/work/state/plants/<stem>/<vehicle>/link_gate).
+# benches, from ORRERY_LINK_GATE_FILE (/work/state/sims/<stem>/<vehicle>/link_gate).
 running_stem() {
     local line
     line="$($RUNTIME inspect orrery-world --format '{{range .Config.Env}}{{println .}}{{end}}' \
@@ -515,7 +515,7 @@ link_gate() {
     esac
     local stem
     stem="$(running_stem)" || {
-        echo "fleet.sh link-gate: no running plant (orrery-world is not up);" >&2
+        echo "fleet.sh link-gate: no running sim (orrery-world is not up);" >&2
         echo "                  the bypass is a live-fleet act by design" >&2
         exit 2
     }
@@ -529,7 +529,7 @@ link_gate() {
     local who flag
     who="$(whoami)@$(hostname) $(date -Is)"
     for name in "${names[@]}"; do
-        flag="$REPO/state/plants/$stem/$name/link_gate"
+        flag="$REPO/state/sims/$stem/$name/link_gate"
         mkdir -p "$(dirname "$flag")"
         {
             printf '%s\n' "$state"

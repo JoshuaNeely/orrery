@@ -67,7 +67,7 @@ def test_a_stranger_gains_exactly_chiefs_shape(tmp_path: Path) -> None:
     for gen_name, ref_name in (("sparrow", "chief"), ("truth-sparrow", "truth-chief")):
         gen, ref = services[gen_name], hand["services"][ref_name]
         assert set(gen) == set(ref), f"{gen_name}: service keys diverged from {ref_name}"
-        assert set(gen["environment"]) == set(ref["environment"]), f"{gen_name}: env law diverged"
+        assert set(gen["environment"]) == set(ref["environment"]), f"{gen_name}: env rule diverged"
         for key in sorted(set(gen["environment"])):
             # Compare literal values; skip ones interpolated from the launcher's environment.
             mine, theirs = str(gen["environment"][key]), str(ref["environment"][key])
@@ -129,7 +129,7 @@ def test_the_cli_is_a_door_not_a_crash(tmp_path: Path, capsys: pytest.CaptureFix
     assert "machinery" in capsys.readouterr().err
 
 
-def test_a_stranger_alone_still_flies_the_law(tmp_path: Path) -> None:
+def test_a_stranger_alone_still_flies_the_controller(tmp_path: Path) -> None:
     """A single added vehicle is a legal fleet: overlay written, no refusals."""
     scen = _scenario(tmp_path, "sparrow")
     strangers = unknown(scenario_vehicles(scen))

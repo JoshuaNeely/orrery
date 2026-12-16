@@ -32,7 +32,7 @@ from sim.gaze import (
 )
 
 REPO = Path(__file__).resolve().parents[1]
-PLANT = REPO / "sim/scenarios" / "lunar_pair.toml"
+SIM = REPO / "sim/scenarios" / "lunar_pair.toml"
 
 #: Separation band and minimum swing declared by the scenario.
 BAND_LO_KM, BAND_HI_KM = 2.5, 6.0
@@ -40,7 +40,7 @@ SWING_MIN_KM = 2.0  # the separation opens from 2.9 km to 5.6 km
 
 #: Half the camera's declared field of view, in degrees, read from the scenario.
 HALF_FIELD_DEG = math.degrees(
-    float(tomllib.loads(PLANT.read_text(encoding="utf-8"))["camera"][0]["field_of_view"]) / 2.0
+    float(tomllib.loads(SIM.read_text(encoding="utf-8"))["camera"][0]["field_of_view"]) / 2.0
 )
 
 #: Bracket around the Moon's 363 300-405 500 km Earth range.
@@ -86,7 +86,7 @@ def variant(
     ``rate`` replaces both integration rates; ``epoch`` replaces the declared epoch,
     which moves the ephemeris Sun.
     """
-    text = world_only(PLANT.read_text(encoding="utf-8"))
+    text = world_only(SIM.read_text(encoding="utf-8"))
     if rate:
         text = text.replace("dynamics = 0.1\nfsw = 1.0", f"dynamics = {rate}\nfsw = {rate}")
     if not moon:
@@ -214,9 +214,9 @@ def test_the_world_names_three_bodies_and_a_written_sun_vector() -> None:
     Only bodies in ``[[world.gravities]]`` get an ephemeris sun message. The fallback vector is the
     kernel answer at the declared epoch, 1.35 deg off inertial -X, where the array normals point.
     """
-    doc = tomllib.loads(PLANT.read_text(encoding="utf-8"))
+    doc = tomllib.loads(SIM.read_text(encoding="utf-8"))
     world = doc["world"]
-    assert world["spice"]["enabled"] is True, "this plant's whole subject is ephemerides"
+    assert world["spice"]["enabled"] is True, "this simulation's whole subject is ephemerides"
     assert world["epoch"].startswith("2026-09-22"), (
         f"declared epoch {world['epoch']!r}: the date is what puts the ephemeris sun on the "
         "arrays' own axis and this arc out of Earth's shadow (see the shadow test)"
@@ -254,10 +254,10 @@ def test_the_sun_the_world_runs_on_is_the_kernels_one(tmp_path: Path) -> None:
     swept = math.degrees(math.acos(np.clip(float(dirs["2026-03-20"] @ dirs["2026-09-22"]), -1, 1)))
     assert swept > 150.0, (
         f"the sun moved only {swept:.1f} deg between epochs six months apart: a fixed vector "
-        "would move none, and the plant would be running on the fallback"
+        "would move none, and the simulation would be running on the fallback"
     )
     # The declared fallback agrees with the ephemeris at the declared epoch.
-    declared = np.asarray(tomllib.loads(PLANT.read_text())["world"]["sun"]["position"], dtype=float)
+    declared = np.asarray(tomllib.loads(SIM.read_text())["world"]["sun"]["position"], dtype=float)
     cos_agree = float(declared @ dirs["2026-09-22"] / np.linalg.norm(declared))
     agree = math.degrees(math.acos(np.clip(cos_agree, -1.0, 1.0)))
     assert agree < 2.0, f"the declared fallback is {agree:.1f} deg from the live sun at that epoch"
@@ -304,7 +304,7 @@ def test_the_pair_is_still_bound_ten_days_later(tmp_path: Path) -> None:
 # --- the pointing ----------------------------------------------------------
 
 
-def test_a_fixed_attitude_loses_the_sister_in_seconds(tmp_path: Path) -> None:
+def test_a_fixed_attitude_loses_the_other_vehicle_in_seconds(tmp_path: Path) -> None:
     """With a fixed attitude, chief leaves deputy's half-field within 5 s.
 
     The line of sight turns about 0.06 deg/s at 2.8 km, so pointing must engage at t=0.
@@ -316,16 +316,16 @@ def test_a_fixed_attitude_loses_the_sister_in_seconds(tmp_path: Path) -> None:
     left = next((t for (t, _), e in zip(rows, errs, strict=True) if e > HALF_FIELD_DEG), None)
     assert left is not None, (
         f"the bearing never left the {HALF_FIELD_DEG:.3f} deg half-field: this pass "
-        "does not need a staring rule, and the plant says it does"
+        "does not need a staring controller, and the simulation says it does"
     )
     assert left <= 5.0, f"chief left the field at t={left:.0f} s, not inside the first 5 s"
     assert max(errs) > 10.0, (
         f"the bearing only moved {max(errs):.1f} deg from the declared frame: this pass "
-        "is too slow to need a staring rule, and the plant says it needs one"
+        "is too slow to need a staring controller, and the simulation says it needs one"
     )
 
 
-def test_the_stare_holds_the_sister_once_her_rate_is_built(tmp_path: Path) -> None:
+def test_the_stare_holds_the_other_vehicle_once_its_rate_is_built(tmp_path: Path) -> None:
     """Pointing control keeps chief within 0.05 deg after 60 s and bounds the initial transient.
 
     Deputy starts at zero rate, so the error peaks near 0.3 deg at t=12 s and recovers by t=16 s.
@@ -345,7 +345,7 @@ def test_the_stare_holds_the_sister_once_her_rate_is_built(tmp_path: Path) -> No
         f"the settled stare let the bearing reach {max(settled):.3f} deg of a "
         f"{HALF_FIELD_DEG:.3f} deg half-field"
     )
-    assert TORQUE_MAX == 2.0, "the law's ceiling must match the plant's wheel torque"
+    assert TORQUE_MAX == 2.0, "the controller's ceiling must match the simulation's wheel torque"
 
 
 # --- the sun and the shadow ------------------------------------------------
@@ -395,7 +395,7 @@ def test_the_declared_epoch_keeps_the_pair_in_sunlight_and_earning(tmp_path: Pat
     """
     lit, watts, dark = _flight_light(tmp_path)
     assert lit == pytest.approx(1.0), f"the pair entered Earth's shadow: min shadow {lit}"
-    assert watts > 700.0, f"an array earned only {watts:.0f} W; the plant says 756 W"
+    assert watts > 700.0, f"an array earned only {watts:.0f} W; the simulation says 756 W"
     assert dark == 0.0, f"{dark:.0%} of the flight was dark"
 
     _, march_watts, march_dark = _flight_light(tmp_path, epoch="2026-03-20 00:00:00.0 TDB")
@@ -413,9 +413,9 @@ def test_the_lens_looks_where_the_rule_points() -> None:
 
     Checked on the axis rather than the MRP literal, so an equivalent rotation passes.
     """
-    doc = tomllib.loads(PLANT.read_text(encoding="utf-8"))
+    doc = tomllib.loads(SIM.read_text(encoding="utf-8"))
     cams = doc["camera"]
-    assert len(cams) == 1, "this plant's witness is one lens on the gazing vehicle"
+    assert len(cams) == 1, "this simulation's witness is one lens on the gazing vehicle"
     cam = cams[0]
     assert cam["parent"] == "deputy", "the camera must ride the vehicle the rule steers"
     view = q_to_matrix(mrp_to_q(cam["sigma_CB"])) @ np.array([0.0, 0.0, 1.0])

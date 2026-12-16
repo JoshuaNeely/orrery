@@ -274,14 +274,14 @@ def main(argv: list[str] | None = None) -> int:
                 last_cs = state
             elif msgid == store_model.msgid:
                 store_seen += 1
-                ledger = CamStorage(pkt, store_model)
+                index = CamStorage(pkt, store_model)
                 if last_store is None or (
-                    ledger.files_stored,
-                    ledger.captures_lost,
-                    ledger.files_evicted,
+                    index.files_stored,
+                    index.captures_lost,
+                    index.files_evicted,
                 ) != (last_store.files_stored, last_store.captures_lost, last_store.files_evicted):
-                    print(f"t={now:5.1f}s {ledger}")
-                last_store = ledger
+                    print(f"t={now:5.1f}s {index}")
+                last_store = index
     finally:
         client.close()
 
@@ -307,7 +307,7 @@ def main(argv: list[str] | None = None) -> int:
         # CamState.recorded, CamStorage and CAM_HK must all show it.
         keys = []
         if last_store is None:
-            reasons.append("no CamStorage frame ever arrived: the ledger is deaf")
+            reasons.append("no CamStorage frame ever arrived: the index is deaf")
         if last_hk is None:
             reasons.append("no CAM_HK ever arrived: the four-number report is deaf")
         if last_cs is not None and last_cs.frames_recorded < 1:
@@ -316,13 +316,13 @@ def main(argv: list[str] | None = None) -> int:
             if last_store.files_stored < 1:
                 reasons.append("no image file completed under /cf/img")
             if last_store.bytes_stored < 1:
-                reasons.append("the ledger counted a file with no bytes")
+                reasons.append("the index counted a file with no bytes")
         if last_hk is not None:
             if last_hk.recorded < 1:
                 reasons.append(f"CAM_HK recorded stuck at {last_hk.recorded}")
             if last_store is not None and last_hk.stored != last_store.files_stored:
                 reasons.append(
-                    f"CAM_HK stored={last_hk.stored} disagrees with the ledger "
+                    f"CAM_HK stored={last_hk.stored} disagrees with the index "
                     f"{last_store.files_stored}"
                 )
             if last_hk.transferred != 0:
@@ -334,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
         # The scenario sizes a tiny recorder: files must be stored, the capacity
         # must refuse captures, and with no transfers nothing may be evicted or acked.
         if last_store is None:
-            reasons.append("no CamStorage frame ever arrived: the ledger is deaf")
+            reasons.append("no CamStorage frame ever arrived: the index is deaf")
         else:
             print(f"final recorder: {last_store.recorder_str()}")
             if last_store.state == 3:
@@ -349,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if last_store.files_stored < 1:
                 reasons.append(
-                    "not one file landed: the outlet was closed, the law was never tested"
+                    "not one file landed: the outlet was closed, the store was never tested"
                 )
             if last_store.captures_lost < 1:
                 reasons.append(
@@ -377,12 +377,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if last_hk is None:
                 reasons.append(
-                    "no CAM_HK ever arrived: no housekeeping to cross-check the ledger against"
+                    "no CAM_HK ever arrived: no housekeeping to cross-check the index against"
                 )
             elif last_store is not None:
                 if last_hk.stored != last_store.files_stored:
                     reasons.append(
-                        f"CAM_HK stored={last_hk.stored} disagrees with the ledger "
+                        f"CAM_HK stored={last_hk.stored} disagrees with the index "
                         f"{last_store.files_stored}"
                     )
                 if last_hk.transferred != 0:
@@ -402,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
         # Two triggers sent, two captures delivered, two files stored, and nothing else.
         # A trigger on a closed shutter must leave it closed.
         if last_cs is None or last_store is None or last_hk is None:
-            reasons.append("the pulse leg went deaf on the device, ledger, or HK view")
+            reasons.append("the pulse leg went deaf on the device, index, or HK view")
         else:
             if last_hk.snapshots_cmd != 2:
                 reasons.append(f"the leg sent 2 pulses; CAM_HK counted {last_hk.snapshots_cmd}")
@@ -418,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if last_cs.shutter != 0:
                 reasons.append(
-                    "the closed-leg pulse left the shutter open: the restore is law, not courtesy"
+                    "the closed-leg pulse left the shutter open: the restore is required"
                 )
         verdict = "CAM SNAP OK" if not reasons else "CAM SNAP FAILED"
     elif args.mode == "twins":

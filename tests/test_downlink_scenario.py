@@ -126,7 +126,7 @@ def test_the_pass_this_file_declares_fits_inside_its_horizon(flight: Flight) -> 
         "cannot show a queue waiting on a horizon"
     )
     assert not flight.visible[-1], (
-        "the site is still up when the flight ends: the horizon never closed, so a ledger "
+        "the site is still up when the flight ends: the horizon never closed, so a log "
         "that stops moving proves nothing about loss of signal"
     )
     peak = max(flight.elevation_deg)
@@ -183,12 +183,12 @@ def test_the_book_closes_while_the_site_is_still_up(flight: Flight) -> None:
     )
 
 
-def test_the_ledger_obeys_the_policy_the_frame_names(flight: Flight) -> None:
+def test_the_log_obeys_the_policy_the_frame_names(flight: Flight) -> None:
     """Under ``DELIVERED ONLY``, cumulative removed bits equal cumulative delivered bits."""
     for index, frame in enumerate(flight.frames):
         assert frame.removal_policy == 1, (
             f"the frame at {flight.times[index]:.1f} s names policy {frame.removal_policy}, "
-            "not DELIVERED ONLY: these seats read the counter pair under that law"
+            "not DELIVERED ONLY: these seats read the counter pair under that rule"
         )
         assert frame.cumulative_removed_bits == pytest.approx(
             frame.cumulative_delivered_bits, rel=1.0e-12, abs=1.0e-9
@@ -217,7 +217,7 @@ def test_the_frame_is_the_drains_own_book(flight: Flight) -> None:
         assert frame.sim_time_s == pytest.approx(flight.times[index], abs=1.0e-9)
         assert frame.frame == index + 1, (
             f"the frame at {flight.times[index]:.1f} s carries frame counter {frame.frame}, "
-            "not the step it was packed on: a ledger row that cannot be placed in time cannot "
+            "not the step it was packed on: a log row that cannot be placed in time cannot "
             "be lined up with the contact row that explains it"
         )
         assert frame.bit_rate_request_bps == pytest.approx(flight.ask_bps[index], rel=1.0e-12)

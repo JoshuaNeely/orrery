@@ -7,7 +7,7 @@
 # force; any in-plane axis up to 5 N per component is achievable.
 
 [simulation]
-name = "burn bench plant"
+name = "burn bench sim"
 duration = 120.0
 
 [simulation.dt]

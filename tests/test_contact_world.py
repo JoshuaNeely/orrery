@@ -109,15 +109,15 @@ def verdict_msgs(ctx: Any, vehicle_name: str) -> list[Any]:  # noqa: ANN401
     return [msg for (_, veh), msg in ctx.ground_access_msgs.items() if veh == vehicle_name]
 
 
-class TestAbsenceLaw:
+class TestAbsenceRule:
     """A vehicle with no ground station publishes no contact frame."""
 
     def test_no_reference_no_frame_no_claim(self) -> None:
         """No access messages, no CONTACTSTATE observer, and no equipment bit."""
         body, ctx = fly_first_vehicle(doc([vehicle("sc1", 0.0, [])]))
         assert verdict_msgs(ctx, "sc1") == []
-        assert body.has_plant_contact is False
-        observers = fz.plant_observers(body, lambda: (0.0, 0))
+        assert body.has_sim_contact is False
+        observers = fz.sim_observers(body, lambda: (0.0, 0))
         assert "CONTACTSTATE" not in observers
         assert body.declared_fit() & fit_bit("contact") == 0
 
@@ -128,7 +128,7 @@ class TestVerdict:
     def test_overhead_station_reads_near_nadir(self) -> None:
         """Directly overhead: visible, elevation near 90 deg, range near altitude."""
         body, _ = fly_first_vehicle(doc([vehicle("sc1", 0.0, ["site"])], [station("site", 0.0)]))
-        assert body.has_plant_contact is True
+        assert body.has_sim_contact is True
         assert body.declared_fit() & fit_bit("contact") != 0
         frame = decode_contact_state(body.contact_state_bytes(1.0, 1))
         assert frame.visible == 1

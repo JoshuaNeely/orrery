@@ -55,7 +55,7 @@ def _interface_block(text: str, name: str) -> str:
     return rest[:end]
 
 
-def test_the_stamp_is_the_yards_byte_law() -> None:
+def test_the_stamp_follows_the_byte_rule() -> None:
     """The plugin stamper and `gcc_link` produce identical bytes for the golden vectors."""
     mod = _plugin_module()
     assert mod.TAG_NIBBLE == gcc_link.TAG_NIBBLE
@@ -65,7 +65,7 @@ def test_the_stamp_is_the_yards_byte_law() -> None:
         assert mod.stamp(counter) == wire, f"count {counter}: station and yard stamp differently"
 
 
-def test_the_constants_are_one_law_in_three_languages() -> None:
+def test_the_constants_are_one_rule_in_three_languages() -> None:
     """C, orrery and plugin share the window width, tag and prefix size."""
 
     def _define(text: str, name: str) -> int:
@@ -102,7 +102,7 @@ def test_the_stamper_is_last_on_both_vehicles_and_absent_elsewhere() -> None:
     for name in ("TRUTH_CHIEF_INT", "TRUTH_DEPUTY_INT"):
         block = _interface_block(text, name)
         assert "gcc_stamp_protocol" not in block, (
-            f"{name}: the truth stream speaks a different framing law; the vehicle's "
+            f"{name}: the truth stream speaks a different framing rule; the vehicle's "
             "peel site for it does not strip a tag, so stamping there corrupts frames"
         )
 
@@ -127,7 +127,7 @@ def test_the_counter_moves_as_the_vehicle_models_it() -> None:
 
     p.counter = mod.GCC_MAX
     again, _ = p.write_data(b"\x00")
-    assert again[:4] == gcc_link.stamp(0), "wrap must land on 0, the law's own behaviour"
+    assert again[:4] == gcc_link.stamp(0), "wrap must land on 0, the rule's own behaviour"
 
     assert p.protocol_cmd("GCC_SYNC", 41) is True
     frame, _ = p.write_data(b"\x00")

@@ -21,10 +21,10 @@ DB_NAME = "orrery"
 __all__ = [
     "BurnCommand",
     "ContactState",
+    "ControlModeCommand",
     "DownlinkState",
     "FitManifest",
     "HingeState",
-    "LawCommand",
     "NavState",
     "OnboardState",
     "OpNavState",
@@ -38,7 +38,7 @@ __all__ = [
     "decode_downlink_state",
     "decode_fit_manifest",
     "decode_hinge_state",
-    "decode_law_command",
+    "decode_mode_command",
     "decode_nav_state",
     "decode_onboard_state",
     "decode_opnav_state",
@@ -49,7 +49,7 @@ __all__ = [
     "encode_burn_command",
     "encode_container",
     "encode_fit_manifest",
-    "encode_law_command",
+    "encode_mode_command",
     "encode_sensor_frame",
     "encode_truth_state",
     "entry",
@@ -642,38 +642,38 @@ def encode_burn_command(
 
 
 @dataclass(frozen=True)
-class LawCommand:
-    """A decoded ``BSK_LINK/LawCommand`` frame: a control-mode ownership change.
+class ControlModeCommand:
+    """A decoded ``BSK_LINK/ControlModeCommand`` frame: a control-mode ownership change.
 
-    ``law`` is 1 pointing (wheels) or 2 station-keeping (thrusters); ``owner`` is
+    ``mode`` is 1 pointing (wheels) or 2 station-keeping (thrusters); ``owner`` is
     1 onboard controller or 2 ground. The simulation reports refusals on its mode row.
     """
 
     sim_time_s: float
     frame: int
-    law: int
+    mode: int
     owner: int
 
 
-def decode_law_command(payload: bytes) -> LawCommand:
-    """Decode the body of a ``BSK_LINK/LawCommand`` frame."""
+def decode_mode_command(payload: bytes) -> ControlModeCommand:
+    """Decode the body of a ``BSK_LINK/ControlModeCommand`` frame."""
     lib = _lib()
-    obj = entry("BSK_LINK/LawCommand")(lib.PackedObject(payload))
-    return LawCommand(
+    obj = entry("BSK_LINK/ControlModeCommand")(lib.PackedObject(payload))
+    return ControlModeCommand(
         sim_time_s=float(obj["SimTimeS"]()),
         frame=int(obj["Frame"]()),
-        law=int(obj["Law"]()),
+        mode=int(obj["ControlMode"]()),
         owner=int(obj["Owner"]()),
     )
 
 
-def encode_law_command(sim_time_s: float, frame: int, law: int, owner: int) -> Any:  # noqa: ANN401 - stub-less C extension
-    """Build a packed ``BSK_LINK/LawCommand`` (for tests; ``bsk_link`` sends the real ones)."""
+def encode_mode_command(sim_time_s: float, frame: int, mode: int, owner: int) -> Any:  # noqa: ANN401 - stub-less C extension
+    """Build a packed ``BSK_LINK/ControlModeCommand`` for tests; bsk_link sends the real ones."""
     lib = _lib()
-    obj = entry("BSK_LINK/LawCommand")()
+    obj = entry("BSK_LINK/ControlModeCommand")()
     obj["SimTimeS"] = sim_time_s
     obj["Frame"] = frame
-    obj["Law"] = law
+    obj["ControlMode"] = mode
     obj["Owner"] = owner
     return lib.PackedObject(obj)
 

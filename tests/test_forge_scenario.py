@@ -57,7 +57,7 @@ def _write(tmp_path: Path, body: str) -> Path:
     return path
 
 
-def test_forge_plant_matches_handwritten_plant_bit_for_bit() -> None:
+def test_forge_sim_matches_handwritten_sim_bit_for_bit() -> None:
     """ForgeScenario and DetumbleScenario give the same rate-history digest.
 
     bskforge adds point-mass gravity, which does not affect the hashed attitude rates.
@@ -71,14 +71,14 @@ def test_forge_plant_matches_handwritten_plant_bit_for_bit() -> None:
     hand.run_to(60.0)
     hand_digest = dz.trajectory_sha256(hand.rate_history)
 
-    assert forge_ratio < dz.CONVERGENCE_RATIO, f"forge plant only fell to {forge_ratio:.3%}"
+    assert forge_ratio < dz.CONVERGENCE_RATIO, f"forge sim only fell to {forge_ratio:.3%}"
     assert forge_digest == hand_digest, (
         f"build paths disagree: forge {forge_digest[:16]}... != "
         f"hand-written {hand_digest[:16]}... (effector order? integration? seed?)"
     )
 
 
-def test_forge_plant_is_deterministic_across_runs() -> None:
+def test_forge_sim_is_deterministic_across_runs() -> None:
     """Two runs of the same scenario give the same digest."""
     first = fz.ForgeScenario()
     first.run_to(30.0)
@@ -109,13 +109,13 @@ def test_bskforge_fsw_stack_is_rejected(tmp_path: Path) -> None:
 def test_an_unnamed_fsw_section_is_rejected_by_name(tmp_path: Path) -> None:
     """An FSW section outside orrery's allow-list is refused by name."""
     path = _write(
-        tmp_path, _PLANT_LAW_TOML + '[spacecraft.fsw.desaturation]\ntype = "rwNullSpace"\n'
+        tmp_path, _SIM_CONTROLLER_TOML + '[spacecraft.fsw.desaturation]\ntype = "rwNullSpace"\n'
     )
     with pytest.raises(fz.ForgeError, match=r"\[spacecraft\.fsw\.desaturation\]"):
         fz.ForgeScenario(path)
 
 
-_PLANT_LAW_TOML = (
+_SIM_CONTROLLER_TOML = (
     _MINIMAL_TOML
     + """
 [spacecraft.hub]
@@ -160,17 +160,17 @@ type = "rwMotorTorque"
 )
 
 
-def test_a_declared_control_law_owns_the_wheels(tmp_path: Path) -> None:
+def test_a_declared_controller_owns_the_wheels(tmp_path: Path) -> None:
     """A declared onboard controller owns the wheels; bus torques are counted and refused.
 
     The vehicle turning toward its reference shows the onboard controller is flying it.
     """
-    scenario = fz.ForgeScenario(_write(tmp_path, _PLANT_LAW_TOML))
-    assert scenario.body.plant_laws == {"wheels": "mrpFeedback"}
+    scenario = fz.ForgeScenario(_write(tmp_path, _SIM_CONTROLLER_TOML))
+    assert scenario.body.sim_controllers == {"wheels": "mrpFeedback"}
     scenario.run_to(60.0)
-    assert scenario.body.torque_stats["refused_plant_law"] == 60
+    assert scenario.body.torque_stats["refused_sim_controller"] == 60
     sigma = np.asarray(scenario.body.bundle.sc.scStateOutMsg.read().sigma_BN, dtype=float)
-    assert float(np.linalg.norm(sigma)) < 0.9 * 0.2, "the declared law did not turn the bird"
+    assert float(np.linalg.norm(sigma)) < 0.9 * 0.2, "the declared controller did not turn the bird"
 
 
 def test_bskforge_fsw_estimator_is_allowed(tmp_path: Path) -> None:
@@ -192,7 +192,7 @@ def test_multi_vehicle_scenario_is_rejected(tmp_path: Path) -> None:
         fz.ForgeScenario(path)
 
 
-def test_fake_fsw_closes_the_gate_on_the_forge_plant(forge_ports: dict[str, str]) -> None:
+def test_fake_fsw_closes_the_barrier_on_the_forge_sim(forge_ports: dict[str, str]) -> None:
     """The lockstep barrier on ForgeScenario applies torque N on frame N and zero on ack alone."""
     context = zmq.Context.instance()
     scenario = fz.ForgeScenario(lockstep=True, ack_timeout_s=2.0)
@@ -232,7 +232,7 @@ def test_cli_reports_convergence(capsys: pytest.CaptureFixture[str]) -> None:
 # ---- chief.toml: wheels and sensor suite --------------------------------------
 
 
-def test_wheeled_plant_detumbles_through_the_wheels() -> None:
+def test_wheeled_sim_detumbles_through_the_wheels() -> None:
     """chief.toml detumbles through its reaction wheels and stays deterministic with IMU noise."""
     first = fz.ForgeScenario(ORRERY_TOML)
     start = first.rate_norm()
@@ -247,7 +247,7 @@ def test_wheeled_plant_detumbles_through_the_wheels() -> None:
     second = fz.ForgeScenario(ORRERY_TOML)
     second.run_to(120.0)
     assert fz.trajectory_sha256(first.rate_history) == fz.trajectory_sha256(second.rate_history), (
-        "the plant IMU made the trajectory non-reproducible (seed? scan order?)"
+        "the simulation IMU made the trajectory non-reproducible (seed? scan order?)"
     )
 
 
@@ -266,7 +266,7 @@ def test_wheel_effector_runs_before_the_spacecraft() -> None:
     )
 
 
-def test_plant_imu_is_the_rate_knowledge_when_fitted() -> None:
+def test_sim_imu_is_the_rate_knowledge_when_fitted() -> None:
     """With an IMU in the TOML, the gyro reading is the Basilisk IMU output (truth plus bias)."""
     config = load_scenario(ORRERY_TOML)
     imu = next(s for s in config.spacecraft[0].sensors if s.type == "imuSensor")
@@ -278,7 +278,7 @@ def test_plant_imu_is_the_rate_knowledge_when_fitted() -> None:
     np.testing.assert_allclose(measured_minus_truth, dz.GYRO_BIAS_RADS, atol=1e-6)
 
 
-def test_operations_plant_sees_the_sun_from_boot() -> None:
+def test_operations_sim_sees_the_sun_from_boot() -> None:
     """At boot, css1 sees the +X inertial sun and the star tracker and magnetometer report data."""
     scenario = fz.ForgeScenario(ORRERY_TOML)
     scenario.run_to(1.0)
@@ -314,7 +314,7 @@ def test_a_second_star_tracker_is_refused_not_ignored(tmp_path: Path) -> None:
     path = _write(
         tmp_path, _MINIMAL_TOML + _mount("starTracker", "st1") + _mount("starTracker", "st2")
     )
-    with pytest.raises(fz.ForgeError, match="2 starTracker mounts; the registry law is 1"):
+    with pytest.raises(fz.ForgeError, match="2 starTracker mounts; the registry rule is 1"):
         fz.ForgeScenario(path)
 
 
@@ -329,10 +329,10 @@ def test_a_second_magnetometer_is_refused_not_ignored(tmp_path: Path) -> None:
         fz.ForgeScenario(path)
 
 
-def test_the_fifth_sun_sensor_meets_the_law_the_row_fixes(tmp_path: Path) -> None:
+def test_the_fifth_sun_sensor_meets_the_rule_the_row_fixes(tmp_path: Path) -> None:
     """A fifth coarse sun sensor is refused by the registry limit of 4."""
     path = _write(
         tmp_path, _MINIMAL_TOML + "".join(_mount("coarseSunSensor", f"css{n}") for n in range(1, 6))
     )
-    with pytest.raises(fz.ForgeError, match="5 coarseSunSensor mounts; the registry law is 4"):
+    with pytest.raises(fz.ForgeError, match="5 coarseSunSensor mounts; the registry rule is 4"):
         fz.ForgeScenario(path)

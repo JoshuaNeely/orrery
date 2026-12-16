@@ -10,7 +10,7 @@
 # bodies and epoch come from SPICE kernels, shared with hinge_probe and thermal_probe.
 
 [simulation]
-name = "downlink queue plant"
+name = "downlink queue sim"
 duration = 120.0
 
 [simulation.dt]

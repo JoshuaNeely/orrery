@@ -24,7 +24,7 @@
 /* part: camstate - Camera device state (confirmed shutter, rate, captures, store outlet) */
 #define CFE_MISSION_BSK_LINK_CAM_STATE_TLM_TOPICID 211
 
-/* part: fuel - Fuel tank ledger (the thermodynamic books, on the bus) */
+/* part: fuel - Fuel tank state (the thermodynamic books, on the bus) */
 #define CFE_MISSION_BSK_LINK_FUEL_STATE_TLM_TOPICID 216
 
 /* part: contact - Ground access verdict (the horizon's opinion, on the bus) */
@@ -42,10 +42,10 @@
 /* part: hinge - hinged appendage (one joint's angle and rate, in degrees) */
 #define CFE_MISSION_BSK_LINK_HINGE_STATE_TLM_TOPICID 223
 
-/* part: downlink - downlink queue ledger (bytes waiting, rate moving, counters since t=0) */
+/* part: downlink - downlink queue state (bytes waiting, rate moving, counters since t=0) */
 #define CFE_MISSION_BSK_LINK_DOWNLINK_STATE_TLM_TOPICID 224
 
-/* part: authority - effector authority ledger (who commands each effector, asks vs honoured) */
+/* part: authority - effector authority table (who commands each effector, asks vs honoured) */
 #define CFE_MISSION_BSK_LINK_AUTHORITY_STATE_TLM_TOPICID 226
 
 #endif /* ORRERY_PART_TOPICIDS_H */

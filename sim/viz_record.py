@@ -489,7 +489,7 @@ def main(argv: list[str] | None = None) -> int:
     g = sub.add_parser("grade", help="verify frames, times, span, and motion")
     g.add_argument("recording", type=Path)
     g.add_argument("--duration", type=float, default=None, help="the run's sim window [s]")
-    g.add_argument("--no-manifest", action="store_true", help="skip the sidecar's laws")
+    g.add_argument("--no-manifest", action="store_true", help="skip the sidecar's rules")
     r = sub.add_parser("repair", help="rewrite a tape as conforming records (dropped bodies)")
     r.add_argument("recording", type=Path)
     r.add_argument("--out", type=Path, default=None, help="where to write it (default: in place)")

@@ -31,9 +31,9 @@
 #define FCS_SET_AUTH_APPLY_INF_EID   27 /* staged authority took effect on its stamped frame */
 #define FCS_SET_AUTH_LATE_ERR_EID    28 /* staged authority arrived after its frame */
 #define FCS_SET_AUTH_REJ_ERR_EID     29 /* staged ENABLE refused AT its frame (SAFE, wheels at limit) */
-#define FCS_SET_LAW_STAGED_INF_EID     30 /* control-mode handover staged: enters on its stamped frame */
-#define FCS_SET_LAW_APPLY_INF_EID      31 /* control-mode handover in force from its stamped frame */
-#define FCS_SET_LAW_LATE_ERR_EID       32 /* handover stamp already past when it arrived */
-#define FCS_SET_LAW_TLM_ERR_EID        33 /* handover publish rejected: mode unchanged */
+#define FCS_SET_CONTROL_MODE_STAGED_INF_EID     30 /* control-mode handover staged: enters on its stamped frame */
+#define FCS_SET_CONTROL_MODE_APPLY_INF_EID      31 /* control-mode handover in force from its stamped frame */
+#define FCS_SET_CONTROL_MODE_LATE_ERR_EID       32 /* handover stamp already past when it arrived */
+#define FCS_SET_CONTROL_MODE_TLM_ERR_EID        33 /* handover publish rejected: mode unchanged */
 
 #endif /* FCS_EVENTS_H */

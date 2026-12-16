@@ -37,7 +37,7 @@
 #define BSK_LINK_BURN_TOPIC "BURN"
 
 /** ZMQ topic of a control mode change (egress); each frame is applied exactly once. */
-#define BSK_LINK_LAW_TOPIC "LAW"
+#define BSK_LINK_CONTROL_MODE_TOPIC "MODE"
 
 /* Image bytes arrive on their own sensor-feed topic, sliced into chunks. */
 #define BSK_LINK_IMG_TOPIC      "IMG"
@@ -148,9 +148,9 @@ typedef struct
     uint32 BurnRecvCount;      /* burn frames taken off the bus (1 Hz while open)*/
     uint32 BurnFwdCount;       /* burn frames written to the sim (each = 1 tick) */
     uint32 BurnDropCount;      /* wrong length or egress failed: one tick lost   */
-    uint32 LawRecvCount;       /* mode change frames taken off the bus           */
-    uint32 LawFwdCount;        /* mode changes written to the sim                */
-    uint32 LawDropCount;       /* wrong length or egress failed: change lost     */
+    uint32 ControlModeRecvCount;       /* mode change frames taken off the bus           */
+    uint32 ControlModeFwdCount;        /* mode changes written to the sim                */
+    uint32 ControlModeDropCount;       /* wrong length or egress failed: change lost     */
     /* Reassembly of the sim's IMG chunks into one open /cf/img file. */
     osal_id_t StoreFd;         /* OSAL id of the open .part, UNDEFINED idle    */
     uint64 StoreCam;           /* capture identity of the open stream            */

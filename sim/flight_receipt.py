@@ -139,7 +139,7 @@ def copy_store(runtime: str, container: str, source: str, parent: Path) -> dict[
     }
 
 
-def plant_sha256(path: Path) -> str:
+def sim_sha256(path: Path) -> str:
     """Hash the scenario file so the summary identifies the exact configuration run."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -176,8 +176,8 @@ def collect(
     verdict = verdict_for(facts["exit_code"], closing["markers"])
     payload: dict[str, Any] = {
         "flight": {
-            "plant": str(scenario),
-            "plant_sha256": plant_sha256(scenario) if scenario.is_file() else None,
+            "sim": str(scenario),
+            "sim_sha256": sim_sha256(scenario) if scenario.is_file() else None,
             "declared_duration": facts["declared_duration"],
             "sim_time_s": closing["sim_time_s"],
             "world_id": facts["id"],
@@ -230,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="flight_receipt", description=__doc__.splitlines()[0])
     ap.add_argument("--runtime", default="docker")
     ap.add_argument("--container", default="orrery-world")
-    ap.add_argument("--scenario", type=Path, help="the plant that flew")
+    ap.add_argument("--scenario", type=Path, help="the simulation that flew")
     ap.add_argument("--out", type=Path, help="where this flight's evidence lands")
     ap.add_argument("--show", type=Path, metavar="DIR", help="print a flight from its receipt")
     ap.add_argument("--craft", action="append", default=[], help="craft container (repeatable)")

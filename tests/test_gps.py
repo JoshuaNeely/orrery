@@ -75,10 +75,10 @@ def test_fleet_manifests_fit_receivers() -> None:
     assert (gps.pos_sigma_m, gps.vel_sigma_m_s) == twin["chief"]["gnss"]
 
 
-def test_plant_receiver_is_the_nav_source_when_fitted(tmp_path: Path) -> None:
+def test_sim_receiver_is_the_nav_source_when_fitted(tmp_path: Path) -> None:
     """With a declared receiver, NAVSTATE is the SimpleNav output, noisy but within its clamp."""
     scenario = fz.ForgeScenario(_write(tmp_path, "rx.toml", _receiver_toml("sc1")))
-    assert scenario.body.has_plant_nav
+    assert scenario.body.has_sim_nav
     scenario.run_to(3.0)
     truth = scenario.body.truth()
     state = decode_nav_state(scenario.body.nav_state_bytes(scenario.body.sim_time_s, 0))
@@ -98,8 +98,8 @@ def test_vehicle_without_receiver_streams_no_nav(tmp_path: Path) -> None:
     scenario = fz.ForgeScenario(
         _write(tmp_path, "bare.toml", _MINIMAL_TOML.format(name="sc1", extra=""))
     )
-    assert not scenario.body.has_plant_nav
-    assert "NAVSTATE" not in scenario._rig.channels[0].observers
+    assert not scenario.body.has_sim_nav
+    assert "NAVSTATE" not in scenario._driver.channels[0].observers
 
 
 def test_rename_cannot_redraw_the_receivers_luck(tmp_path: Path) -> None:

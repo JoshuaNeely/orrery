@@ -122,16 +122,16 @@ def test_the_stare_holds_while_the_sightline_turns(tmp_path: Path) -> None:
         world.close()
 
 
-def test_a_named_law_holds_its_effector_and_counts_the_bus(tmp_path: Path) -> None:
+def test_a_named_controller_holds_its_effector_and_counts_the_bus(tmp_path: Path) -> None:
     """Declared control laws own the wheels and nozzles; ground bus torque is refused every step."""
     world = fz.ForgeFleet(_flyable(tmp_path), lockstep=False)
     try:
         chief, deputy = world.bodies
-        assert chief.plant_laws == {"wheels": "mrpFeedback"}
-        assert deputy.plant_laws == {"wheels": "mrpFeedback", "nozzles": "hillFrameRelative"}
+        assert chief.sim_controllers == {"wheels": "mrpFeedback"}
+        assert deputy.sim_controllers == {"wheels": "mrpFeedback", "nozzles": "hillFrameRelative"}
         world.run_to(HORIZON_S)
         for bird, named in ((chief, "chief"), (deputy, "deputy")):
-            refused = bird.torque_stats["refused_plant_law"]
+            refused = bird.torque_stats["refused_sim_controller"]
             assert refused == int(world.sim_time_s), (
                 f"{named} refused the bus torque {refused} times in "
                 f"{world.sim_time_s:.0f} s of flight, not once per tick"
@@ -156,8 +156,12 @@ def test_a_burn_the_ground_sends_is_refused_and_the_tank_untouched(tmp_path: Pat
             )
         )
         stats = deputy.burn_stats
-        assert stats["refused_hold_law"] == 1, f"the hold law refused {stats} as no authority"
-        assert stats["applied"] == 0, "a ground burn flew over a plant that declared a hold law"
+        assert stats["refused_hold_controller"] == 1, (
+            f"the hold controller refused {stats} as no authority"
+        )
+        assert stats["applied"] == 0, (
+            "a ground burn flew over a simulation that declared a hold controller"
+        )
         assert deputy._fuel_remaining() == tank, "a refused burn still spent the tank"
     finally:
         world.close()
@@ -191,7 +195,7 @@ def test_a_flight_sliced_in_two_is_the_same_flight(tmp_path: Path) -> None:
         )
 
 
-def test_a_sister_feels_the_others_inertia(tmp_path: Path) -> None:
+def test_each_vehicle_feels_the_others_inertia(tmp_path: Path) -> None:
     """Changing deputy's inertia changes both vehicles' digests, so the loop is coupled.
 
     Deputy's body-fixed nozzles move it, and chief points at where deputy is.

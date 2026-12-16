@@ -70,7 +70,7 @@ SCREEN AUTO AUTO 1.0
   HORIZONTALBOX
     TBOX "The window (what the craft will obey next)"
       LABELVALUE SAT_DEPUTY GS_TCP_VCC_TLM VCC "last ground count obeyed"
-      LABELVALUE SAT_DEPUTY GS_TCP_VCC_TLM STATION_NEXT "a lawful station would be writing THIS number now"
+      LABELVALUE SAT_DEPUTY GS_TCP_VCC_TLM STATION_NEXT "a valid station would be writing THIS number now"
       LABELVALUE SAT_DEPUTY GS_TCP_VCC_TLM ENFORCEMENT "1 = strict: obey iff gcc == vcc + 1"
       LABELVALUE SAT_DEPUTY GS_TCP_VCC_TLM RESYNCS "re-baselines granted since boot"
       LABELVALUE SAT_DEPUTY GS_TCP_VCC_TLM MET_SECS_AT_BOOT "MET when this boot's window opened"

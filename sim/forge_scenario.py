@@ -33,7 +33,13 @@ from sim.detumble_scenario import (
     GYRO_NOISE_SIGMA_RADS,
     KP_RADS,
 )
-from sim.eds_link import BurnCommand, CamConfig, LawCommand, encode_container, encode_fit_manifest
+from sim.eds_link import (
+    BurnCommand,
+    CamConfig,
+    ControlModeCommand,
+    encode_container,
+    encode_fit_manifest,
+)
 from sim.fleet import (
     add_link_args,
     resolve_endpoints,
@@ -45,8 +51,8 @@ from sim.gaze import gaze_wrap
 from sim.lockstep import (
     ACK_TIMEOUT_S,
     LockStalled,
-    LockstepRig,
-    RigChannel,
+    LockstepChannel,
+    LockstepDriver,
     Truth,
     bind_link,
     install_stop_handlers,
@@ -63,11 +69,11 @@ from sim.parts import (
     frame_rows,
     id_rows,
     load_registry,
-    mount_law_violations,
+    mount_rule_violations,
     registry_digest,
 )
 from sim.thruster_alloc import allocate_on_times
-from sim.viz_instruments import PlumeLedger, register_plumes
+from sim.viz_instruments import PlumeTracker, register_plumes
 from sim.viz_record import apply_recording, write_manifest
 
 #: Standard gravity for mdot = F / (Isp * g0), matching Basilisk's conversion.
@@ -91,19 +97,19 @@ OPNAV_PLANET_TARGET = 2
 # Stream table, keyed by registry row: the presence predicate says whether this
 # vehicle can feed the frame, the provider names the method that packs it.
 STREAM_FACTS: dict[str, Callable[[ForgeBody], bool]] = {
-    "plant_state": lambda b: b.has_plant_state,
-    "plant_nav": lambda b: b.has_plant_nav,
-    "plant_attitude": lambda b: b.has_plant_attitude,
-    "plant_opnav": lambda b: b.has_plant_opnav,
-    "plant_cam": lambda b: b.has_plant_cam,
-    "plant_fuel": lambda b: b.has_plant_fuel,
-    "plant_contact": lambda b: b.has_plant_contact,
-    "plant_css": lambda b: b.has_plant_css,
-    "plant_power": lambda b: b.has_plant_power,
-    "plant_thermal": lambda b: b.has_plant_thermal,
-    "plant_hinge": lambda b: b.has_plant_hinge,
-    "plant_downlink": lambda b: b.has_plant_downlink,
-    "plant_authority": lambda b: b.has_authority_ledger,
+    "sim_state": lambda b: b.has_sim_state,
+    "sim_nav": lambda b: b.has_sim_nav,
+    "sim_attitude": lambda b: b.has_sim_attitude,
+    "sim_opnav": lambda b: b.has_sim_opnav,
+    "sim_cam": lambda b: b.has_sim_cam,
+    "sim_fuel": lambda b: b.has_sim_fuel,
+    "sim_contact": lambda b: b.has_sim_contact,
+    "sim_css": lambda b: b.has_sim_css,
+    "sim_power": lambda b: b.has_sim_power,
+    "sim_thermal": lambda b: b.has_sim_thermal,
+    "sim_hinge": lambda b: b.has_sim_hinge,
+    "sim_downlink": lambda b: b.has_sim_downlink,
+    "sim_authority": lambda b: b.has_authority_table,
 }
 STREAM_PROVIDERS: dict[str, str] = {
     "onboard_state": "onboard_state_bytes",
@@ -129,13 +135,13 @@ for _row in sorted(PART_ROWS.values(), key=lambda p: p.name):
         _missing = "presence fact" if _row.presence not in STREAM_FACTS else "provider"
         raise RuntimeError(
             f"registry part {_row.name!r} streams slot {_row.stream_slot} but names a "
-            f"{_missing} this rig does not know ({_row.presence!r} / {_row.provider!r}): "
+            f"{_missing} this driver does not know ({_row.presence!r} / {_row.provider!r}): "
             "land it in STREAM_FACTS/STREAM_PROVIDERS, or un-stream the row"
         )
 del _row
 
 
-def plant_observers(
+def sim_observers(
     body: ForgeBody, clock: Callable[[], tuple[float, int]]
 ) -> dict[str, Callable[[], bytes | list[bytes]]]:
     """Map each streamed topic this vehicle can feed to its packer, in slot order.
@@ -252,7 +258,7 @@ def restore_effector_order(sim: Any, ext_ft: Any) -> None:  # noqa: ANN401 - SWI
 #: The bskforge FSW sections a scenario may run in Basilisk; any other belongs to cFS.
 #: Except ``estimator``, each one commands an effector, which ``ForgeBody`` then
 #: leaves to that algorithm instead of the cFS command.
-PLANT_FSW_SECTIONS = frozenset({"estimator", "guidance", "control", "allocation", "translation"})
+SIM_FSW_SECTIONS = frozenset({"estimator", "guidance", "control", "allocation", "translation"})
 
 
 #: Who commands an effector: the Basilisk FSW section (onboard) or the cFS command (ground).
@@ -267,10 +273,10 @@ AUTHORITY_EFFECTORS = {
 }
 
 #: Handover frame control-mode number (fcs.xml enumeration) to the effector it owns.
-LAW_NUMBER_GROUPS = {1: "wheels", 2: "nozzles"}
+MODE_GROUPS = {1: "wheels", 2: "nozzles"}
 
 #: Handover frame FCS_CMD number: ENABLE returns the effector onboard, DISABLE to ground.
-LAW_NUMBER_OWNERS = {1: AUTHORITY_ONBOARD, 2: AUTHORITY_GROUND}
+MODE_OWNERS = {1: AUTHORITY_ONBOARD, 2: AUTHORITY_GROUND}
 
 #: Authority frame owner numbers; 0 means the vehicle has no such effector.
 AUTHORITY_OWNER_NUMBERS = {AUTHORITY_ONBOARD: 1, AUTHORITY_GROUND: 2}
@@ -290,17 +296,17 @@ def _hill_error_m(station: Truth, other: Truth, hold_H: Iterable[float]) -> floa
 
 
 def _reject_fsw(sc_cfg: Any, scenario_path: str | Path) -> None:  # noqa: ANN401 - bskforge model
-    """Refuse an FSW section outside ``PLANT_FSW_SECTIONS``, or an empty ``[spacecraft.fsw]``."""
+    """Refuse an FSW section outside ``SIM_FSW_SECTIONS``, or an empty ``[spacecraft.fsw]``."""
     if sc_cfg.fsw is None:
         return
-    refused = sorted(set(sc_cfg.fsw.model_fields_set) - PLANT_FSW_SECTIONS)
+    refused = sorted(set(sc_cfg.fsw.model_fields_set) - SIM_FSW_SECTIONS)
     if refused or not sc_cfg.fsw.model_fields_set:
         named = f"[spacecraft.fsw.{refused[0]}]" if refused else "[spacecraft.fsw]"
         raise ForgeError(
             f"{named} in {sc_cfg.name!r} ({scenario_path}): the control "
-            "law lives in cFS fcs_app, not in the simulator; a plant that "
-            "flies its own law must name one of "
-            f"{', '.join(sorted(PLANT_FSW_SECTIONS))} - otherwise delete it"
+            "law lives in cFS fcs_app, not in the simulator; a simulation that "
+            "flies its own controller must name one of "
+            f"{', '.join(sorted(SIM_FSW_SECTIONS))} - otherwise delete it"
         )
 
 
@@ -371,16 +377,18 @@ class ForgeBody:
 
         # The Basilisk FSW algorithms the scenario declared, if any.
         fsw = sc_cfg.fsw
-        self._attitude_law = fsw.control.type if fsw is not None and fsw.control else None
-        self._hold_law = fsw.translation.type if fsw is not None and fsw.translation else None
-        self._torque_stats = {"refused_plant_law": 0, "honoured": 0}
+        self._attitude_controller = fsw.control.type if fsw is not None and fsw.control else None
+        self._hold_controller = (
+            fsw.translation.type if fsw is not None and fsw.translation else None
+        )
+        self._torque_stats = {"refused_sim_controller": 0, "honoured": 0}
         # Owner of each installed effector; a declared FSW algorithm starts in charge, and a
         # mode command moves ownership at a tick boundary.
         self._authority = {
-            group: AUTHORITY_ONBOARD if law is not None else AUTHORITY_GROUND
-            for group, law, mounted in (
-                ("wheels", self._attitude_law, bundle.rw is not None),
-                ("nozzles", self._hold_law, bundle.thruster is not None),
+            group: AUTHORITY_ONBOARD if controller is not None else AUTHORITY_GROUND
+            for group, controller, mounted in (
+                ("wheels", self._attitude_controller, bundle.rw is not None),
+                ("nozzles", self._hold_controller, bundle.thruster is not None),
             )
             if mounted
         }
@@ -388,31 +396,31 @@ class ForgeBody:
             float(fsw.translation.outer_m) if fsw is not None and fsw.translation else None
         )
         # Per-effector command counts for the authority frame; asks = honoured + refused.
-        self._authority_ledger: dict[str, dict[str, int]] = {
+        self._authority_table: dict[str, dict[str, int]] = {
             group: {"asks": 0, "honoured": 0, "refused": 0} for group in self._authority
         }
         self._mode_stats: dict[str, int] = {
             "handovers": 0,
             "refused_no_hardware": 0,
-            "refused_no_law": 0,
+            "refused_no_controller": 0,
             "refused_unsupported": 0,
             "refused_out_of_band": 0,
             "refused_same": 0,
-            "refused_unknown_law": 0,
+            "refused_unknown_mode": 0,
             "refused_no_effector": 0,
         }
         # Hill-frame error accepted by the last station-keeping handover.
         self._offset_at_grant: float | None = None
-        if self._attitude_law is not None:
+        if self._attitude_controller is not None:
             print(
                 f"{self.name}: wheels flown by [spacecraft.fsw.control] "
-                f"{self._attitude_law}; the bus torque answers the barrier and "
+                f"{self._attitude_controller}; the bus torque answers the barrier and "
                 "moves nothing"
             )
-        if self._hold_law is not None:
+        if self._hold_controller is not None:
             print(
                 f"{self.name}: nozzles flown by [spacecraft.fsw.translation] "
-                f"{self._hold_law}; ground burns are refused"
+                f"{self._hold_controller}; ground burns are refused"
             )
 
         # With reaction wheels, torque goes through the wheel motors; otherwise as external
@@ -424,7 +432,7 @@ class ForgeBody:
         if bundle.rw is not None:
             restore_effector_order(ctx.sim, bundle.rw.effector)
             self._motor_msg = messaging.ArrayMotorTorqueMsg()
-            if self._attitude_law is None:
+            if self._attitude_controller is None:
                 bundle.rw.effector.rwMotorCmdInMsg.subscribeTo(self._motor_msg)
             self._wheel_sub = bundle.rw.effector.rwSpeedOutMsg.addSubscriber()
             rw_cfg = sc_cfg.reaction_wheels()
@@ -436,7 +444,7 @@ class ForgeBody:
         self._thruster_dirs: np.ndarray | None = None
         self._thruster_umax: np.ndarray | None = None
         # Plume recorder state (sim/viz_instruments.py); None until registration succeeds.
-        self._plumes: PlumeLedger | None = None
+        self._plumes: PlumeTracker | None = None
         # Tank state, read each tick to refuse a burn when dry and scale it down when low.
         self._fuel_out = None
         self._fuel_per_ns_per_n: np.ndarray | None = None  # kg per N of thrust-sec, per device
@@ -453,7 +461,7 @@ class ForgeBody:
             "applied": 0,
             "saturated": 0,
             "refused_undeclared": 0,
-            "refused_hold_law": 0,
+            "refused_hold_controller": 0,
             "refused_bad": 0,
             "impulse_applied_ns": 0.0,
             "last_burn_id": 0,
@@ -463,7 +471,7 @@ class ForgeBody:
             restore_effector_order(ctx.sim, thruster.effector)
             self._burn_msg = messaging.THRArrayOnTimeCmdMsg()
             # A declared station-keeping algorithm keeps cmdsInMsg.
-            if self._hold_law is None:
+            if self._hold_controller is None:
                 thruster.effector.cmdsInMsg.subscribeTo(self._burn_msg)
             devices = list(thruster.factory.thrusterList.values())
             self._thruster_dirs = np.array(
@@ -490,7 +498,7 @@ class ForgeBody:
 
         # The onboard algorithm's output message per effector, read back from bskforge's
         # wiring; a missing entry makes a handover report "unsupported".
-        self._law_source: dict[str, Any] = {}
+        self._controller_source: dict[str, Any] = {}
         for group, (_, role, output) in AUTHORITY_EFFECTORS.items():
             if self._authority.get(group) != AUTHORITY_ONBOARD:
                 continue
@@ -498,7 +506,7 @@ class ForgeBody:
             source = getattr(module, output, None) if module is not None else None
             inlet = self._effector_inlet(group)
             if source is not None and inlet is not None and inlet.isSubscribedTo(source):
-                self._law_source[group] = source
+                self._controller_source[group] = source
 
         # Ground-station access messages for this vehicle; empty means no contact frame.
         # Stations affect no physics, so trajectory digests do not depend on them.
@@ -577,14 +585,14 @@ class ForgeBody:
         # Enforce the registry's per-vehicle mount limits; gauges and hinges are counted
         # here because they are not sensor or effector blocks.
         gauge_count = len(sc_cfg.thermal.gauges) if sc_cfg.thermal is not None else 0
-        law = mount_law_violations(
+        violations = mount_rule_violations(
             [s.type for s in sc_cfg.sensors]
             + [e.type for e in sc_cfg.effectors]
             + ["thermal"] * gauge_count
             + ["hinge"] * len(sc_cfg.hinge)
         )
-        if law:
-            raise ForgeError(f"{self.name}: {law[0]}")
+        if violations:
+            raise ForgeError(f"{self.name}: {violations[0]}")
 
         # OnboardState sources; missing sensors leave their fields zero.
         self._st_sub = None
@@ -601,7 +609,7 @@ class ForgeBody:
         if self._num_wheels > 3:
             raise ForgeError(
                 f"{self.name}: the OnboardState wire fixes three wheel axes, "
-                f"this plant has {self._num_wheels}"
+                f"this sim has {self._num_wheels}"
             )
 
         self._bias = np.asarray(gyro_bias_rads, dtype=float)
@@ -654,7 +662,7 @@ class ForgeBody:
         truth.ModelTag = f"{self.name}_opnavTruth{suffix}"
         truth.scStateInMsg.subscribeTo(self.bundle.sc.scStateOutMsg)
         ctx.register_tag(truth.ModelTag, truth)
-        return truth.attOutMsg, truth, "plant truth"
+        return truth.attOutMsg, truth, "sim truth"
 
     def _build_eyes(
         self,
@@ -748,7 +756,7 @@ class ForgeBody:
         return eyes
 
     @property
-    def has_plant_state(self) -> bool:
+    def has_sim_state(self) -> bool:
         """Whether this vehicle has any sensor or wheel the OnboardState frame reports."""
         return any(
             (
@@ -760,52 +768,52 @@ class ForgeBody:
         )
 
     @property
-    def has_plant_nav(self) -> bool:
+    def has_sim_nav(self) -> bool:
         """Whether this vehicle has the GPS receiver that feeds NAVSTATE."""
         return self._gps_sub is not None
 
     @property
-    def has_plant_css(self) -> bool:
+    def has_sim_css(self) -> bool:
         """Whether this vehicle has coarse sun sensors that feed SUNASPECT."""
         return bool(self._css_subs)
 
     @property
-    def has_plant_power(self) -> bool:
+    def has_sim_power(self) -> bool:
         """Whether the TOML declared ``[spacecraft.power]``, which feeds POWERSTATE."""
         return self._power is not None
 
     @property
-    def has_plant_thermal(self) -> bool:
+    def has_sim_thermal(self) -> bool:
         """Whether the TOML declared thermal gauges, which feed THERMALSTATE."""
         return bool(self._thermal)
 
     @property
-    def has_plant_hinge(self) -> bool:
+    def has_sim_hinge(self) -> bool:
         """Whether the TOML declared ``[[spacecraft.hinge]]`` entries, which feed HINGESTATE."""
         return bool(self._hinge)
 
     @property
-    def has_plant_fuel(self) -> bool:
+    def has_sim_fuel(self) -> bool:
         """Whether the TOML declared a fuel tank, which feeds FUELSTATE."""
         return self._fuel_out is not None
 
     @property
-    def has_plant_contact(self) -> bool:
+    def has_sim_contact(self) -> bool:
         """Whether this vehicle references at least one ground station."""
         return bool(self._contact_pairs)
 
     @property
-    def has_plant_downlink(self) -> bool:
+    def has_sim_downlink(self) -> bool:
         """Whether the TOML declared ``[[downlinks]]`` for this vehicle."""
         return bool(self._downlinks)
 
     @property
-    def has_plant_attitude(self) -> bool:
+    def has_sim_attitude(self) -> bool:
         """Whether this vehicle has the star tracker that feeds ATTSTATE."""
         return self._st_sub is not None
 
     @property
-    def has_plant_opnav(self) -> bool:
+    def has_sim_opnav(self) -> bool:
         """Whether this vehicle has rendered cameras that feed OPNAV."""
         return bool(self._eyes)
 
@@ -841,7 +849,7 @@ class ForgeBody:
         )
 
     @property
-    def has_plant_cam(self) -> bool:
+    def has_sim_cam(self) -> bool:
         """Whether this vehicle has a commandable camera, which feeds CAMSTATE."""
         return bool(self._eyes)
 
@@ -862,17 +870,17 @@ class ForgeBody:
         image_recorder: Any,  # noqa: ANN401 - swig recorder
     ) -> list[float]:
         """Append new capture times to this camera's list, clear the recorder, return the list."""
-        ledger = self._captures.setdefault(camera_id, [])
-        last = ledger[-1] if ledger else None
+        log = self._captures.setdefault(camera_id, [])
+        last = log[-1] if log else None
         for tag in image_recorder.timeTag:
             if tag <= 0:
                 continue
             capture_s = tag / 1e9
             if capture_s != last:
-                ledger.append(capture_s)
+                log.append(capture_s)
                 last = capture_s
         image_recorder.clear()
-        return ledger
+        return log
 
     def _cam_state_bytes_one(
         self,
@@ -1095,7 +1103,7 @@ class ForgeBody:
         values = torque.astype(float).tolist()
         if self._authority.get("wheels") == AUTHORITY_ONBOARD:
             # An onboard algorithm owns the wheels; count the ignored command.
-            self._torque_stats["refused_plant_law"] += 1
+            self._torque_stats["refused_sim_controller"] += 1
         else:
             if self._motor_msg is not None:
                 self._motor_msg.write(
@@ -1151,7 +1159,7 @@ class ForgeBody:
         Before the battery's first write its message reads all zero, so the level comes
         from the declared capacity and initial charge.
         """
-        assert self._power is not None, "power_state_bytes without a fitted plant"
+        assert self._power is not None, "power_state_bytes without a fitted sim"
         status = self._power["battery"]()
         capacity = float(status.storageCapacity)
         if capacity <= 0.0:
@@ -1309,7 +1317,7 @@ class ForgeBody:
         """
         if self._authority.get("nozzles") == AUTHORITY_ONBOARD:
             # An onboard station-keeping algorithm owns the thrusters.
-            self._burn_stats["refused_hold_law"] += 1
+            self._burn_stats["refused_hold_controller"] += 1
             return
         if self._burn_msg is None or self._thruster_dirs is None or self._thruster_umax is None:
             self._burn_stats["refused_undeclared"] += 1
@@ -1371,14 +1379,14 @@ class ForgeBody:
         return self._burn_msg is not None
 
     @property
-    def plant_laws(self) -> dict[str, str]:
+    def sim_controllers(self) -> dict[str, str]:
         """Map each effector to the declared Basilisk FSW algorithm that commands it."""
-        laws: dict[str, str] = {}
-        if self._attitude_law is not None:
-            laws["wheels"] = self._attitude_law
-        if self._hold_law is not None:
-            laws["nozzles"] = self._hold_law
-        return laws
+        controllers: dict[str, str] = {}
+        if self._attitude_controller is not None:
+            controllers["wheels"] = self._attitude_controller
+        if self._hold_controller is not None:
+            controllers["nozzles"] = self._hold_controller
+        return controllers
 
     def _effector_inlet(self, group: str) -> Any:  # noqa: ANN401 - Basilisk message reader
         """Return the effector's command input message, which a handover re-points."""
@@ -1387,22 +1395,24 @@ class ForgeBody:
         thruster = self.bundle.thruster
         return thruster.effector.cmdsInMsg if thruster is not None else None
 
-    def _repoint(self, group: str, to_law: bool) -> None:
+    def _repoint(self, group: str, to_controller: bool) -> None:
         """Subscribe one effector's command input to the onboard algorithm or the cFS command.
 
         The onboard algorithm keeps running either way, so a hand-back starts warm.
         """
         inlet = self._effector_inlet(group)
         assert inlet is not None  # the caller refused an unmounted effector
-        inlet.subscribeTo(self._law_source[group] if to_law else self._rig_command(group))
+        inlet.subscribeTo(
+            self._controller_source[group] if to_controller else self._driver_command(group)
+        )
 
-    def _rig_command(self, group: str) -> Any:  # noqa: ANN401 - Basilisk message
+    def _driver_command(self, group: str) -> Any:  # noqa: ANN401 - Basilisk message
         """Return the message the cFS command writes for this effector."""
         return self._motor_msg if group == "wheels" else self._burn_msg
 
-    def _zero_rig_command(self, group: str) -> None:
+    def _zero_driver_command(self, group: str) -> None:
         """Zero the cFS command message so a handover to ground does not replay a stale command."""
-        msg = self._rig_command(group)
+        msg = self._driver_command(group)
         assert msg is not None  # the caller refused an effector the vehicle does not mount
         if group == "wheels":
             msg.write(messaging.ArrayMotorTorqueMsgPayload(motorTorque=[0.0, 0.0, 0.0]))
@@ -1428,7 +1438,7 @@ class ForgeBody:
                 f"{AUTHORITY_ONBOARD!r} nor {AUTHORITY_GROUND!r}"
             )
         verdict = self._hand_over(group, wanted, offset_m)
-        entry = self._authority_ledger.get(group)
+        entry = self._authority_table.get(group)
         if entry is not None:
             entry["asks"] += 1
             entry["honoured" if verdict == "granted" else "refused"] += 1
@@ -1436,19 +1446,19 @@ class ForgeBody:
 
     def _hand_over(self, group: str, wanted: str, offset_m: float | None) -> str:
         """Move one effector's command input and return the result; the caller counts it."""
-        if self._rig_command(group) is None:
+        if self._driver_command(group) is None:
             self._mode_stats["refused_no_hardware"] += 1
             self._mode_stats["refused_no_effector"] += 1
             return "no_hardware"
-        law = self._attitude_law if group == "wheels" else self._hold_law
+        controller = self._attitude_controller if group == "wheels" else self._hold_controller
         if wanted == self._authority[group]:
             self._mode_stats["refused_same"] += 1
             return "same"
-        if law is None:
-            self._mode_stats["refused_no_law"] += 1
-            return "no_law"
+        if controller is None:
+            self._mode_stats["refused_no_controller"] += 1
+            return "no_controller"
         # Without a known onboard output message the handover cannot be wired either way.
-        if group not in self._law_source:
+        if group not in self._controller_source:
             self._mode_stats["refused_unsupported"] += 1
             return "unsupported"
         if (
@@ -1459,53 +1469,53 @@ class ForgeBody:
             self._mode_stats["refused_out_of_band"] += 1
             return "out_of_band"
         if wanted == AUTHORITY_GROUND:
-            self._zero_rig_command(group)
-        self._repoint(group, to_law=wanted == AUTHORITY_ONBOARD)
+            self._zero_driver_command(group)
+        self._repoint(group, to_controller=wanted == AUTHORITY_ONBOARD)
         self._authority[group] = wanted
         self._mode_stats["handovers"] += 1
         if group == "nozzles":
             self._offset_at_grant = offset_m
         return "granted"
 
-    def apply_law_command(self, cmd: LawCommand, offset_m: float | None = None) -> str:
+    def apply_mode_command(self, cmd: ControlModeCommand, offset_m: float | None = None) -> str:
         """Apply a ground control-mode command; return the result string.
 
         Mode 1 is pointing (wheels), mode 2 station keeping (thrusters); owner 1 is onboard,
         owner 2 ground. Unknown numbers are counted, not raised. ``offset_m`` is the
         fleet-measured station-keeping error; without it a station-keeping handover is refused.
         """
-        group = LAW_NUMBER_GROUPS.get(int(cmd.law))
-        wanted = LAW_NUMBER_OWNERS.get(int(cmd.owner))
+        group = MODE_GROUPS.get(int(cmd.mode))
+        wanted = MODE_OWNERS.get(int(cmd.owner))
         if group is None or wanted is None:
-            self._mode_stats["refused_unknown_law"] += 1
+            self._mode_stats["refused_unknown_mode"] += 1
             self._mode_stats["refused_no_effector"] += 1
-            return "unknown_law"
+            return "unknown_mode"
         return self.request_authority(group, wanted, offset_m=offset_m)
 
     @property
-    def has_commandable_law(self) -> bool:
+    def has_control_modes(self) -> bool:
         """True when the ground can move at least one of this vehicle's effectors."""
-        return bool(self._law_source)
+        return bool(self._controller_source)
 
     @property
-    def has_authority_ledger(self) -> bool:
+    def has_authority_table(self) -> bool:
         """True when this vehicle has an effector that handovers apply to, even if refused."""
-        return bool(self._authority_ledger)
+        return bool(self._authority_table)
 
     @property
-    def authority_ledger(self) -> dict[str, dict[str, int]]:
+    def authority_table(self) -> dict[str, dict[str, int]]:
         """Per-effector command counts reported in the authority frame."""
-        return {group: dict(entry) for group, entry in self._authority_ledger.items()}
+        return {group: dict(entry) for group, entry in self._authority_table.items()}
 
     def authority_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
         """Pack one ``AuthorityState``: owner and command counts per effector.
 
         An effector the vehicle lacks reports owner 0 and zero counts.
         """
-        assert self._authority_ledger, "authority_state_bytes without a mounted effector"
+        assert self._authority_table, "authority_state_bytes without a mounted effector"
 
         def books(group: str) -> dict[str, int]:
-            return self._authority_ledger.get(
+            return self._authority_table.get(
                 group, dict.fromkeys(("asks", "honoured", "refused"), 0)
             )
 
@@ -1662,7 +1672,7 @@ class ForgeBody:
             self.fitted_types,
             override,
             FIT_ROWS,
-            claims=("contact",) if self.has_plant_contact else (),
+            claims=("contact",) if self.has_sim_contact else (),
         )
 
     def fit_manifest_bytes(
@@ -1738,7 +1748,7 @@ class ForgeScenario:
         config = load_fleet(scenario_path)
         if len(config.spacecraft) != 1:
             raise ForgeError(
-                f"orrery plants carry exactly one spacecraft, "
+                f"orrery sims carry exactly one spacecraft, "
                 f"got {len(config.spacecraft)}; command a fleet with ForgeFleet"
             )
         sc_cfg = config.spacecraft[0]
@@ -1771,7 +1781,7 @@ class ForgeScenario:
 
         # Build the loop before InitializeSimulation: no simulation step may run before
         # its first tick, or digests change and vizInterface divides by an unset renderRate.
-        rig = LockstepRig(
+        driver = LockstepDriver(
             ctx.sim,
             time_origin_s=self.clock_offset_s,
             control_period_s=control_period_s,
@@ -1783,24 +1793,24 @@ class ForgeScenario:
             ack_timeout_s=ack_timeout_s,
             ack_retry_s=ack_retry_s,
             pace=pace,
-            observers=plant_observers(self.body, lambda: (rig.sim_time_s, rig.frame)),
+            observers=sim_observers(self.body, lambda: (driver.sim_time_s, driver.frame)),
             truth_contact_provider=(
-                lambda: self.body.contact_state_bytes(rig.sim_time_s, rig.frame)
+                lambda: self.body.contact_state_bytes(driver.sim_time_s, driver.frame)
             )
-            if self.body.has_plant_contact
+            if self.body.has_sim_contact
             else None,
-            cam_sink=self.body.apply_cam_config if self.body.has_plant_cam else None,
+            cam_sink=self.body.apply_cam_config if self.body.has_sim_cam else None,
             burn_sink=self.body.apply_burn if self.body.has_thrusters else None,
-            law_sink=self.body.apply_law_command if self.body.has_commandable_law else None,
+            mode_sink=self.body.apply_mode_command if self.body.has_control_modes else None,
             fit_provider=fit_provider(
                 self.body,
-                lambda: (rig.sim_time_s, rig.frame),
+                lambda: (driver.sim_time_s, driver.frame),
                 fit_override,
                 fit_digest,
                 fit_declare_ids,
             ),
         )
-        self._rig = rig
+        self._driver = driver
 
         ctx.sim.InitializeSimulation()
 
@@ -1808,7 +1818,7 @@ class ForgeScenario:
 
     def attach_link(self, sockets: dict) -> None:
         """Publish every link frame (SENSOR/CMD/TRUTH) on the given bound sockets."""
-        self._rig.attach_link(sockets)
+        self._driver.attach_link(sockets)
         if self.body.store_active:
             # Images go out on the sensor PUB, which drops rather than blocks.
             self.body.attach_store_emitter(
@@ -1817,69 +1827,69 @@ class ForgeScenario:
 
     def flush_link(self) -> None:
         """Discard stale queue contents from a previous run before the first tick."""
-        self._rig.flush_link()
+        self._driver.flush_link()
 
     def close(self) -> None:
         """Release the link sockets (the ZMQ context is process-wide)."""
-        self._rig.close()
+        self._driver.close()
 
     def control_tick(self) -> np.ndarray:
         """Run one measure -> publish -> barrier -> torque step."""
-        return self._rig.control_tick()
+        return self._driver.control_tick()
 
     def run_to(self, sim_time_s: float) -> None:
         """Advance the dynamics to ``sim_time_s``, one control tick per period."""
-        self._rig.run_to(sim_time_s)
+        self._driver.run_to(sim_time_s)
 
     @property
-    def rig(self) -> LockstepRig:
+    def driver(self) -> LockstepDriver:
         """The underlying lockstep driver."""
-        return self._rig
+        return self._driver
 
     @property
     def frame(self) -> int:
         """Frame number of the most recent tick."""
-        return self._rig.frame
+        return self._driver.frame
 
     @property
     def sim_time_s(self) -> float:
         """Current simulation time in seconds."""
-        return self._rig.sim_time_s
+        return self._driver.sim_time_s
 
     @property
     def rate_history(self) -> list[tuple[float, float]]:
         """(sim_time_s, |omega_measured|) per tick, used for determinism digests."""
-        return self._rig.rate_history
+        return self._driver.rate_history
 
     @property
     def torque_history(self) -> list[tuple[float, np.ndarray]]:
         """(sim_time_s, applied torque) per tick."""
-        return self._rig.torque_history
+        return self._driver.torque_history
 
     @property
     def external_torque_history(self) -> list[tuple[float, np.ndarray | None]]:
         """(sim_time_s, fcs torque or None) per lockstep tick."""
-        return self._rig.external_torque_history
+        return self._driver.external_torque_history
 
     @property
     def stale_torques(self) -> int:
         """Count of torque replies for frames already passed."""
-        return self._rig.stale_torques
+        return self._driver.stale_torques
 
     @property
     def sensor_retransmits(self) -> int:
         """Count of sensor frames re-sent while waiting for an ack."""
-        return self._rig.sensor_retransmits
+        return self._driver.sensor_retransmits
 
     @property
     def foreign_frames(self) -> int:
         """Count of replies for frames not yet sent."""
-        return self._rig.foreign_frames
+        return self._driver.foreign_frames
 
     @property
     def bad_frames(self) -> int:
         """Count of undecodable or malformed multipart frames."""
-        return self._rig.bad_frames
+        return self._driver.bad_frames
 
     # ---- simulation side, delegated to ForgeBody ----
 
@@ -1902,7 +1912,7 @@ class ForgeScenario:
 
     def _onboard_state_bytes(self) -> bytes:
         """Pack one OnboardState frame for the current tick."""
-        return self.body.onboard_state_bytes(self._rig.sim_time_s, self._rig.frame)
+        return self.body.onboard_state_bytes(self._driver.sim_time_s, self._driver.frame)
 
     def rate_norm(self) -> float:
         """Current *true* rate norm [rad/s] from the dynamics, not the gyro."""
@@ -1983,7 +1993,7 @@ class ForgeFleet:
             for index, sc_cfg in enumerate(config.spacecraft)
         ]
 
-        # Optional pointing law for rendezvous: from ``engage_s`` (sim.rendezvous_ats) the
+        # Optional pointing controller for rendezvous: from ``engage_s`` (sim.rendezvous_ats) the
         # chaser's torque is replaced by target pointing.
         by_name = {body.name: body for body in self.bodies}
         if gaze is not None:
@@ -2003,29 +2013,29 @@ class ForgeFleet:
             return gaze_wrap(body.write_torque, body, by_name[gaze[1]], gaze[2])
 
         # Build the loop before InitializeSimulation (see ForgeScenario).
-        rig = LockstepRig(
+        driver = LockstepDriver(
             ctx.sim,
             time_origin_s=self.clock_offset_s,
             control_period_s=control_period_s,
             channels=[
-                RigChannel(
+                LockstepChannel(
                     name=body.name,
                     gyro=body.gyro,
                     apply_torque=_apply_door(body),
                     truth_provider=(lambda b=body: truth_bytes(b.truth())),
                     kp=np.asarray(kp_rads, dtype=float),
-                    observers=plant_observers(body, lambda: (rig.sim_time_s, rig.frame)),
+                    observers=sim_observers(body, lambda: (driver.sim_time_s, driver.frame)),
                     truth_contact_provider=(
-                        lambda b=body: b.contact_state_bytes(rig.sim_time_s, rig.frame)
+                        lambda b=body: b.contact_state_bytes(driver.sim_time_s, driver.frame)
                     )
-                    if body.has_plant_contact
+                    if body.has_sim_contact
                     else None,
-                    cam_sink=body.apply_cam_config if body.has_plant_cam else None,
+                    cam_sink=body.apply_cam_config if body.has_sim_cam else None,
                     burn_sink=body.apply_burn if body.has_thrusters else None,
-                    law_sink=self._law_door(body) if body.has_commandable_law else None,
+                    mode_sink=self._mode_sink_for(body) if body.has_control_modes else None,
                     fit_provider=fit_provider(
                         body,
-                        lambda: (rig.sim_time_s, rig.frame),
+                        lambda: (driver.sim_time_s, driver.frame),
                         fit_override,
                         fit_digest,
                         fit_declare_ids,
@@ -2038,7 +2048,7 @@ class ForgeFleet:
             ack_retry_s=ack_retry_s,
             pace=pace,
         )
-        self._rig = rig
+        self._driver = driver
 
         ctx.sim.InitializeSimulation()
 
@@ -2051,7 +2061,7 @@ class ForgeFleet:
                 f"fleet has {len(self.bodies)} vehicles, got {len(socket_sets)} socket sets"
             )
         for index, sockets in enumerate(socket_sets):
-            self._rig.attach_channel(index, sockets)
+            self._driver.attach_channel(index, sockets)
             body = self.bodies[index]
             if body.store_active:
                 body.attach_store_emitter(
@@ -2062,15 +2072,15 @@ class ForgeFleet:
 
     def flush_link(self) -> None:
         """Discard stale queue contents (every channel) before the first tick."""
-        self._rig.flush_link()
+        self._driver.flush_link()
 
     def close(self) -> None:
         """Release every channel's link sockets."""
-        self._rig.close()
+        self._driver.close()
 
     def run_to(self, sim_time_s: float) -> None:
         """Advance the shared simulation, one lockstep tick per control period."""
-        self._rig.run_to(sim_time_s)
+        self._driver.run_to(sim_time_s)
 
     def _hold_error_m(self, body: ForgeBody) -> float | None:
         """Station-keeping error of ``body`` in its target's Hill frame, or None if unmeasurable.
@@ -2086,14 +2096,14 @@ class ForgeFleet:
             return None
         return _hill_error_m(sister.truth(), body.truth(), fsw_cfg.translation.hold_H)
 
-    def _law_door(self, body: ForgeBody) -> Callable[[LawCommand], str]:
+    def _mode_sink_for(self, body: ForgeBody) -> Callable[[ControlModeCommand], str]:
         """Return the control-mode command handler for one vehicle, measuring its error on call."""
 
-        def door(cmd: LawCommand) -> str:
-            return body.apply_law_command(
+        def door(cmd: ControlModeCommand) -> str:
+            return body.apply_mode_command(
                 cmd,
                 offset_m=self._hold_error_m(body)
-                if LAW_NUMBER_GROUPS.get(int(cmd.law)) == "nozzles"
+                if MODE_GROUPS.get(int(cmd.mode)) == "nozzles"
                 else None,
             )
 
@@ -2108,43 +2118,43 @@ class ForgeFleet:
         return body.request_authority(group, wanted, offset_m=offset_m)
 
     @property
-    def rig(self) -> LockstepRig:
+    def driver(self) -> LockstepDriver:
         """The underlying lockstep driver."""
-        return self._rig
+        return self._driver
 
     @property
     def frame(self) -> int:
         """Frame number of the most recent tick, shared by every vehicle."""
-        return self._rig.frame
+        return self._driver.frame
 
     @property
     def sim_time_s(self) -> float:
         """Current simulation time in seconds."""
-        return self._rig.sim_time_s
+        return self._driver.sim_time_s
 
     @property
     def stale_torques(self) -> int:
         """Stale torque replies summed over vehicles."""
-        return self._rig.stale_torques
+        return self._driver.stale_torques
 
     @property
     def sensor_retransmits(self) -> int:
         """Sensor re-sends summed over vehicles."""
-        return self._rig.sensor_retransmits
+        return self._driver.sensor_retransmits
 
     @property
     def foreign_frames(self) -> int:
         """Replies for unsent frames, summed over vehicles."""
-        return self._rig.foreign_frames
+        return self._driver.foreign_frames
 
     @property
     def bad_frames(self) -> int:
         """Malformed frames summed over vehicles."""
-        return self._rig.bad_frames
+        return self._driver.bad_frames
 
     def rate_history(self, vehicle: str) -> list[tuple[float, float]]:
         """One vehicle's (sim_time_s, |omega|) per tick, used for its digest."""
-        for ch in self._rig.channels:
+        for ch in self._driver.channels:
             if ch.name == vehicle:
                 return ch.rate_history
         raise KeyError(f"no vehicle {vehicle!r} in this fleet")
@@ -2237,7 +2247,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         metavar="CHASER:TARGET[:ENGAGE_S]",
         help="fleet worlds only: steer CHASER's -Z boresight onto TARGET from ENGAGE_S "
-        "onward (sim/gaze law; the ground plan's gaze_engage_s is the single source)",
+        "onward (sim/gaze controller; the ground plan's gaze_engage_s is the single source)",
     )
     ap.add_argument(
         "--viz-record",
@@ -2304,8 +2314,8 @@ def _parse_gaze(spec: str) -> tuple[str, str, float]:
 
 def _pace_line(world: Any) -> None:  # noqa: ANN401 - ForgeScenario or ForgeFleet, duck-typed
     """Print the lockstep driver's pace report, if any."""
-    rig = getattr(world, "rig", None)
-    report = rig.pace_report() if rig is not None else None
+    driver = getattr(world, "driver", None)
+    report = driver.pace_report() if driver is not None else None
     if report:
         print(report, flush=True)
 
@@ -2377,7 +2387,7 @@ def _main_fleet(args: argparse.Namespace, names: list[str]) -> int:
         )
 
     announce_fit_injections(args, args.quiet)
-    install_stop_handlers(fleet.rig)
+    install_stop_handlers(fleet.driver)
     try:
         # run_to takes labeled time, so add the clock offset to the elapsed duration.
         fleet.run_to(args.clock_offset + args.duration)
@@ -2386,7 +2396,7 @@ def _main_fleet(args: argparse.Namespace, names: list[str]) -> int:
         fleet.close()
         _stamp_recording(fleet, args, completed=False)
         return 2
-    if fleet.rig.stop_requested and not args.quiet:
+    if fleet.driver.stop_requested and not args.quiet:
         print(f"perpetual: stopped on request at sim time {fleet.sim_time_s:.0f} s", flush=True)
 
     final_rates = fleet.rate_norms()
@@ -2446,7 +2456,7 @@ def _main_single(args: argparse.Namespace) -> int:
     start_rate = scenario.rate_norm()
     if not args.quiet:
         mode = "lockstep" if args.zmq else "standalone"
-        print(f"plant = {args.scenario}, spacecraft = {scenario.name}, {mode}")
+        print(f"sim = {args.scenario}, spacecraft = {scenario.name}, {mode}")
         print(
             f"ports: instance {args.instance} "
             f"sensor={block.sensor} cmd={block.link_cmd} truth={block.truth} echo={block.echo}"
@@ -2454,7 +2464,7 @@ def _main_single(args: argparse.Namespace) -> int:
         print(f"initial |omega| = {start_rate:.6f} rad/s, running {args.duration:.0f} s")
 
     announce_fit_injections(args, args.quiet)
-    install_stop_handlers(scenario.rig)
+    install_stop_handlers(scenario.driver)
     try:
         scenario.run_to(args.clock_offset + args.duration)
     except LockStalled as exc:
@@ -2462,7 +2472,7 @@ def _main_single(args: argparse.Namespace) -> int:
         scenario.close()
         _stamp_recording(scenario, args, completed=False)
         return 2
-    if scenario.rig.stop_requested and not args.quiet:
+    if scenario.driver.stop_requested and not args.quiet:
         print(f"perpetual: stopped on request at sim time {scenario.sim_time_s:.0f} s", flush=True)
 
     final_rate = scenario.rate_norm()

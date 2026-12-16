@@ -35,7 +35,7 @@ DECLARED_TERMS = frozenset(
 UNBOUNDED = {
     "coarseSunSensor.noise_sigma": (
         "no row carries a CSS reading's verdict: `sunaspect` reports the aspect and "
-        "names no sigma, so the datasheet figure is plant detail"
+        "names no sigma, so the datasheet figure is sim detail"
     ),
     "imuSensor.gyro_bias": (
         "bounded in effect by `attitude`'s tracker-derived sigma, because the estimate "
@@ -93,19 +93,19 @@ def _written_disturbances() -> frozenset[str]:
     return frozenset(kinds)
 
 
-def test_no_plant_declares_an_uncommanded_torque() -> None:
+def test_no_sim_declares_an_uncommanded_torque() -> None:
     """No scenario declares a disturbance torque.
 
-    A disturbance leaves flight-minus-truth unchanged (`tests/test_disturbance_plant.py`),
+    A disturbance leaves flight-minus-truth unchanged (`tests/test_disturbance_dynamics.py`),
     so no existing truth check would cover it.
     """
     assert _written_disturbances() == frozenset(), sorted(_written_disturbances())
 
 
-def test_the_plants_declare_exactly_the_censused_error_terms() -> None:
+def test_the_sims_declare_exactly_the_censused_error_terms() -> None:
     """The scenarios declare exactly the listed error terms."""
     assert _written_terms() == DECLARED_TERMS, (
-        f"plants declare {sorted(_written_terms() ^ DECLARED_TERMS)} beyond the census"
+        f"sims declare {sorted(_written_terms() ^ DECLARED_TERMS)} beyond the census"
     )
 
 
@@ -118,7 +118,7 @@ def test_only_one_declared_term_is_named_by_a_bound() -> None:
     assert unbounded == frozenset(UNBOUNDED), sorted(unbounded ^ frozenset(UNBOUNDED))
 
 
-def test_no_plant_declares_a_factor() -> None:
+def test_no_sim_declares_a_factor() -> None:
     """No scenario declares a scale factor, which has no registry bound.
 
     Its effect depends on the maneuver (`tests/test_gyro_scale_exhibit.py`); document it in

@@ -109,7 +109,7 @@ def _bird_service(v: Vehicle) -> str:
     volumes:
       - ${{ORRERY_REPO:-.}}:/work
       # this bird's own plane, stacked OVER the shared build path: the
-      # identical law chief and deputy ride, and the default names THIS vehicle
+      # identical rule chief and deputy ride, and the default names THIS vehicle
       - ${{ORRERY_PLANE_{s}:-./cfs_mission/mission/build-{v.name}}}:/work/cfs_mission/mission/build
     environment:
       HOME: /tmp
@@ -170,7 +170,7 @@ x-fleet-env: &fleet-env
   PYTHONUNBUFFERED: "1" # an empty buffered log turns every failure into a bodyless autopsy
   # compose.yml's x-kernel-cache path, spelled out because compose resolves
   # anchors within one file: sync warms the SPICE kernels here and a stranger's
-  # truth gateway reads the same files, so an added bird builds a plant with a
+  # truth gateway reads the same files, so an added bird builds a simulation with a
   # second gravitating body exactly as chief does.
   BSK_SUPPORT_DATA_CACHE: /opt/engine/support_data
 

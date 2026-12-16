@@ -57,12 +57,12 @@ def _write(tmp_path: Path, name: str, extra: str) -> Path:
 def test_one_toml_line_adds_the_registered_part(tmp_path: Path) -> None:
     """One [[spacecraft.sensors]] entry adds the ATTSTATE observer topic."""
     bare = fz.ForgeScenario(_write(tmp_path, "bare.toml", ""))
-    assert not bare.body.has_plant_attitude
-    assert "ATTSTATE" not in bare._rig.channels[0].observers
+    assert not bare.body.has_sim_attitude
+    assert "ATTSTATE" not in bare._driver.channels[0].observers
 
     fitted = fz.ForgeScenario(_write(tmp_path, "st.toml", _STAR_TAIL))
-    assert fitted.body.has_plant_attitude
-    observers = fitted._rig.channels[0].observers
+    assert fitted.body.has_sim_attitude
+    observers = fitted._driver.channels[0].observers
     # One installed sensor feeds the onboard bundle and its own registry frame, in insertion order.
     assert list(observers) == ["ONBOARD", "ATTSTATE"]
 

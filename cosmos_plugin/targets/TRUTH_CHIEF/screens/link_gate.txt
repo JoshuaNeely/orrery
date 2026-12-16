@@ -20,7 +20,7 @@
 # the refused thing, so a toggle that rode the gated path would be a switch
 # that only works when it is not needed.
 #   bash scripts/fleet.sh link-gate chief <enforce|force-link> [note]
-#   bash scripts/fleet.sh status sim/scenarios/<plant>.toml   # gate per vehicle
+#   bash scripts/fleet.sh status sim/scenarios/<sim>.toml   # gate per vehicle
 #
 # Out of contact the craft is not told (a real radio blackout is silent
 # onboard too), and commands sent from COSMOS time out with no answer - the
@@ -54,7 +54,7 @@ SCREEN AUTO AUTO 1.0
 
   LABELLINE "FORCE-LINK with VISIBLE = OUT OF CONTACT is the debugging picture the bench wants: comms held open, truth still telling"
   LABELLINE "gate rows NEVER RECEIVED during a dark stretch is the honest reading of enforce-out-of-contact, not a gateway that died"
-  LABELLINE "FRAMES_DROPPED is the door's own ledger: frames this gateway suppressed because the horizon said no"
+  LABELLINE "FRAMES_DROPPED is the door's own log: frames this gateway suppressed because the horizon said no"
   LABELLINE "the shell is the control (scripts/fleet.sh link-gate); this screen is the indicator; fleet.sh down clears the bypass"
 
 END

@@ -48,7 +48,7 @@ MILD_TX_W = 1.0e-3
 
 
 @dataclass(frozen=True)
-class Ledger:
+class Log:
     """Downlink totals integrated over one run."""
 
     delivered: float
@@ -113,7 +113,7 @@ def _context(
     )
 
 
-def _fly(path: Path, steps: int = STEPS) -> Ledger:
+def _fly(path: Path, steps: int = STEPS) -> Log:
     """Fly a variant and integrate the downlink, storage and access messages."""
     context, report, level, access = _context(path)
     context.sim.InitializeSimulation()
@@ -143,7 +143,7 @@ def _fly(path: Path, steps: int = STEPS) -> Ledger:
             rates.add(round(msg.deliveredDataRate, 6))
             if first_rate_step < 0:
                 first_rate_step = step
-    return Ledger(
+    return Log(
         delivered=delivered,
         dropped=dropped,
         removed=removed,
@@ -163,37 +163,37 @@ def test_the_channel_delivers_exactly_what_it_asked_for_and_no_more_than_it_hold
     tmp_path: Path,
 ) -> None:
     """A clean path delivers the queue at the declared rate, and stops at the queue."""
-    ledger = _fly(_variant(tmp_path, "clean"))
-    assert ledger.delivered == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
-        f"the path landed {ledger.delivered:.6g} bits of a {QUEUE_BITS:.6g}-bit queue"
+    log = _fly(_variant(tmp_path, "clean"))
+    assert log.delivered == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
+        f"the path landed {log.delivered:.6g} bits of a {QUEUE_BITS:.6g}-bit queue"
     )
-    assert ledger.dropped == 0.0, f"a 51 dB path gave up on {ledger.dropped:.6g} bits"
-    assert ledger.queue_left == 0.0, "the queue reports bytes after the channel drained it"
-    assert ledger.active_rates == (RATE_BPS,), (
-        f"the channel was active at {ledger.active_rates}, not at the declared {RATE_BPS:.6g} bit/s"
+    assert log.dropped == 0.0, f"a 51 dB path gave up on {log.dropped:.6g} bits"
+    assert log.queue_left == 0.0, "the queue reports bytes after the channel drained it"
+    assert log.active_rates == (RATE_BPS,), (
+        f"the channel was active at {log.active_rates}, not at the declared {RATE_BPS:.6g} bit/s"
     )
 
 
 def test_the_queue_is_a_bound_measured_in_seconds_not_in_wishes(tmp_path: Path) -> None:
     """A larger queue drains at the declared rate."""
-    ledger = _fly(_variant(tmp_path, "big", bits=LARGER_QUEUE_BITS), steps=int(60 / DT))
-    assert ledger.delivered == pytest.approx(LARGER_QUEUE_BITS, rel=1.0e-9), (
-        f"a {LARGER_QUEUE_BITS:.6g}-bit queue landed {ledger.delivered:.6g} bits in 60 s "
+    log = _fly(_variant(tmp_path, "big", bits=LARGER_QUEUE_BITS), steps=int(60 / DT))
+    assert log.delivered == pytest.approx(LARGER_QUEUE_BITS, rel=1.0e-9), (
+        f"a {LARGER_QUEUE_BITS:.6g}-bit queue landed {log.delivered:.6g} bits in 60 s "
         f"at {RATE_BPS:.6g} bit/s, which needs 20 s and cannot need more"
     )
-    assert ledger.active_rates == (RATE_BPS,), "the drain ran at a rate nobody declared"
+    assert log.active_rates == (RATE_BPS,), "the drain ran at a rate nobody declared"
 
 
 def test_bytes_are_neither_made_nor_lost_between_queue_and_channel(tmp_path: Path) -> None:
     """Bits removed from storage equal bits delivered plus bits dropped."""
     for label, tx_w in (("clean", None), ("mild", MILD_TX_W), ("hopeless", HOPELESS_TX_W)):
-        ledger = _fly(_variant(tmp_path, f"books_{label}", bits=LARGER_QUEUE_BITS, tx_power_w=tx_w))
-        assert ledger.removed == pytest.approx(
-            ledger.delivered + ledger.dropped,
+        log = _fly(_variant(tmp_path, f"books_{label}", bits=LARGER_QUEUE_BITS, tx_power_w=tx_w))
+        assert log.removed == pytest.approx(
+            log.delivered + log.dropped,
             abs=1.0e-6 * LARGER_QUEUE_BITS,
         ), (
-            f"{label}: storage lost {ledger.removed:.6g} bits while the channel reports "
-            f"{ledger.delivered:.6g} delivered plus {ledger.dropped:.6g} dropped"
+            f"{label}: storage lost {log.removed:.6g} bits while the channel reports "
+            f"{log.delivered:.6g} delivered plus {log.dropped:.6g} dropped"
         )
 
 
@@ -204,18 +204,18 @@ def test_a_path_that_cannot_carry_the_request_lands_nothing_and_gives_the_queue_
 
     A queue larger than the pass can attempt keeps the remainder on board.
     """
-    ledger = _fly(_variant(tmp_path, "hopeless", tx_power_w=HOPELESS_TX_W))
-    assert ledger.per_max >= 0.999, (
+    log = _fly(_variant(tmp_path, "hopeless", tx_power_w=HOPELESS_TX_W))
+    assert log.per_max >= 0.999, (
         f"the weakest declared transmitter still reports a packet error rate of only "
-        f"{ledger.per_max:.4g}, so this seat no longer prices a hopeless path"
+        f"{log.per_max:.4g}, so this seat no longer prices a hopeless path"
     )
-    assert ledger.delivered == 0.0, (
-        f"a path with packet error rate {ledger.per_max:.4g} delivered {ledger.delivered:.6g} bits"
+    assert log.delivered == 0.0, (
+        f"a path with packet error rate {log.per_max:.4g} delivered {log.delivered:.6g} bits"
     )
-    assert ledger.dropped == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
-        f"the whole queue should have been attempted and given up on, not {ledger.dropped:.6g}"
+    assert log.dropped == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
+        f"the whole queue should have been attempted and given up on, not {log.dropped:.6g}"
     )
-    assert ledger.queue_left == 0.0, "the queue kept bytes the radio already stopped trying to send"
+    assert log.queue_left == 0.0, "the queue kept bytes the radio already stopped trying to send"
 
     # Attempts stop when the station sets, so the rest of a large queue stays on board.
     longer = _fly(
@@ -228,7 +228,7 @@ def test_a_path_that_cannot_carry_the_request_lands_nothing_and_gives_the_queue_
     )
     assert longer.queue_left == pytest.approx(
         LARGER_QUEUE_BITS - longer.dropped, abs=1.0e-6 * LARGER_QUEUE_BITS
-    ), "storage lost bytes the ledger did not account for while the site was up"
+    ), "storage lost bytes the log did not account for while the site was up"
 
 
 def test_the_dropped_field_counts_attempts_when_the_radio_keeps_failed_packets(
@@ -258,43 +258,43 @@ def test_the_dropped_field_counts_attempts_when_the_radio_keeps_failed_packets(
 
 def test_no_byte_leaves_before_the_site_clears_its_door(tmp_path: Path) -> None:
     """Delivery starts no earlier than the first step with station access."""
-    ledger = _fly(_variant(tmp_path, "door"))
-    assert ledger.first_access_step > 0, (
-        f"the site was in view from step {ledger.first_access_step}: the bench no longer "
+    log = _fly(_variant(tmp_path, "door"))
+    assert log.first_access_step > 0, (
+        f"the site was in view from step {log.first_access_step}: the bench no longer "
         "opens its door mid-run, so this seat proves nothing"
     )
-    assert ledger.elevation_at_first_access >= DOOR_ELEV_DEG, (
-        f"access was granted at {ledger.elevation_at_first_access:+.2f} deg, under the "
+    assert log.elevation_at_first_access >= DOOR_ELEV_DEG, (
+        f"access was granted at {log.elevation_at_first_access:+.2f} deg, under the "
         f"declared {DOOR_ELEV_DEG} deg door"
     )
-    assert ledger.first_rate_step >= ledger.first_access_step, (
-        f"the drain delivered from step {ledger.first_rate_step}, before the site cleared "
-        f"its door at step {ledger.first_access_step}"
+    assert log.first_rate_step >= log.first_access_step, (
+        f"the drain delivered from step {log.first_rate_step}, before the site cleared "
+        f"its door at step {log.first_access_step}"
     )
-    assert ledger.delivered == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
-        f"the site was up for {ledger.access_steps} steps and the channel landed only "
-        f"{ledger.delivered:.6g} of {QUEUE_BITS:.6g} bits"
+    assert log.delivered == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
+        f"the site was up for {log.access_steps} steps and the channel landed only "
+        f"{log.delivered:.6g} of {QUEUE_BITS:.6g} bits"
     )
 
 
 def test_a_site_that_never_rises_receives_nothing_and_keeps_every_bit(tmp_path: Path) -> None:
     """A station that never has access receives nothing, and the queue stays full."""
-    ledger = _fly(_variant(tmp_path, "occulted", station_long=180.0))
-    assert ledger.access_steps == 0, (
-        f"the site was in view for {ledger.access_steps} steps: the variant no longer "
+    log = _fly(_variant(tmp_path, "occulted", station_long=180.0))
+    assert log.access_steps == 0, (
+        f"the site was in view for {log.access_steps} steps: the variant no longer "
         "declares a station the craft cannot see"
     )
-    assert ledger.elevation_max_deg < 0.0, (
-        f"the best elevation all horizon was {ledger.elevation_max_deg:+.3f} deg: the site "
+    assert log.elevation_max_deg < 0.0, (
+        f"the best elevation all horizon was {log.elevation_max_deg:+.3f} deg: the site "
         "is above the horizon, so a delivery would not be the defect this seat excludes"
     )
-    assert ledger.delivered == 0.0 and ledger.removed == 0.0, (
-        f"the channel moved {ledger.removed:.6g} bits out of storage for a site whose "
+    assert log.delivered == 0.0 and log.removed == 0.0, (
+        f"the channel moved {log.removed:.6g} bits out of storage for a site whose "
         "access verdict was false on every step"
     )
-    assert ledger.queue_left == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
+    assert log.queue_left == pytest.approx(QUEUE_BITS, rel=1.0e-9), (
         "a site that never saw the craft left the vehicle lighter by "
-        f"{QUEUE_BITS - ledger.queue_left:.6g} bits"
+        f"{QUEUE_BITS - log.queue_left:.6g} bits"
     )
 
 
@@ -350,22 +350,22 @@ def test_only_the_probe_hands_the_gate_a_job() -> None:
     context = fz.ScenarioRunner(load_scenario(fz.DEFAULT_SCENARIO)).build().context
     events = len(context.sim.activeEvents())
     assert events == 0, (
-        f"the default plant carries {events} events, so the scan's added pass is no longer "
+        f"the default sim carries {events} events, so the scan's added pass is no longer "
         "empty and every digest quoted from this yard needs a re-flight"
     )
 
 
-def test_a_vehicle_that_never_speaks_of_bits_ships_no_ledger() -> None:
+def test_a_vehicle_that_never_speaks_of_bits_ships_no_log() -> None:
     """A vehicle with no ``[[downlinks]]`` publishes no ``DOWNLINKSTATE`` frame."""
     config = load_scenario(fz.DEFAULT_SCENARIO)
     (sc_cfg, *_) = config.spacecraft
     context = fz.ScenarioRunner(config).build().context
     body = fz.ForgeBody(context, sc_cfg, control_period_s=float(config.simulation.dt.fsw))
-    assert not body.has_plant_downlink, (
+    assert not body.has_sim_downlink, (
         f"{sc_cfg.name} reports a drain the default scenario never declared"
     )
-    observers = fz.plant_observers(body, lambda: (0.0, 0))
+    observers = fz.sim_observers(body, lambda: (0.0, 0))
     assert "DOWNLINKSTATE" not in observers, (
-        f"{sc_cfg.name} streams a queue ledger with nothing queued: the frame would report "
+        f"{sc_cfg.name} streams a queue log with nothing queued: the frame would report "
         "a book its vehicle does not keep"
     )

@@ -18,8 +18,8 @@ from sim.parts import (
     declared_id_masks,
     id_rows,
     load_registry,
-    mount_law_violations,
     mount_limits,
+    mount_rule_violations,
 )
 from sim.upstream_schema import schema_craft_hardware_blocks, schema_hardware_blocks
 
@@ -41,7 +41,7 @@ def test_registry_loads_the_catalog() -> None:
     assert gnss.declared["pos_sigma"] == "pos_sigma_m"
 
 
-def test_rig_topics_are_exactly_the_landed_rows() -> None:
+def test_driver_topics_are_exactly_the_landed_rows() -> None:
     """Lockstep observer topics equal the implemented bsk_link rows' topics."""
     from sim.lockstep import OBSERVER_TOPICS
 
@@ -225,14 +225,14 @@ def _write_registry(tmp_path: Path, body: str) -> Path:
     return path
 
 
-def test_a_mounts_law_may_only_legislate_for_hardware_the_row_names(tmp_path: Path) -> None:
+def test_a_mounts_rule_may_only_legislate_for_hardware_the_row_names(tmp_path: Path) -> None:
     """An instance limit for a type the row does not name is rejected."""
     path = _write_registry(tmp_path, _MINIMAL_ROW + "[part.instances]\nmagnetometer = 1\n")
     with pytest.raises(ValueError, match="does not name"):
         load_registry(path)
 
 
-def test_two_rows_naming_one_type_must_agree_on_its_law(tmp_path: Path) -> None:
+def test_two_rows_naming_one_type_must_agree_on_its_rule(tmp_path: Path) -> None:
     """Two rows that set different instance limits for one type are rejected."""
     path = _write_registry(
         tmp_path,
@@ -246,25 +246,25 @@ def test_two_rows_naming_one_type_must_agree_on_its_law(tmp_path: Path) -> None:
         load_registry(path)
 
 
-def test_the_law_defaults_to_single_and_the_registry_raises_it() -> None:
+def test_the_rule_defaults_to_single_and_the_registry_raises_it() -> None:
     """Registered types default to one mount; registry rows can raise the limit."""
     limits = mount_limits()
     assert limits["coarseSunSensor"] == 4
     for t in ("starTracker", "magnetometer", "gpsReceiver", "reactionWheels", "camera"):
-        assert limits[t] == 1, f"{t}: single is the law until a row says otherwise"
+        assert limits[t] == 1, f"{t}: single is the rule until a row says otherwise"
     assert "imuSensor" not in limits, "the barrier's IMU is physics, not a wire part"
 
 
-def test_mount_law_violations_name_the_type_the_count_and_the_law() -> None:
+def test_mount_rule_violations_name_the_type_the_count_and_the_rule() -> None:
     """Mount violations name the type, the count and the limit."""
-    assert mount_law_violations(["starTracker", "starTracker"]) == [
-        "2 starTracker mounts; the registry law is 1 per vehicle"
+    assert mount_rule_violations(["starTracker", "starTracker"]) == [
+        "2 starTracker mounts; the registry rule is 1 per vehicle"
     ]
-    assert mount_law_violations(["coarseSunSensor"] * 4) == []
-    assert mount_law_violations(["coarseSunSensor"] * 5) == [
-        "5 coarseSunSensor mounts; the registry law is 4 per vehicle"
+    assert mount_rule_violations(["coarseSunSensor"] * 4) == []
+    assert mount_rule_violations(["coarseSunSensor"] * 5) == [
+        "5 coarseSunSensor mounts; the registry rule is 4 per vehicle"
     ]
-    assert mount_law_violations(["imuSensor", "imuSensor", "magnetometer"]) == []
+    assert mount_rule_violations(["imuSensor", "imuSensor", "magnetometer"]) == []
 
 
 # --- instance ids -------------------------------------------------------------
@@ -371,21 +371,21 @@ def test_declared_types_mask_is_catalog_order_and_blind_to_uncataloged_types() -
     from sim.parts import declared_types_mask, fit_type_list
 
     order = fit_type_list(PARTS)
-    mask = declared_types_mask(["magnetometer", "camera", "plantImu"], PARTS)
+    mask = declared_types_mask(["magnetometer", "camera", "simImu"], PARTS)
     assert mask == (1 << order.index("camera")) | (1 << order.index("magnetometer"))
     assert declared_types_mask([], PARTS) == 0
 
 
 def test_two_rows_may_legislate_the_same_cap(tmp_path: Path) -> None:
     """Two rows may set the same instance limit; only differing limits are rejected."""
-    from sim.parts import _validate_mounts_laws
+    from sim.parts import _validate_mount_rules
 
     parts = load_registry()
     css = [p for p in parts if "coarseSunSensor" in p.instances]
     assert len(css) >= 2
-    _validate_mounts_laws(parts, REPO / "registry/parts.toml")
+    _validate_mount_rules(parts, REPO / "registry/parts.toml")
 
     squatter = dataclasses.replace(css[0], name="squatter", instances={"coarseSunSensor": 3})
     others = [p for p in parts if p.name != css[0].name]
     with pytest.raises(ValueError, match="disagree"):
-        _validate_mounts_laws([*others, squatter], Path("synthetic"))
+        _validate_mount_rules([*others, squatter], Path("synthetic"))

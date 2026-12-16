@@ -170,7 +170,7 @@ def applied_event_later(client: GroundClient, log: FrameLog, window_s: float = 3
         if landed:
             return (
                 f" - it arrived {len(log.evs_events) - before} event rows later: LATE, not lost, "
-                "so the stamp was honoured and the ordering law is the thing that failed"
+                "so the stamp was honoured and the ordering rule is the thing that failed"
             )
     return (
         f" - nothing in the next {window_s:g} s and {len(log.evs_events) - before} further event "
@@ -346,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
                         if abs(torque[axis] - expected) > 1e-6 * max(1.0, abs(expected)):
                             raise AssertionError(
                                 f"frame {frame} axis {axis}: {torque[axis]:+.6f} != -Kp*omega "
-                                f"{expected:+.6f} (exact-bytes law violated)"
+                                f"{expected:+.6f} (exact-bytes rule violated)"
                             )
                         if torque[axis] * omega[axis] >= 0 and abs(omega[axis]) > 1e-3:
                             raise AssertionError(
@@ -377,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
                         f"{f', duplicated frame ids {dupes}' if dupes else ''}; "
                         f"{hk_said} "
                         "(compare: onboard books complete => downlink/reader loss; "
-                        "onboard books short => the law skipped a frame)"
+                        "onboard books short => the rule skipped a frame)"
                     )
                 # The echoed torque must equal the bus torque for every frame.
                 for frame, torque in log.torque_by_frame.items():
@@ -400,12 +400,12 @@ def main(argv: list[str] | None = None) -> int:
                 if anchor_ready or (hk and hk.torque_issued >= 5):
                     if hk:
                         print(
-                            f"law verified on {len(live)} frames exactly, "
+                            f"rule verified on {len(live)} frames exactly, "
                             f"FCS issued {hk.torque_issued}, sim applied {echo.applied_nonzero}"
                         )
                     else:
                         print(
-                            f"law verified on {len(live)} frames exactly, "
+                            f"rule verified on {len(live)} frames exactly, "
                             f"sim applied {echo.applied_nonzero}"
                         )
                     stage = "retune"

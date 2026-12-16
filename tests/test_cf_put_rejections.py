@@ -14,7 +14,7 @@ from sim.cf_put import (
     check_destination,
     check_stage_key,
     is_good,
-    name_laws,
+    name_rules,
     page_continuation,
     page_records,
     refusal_verdict,
@@ -48,13 +48,13 @@ ABANDONED_WITHOUT_ERROR: dict[str, object] = {  # an abandoned put reports NO_ER
 }
 
 
-def test_the_laws_come_from_the_mission_config() -> None:
+def test_the_rules_come_from_the_mission_config() -> None:
     """Name length limits come from the mission's EDS config."""
-    laws = name_laws()
-    assert (laws.max_file_len, laws.max_path_len) == (20, 64)
+    rules = name_rules()
+    assert (rules.max_file_len, rules.max_path_len) == (20, 64)
     # OSAL counts the NUL: the check is a NUL within OS_MAX_FILE_NAME bytes.
-    assert laws.max_file_name == 19
-    assert laws.max_path == 63
+    assert rules.max_file_name == 19
+    assert rules.max_path == 63
 
 
 @pytest.mark.parametrize(("dest", "want"), REFUSAL_CASES)
@@ -70,7 +70,7 @@ def test_the_craft_keeps_exactly_nineteen_characters() -> None:
         check_destination("/cf/" + "x" * 16 + ".tbl")  # 20: -104 on the spacecraft
 
 
-def test_the_path_law_is_checked_before_the_name_law() -> None:
+def test_the_path_rule_is_checked_before_the_name_rule() -> None:
     """A name over both limits is refused as OS_FS_ERR_PATH_TOO_LONG, as OSAL reports it."""
     with pytest.raises(CfPutError, match="OS_FS_ERR_PATH_TOO_LONG"):
         check_destination("/cf/" + "y" * 60)

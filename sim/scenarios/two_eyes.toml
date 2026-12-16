@@ -7,7 +7,7 @@
 #   scripts/fleet.sh up sim/scenarios/two_eyes.toml
 
 [simulation]
-name = "chief with two cameras (multi-instance camera plant)"
+name = "chief with two cameras (multi-instance camera sim)"
 duration = 120.0
 
 [simulation.dt]

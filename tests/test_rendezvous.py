@@ -98,7 +98,7 @@ def test_desired_q_points_the_boresight_at_the_target() -> None:
         assert np.dot(axis, los) > 1.0 - 1e-12
 
 
-def test_gaze_law_converges_and_holds_a_rotating_line_of_sight() -> None:
+def test_pointing_control_converges_and_holds_a_rotating_line_of_sight() -> None:
     """Pointing control converges from 90 deg off and holds a rotating line of sight to 0.020 rad.
 
     The target leads by 10 km along-track on the same circular orbit. The MRP is integrated
@@ -130,7 +130,7 @@ def test_gaze_law_converges_and_holds_a_rotating_line_of_sight() -> None:
         if t >= 250.0:
             worst_after_settle = max(worst_after_settle, ang)
     assert worst_after_settle < 0.020, (
-        f"the stare drifted to {worst_after_settle:.4f} rad - the law does not hold "
+        f"the stare drifted to {worst_after_settle:.4f} rad - the controller does not hold "
         "a LOS rotating at orbital rate"
     )
 
@@ -224,7 +224,7 @@ def test_fleet_world_with_gaze_engaged_actually_turns_toward_the_station() -> No
 # ---------------------------------------------------------------- command sequence
 
 
-def test_the_ladder_loads_the_file_this_client_landed() -> None:
+def test_the_sequence_loads_the_file_this_client_uploaded() -> None:
     """The rendezvous command sequence loads ``sc_ats_rendz.tbl`` and validates only its own counts.
 
     VerifyATS counts each command with its 8-byte ATS entry header.
@@ -330,7 +330,7 @@ def test_the_stare_witness_scores_same_second_pairs_or_says_nothing() -> None:
 # ------------------------------------------------------ hardware: camera, nozzles
 
 
-def test_the_declared_camera_is_the_graded_eye() -> None:
+def test_the_declared_camera_is_the_checked_camera() -> None:
     """The chief's declared camera sets the pointing band and is mounted on the pointed axis.
 
     The band is 80% of the half field of view, the mount puts the view axis on -Z_B, the record

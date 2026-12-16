@@ -103,7 +103,7 @@ def test_the_flight_is_small_enough_to_stay_in_the_suite() -> None:
 def test_the_wire_carries_the_gauge_and_not_the_node() -> None:
     """THERMALSTATE carries the gauge reading exactly, not the node temperature."""
     ctx, body, truth, reported = _fly(SHIPPED)
-    observers = fz.plant_observers(body, lambda: (ctx.sim.TotalSim.CurrentNanos * 1e-9, 0))
+    observers = fz.sim_observers(body, lambda: (ctx.sim.TotalSim.CurrentNanos * 1e-9, 0))
     assert "THERMALSTATE" in observers, "a declared thermometer ships no frame"
     frames = observers["THERMALSTATE"]()
     assert isinstance(frames, list) and len(frames) == 1, "one gauge packs one frame per tick"
@@ -124,6 +124,6 @@ def test_a_craft_that_declares_no_degrees_ships_no_thermal_frame() -> None:
     built = fz.ScenarioRunner(config).build()
     ctx = built.context
     body = fz.ForgeBody(ctx, sc_cfg, control_period_s=float(config.simulation.dt.fsw))
-    observers = fz.plant_observers(body, lambda: (0.0, 0))
+    observers = fz.sim_observers(body, lambda: (0.0, 0))
     assert "THERMALSTATE" not in observers, "a silent craft published degrees"
     assert body.declared_fit() & fit_bit("thermal") == 0, "a silent craft claimed a gauge"

@@ -47,11 +47,11 @@ def build_bodies(path: Path) -> list[fz.ForgeBody]:
 def test_the_camera_world_builds_its_estimators() -> None:
     """A [[camera]] block builds the full estimator chain: camera -> limb -> horizon."""
     (body,) = build_bodies(CAMERA_SCENARIO)
-    assert body.has_plant_opnav, "[[camera]] on this craft built no estimators"
-    assert body._eyes, "the plant mounted no eye chain"
+    assert body.has_sim_opnav, "[[camera]] on this craft built no estimators"
+    assert body._eyes, "the simulation mounted no eye chain"
     camera_id, module, horizon, _, recorder, image_recorder, store = body._eyes[0]
     assert camera_id == 1
-    assert store is None, "this plant says no record_rate: an outlet would be a lie"
+    assert store is None, "this sim says no record_rate: an outlet would be a lie"
     assert module is not None, "the config door writes through this handle"
     assert horizon.planetTarget == fz.OPNAV_PLANET_TARGET == 2, (
         "Earth's celestial index is what the scene's limb findings carry;"
@@ -117,12 +117,12 @@ def test_the_opnav_provider_joins_only_the_camera_world() -> None:
     """OPNAV and CAMSTATE join the observer set only where a camera is installed."""
     clock = lambda: (0.0, 0)  # noqa: E731 - the observers only need a clock shape
     (camera_body,) = build_bodies(CAMERA_SCENARIO)
-    observers = fz.plant_observers(camera_body, clock)
-    assert "OPNAV" in observers, "the camera plant publishes no knowledge frame"
-    assert "CAMSTATE" in observers, "the camera plant publishes no device-state frame"
+    observers = fz.sim_observers(camera_body, clock)
+    assert "OPNAV" in observers, "the camera sim publishes no knowledge frame"
+    assert "CAMSTATE" in observers, "the camera sim publishes no device-state frame"
     # Both GEO spacecraft in twin_ops mount cameras.
     for body in build_bodies(TWIN_SCENARIO):
-        twin = fz.plant_observers(body, clock)
+        twin = fz.sim_observers(body, clock)
         assert "OPNAV" in twin, "twin_ops mounted the eye but publishes no knowledge frame"
         assert "CAMSTATE" in twin, "the mounted eye must stream its device state"
 
@@ -346,7 +346,7 @@ def test_the_config_door_applies_refuses_and_stays_reversible() -> None:
     assert module.cameraIsOn == 1 and module.renderRate == 2_000_000_000
 
 
-def test_a_two_eyed_plant_streams_every_eye_in_order() -> None:
+def test_a_two_camera_sim_streams_every_camera_in_order() -> None:
     """Two cameras stream one CAMSTATE each per tick, in ascending id, with independent config.
 
     OPNAV covers the lowest id only. Camera 1 keeps its model tags so frozen digests hold.
@@ -354,9 +354,9 @@ def test_a_two_eyed_plant_streams_every_eye_in_order() -> None:
     from sim.eds_link import CamConfig, decode_cam_state, decode_opnav_state
 
     (body,) = build_bodies(TWO_EYES_SCENARIO)
-    assert len(body._eyes) == 2, "the plant mounts two cameras; the world saw otherwise"
+    assert len(body._eyes) == 2, "the simulation mounts two cameras; the world saw otherwise"
     (eye1, eye2) = body._eyes
-    assert (eye1[0], eye2[0]) == (1, 2), "ascending id: the stream's order is the law"
+    assert (eye1[0], eye2[0]) == (1, 2), "ascending id: the stream's order is the rule"
     assert eye1[2].ModelTag == "chief_horizonNav", "the first eye was relabeled"
     assert eye2[2].ModelTag == "chief_horizonNav2", "the second eye is unnamed"
 
@@ -391,7 +391,7 @@ def test_cam_frames_apply_between_ticks_and_never_open_the_barrier() -> None:
     import zmq
 
     from sim.eds_link import encode_cam_config, encode_sensor_frame, encode_step_ack
-    from sim.lockstep import LockStalled, LockstepRig, RigChannel
+    from sim.lockstep import LockStalled, LockstepChannel, LockstepDriver
 
     ctx = zmq.Context.instance()
     pull = ctx.socket(zmq.PULL)
@@ -403,7 +403,7 @@ def test_cam_frames_apply_between_ticks_and_never_open_the_barrier() -> None:
     sensor.bind_to_random_port("tcp://127.0.0.1")
 
     seen: list = []
-    ch = RigChannel(
+    ch = LockstepChannel(
         name="camgate",
         gyro=lambda: np.zeros(3),
         apply_torque=lambda torque: None,
@@ -412,7 +412,7 @@ def test_cam_frames_apply_between_ticks_and_never_open_the_barrier() -> None:
         cam_sink=seen.append,
     )
     ch.sockets = {"cmd": pull, "sensor": sensor}
-    rig = LockstepRig(
+    driver = LockstepDriver(
         None,
         control_period_s=1.0,
         channels=[ch],
@@ -425,14 +425,14 @@ def test_cam_frames_apply_between_ticks_and_never_open_the_barrier() -> None:
     # A config alone does not open the step check, but it is applied on arrival.
     push.send_multipart([b"CAM", bytes(encode_cam_config(1.0, 1, 1, 0, 4.0))])
     with pytest.raises(LockStalled):
-        rig._await_barrier(ch, 1, sensor_bytes)
+        driver._await_barrier(ch, 1, sensor_bytes)
     assert len(seen) == 1 and ch.cam_configs == 1, "config door opened while the check stayed shut"
     assert ch.bad_frames == 0, "a well-formed CAM frame is not a malformed one"
 
     # Config plus the expected ack: the check answers and both frames land.
     push.send_multipart([b"CAM", bytes(encode_cam_config(2.0, 2, 1, 1, 2.0))])
     push.send_multipart([b"ACK", bytes(encode_step_ack(2.0, 2, 1, 0))])
-    assert rig._await_barrier(ch, 2, sensor_bytes) is None
+    assert driver._await_barrier(ch, 2, sensor_bytes) is None
     assert len(seen) == 2 and ch.cam_configs == 2
 
     push.close(linger=0)
@@ -440,14 +440,14 @@ def test_cam_frames_apply_between_ticks_and_never_open_the_barrier() -> None:
     sensor.close(linger=0)
 
 
-def test_the_rig_keeps_no_startup_window_for_the_renderer() -> None:
+def test_the_driver_keeps_no_startup_window_for_the_renderer() -> None:
     """The lockstep loop has no renderer startup window, port probe, or sentinel file."""
     import inspect
 
     import sim.lockstep as ls
 
     assert "LOAD_GRACE_S" not in inspect.getsource(ls), (
-        "the load-window retry is retired: patience is in the assembly, not the rig"
+        "the load-window retry is retired: patience is in the assembly, not the driver"
     )
     fz_src = inspect.getsource(fz)
     assert "_await_renderer" not in fz_src, (
@@ -456,8 +456,8 @@ def test_the_rig_keeps_no_startup_window_for_the_renderer() -> None:
     assert "BSKFORGE_VIZ_WAIT_FILE" not in fz_src, "no sentinel: the patient player needs no clock"
 
 
-def test_the_rig_is_wired_before_the_player_clock_starts() -> None:
-    """`LockstepRig` is built before InitializeSimulation, so nothing renders before the first scan.
+def test_the_driver_is_wired_before_the_player_clock_starts() -> None:
+    """`LockstepDriver` is built before InitializeSimulation, so nothing renders early.
 
     Basilisk's render cadence divides by a renderRate the first scan sets.
     """
@@ -475,13 +475,13 @@ def test_the_rig_is_wired_before_the_player_clock_starts() -> None:
     )
     for name in ("ForgeScenario", "ForgeFleet"):
         segment = src.split(f"class {name}", 1)[1].split("\nclass ", 1)[0]
-        assert "rig = LockstepRig(" in segment and "ctx.sim.InitializeSimulation()" in segment
-        assert segment.index("rig = LockstepRig(") < segment.index(
+        assert "driver = LockstepDriver(" in segment and "ctx.sim.InitializeSimulation()" in segment
+        assert segment.index("driver = LockstepDriver(") < segment.index(
             "ctx.sim.InitializeSimulation()"
         ), f"{name}: the loop's first tick must be the greeting, nothing before it"
 
 
-def test_the_formation_eye_holds_its_sister_on_the_boresight() -> None:
+def test_the_formation_camera_holds_the_other_vehicle_on_the_boresight() -> None:
     """formation_eye puts the deputy 100 m below a nadir-pointing chief, both on circular orbits.
 
     The only relative motion is the along-track drift |v_d| - |v_c|.

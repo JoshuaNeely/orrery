@@ -234,7 +234,7 @@ def test_c_table_telemetry_only(packets: list[Packet]) -> None:
     assert not any(line.lstrip().startswith("{0x18") for line in text.splitlines())
 
 
-def test_command_dictionary_is_the_schedulable_law(packets: list[Packet]) -> None:
+def test_command_dictionary_is_the_schedulable_rule(packets: list[Packet]) -> None:
     """The command dictionary has one row per schedulable (MsgId, Fc) with its EDS payload size.
 
     The ATS composer validates entries against these rows.
@@ -348,7 +348,7 @@ def test_set_gain_carries_its_payload(packets: list[Packet]) -> None:
     assert "APPEND_PARAMETER KP_0 64 FLOAT" in cmd_text
 
 
-def test_set_authority_carries_its_law(packets: list[Packet]) -> None:
+def test_set_authority_carries_its_rule(packets: list[Packet]) -> None:
     """FCS_SET_AUTHORITY carries the mode and the frame stamp it applies on."""
     auth = _pkt(packets, "FCS_SET_AUTHORITY")
     names = [item.name for item in auth.items]
@@ -652,7 +652,7 @@ def test_seds_states_reach_the_generated_def(eds: Eds) -> None:
         assert line in text
 
 
-def test_gate_state_writer_packs_the_eds_layout_field_for_field(eds: Eds) -> None:
+def test_link_state_writer_packs_the_eds_layout_field_for_field(eds: Eds) -> None:
     """`pack_gate_state` matches the EDS GateState layout field for field."""
     from sim.truth_gateway import pack_gate_state
 

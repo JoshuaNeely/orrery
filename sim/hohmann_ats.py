@@ -28,7 +28,7 @@ from sim.burn_probe import (
     IMPULSE,
     TRUTH_BURN_ID,
     BurnLog,
-    LegLedger,
+    LegTracker,
     TruthWatcher,
     burn_packet,
     hk_field,
@@ -241,8 +241,8 @@ def main(argv: list[str] | None = None) -> int:
     client = GroundClient(tlm_port=block.beacon, cmd_port=block.uplink)
     log = BurnLog(pkts)
     truth = TruthWatcher(f"tcp://127.0.0.1:{block.truth}")
-    # per-burn applied impulse and fuel from truth (see burn_probe.LegLedger)
-    ledger = LegLedger(with_fuel=True)
+    # per-burn applied impulse and fuel from truth (see burn_probe.LegTracker)
+    tracker = LegTracker(with_fuel=True)
     print(
         f"ground plan: dv1 {pl['dv1']:.3f} m/s buys apoapsis {pl['r_a']:.0f} m "
         f"(closed-loop era measured {APOAPSIS_EXPECT_M:.0f}); coast {pl['t_coast']:.1f} s; "
@@ -290,7 +290,7 @@ def main(argv: list[str] | None = None) -> int:
             latest = truth.latest
             if latest is None:
                 continue
-            ledger.observe(latest)
+            tracker.observe(latest)
             stage = w.stage
             r, v = rv(latest)
             rn = radius(r)
@@ -407,8 +407,8 @@ def main(argv: list[str] | None = None) -> int:
                 done = log.count(FCS_APP, EVS_FCS_BURN_DONE_EID)
                 if done >= 1 and hk_field(log, "last_id") == 1 and not w.leg1_done:
                     w.leg1_done = True
-                    ledger.declare(1, BURN1_N * BURN1_S, BURN1_N * BURN1_S / (ISP_S * G0))
-                    ledger.close(1, latest)  # provisional; closed again when burn 2 completes
+                    tracker.declare(1, BURN1_N * BURN1_S, BURN1_N * BURN1_S / (ISP_S * G0))
+                    tracker.close(1, latest)  # provisional; closed again when burn 2 completes
                     require(
                         abs(latest[IMPULSE] - BURN1_N * BURN1_S) < 1.0
                         and latest[FUEL_STARVED] == 0.0
@@ -470,16 +470,16 @@ def main(argv: list[str] | None = None) -> int:
                         )
                 if done >= 2 and hk_field(log, "last_id") == 2:
                     w.settle_at = now + SETTLE_S
-                    ledger.close(1, latest)  # BurnId advanced, so burn 1 is final
+                    tracker.close(1, latest)  # BurnId advanced, so burn 1 is final
                     w.stage = "burn-2-read"
                 continue
 
             if stage == "burn-2-read":
                 if now < w.settle_at:
                     continue
-                ledger.declare(2, BURN2_N * BURN2_S, BURN2_N * BURN2_S / (ISP_S * G0))
-                ledger.close(2, latest)
-                print(ledger.report("1", 1))
+                tracker.declare(2, BURN2_N * BURN2_S, BURN2_N * BURN2_S / (ISP_S * G0))
+                tracker.close(2, latest)
+                print(tracker.report("1", 1))
                 require(
                     abs(latest[IMPULSE] - BURN1_N * BURN1_S - BURN2_N * BURN2_S) < 1.0,
                     f"leg 2 fired on the plan's second and bought full service: "
@@ -518,7 +518,7 @@ def main(argv: list[str] | None = None) -> int:
                     log.count(FCS_APP, EVS_FCS_BURN_DONE_EID) >= 3 and hk_field(log, "last_id") == 3
                 ):
                     continue
-                ledger.declare(3, BURN3_N * BURN3_S, BURN3_N * BURN3_S / (ISP_S * G0))
+                tracker.declare(3, BURN3_N * BURN3_S, BURN3_N * BURN3_S / (ISP_S * G0))
                 w.settle_at = now + SETTLE_S  # HK can lag the burn-done event
                 w.stage = "read-final"
                 continue
@@ -558,9 +558,9 @@ def main(argv: list[str] | None = None) -> int:
                     f"{hk_field(log, 'burn_state')!r})",
                 )
                 # no later BurnId closes burn 3, so force it after the settle delay
-                ledger.close(3, latest, force=True)
-                print(ledger.report("2", 2))
-                print(ledger.report("3", 3))
+                tracker.close(3, latest, force=True)
+                print(tracker.report("2", 2))
+                print(tracker.report("3", 3))
                 print(
                     f"TRANSFER CLOSED OPEN-LOOP: e {e_now:.1e}, claimed {claimed:.0f} N s, "
                     f"applied {applied:.0f}, tank {remaining!r} kg, {int(starved)} starved ticks"

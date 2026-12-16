@@ -8,7 +8,7 @@
 # persists. Gravity bodies and epoch come from SPICE kernels.
 
 [simulation]
-name = "hinged appendage plant"
+name = "hinged appendage sim"
 duration = 180.0
 
 [simulation.dt]

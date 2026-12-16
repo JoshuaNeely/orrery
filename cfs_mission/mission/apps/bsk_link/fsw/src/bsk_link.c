@@ -831,39 +831,39 @@ static void BSK_Link_ForwardCamConfig(const CFE_SB_Buffer_t *BufPtr)
 
 /**
  * Forward one control mode change to the sim; it is applied once and never re-sent. */
-static void BSK_Link_ForwardLaw(const CFE_SB_Buffer_t *BufPtr)
+static void BSK_Link_ForwardControlMode(const CFE_SB_Buffer_t *BufPtr)
 {
     const CFE_MSG_Message_t *Msg    = &BufPtr->Msg;
     size_t                   MsgLen = 0;
-    BskLawCmd_Payload_t      Body;
+    BskControlModeCmd_Payload_t      Body;
 
-    BSK_LinkAppData.LawRecvCount++;
+    BSK_LinkAppData.ControlModeRecvCount++;
 
     CFE_MSG_GetSize(Msg, &MsgLen);
-    if (MsgLen != sizeof(BskLawCmdTlm_t))
+    if (MsgLen != sizeof(BskControlModeCmdTlm_t))
     {
-        BSK_LinkAppData.LawDropCount++;
+        BSK_LinkAppData.ControlModeDropCount++;
         return;
     }
     memcpy(&Body, (const uint8 *)Msg + sizeof(CFE_MSG_TelemetryHeader_t), sizeof(Body));
 
-    if (BSK_Link_EgressFrame(&Body, sizeof(Body), BSK_LINK_LAW_TOPIC))
+    if (BSK_Link_EgressFrame(&Body, sizeof(Body), BSK_LINK_CONTROL_MODE_TOPIC))
     {
-        BSK_LinkAppData.LawFwdCount++;
-        CFE_EVS_SendEvent(BSK_LINK_LAW_INF_EID, CFE_EVS_EventType_INFORMATION,
-                          "law handover forwarded t=%.1fs law=%llu owner=%llu frame=%llu total=%lu",
-                          Body.SimTimeS, (unsigned long long)Body.Law,
+        BSK_LinkAppData.ControlModeFwdCount++;
+        CFE_EVS_SendEvent(BSK_LINK_CONTROL_MODE_INF_EID, CFE_EVS_EventType_INFORMATION,
+                          "control-mode handover forwarded t=%.1fs control mode=%llu owner=%llu frame=%llu total=%lu",
+                          Body.SimTimeS, (unsigned long long)Body.ControlMode,
                           (unsigned long long)Body.Owner, (unsigned long long)Body.Frame,
-                          (unsigned long)BSK_LinkAppData.LawFwdCount);
+                          (unsigned long)BSK_LinkAppData.ControlModeFwdCount);
     }
     else
     {
-        if (BSK_LinkAppData.LawDropCount == 0)
+        if (BSK_LinkAppData.ControlModeDropCount == 0)
         {
             CFE_EVS_SendEvent(BSK_LINK_EGRESS_ERR_EID, CFE_EVS_EventType_ERROR,
-                              "law handover dropped: no egress capacity (%s)", BSK_LinkCmdEndpoint);
+                              "control-mode handover dropped: no egress capacity (%s)", BSK_LinkCmdEndpoint);
         }
-        BSK_LinkAppData.LawDropCount++;
+        BSK_LinkAppData.ControlModeDropCount++;
     }
 }
 
@@ -1182,7 +1182,7 @@ static bool BSK_Link_DecodeFitFrame(const void *Payload, size_t Size)
  * Image store, bounded by the scenario's [[store]] row. */
 static void BSK_Link_EmitCamStorage(void); /* defined with the image intake below */
 
-#define BSK_LINK_STORE_LEDGER_MAX   512 /* same RAM budget as cam's manifest walk;
+#define BSK_LINK_STORE_INDEX_MAX   512 /* same RAM budget as cam's manifest walk;
                                          * the build keeps capacity_files <= this */
 #define BSK_LINK_STORE_PENDING_MAX  8   /* in-flight acknowledged transfers        */
 
@@ -1195,8 +1195,8 @@ typedef struct
     uint8  Seen;   /* boot scratch: file is present on disk; unseen lines are dropped */
 } BskStoreEntry_t;
 
-static BskStoreEntry_t BskStoreLedger[BSK_LINK_STORE_LEDGER_MAX];
-static uint32          BskStoreLedgerCount;
+static BskStoreEntry_t BskStoreIndex[BSK_LINK_STORE_INDEX_MAX];
+static uint32          BskStoreIndexCount;
 static uint8           BskStoreUntrackedWarned;
 static char            BskStorePending[BSK_LINK_STORE_PENDING_MAX][BSK_LINK_STORE_PATH_MAX];
 static uint32          BskStorePendingCount;
@@ -1238,7 +1238,7 @@ typedef struct
     int64  When; /* mtime seconds; ties broken by Path */
 } BskManifestEntry_t;
 
-static BskManifestEntry_t BskManifestWalk[BSK_LINK_STORE_LEDGER_MAX];
+static BskManifestEntry_t BskManifestWalk[BSK_LINK_STORE_INDEX_MAX];
 static uint8              BskManifestPublished; /* one INFO per boot */
 
 /* Sort by creation time, then name, so the listing is stable. */
@@ -1292,13 +1292,13 @@ static void BSK_Link_ManifestWrite(void)
                               "inventory skipped %s: status %d", Name, (int)OS_stat(Path, &Stats));
             continue;
         }
-        if (Walked >= BSK_LINK_STORE_LEDGER_MAX)
+        if (Walked >= BSK_LINK_STORE_INDEX_MAX)
         {
             /* The sort buffer holds the store's file capacity; a larger store is refused, not truncated. */
             OS_DirectoryClose(DirId);
             CFE_EVS_SendEvent(BSK_LINK_STORE_ERR_EID, CFE_EVS_EventType_ERROR,
                               "inventory refused: store holds over %u files (sort budget) - previous kept",
-                              (unsigned int)BSK_LINK_STORE_LEDGER_MAX);
+                              (unsigned int)BSK_LINK_STORE_INDEX_MAX);
             return;
         }
         BSK_Link_ManifestInsert(&Walked, Path, (uint64)OS_FILESTAT_SIZE(Stats), (int64)OS_FILESTAT_TIME(Stats));
@@ -1376,11 +1376,11 @@ static void BSK_Link_CatalogWrite(void)
     {
         Ok = false;
     }
-    for (uint32 At = 0; At < BskStoreLedgerCount && Ok; ++At)
+    for (uint32 At = 0; At < BskStoreIndexCount && Ok; ++At)
     {
-        snprintf(Line, sizeof(Line), "%s,%llu,%lld,%u\n", BskStoreLedger[At].Path,
-                 (unsigned long long)BskStoreLedger[At].Size, (long long)BskStoreLedger[At].When,
-                 (unsigned int)BskStoreLedger[At].Proven);
+        snprintf(Line, sizeof(Line), "%s,%llu,%lld,%u\n", BskStoreIndex[At].Path,
+                 (unsigned long long)BskStoreIndex[At].Size, (long long)BskStoreIndex[At].When,
+                 (unsigned int)BskStoreIndex[At].Proven);
         if (OS_write(Fd, Line, strlen(Line)) != (int32)strlen(Line))
         {
             Ok = false;
@@ -1497,19 +1497,19 @@ static void BSK_Link_CatalogLoad(void)
                 {
                     /* line too long to be a path: ignored */
                 }
-                else if (BskStoreLedgerCount >= BSK_LINK_STORE_LEDGER_MAX)
+                else if (BskStoreIndexCount >= BSK_LINK_STORE_INDEX_MAX)
                 {
                     Skipped++;
                 }
                 else if (BskCatalogParseLine(Line, Path, &Size, &When, &Proven))
                 {
-                    snprintf(BskStoreLedger[BskStoreLedgerCount].Path,
-                             sizeof(BskStoreLedger[BskStoreLedgerCount].Path), "%s", Path);
-                    BskStoreLedger[BskStoreLedgerCount].Size   = 0;
-                    BskStoreLedger[BskStoreLedgerCount].When   = 0;
-                    BskStoreLedger[BskStoreLedgerCount].Proven = (uint8)Proven;
-                    BskStoreLedger[BskStoreLedgerCount].Seen   = 0;
-                    BskStoreLedgerCount++;
+                    snprintf(BskStoreIndex[BskStoreIndexCount].Path,
+                             sizeof(BskStoreIndex[BskStoreIndexCount].Path), "%s", Path);
+                    BskStoreIndex[BskStoreIndexCount].Size   = 0;
+                    BskStoreIndex[BskStoreIndexCount].When   = 0;
+                    BskStoreIndex[BskStoreIndexCount].Proven = (uint8)Proven;
+                    BskStoreIndex[BskStoreIndexCount].Seen   = 0;
+                    BskStoreIndexCount++;
                 }
                 else
                 {
@@ -1531,7 +1531,7 @@ static void BSK_Link_CatalogLoad(void)
     if (Len > 0) /* final line without a newline */
     {
         Line[Len] = '\0';
-        if (!Poison && BskStoreLedgerCount < BSK_LINK_STORE_LEDGER_MAX)
+        if (!Poison && BskStoreIndexCount < BSK_LINK_STORE_INDEX_MAX)
         {
             char   Path[BSK_LINK_STORE_PATH_MAX];
             uint64 Size;
@@ -1540,13 +1540,13 @@ static void BSK_Link_CatalogLoad(void)
 
             if (BskCatalogParseLine(Line, Path, &Size, &When, &Proven))
             {
-                snprintf(BskStoreLedger[BskStoreLedgerCount].Path,
-                         sizeof(BskStoreLedger[BskStoreLedgerCount].Path), "%s", Path);
-                BskStoreLedger[BskStoreLedgerCount].Size   = 0;
-                BskStoreLedger[BskStoreLedgerCount].When   = 0;
-                BskStoreLedger[BskStoreLedgerCount].Proven = (uint8)Proven;
-                BskStoreLedger[BskStoreLedgerCount].Seen   = 0;
-                BskStoreLedgerCount++;
+                snprintf(BskStoreIndex[BskStoreIndexCount].Path,
+                         sizeof(BskStoreIndex[BskStoreIndexCount].Path), "%s", Path);
+                BskStoreIndex[BskStoreIndexCount].Size   = 0;
+                BskStoreIndex[BskStoreIndexCount].When   = 0;
+                BskStoreIndex[BskStoreIndexCount].Proven = (uint8)Proven;
+                BskStoreIndex[BskStoreIndexCount].Seen   = 0;
+                BskStoreIndexCount++;
             }
             else
             {
@@ -1568,15 +1568,15 @@ static int BSK_Link_StoreOldestProven(void)
 {
     int Pick = -1;
 
-    for (uint32 At = 0; At < BskStoreLedgerCount; ++At)
+    for (uint32 At = 0; At < BskStoreIndexCount; ++At)
     {
-        if (!BskStoreLedger[At].Proven)
+        if (!BskStoreIndex[At].Proven)
         {
             continue;
         }
-        if (Pick < 0 || BskStoreLedger[At].When < BskStoreLedger[Pick].When ||
-            (BskStoreLedger[At].When == BskStoreLedger[Pick].When &&
-             strcmp(BskStoreLedger[At].Path, BskStoreLedger[Pick].Path) < 0))
+        if (Pick < 0 || BskStoreIndex[At].When < BskStoreIndex[Pick].When ||
+            (BskStoreIndex[At].When == BskStoreIndex[Pick].When &&
+             strcmp(BskStoreIndex[At].Path, BskStoreIndex[Pick].Path) < 0))
         {
             Pick = (int)At;
         }
@@ -1584,13 +1584,13 @@ static int BSK_Link_StoreOldestProven(void)
     return Pick;
 }
 
-static void BSK_Link_StoreLedgerDrop(uint32 At)
+static void BSK_Link_StoreIndexDrop(uint32 At)
 {
-    for (uint32 Shift = At; Shift + 1u < BskStoreLedgerCount; ++Shift)
+    for (uint32 Shift = At; Shift + 1u < BskStoreIndexCount; ++Shift)
     {
-        BskStoreLedger[Shift] = BskStoreLedger[Shift + 1u];
+        BskStoreIndex[Shift] = BskStoreIndex[Shift + 1u];
     }
-    BskStoreLedgerCount--;
+    BskStoreIndexCount--;
 }
 
 static void BSK_Link_StoreUpdateState(void)
@@ -1649,24 +1649,24 @@ static void BSK_Link_StoreEvictOne(void)
     {
         return;
     }
-    if (OS_remove(BskStoreLedger[At].Path) != OS_SUCCESS)
+    if (OS_remove(BskStoreIndex[At].Path) != OS_SUCCESS)
     {
-        BskStoreLedger[At].Proven = 0;
+        BskStoreIndex[At].Proven = 0;
         BSK_Link_CatalogWrite(); /* forget the acknowledgement for a file that failed to delete */
         CFE_EVS_SendEvent(BSK_LINK_STORE_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "recycle failed on %s: bytes stay, occupancy stands", BskStoreLedger[At].Path);
+                          "recycle failed on %s: bytes stay, occupancy stands", BskStoreIndex[At].Path);
         return;
     }
-    BSK_LinkAppData.StoreUsedBytes -= BskStoreLedger[At].Size;
+    BSK_LinkAppData.StoreUsedBytes -= BskStoreIndex[At].Size;
     BSK_LinkAppData.StoreFilesNow--;
     BSK_LinkAppData.FilesEvicted++;
     BSK_LinkAppData.StoreGeneration++;
     CFE_EVS_SendEvent(BSK_LINK_STORE_EVICT_INF_EID, CFE_EVS_EventType_INFORMATION,
                       "recycled %s (%llu B): ground holds it - files=%u bytes=%llu",
-                      BskStoreLedger[At].Path, (unsigned long long)BskStoreLedger[At].Size,
+                      BskStoreIndex[At].Path, (unsigned long long)BskStoreIndex[At].Size,
                       (unsigned)BSK_LinkAppData.StoreFilesNow,
                       (unsigned long long)BSK_LinkAppData.StoreUsedBytes);
-    BSK_Link_StoreLedgerDrop((uint32)At);
+    BSK_Link_StoreIndexDrop((uint32)At);
     BSK_Link_CatalogWrite();
     BSK_Link_StoreUpdateState();
     BSK_Link_EmitCamStorage(); /* store changed: rewrite the inventory */
@@ -1679,7 +1679,7 @@ static bool BSK_Link_StoreHasRoom(void)
 
     while ((BSK_LinkAppData.StoreFilesNow >= BSK_LinkAppData.StoreCapacityFiles ||
             BSK_LinkAppData.StoreUsedBytes >= BSK_LinkAppData.StoreCapacityBytes) &&
-           Guard++ < BSK_LINK_STORE_LEDGER_MAX)
+           Guard++ < BSK_LINK_STORE_INDEX_MAX)
     {
         BSK_Link_StoreEvictOne();
     }
@@ -1700,15 +1700,15 @@ static void BSK_Link_StoreLand(const char *Path, uint64 Size)
     BSK_LinkAppData.StoreFilesNow++;
     BSK_LinkAppData.StoreUsedBytes += Size;
     BSK_LinkAppData.StoreGeneration++;
-    if (BskStoreLedgerCount < BSK_LINK_STORE_LEDGER_MAX)
+    if (BskStoreIndexCount < BSK_LINK_STORE_INDEX_MAX)
     {
-        snprintf(BskStoreLedger[BskStoreLedgerCount].Path, sizeof(BskStoreLedger[BskStoreLedgerCount].Path),
+        snprintf(BskStoreIndex[BskStoreIndexCount].Path, sizeof(BskStoreIndex[BskStoreIndexCount].Path),
                  "%s", Path);
-        BskStoreLedger[BskStoreLedgerCount].Size   = Size;
-        BskStoreLedger[BskStoreLedgerCount].When   = When;
-        BskStoreLedger[BskStoreLedgerCount].Proven = 0;
-        BskStoreLedger[BskStoreLedgerCount].Seen   = 1;
-        BskStoreLedgerCount++;
+        BskStoreIndex[BskStoreIndexCount].Size   = Size;
+        BskStoreIndex[BskStoreIndexCount].When   = When;
+        BskStoreIndex[BskStoreIndexCount].Proven = 0;
+        BskStoreIndex[BskStoreIndexCount].Seen   = 1;
+        BskStoreIndexCount++;
         BSK_Link_CatalogWrite(); /* persist so the file survives a restart */
     }
     else if (!BskStoreUntrackedWarned)
@@ -1716,8 +1716,8 @@ static void BSK_Link_StoreLand(const char *Path, uint64 Size)
         /* Unreachable while the build keeps capacity_files within the index size; reported once. */
         BskStoreUntrackedWarned = 1;
         CFE_EVS_SendEvent(BSK_LINK_STORE_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "ledger full at %u entries: further files occupy the store but cannot be recycled",
-                          (unsigned)BSK_LINK_STORE_LEDGER_MAX);
+                          "index full at %u entries: further files occupy the store but cannot be recycled",
+                          (unsigned)BSK_LINK_STORE_INDEX_MAX);
     }
     BSK_Link_StoreUpdateState();
 }
@@ -1757,47 +1757,47 @@ static void BSK_Link_StoreSeed(void)
         }
         BSK_LinkAppData.StoreFilesNow++;
         BSK_LinkAppData.StoreUsedBytes += (uint64)OS_FILESTAT_SIZE(Stats);
-        for (At = 0; At < BskStoreLedgerCount; ++At)
+        for (At = 0; At < BskStoreIndexCount; ++At)
         {
-            if (strcmp(BskStoreLedger[At].Path, Path) == 0)
+            if (strcmp(BskStoreIndex[At].Path, Path) == 0)
             {
-                BskStoreLedger[At].Size = (uint64)OS_FILESTAT_SIZE(Stats);
-                BskStoreLedger[At].When = (int64)OS_FILESTAT_TIME(Stats);
-                BskStoreLedger[At].Seen = 1; /* file is present on disk */
+                BskStoreIndex[At].Size = (uint64)OS_FILESTAT_SIZE(Stats);
+                BskStoreIndex[At].When = (int64)OS_FILESTAT_TIME(Stats);
+                BskStoreIndex[At].Seen = 1; /* file is present on disk */
                 break;
             }
         }
-        if (At == BskStoreLedgerCount && BskStoreLedgerCount < BSK_LINK_STORE_LEDGER_MAX)
+        if (At == BskStoreIndexCount && BskStoreIndexCount < BSK_LINK_STORE_INDEX_MAX)
         {
-            snprintf(BskStoreLedger[BskStoreLedgerCount].Path, sizeof(BskStoreLedger[BskStoreLedgerCount].Path),
+            snprintf(BskStoreIndex[BskStoreIndexCount].Path, sizeof(BskStoreIndex[BskStoreIndexCount].Path),
                      "%s", Path);
-            BskStoreLedger[BskStoreLedgerCount].Size = (uint64)OS_FILESTAT_SIZE(Stats);
-            BskStoreLedger[BskStoreLedgerCount].When = (int64)OS_FILESTAT_TIME(Stats);
-            BskStoreLedger[BskStoreLedgerCount].Proven = 0; /* not in the catalog */
-            BskStoreLedger[BskStoreLedgerCount].Seen = 1;
-            BskStoreLedgerCount++;
+            BskStoreIndex[BskStoreIndexCount].Size = (uint64)OS_FILESTAT_SIZE(Stats);
+            BskStoreIndex[BskStoreIndexCount].When = (int64)OS_FILESTAT_TIME(Stats);
+            BskStoreIndex[BskStoreIndexCount].Proven = 0; /* not in the catalog */
+            BskStoreIndex[BskStoreIndexCount].Seen = 1;
+            BskStoreIndexCount++;
         }
-        else if (At == BskStoreLedgerCount && !BskStoreUntrackedWarned)
+        else if (At == BskStoreIndexCount && !BskStoreUntrackedWarned)
         {
             BskStoreUntrackedWarned = 1;
             CFE_EVS_SendEvent(BSK_LINK_STORE_ERR_EID, CFE_EVS_EventType_ERROR,
-                              "seed hit the ledger's reach (%u entries): the rest is occupancy without an index",
-                              (unsigned)BSK_LINK_STORE_LEDGER_MAX);
+                              "seed hit the index's reach (%u entries): the rest is occupancy without an index",
+                              (unsigned)BSK_LINK_STORE_INDEX_MAX);
         }
     }
     OS_DirectoryClose(DirId);
 
-    for (uint32 At = BskStoreLedgerCount; At > 0; --At)
+    for (uint32 At = BskStoreIndexCount; At > 0; --At)
     {
-        if (!BskStoreLedger[At - 1u].Seen)
+        if (!BskStoreIndex[At - 1u].Seen)
         {
-            BSK_Link_StoreLedgerDrop(At - 1u);
+            BSK_Link_StoreIndexDrop(At - 1u);
             Dropped++;
         }
     }
-    for (uint32 At = 0; At < BskStoreLedgerCount; ++At)
+    for (uint32 At = 0; At < BskStoreIndexCount; ++At)
     {
-        if (BskStoreLedger[At].Proven)
+        if (BskStoreIndex[At].Proven)
         {
             Carried++;
         }
@@ -1832,12 +1832,12 @@ static void BSK_Link_StoreResolve(void)
         {
             continue;
         }
-        if (OrreryStore_Rows[At].CapacityFiles > BSK_LINK_STORE_LEDGER_MAX)
+        if (OrreryStore_Rows[At].CapacityFiles > BSK_LINK_STORE_INDEX_MAX)
         {
             CFE_EVS_SendEvent(BSK_LINK_STORE_ERR_EID, CFE_EVS_EventType_ERROR,
-                              "recorder %s/cam claims %u files, the ledger reaches %u: unenforced",
+                              "recorder %s/cam claims %u files, the index reaches %u: unenforced",
                               Vehicle, (unsigned)OrreryStore_Rows[At].CapacityFiles,
-                              (unsigned)BSK_LINK_STORE_LEDGER_MAX);
+                              (unsigned)BSK_LINK_STORE_INDEX_MAX);
             return;
         }
         BSK_LinkAppData.StoreClaimed       = 1;
@@ -1922,13 +1922,13 @@ static void BSK_Link_WitnessEot(const CFE_SB_Buffer_t *BufPtr, size_t Size)
     {
         return; /* not an acknowledged transfer: file stays unacknowledged */
     }
-    for (uint32 At = 0; At < BskStoreLedgerCount; ++At)
+    for (uint32 At = 0; At < BskStoreIndexCount; ++At)
     {
-        if (strcmp(BskStoreLedger[At].Path, Eot->Payload.SrcFile) == 0)
+        if (strcmp(BskStoreIndex[At].Path, Eot->Payload.SrcFile) == 0)
         {
-            if (!BskStoreLedger[At].Proven)
+            if (!BskStoreIndex[At].Proven)
             {
-                BskStoreLedger[At].Proven = 1;
+                BskStoreIndex[At].Proven = 1;
                 BSK_LinkAppData.TransfersAcked++;
                 BSK_Link_CatalogWrite(); /* persist the acknowledgement */
                 /* Delete acknowledged files now, oldest first, and publish the updated store. */
@@ -1966,7 +1966,7 @@ static void BSK_Link_EmitCamStorage(void)
         if (BSK_LinkAppData.StorePublishFail == 1)
         {
             CFE_EVS_SendEvent(BSK_LINK_PUBLISH_ERR_EID, CFE_EVS_EventType_ERROR,
-                              "cam storage ledger publish rejected");
+                              "cam storage index publish rejected");
         }
     }
 }
@@ -2376,11 +2376,11 @@ static int32 BSK_Link_AppInit(void)
                           "burn frame subscribe failed, status=%08x; burn egress DEAD", (unsigned int)Status);
     }
     /* Control mode egress: reported, not fatal. */
-    Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(BSK_LINK_LAW_COMMAND_TLM_MID), BSK_LinkAppData.CmdPipe);
+    Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(BSK_LINK_CONTROL_MODE_COMMAND_TLM_MID), BSK_LinkAppData.CmdPipe);
     if (Status != CFE_SUCCESS)
     {
         CFE_EVS_SendEvent(BSK_LINK_SUBSCRIBE_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "law handover subscribe failed, status=%08x; law command surface DEAD",
+                          "control-mode handover subscribe failed, status=%08x; control mode command surface DEAD",
                           (unsigned int)Status);
     }
     /* Time authority commands: reported, not fatal; the clock stays in FOLLOW. */
@@ -2730,9 +2730,9 @@ void BSK_LINK_AppMain(void)
                     {
                         BSK_Link_ForwardBurn(BufPtr);
                     }
-                    else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)BSK_LINK_LAW_COMMAND_TLM_MID)
+                    else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)BSK_LINK_CONTROL_MODE_COMMAND_TLM_MID)
                     {
-                        BSK_Link_ForwardLaw(BufPtr);
+                        BSK_Link_ForwardControlMode(BufPtr);
                     }
                     else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)BSK_LINK_TIME_SET_MID)
                     {
@@ -2771,7 +2771,7 @@ void BSK_LINK_AppMain(void)
         OS_TaskDelay(1);
     }
 
-    CFE_ES_WriteToSysLog("BSK_LINK exit: recv=%lu frames=%lu bad=%lu other_topic=%lu torque=%lu/%lu/%lu acks=%lu/%lu/%lu cam=%lu/%lu/%lu burn=%lu/%lu/%lu law=%lu/%lu/%lu store=%llu files/%llu B drops=%lu\n",
+    CFE_ES_WriteToSysLog("BSK_LINK exit: recv=%lu frames=%lu bad=%lu other_topic=%lu torque=%lu/%lu/%lu acks=%lu/%lu/%lu cam=%lu/%lu/%lu burn=%lu/%lu/%lu control mode=%lu/%lu/%lu store=%llu files/%llu B drops=%lu\n",
                          (unsigned long)BSK_LinkAppData.MsgRecvCount,
                          (unsigned long)BSK_LinkAppData.SensorMsgCount,
                          (unsigned long)BSK_LinkAppData.MalformedMsgCount,
@@ -2788,9 +2788,9 @@ void BSK_LINK_AppMain(void)
                          (unsigned long)BSK_LinkAppData.BurnRecvCount,
                          (unsigned long)BSK_LinkAppData.BurnFwdCount,
                          (unsigned long)BSK_LinkAppData.BurnDropCount,
-                         (unsigned long)BSK_LinkAppData.LawRecvCount,
-                         (unsigned long)BSK_LinkAppData.LawFwdCount,
-                         (unsigned long)BSK_LinkAppData.LawDropCount,
+                         (unsigned long)BSK_LinkAppData.ControlModeRecvCount,
+                         (unsigned long)BSK_LinkAppData.ControlModeFwdCount,
+                         (unsigned long)BSK_LinkAppData.ControlModeDropCount,
                          (unsigned long long)BSK_LinkAppData.FilesStored,
                          (unsigned long long)BSK_LinkAppData.BytesStored,
                          (unsigned long)BSK_LinkAppData.ImgDropCount);

@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {word:<7} {name:<16} {size:>10}  {path}")
     if bad:
         print(
-            f"sim.kernels: {bad} kernel(s) unavailable. A plant naming a second gravity "
+            f"sim.kernels: {bad} kernel(s) unavailable. A sim naming a second gravity "
             f"body cannot build without them; fetch needs network once, into "
             f"{cache_dir()} (override with BSK_SUPPORT_DATA_CACHE).",
             file=sys.stderr,

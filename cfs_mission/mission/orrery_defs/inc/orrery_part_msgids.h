@@ -26,7 +26,7 @@
 /** \brief Camera device state (confirmed shutter, rate, captures, store outlet) (part "camstate") */
 #define BSK_LINK_CAM_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_CAM_STATE_TLM_TOPICID)
 
-/** \brief Fuel tank ledger (the thermodynamic books, on the bus) (part "fuel") */
+/** \brief Fuel tank state (the thermodynamic books, on the bus) (part "fuel") */
 #define BSK_LINK_FUEL_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_FUEL_STATE_TLM_TOPICID)
 
 /** \brief Ground access verdict (the horizon's opinion, on the bus) (part "contact") */
@@ -44,10 +44,10 @@
 /** \brief hinged appendage (one joint's angle and rate, in degrees) (part "hinge") */
 #define BSK_LINK_HINGE_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_HINGE_STATE_TLM_TOPICID)
 
-/** \brief downlink queue ledger (bytes waiting, rate moving, counters since t=0) (part "downlink") */
+/** \brief downlink queue state (bytes waiting, rate moving, counters since t=0) (part "downlink") */
 #define BSK_LINK_DOWNLINK_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_DOWNLINK_STATE_TLM_TOPICID)
 
-/** \brief effector authority ledger (who commands each effector, asks vs honoured) (part "authority") */
+/** \brief effector authority table (who commands each effector, asks vs honoured) (part "authority") */
 #define BSK_LINK_AUTHORITY_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_AUTHORITY_STATE_TLM_TOPICID)
 
 #endif /* ORRERY_PART_MSGIDS_H */

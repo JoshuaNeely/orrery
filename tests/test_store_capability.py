@@ -71,7 +71,7 @@ def test_real_scenarios_keep_their_rows_exact(tmp_path: Path) -> None:
         assert rows, f"{scen.name}: declares stores yet the door returns none"
 
 
-def test_a_foreign_part_flights_the_whole_law(tmp_path: Path) -> None:
+def test_a_foreign_part_flights_the_whole_rule(tmp_path: Path) -> None:
     """A synthetic tape-recorder part produces its store row with no camera-specific code."""
     reg, scen = (
         _registry(tmp_path),
@@ -140,7 +140,7 @@ def test_two_parts_cannot_claim_one_payload(tmp_path: Path) -> None:
         load_registry(reg)
 
 
-def test_sizing_laws_survive_the_generalization(tmp_path: Path) -> None:
+def test_sizing_rules_survive_the_generalization(tmp_path: Path) -> None:
     """Store size limits and one row per store apply to any payload."""
     reg, scen = (
         _registry(tmp_path),

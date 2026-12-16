@@ -52,7 +52,7 @@ def test_both_skip_paths_speak_at_a_delivered_level() -> None:
     )
 
 
-def test_the_voice_names_tags_through_the_yards_own_tag_law() -> None:
+def test_the_event_names_tags_through_the_tag_rule() -> None:
     """The skip event decodes tags with SC_UnpackAbsTime and reports the last skipped tag."""
     src = ATSRQ_C.read_text(encoding="utf-8")
     voice_spans = re.findall(
@@ -60,17 +60,19 @@ def test_the_voice_names_tags_through_the_yards_own_tag_law() -> None:
     )
     assert len(voice_spans) == 2
     for span in voice_spans:
-        assert "SC_UnpackAbsTime" in span, f"skip voice re-derives the tag law by hand: {span[:80]}"
+        assert "SC_UnpackAbsTime" in span, (
+            f"skip voice re-derives the tag rule by hand: {span[:80]}"
+        )
         assert ".Seconds" in span and ".Subseconds" in span
         # ListCmdTime is the first command that was not skipped, so it cannot end the range.
         assert "LastSkippedTag" in span, "the skip voice has no honest tail for its range"
         assert "ListCmdTime" not in span, f"skip voice names a survivor as skipped: {span[:60]}"
 
 
-def test_the_live_bench_grades_the_voice_against_the_ledger() -> None:
+def test_the_live_bench_grades_the_voice_against_the_log() -> None:
     """scheduled_flight checks the skip event against its own expected count."""
     src = CLIENT.read_text(encoding="utf-8")
     assert "EID_SC_ATS_SKIPPED" in src and "log.evs_events" in src, (
-        "scheduled_flight must cross-check the skip voice against its own ledger: "
+        "scheduled_flight must cross-check the skip voice against its own log: "
         "ATS_ENTRIES - ATS_FIRES rows are skipped every flight and the bus must carry it"
     )

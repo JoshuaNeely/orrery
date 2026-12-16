@@ -50,7 +50,7 @@ def test_start_ats_packs_its_number(dictionary: tuple[dict, dict]) -> None:
         build_command("SC_CMD.StartAtsCmd", {}, rows=rows, by_name=by_name)
 
 
-def test_the_checksum_is_the_crafts_law(dictionary: tuple[dict, dict]) -> None:
+def test_the_checksum_is_the_crafts_rule(dictionary: tuple[dict, dict]) -> None:
     """The image checksum is the cFE fold (0xFF XOR over the packet), which must equal 0."""
     upstream = bytes.fromhex("18a9c0000001008f")
     assert cfs_checksum(upstream[:7] + b"\x00" + upstream[8:]) == upstream[7] == 0x8F
@@ -78,7 +78,7 @@ def test_unknown_command_refused(dictionary: tuple[dict, dict]) -> None:
         build_command("NOPE_CMD", rows=rows, by_name=by_name)
 
 
-def test_gain_pack_is_the_wire_law(dictionary: tuple[dict, dict]) -> None:
+def test_gain_pack_is_the_wire_rule(dictionary: tuple[dict, dict]) -> None:
     """SET_GAIN packs three little-endian doubles, a default frame stamp, and a valid checksum."""
     rows, by_name = dictionary
     gain = {"Kp_0": 1.5, "Kp_1": 0.25, "Kp_2": 20.0}
@@ -90,7 +90,7 @@ def test_gain_pack_is_the_wire_law(dictionary: tuple[dict, dict]) -> None:
     assert image[8:] == struct.pack("<3dQ", 1.5, 0.25, 20.0, 0)  # target-native, as FCS parses it
 
 
-def test_authority_pack_is_the_wire_law(dictionary: tuple[dict, dict]) -> None:
+def test_authority_pack_is_the_wire_rule(dictionary: tuple[dict, dict]) -> None:
     """SET_AUTHORITY packs mode, zeroed pad, and a default frame stamp, matching the C layout."""
     rows, by_name = dictionary
     image = build_command("FCS_SET_AUTHORITY", {"Mode": 1}, rows=rows, by_name=by_name)
@@ -101,7 +101,7 @@ def test_authority_pack_is_the_wire_law(dictionary: tuple[dict, dict]) -> None:
     assert image[8:] == struct.pack("<B7xQ", 1, 0)  # mode, explicit pad, on-arrival stamp
 
 
-def test_argument_lies_refused(dictionary: tuple[dict, dict]) -> None:
+def test_bad_arguments_refused(dictionary: tuple[dict, dict]) -> None:
     """Missing, extra, and non-numeric arguments are refused before any wire image is built."""
     rows, by_name = dictionary
     with pytest.raises(AtsComposeError, match="missing argument"):
@@ -117,7 +117,7 @@ def test_argument_lies_refused(dictionary: tuple[dict, dict]) -> None:
         )
 
 
-def test_tag_law(dictionary: tuple[dict, dict]) -> None:
+def test_tag_rule(dictionary: tuple[dict, dict]) -> None:
     """ATS tags are absolute seconds (fractions allowed), non-decreasing, within the u32 ceiling."""
     rows, by_name = dictionary
     seq = AtsSequence()

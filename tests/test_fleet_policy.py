@@ -119,14 +119,14 @@ def test_no_manifest_enters_a_world_without_the_audit() -> None:
     assert "profile=AUDITED" in door, "the door must ask for the audited profile"
 
 
-def test_the_plant_refuses_before_it_builds_anything(
+def test_the_sim_refuses_before_it_builds_anything(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ForgeScenario and ForgeFleet refuse a bad scenario before building anything."""
     import sim.forge_scenario as forge
 
     def _bomb(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("a plant was built from an unaudited manifest")
+        raise AssertionError("a simulation was built from an unaudited manifest")
 
     monkeypatch.setattr(forge, "ScenarioRunner", _bomb)
     path = _write(tmp_path, "[custom]\n")

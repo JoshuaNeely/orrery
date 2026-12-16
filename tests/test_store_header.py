@@ -42,7 +42,7 @@ def test_two_eyes_share_the_one_row_they_declare(tmp_path: Path) -> None:
     rows = store_rows(TWO_EYES)
     assert [(vehicle, payload) for vehicle, payload, _, _ in rows] == [("chief", "cam")]
     recording = 2  # [[camera]] blocks with record_rate > 0
-    assert len(rows) < recording, "two eyes declared two budgets: the law regressed"
+    assert len(rows) < recording, "two eyes declared two budgets: the rule regressed"
 
 
 def test_an_outlet_with_no_recorder_is_refused(tmp_path: Path) -> None:
@@ -70,7 +70,7 @@ def test_one_recorder_per_vehicle(tmp_path: Path) -> None:
         store_rows(broken)
 
 
-def test_a_recorder_beyond_the_ledgers_reach_is_refused(tmp_path: Path) -> None:
+def test_a_recorder_beyond_the_logs_reach_is_refused(tmp_path: Path) -> None:
     """A file capacity beyond the onboard index raises `StoreDoorError`."""
     broken = tmp_path / "wide.toml"
     broken.write_text(

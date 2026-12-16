@@ -55,7 +55,7 @@ class Part:
     kind: str  # "opinion" (one part, one frame) | "bundle" (multi-part frame)
     landed: bool  # implemented end to end; rows may be registered before that
     bskforge_types: tuple[str, ...]
-    plant_output: str
+    bsk_output_msg: str
     zmq_topic: str
     eds_container: str
     container_bytes: int
@@ -110,7 +110,7 @@ def _row_to_part(row: dict[str, Any]) -> Part:
         kind=row.get("kind", "opinion"),
         landed=bool(row.get("landed", False)),
         bskforge_types=tuple(types),
-        plant_output=row.get("plant_output", ""),
+        bsk_output_msg=row.get("bsk_output_msg", ""),
         zmq_topic=row["zmq_topic"],
         eds_container=row["eds_container"],
         container_bytes=int(row["container_bytes"]),
@@ -156,15 +156,15 @@ def load_registry(path: str | Path = REGISTRY) -> list[Part]:
     if dupe_payloads:
         raise ValueError(
             f"{path}: one recorder payload claimed by two parts: {dupe_payloads} - "
-            "the store ledger keys rows by payload, so two owners is two truths"
+            "the store log keys rows by payload, so two owners is two truths"
         )
-    _validate_mounts_laws(parts, path)
+    _validate_mount_rules(parts, path)
     _validate_instance_fields(parts, path)
-    _validate_stream_law(parts, path)
+    _validate_stream_rule(parts, path)
     return parts
 
 
-def _validate_stream_law(parts: list[Part], path: str | Path) -> None:
+def _validate_stream_rule(parts: list[Part], path: str | Path) -> None:
     """Stream slots are 1..N with no gaps or duplicates, and come with presence and provider.
 
     The publish order is hashed into the digest log, so it is a wire contract.
@@ -183,7 +183,7 @@ def _validate_stream_law(parts: list[Part], path: str | Path) -> None:
         if missing:
             raise ValueError(
                 f"{p.name}: a streamed row names no {' and no '.join(missing)} - "
-                f"the fact says whether a plant can feed it, the provider packs it ({path})"
+                f"the fact says whether a simulation can feed it, the provider packs it ({path})"
             )
     silent = sorted(p.name for p in parts if not p.stream_slot and (p.presence or p.provider))
     if silent:
@@ -210,7 +210,7 @@ def _validate_instance_fields(parts: list[Part], path: str | Path) -> None:
         )
 
 
-def _validate_mounts_laws(parts: list[Part], path: str | Path) -> None:
+def _validate_mount_rules(parts: list[Part], path: str | Path) -> None:
     """``instances`` may only limit the row's own types, and rows sharing a type must agree."""
     for p in parts:
         for t, limit in p.instances.items():
@@ -221,7 +221,7 @@ def _validate_mounts_laws(parts: list[Part], path: str | Path) -> None:
                 )
             if limit < 1:
                 raise ValueError(
-                    f"{p.name}: instances {t} = {limit}; a law of zero is a "
+                    f"{p.name}: instances {t} = {limit}; a rule of zero is a "
                     f"refusal to carry the part"
                 )
     raised: dict[str, list[tuple[str, int]]] = {}
@@ -232,7 +232,7 @@ def _validate_mounts_laws(parts: list[Part], path: str | Path) -> None:
         # compare limits only, so rows with the same limit agree
         if len({limit for _, limit in claims}) > 1:
             raise ValueError(
-                f"{t}: rows disagree on its mounts law: "
+                f"{t}: rows disagree on its mounts rule: "
                 f"{', '.join(f'{name}={limit}' for name, limit in sorted(claims))} ({path})"
             )
 
@@ -274,7 +274,7 @@ def mount_limits(parts: list[Part] | None = None) -> dict[str, int]:
     return limits
 
 
-def mount_law_violations(mounts: Iterable[str], parts: list[Part] | None = None) -> list[str]:
+def mount_rule_violations(mounts: Iterable[str], parts: list[Part] | None = None) -> list[str]:
     """One message per type mounted more often than its limit.
 
     ``mounts`` has one entry per sensor/effector block on the vehicle.
@@ -284,7 +284,7 @@ def mount_law_violations(mounts: Iterable[str], parts: list[Part] | None = None)
     for t in mounts:
         counts[t] = counts.get(t, 0) + 1
     return [
-        f"{count} {t} mounts; the registry law is {limits[t]} per vehicle"
+        f"{count} {t} mounts; the registry rule is {limits[t]} per vehicle"
         for t, count in counts.items()
         if t in limits and count > limits[t]
     ]

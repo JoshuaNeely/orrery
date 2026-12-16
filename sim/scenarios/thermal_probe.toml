@@ -9,7 +9,7 @@
 # Gravity bodies and their positions come from the SPICE kernels at the epoch.
 
 [simulation]
-name = "thermal probe plant"
+name = "thermal probe sim"
 duration = 180.0
 
 [simulation.dt]

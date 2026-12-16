@@ -458,7 +458,7 @@ def check_vehicle(
     declared_w = declared_omega_norm(name)
     assert math.isfinite(w_truth), f"{name}: truth |omega| is not a number: {w_truth}"
     assert abs(w_truth - declared_w) < 0.05, (
-        f"{name}: truth |omega| {w_truth} disagrees with the plant's declared {declared_w}"
+        f"{name}: truth |omega| {w_truth} disagrees with the simulation's declared {declared_w}"
     )
     assert r_norm > 1e5, f"{name}: truth |r| not orbit-scale: {r_norm}"
 
@@ -493,15 +493,15 @@ def check_vehicle(
 
     # Confirm the uplink accepted the command before checking its physical effect.
     rpc(token, "cmd", flight, "GS_TCP_RESYNC", {})
-    ledger_deadline = time.monotonic() + 90.0
+    index_deadline = time.monotonic() + 90.0
     while True:
         try:
             accepted_before = int(str(door_row(token, flight)["ACCEPTED"]))
             break
         except KeyError:
-            if time.monotonic() >= ledger_deadline:
+            if time.monotonic() >= index_deadline:
                 raise AssertionError(
-                    f"{name}: the ground-access ledger never gave a reading"
+                    f"{name}: the ground-access log never gave a reading"
                 ) from None
             time.sleep(1)
     # COSMOS selects the function code by the FUNCCODE item, not by state name.
@@ -523,7 +523,7 @@ def check_vehicle(
     if declared_omega_norm(name) <= 1e-9:
         # With zero initial rate the damping check would pass vacuously.
         print(
-            f"[{name}] plant declares zero rate: damp exhibit NOT APPLICABLE "
+            f"[{name}] sim declares zero rate: damp exhibit NOT APPLICABLE "
             f"(the command still flew through {flight}; |ω| stays {start:.5f})"
         )
     else:

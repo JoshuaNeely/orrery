@@ -10,7 +10,7 @@ decides and how each decision is enforced. For procedures, see
 | Area | What the scenario decides | How it is enforced |
 | --- | --- | --- |
 | Simulation | Which devices exist. Without `[[camera]]` there is no camera, no renderer and no OPNAV provider. | `sim/forge_scenario.py` builds the Basilisk simulation from the file alone. |
-| Sensor link | Which knowledge frames reach the flight software. | Rows in `registry/parts.toml` own topics; `RigChannel` refuses to stream a frame for a part the scenario did not mount. |
+| Sensor link | Which knowledge frames reach the flight software. | Rows in `registry/parts.toml` own topics; `LockstepChannel` refuses to stream a frame for a part the scenario did not mount. |
 | Ground contact | Which ground stations a spacecraft talks to, and so when its link is up. | `[[ground_station]]` defines sites and `ground_stations = [...]` references them. The world computes visibility every tick; `gs_tcp` and the truth gateway enforce it. With no station referenced, the link is always up. |
 | Link budget | Whether a visible pass is usable: a link can declare a CNR floor. | `[[spacecraft.link]]` declares the floor and the spacecraft antenna. Basilisk's `LinkBudget` measures the link and the world publishes the reason it is down (LINK, BELOW HORIZON, BELOW MARGIN); `gs_tcp` and the gateway act on that code only. |
 | Message formats | The byte layout of every packet, flight and ground. | `codegen/eds2cosmos.py` generates COSMOS definitions and the `gs_tcp` MsgId table from the cFS EDS; `edslink` builds the simulator side from the same XML. EDS `<States>` become COSMOS state names such as `IN CONTACT`. |

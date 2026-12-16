@@ -130,7 +130,7 @@ def test_declared_mask_reads_the_manifest_not_the_wire() -> None:
     assert declared_mask(["imuSensor"], None, rows) == 0
 
 
-def test_infrastructure_rows_are_claimed_directly_never_by_type() -> None:
+def test_infrastructure_rows_are_assigned_directly_never_by_type() -> None:
     """The contact row is set only by a direct claim (a ground station reference), never by a type.
 
     An override takes precedence, and a claim naming an unknown row is ignored.
@@ -152,7 +152,7 @@ def test_infrastructure_rows_are_claimed_directly_never_by_type() -> None:
     assert declared_mask([], None, rows, claims=["no_such_row"]) == 0
 
 
-def test_injections_lie_about_bits_and_never_the_digest() -> None:
+def test_injections_misreport_bits_and_never_the_digest() -> None:
     """`resolve_fit_knobs` validates bit, instance-id and digest overrides independently."""
     override, id_inject, digest = resolve_fit_knobs(["attitude"], ["gnss"], "deadbeef", [])
     assert override == {"attitude": True, "gnss": False}

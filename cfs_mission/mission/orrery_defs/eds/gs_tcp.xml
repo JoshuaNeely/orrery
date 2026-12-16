@@ -30,7 +30,7 @@
       <ContainerDataType name="ResyncCmd" baseType="CommandBase">
       </ContainerDataType>
 
-      <ContainerDataType name="VccTlm_Payload" shortDescription="gs_tcp command-count ledger">
+      <ContainerDataType name="VccTlm_Payload" shortDescription="gs_tcp command-count state">
         <EntryList>
           <Entry name="Vcc" type="BASE_TYPES/uint32" shortDescription="last ground count accepted (28 bits)" />
           <Entry name="Accepted" type="BASE_TYPES/uint32" shortDescription="stamped frames obeyed since boot" />
@@ -74,7 +74,7 @@
             </GenericTypeMapSet>
           </Interface>
 
-          <Interface name="VCC_TLM" shortDescription="Command-count ledger telemetry interface" type="CFE_SB/Telemetry">
+          <Interface name="VCC_TLM" shortDescription="Command-count telemetry interface" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="VccTlm" />
             </GenericTypeMapSet>

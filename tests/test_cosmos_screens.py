@@ -186,22 +186,22 @@ def test_screens_stay_the_indicator() -> None:
     acting = re.compile(r"^\s*(?!.*LABEL)([A-Z_]*BUTTON|[A-Z_]*COMMAND|[A-Z_]*SET_PARAMETER)\b")
     # The pattern matches a command button and not LABELVALUE.
     assert acting.match('  COMMAND_BUTTON SAT_CHIEF OBC_NOOP "send"'), (
-        "the law cannot see a command button"
+        "the rule cannot see a command button"
     )
     assert not acting.match('  LABELVALUE SAT_CHIEF GS_TCP_VCC_TLM VCC "x"'), (
-        "the law bites the widget we use"
+        "the rule bites the widget we use"
     )
     offenders: list[str] = []
     for screen in screen_files():
         for number, line in enumerate(screen.read_text(encoding="utf-8").splitlines(), start=1):
             if acting.match(line):
                 offenders.append(f"{screen.name}:{number}: {line.strip()[:60]}")
-    assert not offenders, "screens that act need their own safety law first:\n  " + "\n  ".join(
+    assert not offenders, "screens that act need their own safety rule first:\n  " + "\n  ".join(
         offenders
     )
 
 
-def test_the_link_gate_screen_is_the_indicator(
+def test_the_link_contact_screen_is_the_indicator(
     defs_by_target: dict[str, dict[str, set[str]]],
 ) -> None:
     """Both truth targets have a link_gate screen showing the GATE_STATE_TLM rows."""

@@ -165,7 +165,7 @@ LADDER: dict[str, Rung] = {
             "validate",
             ("Verify ATS Table error",),
             "abort",
-            "the craft's validator accepted a malformed ATS: the refusal law has no teeth",
+            "the craft's validator accepted a malformed ATS: the refusal rule has no teeth",
         ),
         Rung(
             "abort",
@@ -482,7 +482,7 @@ def _verify(
     voices = [t for a, eid, t in log.evs_events if a == "SC" and eid == EID_SC_ATS_SKIPPED]
     if len(voices) != lad.starts:
         return (
-            f"{len(voices)} skip voice(s) on EVS for {lad.starts} START send(s): the ledger "
+            f"{len(voices)} skip voice(s) on EVS for {lad.starts} START send(s): the log "
             f"skipped {ATS_ENTRIES - ATS_FIRES} row(s) and the bus must carry that decision"
         )
     if voices and not ("overtaken by the clock" in voices[0] and "SKIPPED" in voices[0]):
@@ -521,7 +521,7 @@ def _verify(
         fits_new = _fits(frame, NEW_KP)
         if not fits_default and not fits_new:
             omega = log.sensor_omega.get(frame)
-            return f"frame {frame}: torque matches neither gain law (omega={omega})"
+            return f"frame {frame}: torque matches neither gain rule (omega={omega})"
         if fits_default and fits_new:
             return f"frame {frame}: torque ambiguous between gains (model drift?)"
         if fits_new and switch is None:

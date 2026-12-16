@@ -25,7 +25,7 @@ from sim.lockstep import (
     SENSOR_ENDPOINT,  # noqa: F401 - re-export
     TRUTH_ENDPOINT,  # noqa: F401 - re-export
     LockStalled,
-    LockstepRig,
+    LockstepDriver,
     Truth,
     bind_link,
     install_stop_handlers,
@@ -111,7 +111,7 @@ class DetumbleScenario:
 
         self.sim.InitializeSimulation()
 
-        self._rig = LockstepRig(
+        self._driver = LockstepDriver(
             self.sim,
             control_period_s=control_period_s,
             gyro=self.gyro,
@@ -128,73 +128,73 @@ class DetumbleScenario:
 
     def attach_link(self, sockets: dict) -> None:
         """Publish every link frame (SENSOR/CMD/TRUTH) on the given bound sockets."""
-        self._rig.attach_link(sockets)
+        self._driver.attach_link(sockets)
 
     def flush_link(self) -> None:
         """Discard stale queue contents from a previous run before the first tick."""
-        self._rig.flush_link()
+        self._driver.flush_link()
 
     def close(self) -> None:
         """Release the link sockets (the ZMQ context is process-wide)."""
-        self._rig.close()
+        self._driver.close()
 
     def control_tick(self) -> np.ndarray:
         """Run one measure, publish, wait, apply-torque step."""
-        return self._rig.control_tick()
+        return self._driver.control_tick()
 
     def run_to(self, sim_time_s: float) -> None:
         """Advance the dynamics to ``sim_time_s``, one control tick per period."""
-        self._rig.run_to(sim_time_s)
+        self._driver.run_to(sim_time_s)
 
     @property
-    def rig(self) -> LockstepRig:
+    def driver(self) -> LockstepDriver:
         """Return the underlying lockstep loop."""
-        return self._rig
+        return self._driver
 
     @property
     def frame(self) -> int:
         """Frame number of the most recent tick."""
-        return self._rig.frame
+        return self._driver.frame
 
     @property
     def sim_time_s(self) -> float:
         """Current simulation time in seconds."""
-        return self._rig.sim_time_s
+        return self._driver.sim_time_s
 
     @property
     def rate_history(self) -> list[tuple[float, float]]:
         """(sim_time_s, |omega_measured|) per tick."""
-        return self._rig.rate_history
+        return self._driver.rate_history
 
     @property
     def torque_history(self) -> list[tuple[float, np.ndarray]]:
         """(sim_time_s, applied torque) per tick."""
-        return self._rig.torque_history
+        return self._driver.torque_history
 
     @property
     def external_torque_history(self) -> list[tuple[float, np.ndarray | None]]:
         """(sim_time_s, fcs torque or None) per lockstep tick."""
-        return self._rig.external_torque_history
+        return self._driver.external_torque_history
 
     @property
     def stale_torques(self) -> int:
         """Count of answers for frames already passed."""
-        return self._rig.stale_torques
+        return self._driver.stale_torques
 
     @property
     def sensor_retransmits(self) -> int:
         """Sensor frames re-published while waiting for an answer."""
-        return self._rig.sensor_retransmits
+        return self._driver.sensor_retransmits
 
     @property
     def foreign_frames(self) -> int:
         """Count of answers for frames not yet published."""
-        return self._rig.foreign_frames
+        return self._driver.foreign_frames
 
     @property
     def bad_frames(self) -> int:
         """Count of malformed multipart frames."""
-        return self._rig.bad_frames
+        return self._driver.bad_frames
 
     # ---- sensing and actuation -----------------------------------------------
 
@@ -249,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
         metavar="RATE",
         help=(
             "align sim seconds to wall seconds (human watch mode; the check stays in force). "
-            "Optional RATE = sim seconds per wall second; bare --pace means 1x. Same law as "
+            "Optional RATE = sim seconds per wall second; bare --pace means 1x. Same rule as "
             "sim.forge_scenario - the flag must not mean two things in one yard."
         ),
     )
@@ -283,14 +283,14 @@ def main(argv: list[str] | None = None) -> int:
         mode = "lockstep" if args.zmq else "standalone"
         print(f"initial |omega| = {start_rate:.6f} rad/s, running {args.duration:.0f} s ({mode})")
 
-    install_stop_handlers(scenario.rig)
+    install_stop_handlers(scenario.driver)
     try:
         scenario.run_to(args.duration)
     except LockStalled as exc:
         print(f"LOCKSTEP STALL: {exc}", flush=True)
         scenario.close()
         return 2
-    if scenario.rig.stop_requested and not args.quiet:
+    if scenario.driver.stop_requested and not args.quiet:
         print(f"perpetual: stopped on request at sim time {scenario.sim_time_s:.0f} s", flush=True)
 
     final_rate = scenario.rate_norm()

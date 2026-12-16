@@ -33,7 +33,7 @@ ISPS = 100.0
 APOAPSIS_M = 7_042_659.0  # the 1% band covers detection +/- 1 tick
 
 
-def _plant(tmp_path: Path, fuel_kg: float | None) -> Path:
+def _sim(tmp_path: Path, fuel_kg: float | None) -> Path:
     """Write the hohmann scenario with the given fuel mass, or with no tank when None."""
     text = HOHMANN_TOML.read_text()
     if fuel_kg is not None:
@@ -112,11 +112,11 @@ def _coast_to_apoapsis(
 
 def test_two_legs_bought_with_fuel_land_a_circular_orbit(tmp_path: Path) -> None:
     """Two fully fuelled burns circularize the orbit with exact fuel accounting."""
-    body, sim = _fly(_plant(tmp_path, 5.5))
+    body, sim = _fly(_sim(tmp_path, 5.5))
     _advance_to(sim, 10.0)
     born = body.truth()
     r0, v0 = _truth_rv(born)
-    assert eccentricity(r0, v0) < 1e-4, "born circular is a plant promise"
+    assert eccentricity(r0, v0) < 1e-4, "born circular is a simulation promise"
 
     _leg(body, sim, 10.0, 36, 50.0, (0.0, 1.0, 0.0), burn_id=1)
     after1 = body.truth()
@@ -153,7 +153,7 @@ def test_a_thin_tank_strands_the_transfer_and_the_orbit_says_so(tmp_path: Path) 
 
     One tick is throttled and the rest starved; the eccentricity shows the shortfall.
     """
-    body, sim = _fly(_plant(tmp_path, 2.5))
+    body, sim = _fly(_sim(tmp_path, 2.5))
     _advance_to(sim, 10.0)
     _leg(body, sim, 10.0, 36, 50.0, (0.0, 1.0, 0.0), burn_id=1)
     apo_t, r_max = _coast_to_apoapsis(body, sim, 46.0)
@@ -174,9 +174,9 @@ def test_a_thin_tank_strands_the_transfer_and_the_orbit_says_so(tmp_path: Path) 
     assert e_now < 3.0e-3, "the partial leg still helped - the world spent what fuel existed"
 
 
-def test_a_hohmann_plant_without_a_tank_still_flys_the_transfer(tmp_path: Path) -> None:
+def test_a_hohmann_sim_without_a_tank_still_flys_the_transfer(tmp_path: Path) -> None:
     """Without a tank every burn is applied, fuel values are NaN and the orbit circularizes."""
-    body, sim = _fly(_plant(tmp_path, None))
+    body, sim = _fly(_sim(tmp_path, None))
     _advance_to(sim, 10.0)
     fresh = body.truth()
     assert math.isnan(fresh.fuel_remaining_kg) and math.isnan(fresh.fuel_spent_kg)

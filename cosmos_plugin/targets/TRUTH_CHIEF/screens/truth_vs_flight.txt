@@ -68,7 +68,7 @@ SCREEN AUTO AUTO 1.0
       LABELVALUE TRUTH_CHIEF TRUTH_STATE_TLM FUEL_TICKS_STARVED "ticks starved"
       LABELVALUE TRUTH_CHIEF TRUTH_STATE_TLM FUEL_TICKS_THROTTLED "ticks throttled"
     END
-    TBOX "Tank ledger (0x08D8 via cFS)"
+    TBOX "Tank log (0x08D8 via cFS)"
       LABELVALUE SAT_CHIEF BSK_LINK_FUEL_STATE_TLM FUEL_SPENT_KG "spent [kg]"
       LABELVALUE SAT_CHIEF BSK_LINK_FUEL_STATE_TLM FUEL_REMAINING_KG "remaining [kg]"
       LABELVALUE SAT_CHIEF BSK_LINK_FUEL_STATE_TLM TICKS_STARVED "ticks starved"
@@ -78,6 +78,6 @@ SCREEN AUTO AUTO 1.0
 
   LABELLINE "the gap between the columns IS the boundary: |difference| rides the gyro bias + noise, never zero"
   LABELLINE "orbit rows: caches hold their own instants - the check aligns epochs; |Δv| visible here rides receiver bias (~cm/s)"
-  LABELLINE "tank rows are the degenerate check: one ledger seen on two wires, sampled not derived - any delta is a sampling bug; silence (never received) means no tank was declared, not an empty one"
+  LABELLINE "tank rows are the degenerate check: one log seen on two wires, sampled not derived - any delta is a sampling bug; silence (never received) means no tank was declared, not an empty one"
 
 END

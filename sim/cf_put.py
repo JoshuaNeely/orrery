@@ -50,7 +50,7 @@ class CraftRefused(Exception):
 
 
 @dataclass(frozen=True)
-class NameLaws:
+class NameRules:
     """Flight filesystem name and path length limits."""
 
     max_file_len: int
@@ -67,22 +67,22 @@ class NameLaws:
         return self.max_path_len - 1
 
 
-def name_laws(config: Path = CONFIG_XML) -> NameLaws:
+def name_rules(config: Path = CONFIG_XML) -> NameRules:
     """Length limits from the mission EDS config, the same defines CF is compiled with."""
     constants = Constants()
     constants.load_mission_file(config)
-    return NameLaws(
+    return NameRules(
         max_file_len=int(constants.value_text("CFE_MISSION/CORE_API_MAX_FILE_LEN")),
         max_path_len=int(constants.value_text("CFE_MISSION/CORE_API_MAX_PATH_LEN")),
     )
 
 
-def check_destination(dest: str, laws: NameLaws | None = None) -> str:
+def check_destination(dest: str, rules: NameRules | None = None) -> str:
     """Return ``dest`` if it is a valid flight destination, else raise CfPutError.
 
     An over-long name transfers completely and is then discarded by CF (``error=-104``).
     """
-    laws = laws or name_laws()
+    rules = rules or name_rules()
     if not dest.startswith("/"):
         raise CfPutError(f"{dest!r}: a destination must be absolute (CF joins dest_dir + name)")
     parts = [part for part in dest.split("/") if part]
@@ -101,16 +101,16 @@ def check_destination(dest: str, laws: NameLaws | None = None) -> str:
             "mission has never flown, and the one flight that tried it (a directory that did "
             "not exist) was accepted at metadata time and then simply died"
         )
-    if len(dest) > laws.max_path:
+    if len(dest) > rules.max_path:
         # same order as OS_TranslatePath: whole path before the file name
         raise CfPutError(
-            f"{dest!r} is {len(dest)} characters; the craft keeps {laws.max_path} "
-            f"(OS_MAX_PATH_LEN {laws.max_path_len}): OS_FS_ERR_PATH_TOO_LONG"
+            f"{dest!r} is {len(dest)} characters; the craft keeps {rules.max_path} "
+            f"(OS_MAX_PATH_LEN {rules.max_path_len}): OS_FS_ERR_PATH_TOO_LONG"
         )
-    if len(basename) > laws.max_file_name:
+    if len(basename) > rules.max_file_name:
         raise CfPutError(
             f"{basename!r} is {len(basename)} characters; the craft keeps "
-            f"{laws.max_file_name} (OS_MAX_FILE_NAME {laws.max_file_len}). A longer name "
+            f"{rules.max_file_name} (OS_MAX_FILE_NAME {rules.max_file_len}). A longer name "
             "arrives complete and is then thrown away: 'cannot move file ..., error=-104'"
         )
     return dest
@@ -286,14 +286,14 @@ def indications(token: str, since: str, limit: int = 50) -> list[dict[str, objec
     return found
 
 
-def transaction_ledger(token: str) -> list[dict[str, object]]:
+def transaction_log(token: str) -> list[dict[str, object]]:
     """The engine's transaction records, including finished ones (``active=false``)."""
     return page_records(_cfdp_get(token, "/cfdp/transactions", active="false"))
 
 
 def transaction_row(token: str, txn: str) -> dict[str, object] | None:
     """The engine's record of one transaction, or None."""
-    for row in transaction_ledger(token):
+    for row in transaction_log(token):
         if txn in (row.get("id"), row.get("transaction_id")):
             return row
     return None
@@ -362,7 +362,7 @@ def wait_for(
             raise CraftRefused(
                 f"transaction {txn} moved {row.get('progress') if row else 'no'} bytes of "
                 f"{expect_bytes}: the verdict is clean and the file is not the file. A source "
-                f"the engine cannot open ships empty and reports DATA_COMPLETE - ledger row "
+                f"the engine cannot open ships empty and reports DATA_COMPLETE - log row "
                 + json.dumps(row, sort_keys=True)
             )
     return finished
@@ -379,8 +379,8 @@ def put(
     keep_staged: bool = False,
 ) -> dict[str, object]:
     """Upload ``local`` to the flight path ``dest`` and return the finished indication."""
-    laws = name_laws()
-    check_destination(dest, laws)
+    rules = name_rules()
+    check_destination(dest, rules)
     data = local.read_bytes()
     if len(data) == 0:
         raise CfPutError(f"{local}: a zero-length file is not a table image")
@@ -432,10 +432,10 @@ REFUSAL_CASES: tuple[tuple[str, str], ...] = (
 )
 
 
-def refusal_verdict(dest: str, laws: NameLaws | None = None) -> str:
+def refusal_verdict(dest: str, rules: NameRules | None = None) -> str:
     """'ok' or the name of the rule ``dest`` breaks, using :func:`check_destination`."""
     try:
-        check_destination(dest, laws)
+        check_destination(dest, rules)
     except CfPutError as exc:
         text = str(exc)
         for tag, needle in (
@@ -454,14 +454,14 @@ def refusal_verdict(dest: str, laws: NameLaws | None = None) -> str:
 
 def refusal_demo() -> int:
     """Print each case in REFUSAL_CASES with its result; returns 0 only if all match."""
-    laws = name_laws()
+    rules = name_rules()
     print(
-        f"name laws from {CONFIG_XML.name}: OS file length {laws.max_file_len} "
-        f"(keep {laws.max_file_name}), path length {laws.max_path_len} (keep {laws.max_path})"
+        f"name rules from {CONFIG_XML.name}: OS file length {rules.max_file_len} "
+        f"(keep {rules.max_file_name}), path length {rules.max_path_len} (keep {rules.max_path})"
     )
     failed = 0
     for dest, want in REFUSAL_CASES:
-        got = refusal_verdict(dest, laws)
+        got = refusal_verdict(dest, rules)
         ok = got == want
         failed += 0 if ok else 1
         basename = dest.rsplit("/", 1)[-1]

@@ -564,7 +564,7 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
         bool   Stamped  = false; /* frame carried a count */
         bool   Obey     = true;  /* forward to the SB            */
         uint32 Gcc      = 0;
-        uint16 LawMsgId;
+        uint16 ControlModeMsgId;
 
         /*
          * Strip the command-count prefix before reading the CCSDS length. The tag
@@ -609,7 +609,7 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
         {
             return; /* wait for the rest */
         }
-        LawMsgId = (uint16)(((uint16)Client->Partial[0] << 8 | Client->Partial[1]) &
+        ControlModeMsgId = (uint16)(((uint16)Client->Partial[0] << 8 | Client->Partial[1]) &
                             GS_TCP_GCC_MSGID_MASK);
 
         /* The modelled station count advances once per frame read, accepted or refused.
@@ -638,18 +638,18 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
             /* Frames without a count are refused; the event names each msgid once per boot. */
             GS_TCP_AppData.GccBare++;
             GS_TCP_AppData.GccStation++;
-            if (!GS_TCP_BareNamed(LawMsgId))
+            if (!GS_TCP_BareNamed(ControlModeMsgId))
             {
                 CFE_EVS_SendEvent(GS_TCP_GCC_BARE_INF_EID, CFE_EVS_EventType_ERROR,
                                   "uplink frame carried no ground command count (msgid=%04X):"
                                   " refused, no count no obey (bare=%lu stamped=%lu)",
-                                  (unsigned int)LawMsgId,
+                                  (unsigned int)ControlModeMsgId,
                                   (unsigned long)GS_TCP_AppData.GccBare,
                                   (unsigned long)GS_TCP_AppData.GccPrefixed);
             }
             Obey = false;
         }
-        else if (LawMsgId == (GS_TCP_RESYNC_MID & GS_TCP_GCC_MSGID_MASK))
+        else if (ControlModeMsgId == (GS_TCP_RESYNC_MID & GS_TCP_GCC_MSGID_MASK))
         {
             /* RESYNC (exempt by msgid) sets vcc from its own count and is still forwarded. */
             uint32 Old = GS_TCP_AppData.Vcc;
@@ -669,11 +669,11 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
             GS_TCP_AppData.GccRejected++;
             GS_TCP_AppData.GccLost++;
             GS_TCP_AppData.GccLastBad    = Gcc;
-            GS_TCP_AppData.GccLastBadMsgId = LawMsgId;
+            GS_TCP_AppData.GccLastBadMsgId = ControlModeMsgId;
             CFE_EVS_SendEvent(GS_TCP_GCC_REJ_ERR_EID, CFE_EVS_EventType_ERROR,
                               "CMD REJECTED gcc=%lu vcc=%lu (msgid=%04X): expected %lu (rejected=%lu)",
                               (unsigned long)Gcc, (unsigned long)GS_TCP_AppData.Vcc,
-                              (unsigned int)LawMsgId,
+                              (unsigned int)ControlModeMsgId,
                               (unsigned long)((GS_TCP_AppData.Vcc + 1u) & GS_TCP_GCC_MAX),
                               (unsigned long)GS_TCP_AppData.GccRejected);
             Obey = false;

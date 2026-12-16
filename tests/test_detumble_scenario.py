@@ -171,7 +171,7 @@ def test_lockstep_gate_aborts_loudly_without_acks(link_ports: dict[str, str]) ->
     scenario.close()
 
 
-def test_fake_fsw_closes_the_gate_frame_exact(link_ports: dict[str, str]) -> None:
+def test_fake_fsw_closes_the_barrier_frame_exact(link_ports: dict[str, str]) -> None:
     """The lockstep barrier against a scripted fcs, frame by frame.
 
     torque+ack applies the torque; ack alone applies zero; stale, foreign and undecodable

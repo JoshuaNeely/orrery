@@ -54,7 +54,7 @@ def _held(tmp_path: Path, label: str, blocks: str) -> Path:
     return path
 
 
-class _Rig:
+class _Driver:
     """A held bench with joints, its bus rate and its HINGESTATE provider."""
 
     def __init__(self, tmp_path: Path, label: str, blocks: str) -> None:
@@ -66,7 +66,7 @@ class _Rig:
         )
         self._state = self.context.bundles[sc_cfg.name].sc.scStateOutMsg.addSubscriber()
         self.context.sim.InitializeSimulation()
-        self.frames = fz.plant_observers(
+        self.frames = fz.sim_observers(
             self.body, lambda: (self.context.sim.TotalSim.CurrentNanos * 1e-9, 0)
         )
 
@@ -88,9 +88,9 @@ class _Rig:
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
 def test_a_joint_is_reported_in_degrees_and_not_in_radians(tmp_path: Path) -> None:
     """HINGESTATE reports the joint angle and rate in degrees."""
-    rig = _Rig(tmp_path, "units", _joint_block("array", ANGLE_DEG))
-    assert "HINGESTATE" in rig.frames, "a declared joint ships no frame"
-    frames = rig.hinge_frames()
+    driver = _Driver(tmp_path, "units", _joint_block("array", ANGLE_DEG))
+    assert "HINGESTATE" in driver.frames, "a declared joint ships no frame"
+    frames = driver.hinge_frames()
     assert isinstance(frames, list) and len(frames) == 1, "one joint packs one frame per tick"
     decoded = eds_link.decode_hinge_state(frames[0])
     assert decoded.hinge_id == 1, "joints are counted from one"
@@ -106,10 +106,10 @@ def test_a_joint_is_reported_in_degrees_and_not_in_radians(tmp_path: Path) -> No
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
 def test_the_frames_rate_reaches_the_swing_its_numbers_promise(tmp_path: Path) -> None:
     """A quarter period after release the reported rate is the expected peak."""
-    rig = _Rig(tmp_path, "peak", _joint_block("array", ANGLE_DEG))
+    driver = _Driver(tmp_path, "peak", _joint_block("array", ANGLE_DEG))
     for _ in range(QUARTER_PERIOD_STEPS):
-        rig.step()
-    decoded = eds_link.decode_hinge_state(rig.hinge_frames()[0])
+        driver.step()
+    decoded = eds_link.decode_hinge_state(driver.hinge_frames()[0])
     assert abs(abs(decoded.angle_rate_dps) - PEAK_RATE_DPS) <= 0.02 * PEAK_RATE_DPS, (
         f"the frame reports {decoded.angle_rate_dps:+.4f} deg/s at a quarter period, "
         f"where the swing reaches {PEAK_RATE_DPS:.4f}"
@@ -120,17 +120,17 @@ def test_the_frames_rate_reaches_the_swing_its_numbers_promise(tmp_path: Path) -
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
 def test_the_declared_joint_claims_its_presence_bit(tmp_path: Path) -> None:
     """A declared joint sets the hinge equipment bit and streams a frame."""
-    rig = _Rig(tmp_path, "claim", _joint_block("array", ANGLE_DEG))
-    assert rig.body.declared_fit() & fit_bit("hinge"), "a declared joint is not in the mask"
-    assert "hinge" in rig.body.fitted_types, "a declared joint is not declared hardware"
-    assert rig.hinge_frames(), "the presence claim is not backed by a frame"
+    driver = _Driver(tmp_path, "claim", _joint_block("array", ANGLE_DEG))
+    assert driver.body.declared_fit() & fit_bit("hinge"), "a declared joint is not in the mask"
+    assert "hinge" in driver.body.fitted_types, "a declared joint is not declared hardware"
+    assert driver.hinge_frames(), "the presence claim is not backed by a frame"
 
 
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
 def test_two_joints_stream_two_frames_that_know_which_is_which(tmp_path: Path) -> None:
     """Two joints stream two frames with hinge ids 1 and 2."""
-    rig = _Rig(tmp_path, "pair", _joint_block("port", 10.0) + _joint_block("starboard", -4.0))
-    frames = rig.hinge_frames()
+    driver = _Driver(tmp_path, "pair", _joint_block("port", 10.0) + _joint_block("starboard", -4.0))
+    frames = driver.hinge_frames()
     assert len(frames) == 2, "two declared joints packed the wrong number of frames"
     decoded = [eds_link.decode_hinge_state(frame) for frame in frames]
     assert [item.hinge_id for item in decoded] == [1, 2], "joints are counted from one"
@@ -139,7 +139,7 @@ def test_two_joints_stream_two_frames_that_know_which_is_which(tmp_path: Path) -
     )
 
 
-def test_a_third_joint_is_refused_by_the_rows_own_law(tmp_path: Path) -> None:
+def test_a_third_joint_is_refused_by_the_rows_own_rule(tmp_path: Path) -> None:
     """Building a vehicle with more joints than the wire holds raises `ForgeError`."""
     blocks = (
         _joint_block("port", 6.0) + _joint_block("starboard", -6.0) + _joint_block("nadir", 3.0)
@@ -153,10 +153,10 @@ def test_a_third_joint_is_refused_by_the_rows_own_law(tmp_path: Path) -> None:
 
 def test_a_rigid_vehicle_ships_no_hinge_frame_and_claims_no_bit(tmp_path: Path) -> None:
     """A vehicle without a hinge streams no HINGESTATE and clears the hinge bit."""
-    rig = _Rig(tmp_path, "rigid", "")
-    assert "HINGESTATE" not in rig.frames, "a rigid vehicle packed a hinge frame"
-    assert not rig.body.declared_fit() & fit_bit("hinge"), "a rigid vehicle claimed a joint"
-    assert "hinge" not in rig.body.fitted_types
+    driver = _Driver(tmp_path, "rigid", "")
+    assert "HINGESTATE" not in driver.frames, "a rigid vehicle packed a hinge frame"
+    assert not driver.body.declared_fit() & fit_bit("hinge"), "a rigid vehicle claimed a joint"
+    assert "hinge" not in driver.body.fitted_types
 
 
 @pytest.mark.skipif(not eds_link.available(), reason="run edslink/build.sh")
@@ -165,18 +165,18 @@ def test_the_frames_rate_and_the_bus_wobble_are_one_joint(tmp_path: Path) -> Non
 
     ``I_yy * omega_y`` equals ``-I_panel * thetaDot`` throughout the swing.
     """
-    rig = _Rig(tmp_path, "tie", _joint_block("array", ANGLE_DEG))
+    driver = _Driver(tmp_path, "tie", _joint_block("array", ANGLE_DEG))
     samples: list[tuple[float, float]] = []
     for _ in range(160):
-        rig.step()
-        decoded = eds_link.decode_hinge_state(rig.hinge_frames()[0])
-        samples.append((decoded.angle_rate_dps, rig.bus_wobble()))
+        driver.step()
+        decoded = eds_link.decode_hinge_state(driver.hinge_frames()[0])
+        samples.append((decoded.angle_rate_dps, driver.bus_wobble()))
     paired = [(rate, wobble) for rate, wobble in samples if abs(rate) > 0.5]
     assert len(paired) >= 40, "the swing never reached a rate worth comparing"
     ratios = [abs(wobble) / (math.radians(abs(rate)) / IYY) for rate, wobble in paired]
     assert min(ratios) >= 0.98 and max(ratios) <= 1.02, (
         f"bus momentum spans {min(ratios):.4f} to {max(ratios):.4f} of the frame's over the "
-        "swing: one of these two is not the joint the plant integrated"
+        "swing: one of these two is not the joint the simulation integrated"
     )
     assert all(rate * wobble < 0.0 for rate, wobble in paired), (
         "the bus rides with the joint instead of against it"

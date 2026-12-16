@@ -1,7 +1,7 @@
 """Effector authority handover between onboard controllers and the ground.
 
 A handover re-subscribes an effector's command input between the onboard controller's
-output and the lockstep driver's message. The link tests send the 32 B `LAW` frame and
+output and the lockstep driver's message. The link tests send the 32 B `MODE` frame and
 read the 88 B `AUTHORITYSTATE` frame, where asks minus honoured equals refused.
 """
 
@@ -22,8 +22,8 @@ from sim.eds_link import (
     BurnCommand,
     _lib,
     available,
-    decode_law_command,
-    encode_law_command,
+    decode_mode_command,
+    encode_mode_command,
     encode_step_ack,
     entry,
 )
@@ -88,7 +88,7 @@ def _burn(sim_time_s: float, burn_id: int) -> BurnCommand:
     )
 
 
-def test_a_declared_law_boots_in_charge_of_what_it_named(tmp_path: Path) -> None:
+def test_a_declared_controller_boots_in_charge_of_what_it_named(tmp_path: Path) -> None:
     """Declared onboard controllers boot owning their effectors; absent hardware has no mode."""
     world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "boot.toml"), lockstep=False)
     try:
@@ -148,14 +148,14 @@ def test_the_ground_holds_the_nozzles_and_a_burn_moves_the_formation(
         arrived = _hold_error_m(chief, deputy)
         stats = deputy.burn_stats
         assert stats["applied"] == 1, f"the ground's burn was not flown: {stats}"
-        assert stats["refused_hold_law"] == 0, "the closed door stayed shut after the grant"
+        assert stats["refused_hold_controller"] == 0, "the closed door stayed shut after the grant"
         assert arrived < born - 1.0, f"the burn moved the pair {born - arrived:.3f} m, not 1.5 m"
         assert tank - deputy._fuel_remaining() > 0.0, "a flown burn spent no propellant"
     finally:
         world.close()
 
 
-def test_a_hold_grant_waits_for_the_laws_own_band(tmp_path: Path) -> None:
+def test_a_hold_grant_waits_for_the_controllers_own_band(tmp_path: Path) -> None:
     """Returning nozzles onboard is refused outside ``outer_m`` and granted inside it.
 
     After the grant, ground burns are refused again.
@@ -184,14 +184,14 @@ def test_a_hold_grant_waits_for_the_laws_own_band(tmp_path: Path) -> None:
         )
 
         deputy.apply_burn(_burn(150.0, burn_id=4))
-        assert deputy.burn_stats["refused_hold_law"] == 1, (
-            "the ground still commands nozzles the plant took back"
+        assert deputy.burn_stats["refused_hold_controller"] == 1, (
+            "the ground still commands nozzles the simulation took back"
         )
     finally:
         world.close()
 
 
-def test_a_pointing_grant_drifts_the_sister_and_the_law_re_acquires_it(
+def test_a_pointing_grant_drifts_off_the_other_vehicle_and_the_controller_reacquires_it(
     tmp_path: Path,
 ) -> None:
     """Ground wheel authority lets pointing drift; returning it re-acquires the target gently."""
@@ -204,12 +204,12 @@ def test_a_pointing_grant_drifts_the_sister_and_the_law_re_acquires_it(
         world.run_to(150.0)
         drifted = _gaze_deg(deputy, chief)
         assert drifted > held + 0.02, (
-            f"the sightline moved {held:.4f} to {drifted:.4f} deg with the law off the wheels"
+            f"the sightline moved {held:.4f} to {drifted:.4f} deg with the mode off the wheels"
         )
         assert world.request_authority("deputy", "wheels", fz.AUTHORITY_ONBOARD) == "granted"
         world.run_to(240.0)
         back = _gaze_deg(deputy, chief)
-        assert back < 0.05, f"the law left the bird {back:.4f} deg off the sister after 90 s"
+        assert back < 0.05, f"the mode left the bird {back:.4f} deg off the sister after 90 s"
         assert back < 0.1, f"{back:.4f} deg is outside the camera's frame centre"
         wheels = deputy.wheel_speeds
         assert wheels is not None, "the deputy mounts no wheels to saturate"
@@ -219,49 +219,49 @@ def test_a_pointing_grant_drifts_the_sister_and_the_law_re_acquires_it(
         world.close()
 
 
-def test_the_bus_ledger_moves_when_authority_moves(tmp_path: Path) -> None:
+def test_the_bus_log_moves_when_authority_moves(tmp_path: Path) -> None:
     """Bus torque is counted once per tick as refused or honoured, following the current owner."""
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "ledger.toml"), lockstep=False)
+    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "log.toml"), lockstep=False)
     try:
         deputy = world.bodies[1]
         world.run_to(HANDOVER_S)
-        assert (deputy.torque_stats["refused_plant_law"], deputy.torque_stats["honoured"]) == (
+        assert (deputy.torque_stats["refused_sim_controller"], deputy.torque_stats["honoured"]) == (
             120,
             0,
         ), f"the first 120 s read {deputy.torque_stats}"
         world.request_authority("deputy", "wheels", fz.AUTHORITY_GROUND)
         world.run_to(150.0)
-        assert (deputy.torque_stats["refused_plant_law"], deputy.torque_stats["honoured"]) == (
+        assert (deputy.torque_stats["refused_sim_controller"], deputy.torque_stats["honoured"]) == (
             120,
             30,
         ), f"30 s of ground authority read {deputy.torque_stats}"
         world.request_authority("deputy", "wheels", fz.AUTHORITY_ONBOARD)
         world.run_to(160.0)
-        assert (deputy.torque_stats["refused_plant_law"], deputy.torque_stats["honoured"]) == (
+        assert (deputy.torque_stats["refused_sim_controller"], deputy.torque_stats["honoured"]) == (
             130,
             30,
-        ), f"the law took back the ticks and read {deputy.torque_stats}"
+        ), f"the mode took back the ticks and read {deputy.torque_stats}"
     finally:
         world.close()
 
 
-def test_a_vehicle_with_no_law_boots_with_the_ground_in_charge(tmp_path: Path) -> None:
+def test_a_vehicle_with_no_controller_boots_with_the_ground_in_charge(tmp_path: Path) -> None:
     """Without an onboard controller, effectors boot on ground authority; onboard grants refuse."""
-    world = fz.ForgeFleet(_written(BURN, tmp_path, "no_law.toml"), lockstep=False)
+    world = fz.ForgeFleet(_written(BURN, tmp_path, "no_controller.toml"), lockstep=False)
     try:
         body = world.bodies[0]
-        assert body.plant_laws == {}, f"{body.name} declares {body.plant_laws}"
+        assert body.sim_controllers == {}, f"{body.name} declares {body.sim_controllers}"
         assert set(body.authority) == {"wheels", "nozzles"}
         assert all(mode == fz.AUTHORITY_GROUND for mode in body.authority.values())
-        assert world.request_authority(body.name, "wheels", fz.AUTHORITY_ONBOARD) == "no_law"
+        assert world.request_authority(body.name, "wheels", fz.AUTHORITY_ONBOARD) == "no_controller"
         assert world.request_authority(body.name, "wheels", fz.AUTHORITY_GROUND) == "same"
         assert body.mode_stats["handovers"] == 0
-        assert body.mode_stats["refused_no_law"] == 1
+        assert body.mode_stats["refused_no_controller"] == 1
     finally:
         world.close()
 
 
-def test_a_law_that_commands_another_port_leaves_the_door_shut(tmp_path: Path) -> None:
+def test_a_rule_that_commands_another_port_leaves_the_door_shut(tmp_path: Path) -> None:
     """An ``ideal`` hold controller writes the force port, so nozzle grants are `unsupported`.
 
     The wheels hand over normally.
@@ -270,7 +270,7 @@ def test_a_law_that_commands_another_port_leaves_the_door_shut(tmp_path: Path) -
     world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "ideal.toml", edits), lockstep=False)
     try:
         deputy = world.bodies[1]
-        assert deputy.authority["nozzles"] == fz.AUTHORITY_ONBOARD, "an ideal law still holds"
+        assert deputy.authority["nozzles"] == fz.AUTHORITY_ONBOARD, "an ideal mode still holds"
         assert world.request_authority("deputy", "nozzles", fz.AUTHORITY_GROUND) == "unsupported"
         assert world.request_authority("deputy", "nozzles", fz.AUTHORITY_ONBOARD) == "same"
         assert not deputy.bundle.thruster.effector.cmdsInMsg.isSubscribedTo(deputy._burn_msg), (
@@ -307,7 +307,7 @@ def test_a_fleet_nobody_switches_flies_its_declared_formation(tmp_path: Path) ->
         world.close()
 
 
-# ---- LAW frame over the link --------------------------------------------------
+# ---- MODE frame over the link --------------------------------------------------
 
 NEEDS_EDS = pytest.mark.skipif(not available(), reason="run edslink/build.sh to build the EDS DB")
 
@@ -324,19 +324,19 @@ def _ipc(tmp_path: Path, index: int) -> dict[str, str]:
 
 @NEEDS_EDS
 def test_the_handover_frame_round_trips_at_its_pinned_length() -> None:
-    """The LAW frame round-trips at 32 B, the size ``orrery_bus_msg.h`` asserts."""
-    payload = bytes(encode_law_command(12.5, 41, 2, 1))
+    """The MODE frame round-trips at 32 B, the size ``orrery_bus_msg.h`` asserts."""
+    payload = bytes(encode_mode_command(12.5, 41, 2, 1))
     assert len(payload) == 32, "the handover frame changed size without either side noticing"
-    cmd = decode_law_command(payload)
+    cmd = decode_mode_command(payload)
     assert cmd.sim_time_s == pytest.approx(12.5)
     assert cmd.frame == 41
-    assert cmd.law == 2, "law 2 is the station-keeping hold"
-    assert cmd.owner == 1, "owner 1 is the law"
+    assert cmd.mode == 2, "mode 2 is the station-keeping hold"
+    assert cmd.owner == 1, "owner 1 is the mode"
 
 
 @NEEDS_EDS
-def test_a_handover_frame_moves_the_wire_and_never_gates_the_tick(tmp_path: Path) -> None:
-    """A LAW frame moves wheel authority without blocking the tick barrier."""
+def test_a_handover_frame_moves_the_wire_and_never_blocks_the_tick(tmp_path: Path) -> None:
+    """A MODE frame moves wheel authority without blocking the tick barrier."""
     context = zmq.Context.instance()
     world = fz.ForgeFleet(
         _written(TWIN_OPS, tmp_path, "link.toml"), lockstep=True, ack_timeout_s=5.0
@@ -351,25 +351,25 @@ def test_a_handover_frame_moves_the_wire_and_never_gates_the_tick(tmp_path: Path
             pushes.append(push)
         time.sleep(0.5)  # settle the PUSH handshake
 
-        pushes[1].send_multipart([b"LAW", bytes(encode_law_command(1.0, 1, 1, 2))])
+        pushes[1].send_multipart([b"MODE", bytes(encode_mode_command(1.0, 1, 1, 2))])
         for index in range(2):
             pushes[index].send_multipart([b"ACK", bytes(encode_step_ack(1.0, 1, 0, 1))])
-        world.rig.control_tick()
+        world.driver.control_tick()
 
         deputy = world.bodies[1]
         assert deputy.authority["wheels"] == fz.AUTHORITY_GROUND, (
-            "the frame arrived and the law stayed"
+            "the frame arrived and the mode stayed"
         )
         assert deputy.mode_stats["handovers"] == 1
-        assert world.rig.law_frames == 1, "the frame was not seen on the cmd channel"
+        assert world.driver.mode_frames == 1, "the frame was not seen on the cmd channel"
         assert (world.stale_torques, world.foreign_frames, world.bad_frames) == (0, 0, 0)
 
         for index in range(2):
             pushes[index].send_multipart([b"ACK", bytes(encode_step_ack(2.0, 2, 0, 1))])
-        world.rig.control_tick()
+        world.driver.control_tick()
         stats = deputy.torque_stats
-        assert stats["refused_plant_law"] == 0, (
-            f"the plant kept refusing a bus it no longer holds: {stats}"
+        assert stats["refused_sim_controller"] == 0, (
+            f"the simulation kept refusing a bus it no longer holds: {stats}"
         )
         assert stats["honoured"] == 2, f"two ticks of ground authority read {stats}"
     finally:
@@ -380,10 +380,10 @@ def test_a_handover_frame_moves_the_wire_and_never_gates_the_tick(tmp_path: Path
 
 @NEEDS_EDS
 def test_a_handover_with_nothing_to_hand_over_is_counted_and_dropped(tmp_path: Path) -> None:
-    """A LAW frame for a vehicle with no onboard controller is counted and changes nothing."""
+    """A MODE frame for a vehicle with no onboard controller is counted and changes nothing."""
     context = zmq.Context.instance()
     scenario = fz.ForgeScenario(
-        _written(BURN, tmp_path, "no_law_link.toml"), lockstep=True, ack_timeout_s=2.0
+        _written(BURN, tmp_path, "no_mode_link.toml"), lockstep=True, ack_timeout_s=2.0
     )
     scenario.attach_link(fz.bind_link(**_ipc(tmp_path, 0)))
     scenario.flush_link()
@@ -391,17 +391,17 @@ def test_a_handover_with_nothing_to_hand_over_is_counted_and_dropped(tmp_path: P
     push.connect(_ipc(tmp_path, 0)["cmd_endpoint"])
     time.sleep(0.5)  # settle the PUSH handshake
     try:
-        assert not scenario.body.has_commandable_law, (
-            "this plant grew a law; the seat needs a bare one"
+        assert not scenario.body.has_control_modes, (
+            "this sim grew a mode; the seat needs a bare one"
         )
-        push.send_multipart([b"LAW", bytes(encode_law_command(1.0, 1, 1, 1))])
+        push.send_multipart([b"MODE", bytes(encode_mode_command(1.0, 1, 1, 1))])
         push.send_multipart([b"ACK", bytes(encode_step_ack(1.0, 1, 0, 1))])
         scenario.control_tick()
-        assert scenario.rig.law_frames == 1, "the frame was swallowed before the tally"
+        assert scenario.driver.mode_frames == 1, "the frame was swallowed before the tally"
         assert scenario.body.mode_stats["handovers"] == 0
         assert scenario.body.authority["wheels"] == fz.AUTHORITY_GROUND
         assert scenario.bad_frames == 0, (
-            "a handover for a lawless plant is a refusal, not a bad frame"
+            "a handover for a controller-less sim is a refusal, not a bad frame"
         )
     finally:
         push.close(linger=0)
@@ -425,7 +425,7 @@ AUTHORITY_FIELDS = (
 )
 
 
-def _read_ledger_frame(payload: bytes) -> dict[str, int | float]:
+def _read_index_frame(payload: bytes) -> dict[str, int | float]:
     """Decode one ``BSK_LINK/AuthorityState`` body into a plain dict."""
     obj = entry("BSK_LINK/AuthorityState")(_lib().PackedObject(payload))
     return {name: obj[name]() for name in AUTHORITY_FIELDS}
@@ -439,7 +439,7 @@ def _subscribe(context: zmq.Context, tmp_path: Path, index: int) -> zmq.Socket:
     return sub
 
 
-def _await_ledger_frame(
+def _await_index_frame(
     sub: zmq.Socket, want_frame: int, tries: int = 400
 ) -> dict[str, int | float]:
     """Return the first AUTHORITYSTATE frame at or after ``want_frame``."""
@@ -449,30 +449,30 @@ def _await_ledger_frame(
         parts = sub.recv_multipart()
         if parts[0] != b"AUTHORITYSTATE":
             continue
-        frame = _read_ledger_frame(parts[1])
+        frame = _read_index_frame(parts[1])
         if frame["Frame"] >= want_frame:
             return frame
-    raise AssertionError(f"no ledger frame at or after frame {want_frame} reached the wire")
+    raise AssertionError(f"no log frame at or after frame {want_frame} reached the wire")
 
 
 @NEEDS_EDS
-def test_the_ledger_frame_ships_the_door_books(tmp_path: Path) -> None:
+def test_the_log_frame_ships_the_door_books(tmp_path: Path) -> None:
     """AUTHORITYSTATE reports each effector's owner and request counts.
 
     An absent effector reports owner 0 and its requests count under RefusedNoEffector.
     """
     context = zmq.Context.instance()
-    assert len(bytes(entry("BSK_LINK/AuthorityState")())) == 88, "the ledger frame resized"
-    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "ledger.toml"), lockstep=False)
+    assert len(bytes(entry("BSK_LINK/AuthorityState")())) == 88, "the log frame resized"
+    world = fz.ForgeFleet(_written(TWIN_OPS, tmp_path, "log.toml"), lockstep=False)
     world.attach_links([fz.bind_link(**_ipc(tmp_path, i)) for i in range(2)])
     subs = [_subscribe(context, tmp_path, i) for i in range(2)]
     try:
         world.run_to(12.0)
-        at_frame = world.rig.frame
-        before = [_await_ledger_frame(sub, at_frame) for sub in subs]
+        at_frame = world.driver.frame
+        before = [_await_index_frame(sub, at_frame) for sub in subs]
         for name, frame in zip(("chief", "deputy"), before, strict=True):
             assert frame["WheelsOwner"] == 1, (
-                f"{name}: the declared pointing law boots off the wheels"
+                f"{name}: the declared pointing controller boots off the wheels"
             )
             assert frame["WheelsAsks"] == 0, f"{name}: books were open before anyone asked"
             assert frame["RefusedNoEffector"] == 0
@@ -487,9 +487,9 @@ def test_the_ledger_frame_ships_the_door_books(tmp_path: Path) -> None:
         assert verdicts == ["granted", "granted", "granted", "same", "no_hardware"], verdicts
         world.run_to(24.0)
 
-        after = [_await_ledger_frame(sub, world.rig.frame) for sub in subs]
+        after = [_await_index_frame(sub, world.driver.frame) for sub in subs]
         chief, deputy = after
-        assert chief["WheelsOwner"] == 2, "the frame still names the law that no longer commands"
+        assert chief["WheelsOwner"] == 2, "the frame still names the mode that no longer commands"
         assert (chief["WheelsAsks"], chief["WheelsHonoured"], chief["WheelsRefused"]) == (1, 1, 0)
         assert chief["NozzlesOwner"] == 0, (
             "chief has no nozzles: the frame must not call that a mode"
@@ -522,7 +522,7 @@ def test_the_ledger_frame_ships_the_door_books(tmp_path: Path) -> None:
                 )
                 assert asked - honoured == refused, f"books do not close: {frame}"
         for body, frame in zip(world.bodies, after, strict=True):
-            for group, books in body.authority_ledger.items():
+            for group, books in body.authority_table.items():
                 assert (
                     frame[f"{group.capitalize()}Asks"],
                     frame[f"{group.capitalize()}Honoured"],
@@ -537,11 +537,11 @@ def test_the_ledger_frame_ships_the_door_books(tmp_path: Path) -> None:
 
 
 @NEEDS_EDS
-def test_an_order_naming_no_law_is_refused_on_the_wire(tmp_path: Path) -> None:
-    """An unknown control mode in a LAW frame is refused and reported in AUTHORITYSTATE."""
+def test_an_order_naming_no_mode_is_refused_on_the_wire(tmp_path: Path) -> None:
+    """An unknown control mode in a MODE frame is refused and reported in AUTHORITYSTATE."""
     context = zmq.Context.instance()
     world = fz.ForgeFleet(
-        _written(TWIN_OPS, tmp_path, "bad_law.toml"), lockstep=True, ack_timeout_s=5.0
+        _written(TWIN_OPS, tmp_path, "bad_mode.toml"), lockstep=True, ack_timeout_s=5.0
     )
     world.attach_links([fz.bind_link(**_ipc(tmp_path, i)) for i in range(2)])
     world.flush_link()
@@ -554,32 +554,32 @@ def test_an_order_naming_no_law_is_refused_on_the_wire(tmp_path: Path) -> None:
             pushes.append(push)
         time.sleep(0.5)  # settle the PUSH handshake
 
-        pushes[0].send_multipart([b"LAW", bytes(encode_law_command(1.0, 1, 9, 1))])
+        pushes[0].send_multipart([b"MODE", bytes(encode_mode_command(1.0, 1, 9, 1))])
         for index in range(2):
             pushes[index].send_multipart([b"ACK", bytes(encode_step_ack(1.0, 1, 0, 1))])
-        world.rig.control_tick()
+        world.driver.control_tick()
 
         chief = world.bodies[0]
-        assert world.rig.law_frames == 1, "the frame was not seen on the cmd channel"
-        assert chief.mode_stats["refused_unknown_law"] == 1
+        assert world.driver.mode_frames == 1, "the frame was not seen on the cmd channel"
+        assert chief.mode_stats["refused_unknown_mode"] == 1
         assert chief.authority == {"wheels": fz.AUTHORITY_ONBOARD}, (
-            "a law the plant does not know moved an effector"
+            "a mode the simulation does not know moved an effector"
         )
-        assert chief.authority_ledger["wheels"] == {"asks": 0, "honoured": 0, "refused": 0}, (
+        assert chief.authority_table["wheels"] == {"asks": 0, "honoured": 0, "refused": 0}, (
             "an unread order booked an ask"
         )
 
         # The command is applied after its tick publishes, so the next tick reports it.
         for index in range(2):
             pushes[index].send_multipart([b"ACK", bytes(encode_step_ack(2.0, 2, 0, 1))])
-        world.rig.control_tick()
+        world.driver.control_tick()
 
-        frame = _await_ledger_frame(sub, world.rig.frame)
-        assert frame["Frame"] == 2, f"the ledger frame is not the tick after the order: {frame}"
+        frame = _await_index_frame(sub, world.driver.frame)
+        assert frame["Frame"] == 2, f"the log frame is not the tick after the order: {frame}"
         assert frame["WheelsOwner"] == 1, "the frame names a handover that never happened"
         assert frame["WheelsAsks"] == 0
         assert frame["RefusedNoEffector"] == 1, (
-            f"the refusal is missing from the ledger frame: {frame}"
+            f"the refusal is missing from the log frame: {frame}"
         )
         assert (world.stale_torques, world.foreign_frames, world.bad_frames) == (0, 0, 0)
     finally:

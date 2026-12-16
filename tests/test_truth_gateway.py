@@ -57,7 +57,7 @@ def test_truth_topics_map_exactly_to_the_def_packet_ids() -> None:
     assert TRUTH_GATE_PACKET_ID not in PACKET_IDS.values()
 
 
-class TestGateLaw:
+class TestGateRule:
     """Python copy of the link contact rule gs_tcp applies in C."""
 
     def test_unarmed_link_or_bypassed_opens_and_nothing_else(self) -> None:

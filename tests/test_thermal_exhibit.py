@@ -68,7 +68,7 @@ def _thermal_scenario(tmp_path: Path, *, sigma: float | None, gauges: int = 1) -
     )
     text = BURN_TOML.read_text()
     anchor = "[[spacecraft.effectors]]"
-    assert anchor in text, "the bench plant must carry its effectors section"
+    assert anchor in text, "the bench sim must carry its effectors section"
     path = tmp_path / "burn_thermal.toml"
     path.write_text(text.replace(anchor, block + anchor, 1))
     return path
@@ -154,7 +154,7 @@ def test_a_craft_that_says_nothing_about_degrees_builds_no_thermal(tmp_path: Pat
         f"{sc_cfg.name}_panel",
         f"{sc_cfg.name}_panel_gauge",
         "eclipse",
-    }, f"thermal joined the plant as {sorted(fitted - plain)}"
+    }, f"thermal joined the simulation as {sorted(fitted - plain)}"
     assert not plain - fitted, "adding degrees must not displace a module that was there"
 
 
@@ -171,4 +171,4 @@ def test_the_registry_cap_on_thermometers_is_the_one_that_refuses(
                 fz.ForgeBody(built.context, sc_cfg, control_period_s=1.0)
         else:
             body = fz.ForgeBody(built.context, sc_cfg, control_period_s=1.0)
-            assert body.has_plant_thermal, "four gauges are hardware the bus must see"
+            assert body.has_sim_thermal, "four gauges are hardware the bus must see"

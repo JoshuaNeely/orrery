@@ -90,7 +90,7 @@ scheduler watchdog (`ENABLED->SAFE`, latched, cleared from the ground).
 Physics may depend on the frame, never on arrival time. A command applied on
 arrival takes effect on whichever wake runs first, which code layout can change.
 `FCS_SET_GAIN`, `FCS_SET_AUTHORITY` (the stamped form of ENABLE/DISABLE) and
-`FCS_SET_LAW` carry `ApplyFrame`; FCS applies them on the first sensor frame at
+`FCS_SET_CONTROL_MODE` carry `ApplyFrame`; FCS applies them on the first sensor frame at
 or past that frame. An early command waits; a late one is applied and logged as
 late. `ApplyFrame = 0`, or the unstamped length, keeps on-arrival behaviour.
 
@@ -155,7 +155,7 @@ so reviewers enforce it.
 The same part can differ by spacecraft: `mag_field` is a measurement with a
 magnetometer and truth without one, so the kind belongs to the row.
 
-Each row also names its **presence** condition (`plant_fuel`, `plant_css`), so a
+Each row also names its **presence** condition (`sim_fuel`, `sim_css`), so a
 spacecraft claims a row exactly when the module exists; a missing frame means
 the module is absent, not zero.
 
@@ -229,7 +229,7 @@ registry does not store.
 ### Disturbance torques cannot be checked against truth
 
 `[[spacecraft.disturbances]]` (`externalTorque`, `torquePulse`) pushes a
-spacecraft with no actuator and no message (`tests/test_disturbance_plant.py`).
+spacecraft with no actuator and no message (`tests/test_disturbance_dynamics.py`).
 It moves truth and the gyro reading together, so the truth-versus-knowledge gap
 stays zero. Checking it would need a predicted `torque × horizon² / 2I`, which
 the ground does not keep. No scenario declares a disturbance, and
@@ -239,7 +239,7 @@ the ground does not keep. No scenario declares a disturbance, and
 
 `[[spacecraft.hinge]]` adds a panel on a root spring; `BSK_LINK/HingeState`
 carries its angle and rate. Nothing measures them, so like `fuel` and `power`
-the row has no check. `tests/test_hinge_plant.py` checks the physics:
+the row has no check. `tests/test_hinge_dynamics.py` checks the physics:
 
 - period `2·pi·sqrt((I + m·d²)/k)`: `inertia_kg_m2` is about the panel's centre
   of mass, not the hinge;
@@ -280,12 +280,12 @@ frame.
 
 ### Effector ownership is simulation state
 
-`FCS SET_LAW` selects a control mode and which source commands its effector
+`FCS SET_CONTROL_MODE` selects a control mode and which source commands its effector
 from the stamped frame on: the pointing mode's torque goes to the wheels, the
 station-keeping mode's force to the thrusters. The switch happens in the
 simulation: each effector input has one publisher, so it is re-pointed between
 the control mode and the bus after a neutral command is written. The simulation
-receives `BSK_LINK/LawCommand` (32 bytes) from FCS on the stamped frame, once per
+receives `BSK_LINK/ControlModeCommand` (32 bytes) from FCS on the stamped frame, once per
 handover. `BSK_LINK/AuthorityState` (88 bytes, row `authority`) reports who
 commands each effector and, per effector, requests, grants and refusals.
 

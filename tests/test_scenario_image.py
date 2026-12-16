@@ -238,7 +238,7 @@ def test_the_build_table_can_only_wake_what_the_list_built() -> None:
 # --- firmware hash ----------------------------------------------------------------------
 
 
-def test_the_landed_fragment_moves_the_provenance_stamp() -> None:
+def test_the_written_fragment_moves_the_provenance_stamp() -> None:
     """scripts/firmware.sh hashes the fragment, so the hash changes with the build list.
 
     The fragment is untracked, so the test restores whatever was there.

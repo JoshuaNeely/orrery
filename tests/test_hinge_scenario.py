@@ -56,7 +56,7 @@ def _fly(path: Path = SHIPPED) -> tuple[list[float], list[list[float]], list[byt
     joint = ctx.modules_by_tag[f"{sc_cfg.name}_array"].hingedRigidBodyOutMsg
     state = ctx.bundles[sc_cfg.name].sc.scStateOutMsg.addSubscriber()
     ctx.sim.InitializeSimulation()
-    observers = fz.plant_observers(body, lambda: (ctx.sim.TotalSim.CurrentNanos * 1e-9, 0))
+    observers = fz.sim_observers(body, lambda: (ctx.sim.TotalSim.CurrentNanos * 1e-9, 0))
     provider = observers["HINGESTATE"]
     steps = int(float(config.simulation.duration) / float(config.simulation.dt.dynamics))
     theta: list[float] = []

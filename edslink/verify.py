@@ -242,9 +242,9 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
         },
     ),
     # Control mode change applied by the simulation.
-    "LawCommand": (
+    "ControlModeCommand": (
         "<dQQQ",
-        {"SimTimeS": 12.5, "Frame": 41, "Law": 2, "Owner": 1},
+        {"SimTimeS": 12.5, "Frame": 41, "ControlMode": 2, "Owner": 1},
     ),
 }
 

@@ -22,10 +22,10 @@ name = "gnss"
 display = "GNSS receiver (orbital knowledge)"
 landed = true
 bskforge_type = "gpsReceiver"
-plant_output = "transOutMsg"
+bsk_output_msg = "transOutMsg"
 zmq_topic = "NAVSTATE"
 stream_slot = 2
-presence = "plant_nav"
+presence = "sim_nav"
 provider = "nav_state"
 eds_container = "BSK_LINK/NavState"
 container_bytes = 64
@@ -68,7 +68,7 @@ landed = true
 bskforge_types = ["reactionWheels", "starTracker", "coarseSunSensor", "magnetometer"]
 zmq_topic = "ONBOARD"
 stream_slot = 1
-presence = "plant_state"
+presence = "sim_state"
 provider = "onboard_state"
 eds_container = "BSK_LINK/OnboardState"
 container_bytes = 128
@@ -90,10 +90,10 @@ name = "attitude"
 display = "star tracker (attitude knowledge)"
 landed = true
 bskforge_type = "starTracker"
-plant_output = "attitude"
+bsk_output_msg = "attitude"
 zmq_topic = "ATTSTATE"
 stream_slot = 3
-presence = "plant_attitude"
+presence = "sim_attitude"
 provider = "attitude_state"
 eds_container = "BSK_LINK/AttitudeState"
 container_bytes = 48                   # STSensorMsgPayload has the quaternion only
@@ -131,10 +131,10 @@ display = "Optical navigation (planet knowledge from rendered images, CAM)"
 landed = true
 # Present when the vehicle has a [[camera]] section.
 bskforge_type = "camera"
-plant_output = "opNavOutMsg"
+bsk_output_msg = "opNavOutMsg"
 zmq_topic = "OPNAV"
 stream_slot = 4
-presence = "plant_opnav"
+presence = "sim_opnav"
 provider = "opnav_state"
 eds_container = "BSK_LINK/OpNavState"
 container_bytes = 72
@@ -170,10 +170,10 @@ name = "camstate"
 display = "Camera device state (confirmed shutter, rate, captures, store outlet)"
 landed = true
 bskforge_type = "camera"
-plant_output = ""                      # sampled from the camera module, not a message
+bsk_output_msg = ""                      # sampled from the camera module, not a message
 zmq_topic = "CAMSTATE"
 stream_slot = 5
-presence = "plant_cam"
+presence = "sim_cam"
 provider = "cam_state"
 eds_container = "BSK_LINK/CamState"
 container_bytes = 64                   # SimTimeS, Frame, CameraId, Shutter, RenderRateS, Captured, FramesRecorded, Snapshots
@@ -196,13 +196,13 @@ rate_field = "record_rate"             # a nonzero rate requires a sized [[store
 
 [[part]]
 name = "fuel"
-display = "Fuel tank ledger (the thermodynamic books, on the bus)"
+display = "Fuel tank state (the thermodynamic books, on the bus)"
 landed = true
 bskforge_type = "fuel_tank"            # [spacecraft.effectors.fuel_tank]; no tank, no frame
-plant_output = "fuelTankOutMsg"
+bsk_output_msg = "fuelTankOutMsg"
 zmq_topic = "FUELSTATE"
 stream_slot = 6
-presence = "plant_fuel"
+presence = "sim_fuel"
 provider = "fuel_state"
 eds_container = "BSK_LINK/FuelState"
 container_bytes = 48
@@ -211,7 +211,7 @@ topic_name = "BSK_LINK_FUEL_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_FUEL_STATE_TLM"
 evs_info = "BSK_LINK_FUEL_INF_EID"
 evs_info_id = 22
-evs_label = "fuel ledger"
+evs_label = "fuel state"
 consumer = "bsk_link"
 subscribers = []                       # no onboard app reads fuel
 
@@ -220,10 +220,10 @@ name = "contact"
 display = "Ground access verdict (the horizon's opinion, on the bus)"
 landed = true
 # No bskforge_type: present when the vehicle references a [[ground_station]].
-plant_output = "accessOutMsg"          # Basilisk groundLocation; the row carries the union over stations
+bsk_output_msg = "accessOutMsg"          # Basilisk groundLocation; the row carries the union over stations
 zmq_topic = "CONTACTSTATE"
 stream_slot = 7
-presence = "plant_contact"
+presence = "sim_contact"
 provider = "contact_state"
 eds_container = "BSK_LINK/ContactState"
 container_bytes = 80                   # includes CnrDb, MarginDb, RxPowerDbw, FsplDb, DarkCode
@@ -241,10 +241,10 @@ name = "sunaspect"
 display = "sun aspect (coarse sun sensor cosines, on the bus)"
 landed = true
 bskforge_type = "coarseSunSensor"
-plant_output = "cssDataOutMsg"
+bsk_output_msg = "cssDataOutMsg"
 zmq_topic = "SUNASPECT"
 stream_slot = 8
-presence = "plant_css"
+presence = "sim_css"
 provider = "css_state"
 eds_container = "BSK_LINK/SunAspect"
 container_bytes = 48                   # four cosines in TOML order; NaN = no such cell
@@ -263,10 +263,10 @@ name = "power"
 display = "electrical budget (battery books, array watts, load sides, on the bus)"
 landed = true
 bskforge_type = "power"                # [spacecraft.power]; present when a battery is built
-plant_output = "batPowerOutMsg"
+bsk_output_msg = "batPowerOutMsg"
 zmq_topic = "POWERSTATE"
 stream_slot = 9
-presence = "plant_power"
+presence = "sim_power"
 provider = "power_state"
 eds_container = "BSK_LINK/PowerState"
 container_bytes = 56                   # Basilisk sign convention: loads negative, fields sum to battery net
@@ -284,10 +284,10 @@ name = "thermal"
 display = "temperature gauge (one thermometer's report of one node, in Celsius)"
 landed = true
 bskforge_type = "thermal"              # [spacecraft.thermal]; present when a thermometer is built
-plant_output = "tempOutMsg"            # gauge reading; the node temperature stays on the truth channel
+bsk_output_msg = "tempOutMsg"            # gauge reading; the node temperature stays on the truth channel
 zmq_topic = "THERMALSTATE"
 stream_slot = 10
-presence = "plant_thermal"
+presence = "sim_thermal"
 provider = "thermal_state"
 eds_container = "BSK_LINK/ThermalState"
 container_bytes = 32
@@ -308,10 +308,10 @@ name = "hinge"
 display = "hinged appendage (one joint's angle and rate, in degrees)"
 landed = true
 bskforge_type = "hinge"                # [[spacecraft.hinge]], one entry per joint
-plant_output = "hingedRigidBodyOutMsg"
+bsk_output_msg = "hingedRigidBodyOutMsg"
 zmq_topic = "HINGESTATE"
 stream_slot = 11
-presence = "plant_hinge"
+presence = "sim_hinge"
 provider = "hinge_state"
 eds_container = "BSK_LINK/HingeState"
 container_bytes = 40                   # HingeId is 1-based over the declared joints
@@ -325,18 +325,18 @@ consumer = "bsk_link"
 subscribers = []
 instances = { hinge = 2 }              # cap shared by container, screens and forge mount check
 # No [part.declared]: joint angle and rate are simulation states with no sensor
-# error. tests/test_hinge_plant.py checks the period, damping and hub reaction;
+# error. tests/test_hinge_dynamics.py checks the period, damping and hub reaction;
 # angle_ref_deg has no effect because no hinge motor is built.
 
 [[part]]
 name = "downlink"
-display = "downlink queue ledger (bytes waiting, rate moving, counters since t=0)"
+display = "downlink queue state (bytes waiting, rate moving, counters since t=0)"
 landed = true
 # No bskforge_type: present when the vehicle declares [[downlinks]].
-plant_output = "downlinkOutMsg"
+bsk_output_msg = "downlinkOutMsg"
 zmq_topic = "DOWNLINKSTATE"
 stream_slot = 12
-presence = "plant_downlink"
+presence = "sim_downlink"
 provider = "downlink_state"
 eds_container = "BSK_LINK/DownlinkState"
 container_bytes = 80                   # DownlinkId is 1-based over the vehicle's [[downlinks]] rows
@@ -345,7 +345,7 @@ topic_name = "BSK_LINK_DOWNLINK_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_DOWNLINK_STATE_TLM"
 evs_info = "BSK_LINK_DOWNLINK_STATE_INF_EID"
 evs_info_id = 41
-evs_label = "downlink ledger"
+evs_label = "downlink state"
 consumer = "bsk_link"
 subscribers = []
 # Removed == Delivered under DELIVERED ONLY; Removed >= Delivered under ATTEMPTED.
@@ -355,12 +355,12 @@ subscribers = []
 
 [[part]]
 name = "authority"
-display = "effector authority ledger (who commands each effector, asks vs honoured)"
+display = "effector authority table (who commands each effector, asks vs honoured)"
 landed = true
 # No bskforge_type: present when the vehicle mounts a commandable effector.
 zmq_topic = "AUTHORITYSTATE"
 stream_slot = 13
-presence = "plant_authority"
+presence = "sim_authority"
 provider = "authority_state"
 eds_container = "BSK_LINK/AuthorityState"
 container_bytes = 88                   # WheelsOwner, NozzlesOwner, asks/honoured/refused per effector
@@ -369,7 +369,7 @@ topic_name = "BSK_LINK_AUTHORITY_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_AUTHORITY_STATE_TLM"
 evs_info = "BSK_LINK_AUTHORITY_STATE_INF_EID"
 evs_info_id = 43
-evs_label = "authority ledger"
+evs_label = "authority table"
 consumer = "bsk_link"
 subscribers = []
 # No [part.declared]: tests/test_authority.py checks asks - honoured = refused per

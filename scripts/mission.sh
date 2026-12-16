@@ -104,7 +104,7 @@ bash "$REPO/scripts/cfdp_seq_width.sh" --check || {
     exit 1
 }
 
-echo "=== a clean sky: the mission always flies a FRESH plant ==="
+echo "=== a clean sky: the mission always flies a FRESH sim ==="
 # A running vehicle carries state (enabled controller, full store) the first checks read.
 bash "$REPO/scripts/fleet.sh" down >/dev/null 2>&1 || true
 

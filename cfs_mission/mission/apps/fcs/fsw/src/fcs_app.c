@@ -119,33 +119,33 @@ static void FCS_CloseBurn(void)
 }
 
 /** Publish a control-mode handover on the frame it takes effect; the simulation may refuse it. */
-static void FCS_EgressLawFrame(const BskSensorFrame_Payload_t *Sensor, uint8 Law, uint8 Owner)
+static void FCS_EgressControlModeFrame(const BskSensorFrame_Payload_t *Sensor, uint8 ControlMode, uint8 Owner)
 {
-    BskLawCmdTlm_t LawPkt;
+    BskControlModeCmdTlm_t ControlModePkt;
     CFE_Status_t   Status;
 
-    CFE_MSG_Init(CFE_MSG_PTR(LawPkt.TelemetryHeader), CFE_SB_ValueToMsgId(BSK_LINK_LAW_COMMAND_TLM_MID),
-                 sizeof(LawPkt));
-    LawPkt.Payload.SimTimeS = Sensor->SimTimeS;
-    LawPkt.Payload.Frame    = Sensor->Frame;
-    LawPkt.Payload.Law      = Law;
-    LawPkt.Payload.Owner    = Owner;
+    CFE_MSG_Init(CFE_MSG_PTR(ControlModePkt.TelemetryHeader), CFE_SB_ValueToMsgId(BSK_LINK_CONTROL_MODE_COMMAND_TLM_MID),
+                 sizeof(ControlModePkt));
+    ControlModePkt.Payload.SimTimeS = Sensor->SimTimeS;
+    ControlModePkt.Payload.Frame    = Sensor->Frame;
+    ControlModePkt.Payload.ControlMode      = ControlMode;
+    ControlModePkt.Payload.Owner    = Owner;
 
-    CFE_SB_TimeStampMsg(CFE_MSG_PTR(LawPkt.TelemetryHeader));
-    Status = CFE_SB_TransmitMsg(CFE_MSG_PTR(LawPkt.TelemetryHeader), true);
+    CFE_SB_TimeStampMsg(CFE_MSG_PTR(ControlModePkt.TelemetryHeader));
+    Status = CFE_SB_TransmitMsg(CFE_MSG_PTR(ControlModePkt.TelemetryHeader), true);
     if (Status == CFE_SUCCESS)
     {
-        CFE_EVS_SendEvent(FCS_SET_LAW_APPLY_INF_EID, CFE_EVS_EventType_INFORMATION,
-                          "law handover in force from frame %llu: %s to %s",
+        CFE_EVS_SendEvent(FCS_SET_CONTROL_MODE_APPLY_INF_EID, CFE_EVS_EventType_INFORMATION,
+                          "control-mode handover in force from frame %llu: %s to %s",
                           (unsigned long long)Sensor->Frame,
-                          (Law == FCS_LAW_STATION_KEEPING) ? "station-keeping" : "pointing",
-                          (Owner == FCS_LAW_OWNER_GROUND) ? "ground" : "law");
+                          (ControlMode == FCS_CONTROL_MODE_STATION_KEEPING) ? "station-keeping" : "pointing",
+                          (Owner == FCS_OWNER_GROUND) ? "ground" : "control mode");
     }
     else
     {
         /* Nothing reached the simulation, so the previous owner keeps the effector. */
-        CFE_EVS_SendEvent(FCS_SET_LAW_TLM_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "law handover frame publish rejected (status %d): law unchanged", (int)Status);
+        CFE_EVS_SendEvent(FCS_SET_CONTROL_MODE_TLM_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "control-mode handover frame publish rejected (status %d): control mode unchanged", (int)Status);
     }
 }
 
@@ -306,10 +306,10 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
             /* A burn is timed in the old run's sim time: close it. */
             FCS_CloseBurn();
         }
-        if (FCS_AppData.PendingLawValid)
+        if (FCS_AppData.PendingControlModeValid)
         {
             /* A staged handover refers to the old run's frame numbers: drop it. */
-            FCS_AppData.PendingLawValid = 0;
+            FCS_AppData.PendingControlModeValid = 0;
         }
     }
     FCS_AppData.LastFrameNumber = Sensor->Frame;
@@ -349,12 +349,12 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
 
     /* Apply a staged control-mode handover regardless of mode: ground may use it
      * to move an effector away from a loop the supervisor stopped. */
-    if (FCS_AppData.PendingLawValid && Sensor->Frame >= FCS_AppData.PendingLawFrame)
+    if (FCS_AppData.PendingControlModeValid && Sensor->Frame >= FCS_AppData.PendingControlModeFrame)
     {
-        uint8 LawAtApply   = FCS_AppData.PendingLaw;
-        uint8 OwnerAtApply = FCS_AppData.PendingLawOwner;
-        FCS_AppData.PendingLawValid = 0;
-        FCS_EgressLawFrame(Sensor, LawAtApply, OwnerAtApply);
+        uint8 ControlModeAtApply = FCS_AppData.PendingControlMode;
+        uint8 OwnerAtApply       = FCS_AppData.PendingControlModeOwner;
+        FCS_AppData.PendingControlModeValid = 0;
+        FCS_EgressControlModeFrame(Sensor, ControlModeAtApply, OwnerAtApply);
     }
 
     /* Apply a staged gain from its stamped frame. */
@@ -504,47 +504,47 @@ static void FCS_HandleSetGain(const CFE_SB_Buffer_t *BufPtr)
  * Hand a control mode's effector to its control law or to ground. Validates the
  * mode, owner and stamp; the simulation reports its own refusals.
  */
-static void FCS_HandleSetLaw(const CFE_SB_Buffer_t *BufPtr)
+static void FCS_HandleSetControlMode(const CFE_SB_Buffer_t *BufPtr)
 {
-    const FcsSetLawCmd_t *Cmd = (const FcsSetLawCmd_t *)BufPtr;
+    const FcsSetControlModeCmd_t *Cmd = (const FcsSetControlModeCmd_t *)BufPtr;
     size_t                Size;
-    uint8                 Law;
+    uint8                 ControlMode;
     uint8                 Mode;
     uint8                 Owner;
     uint64                ApplyFrame;
     BskSensorFrame_Payload_t Last;
 
     CFE_MSG_GetSize(&BufPtr->Msg, &Size);
-    if (Size != sizeof(FcsSetLawCmd_t))
+    if (Size != sizeof(FcsSetControlModeCmd_t))
     {
         FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
         CFE_EVS_SendEvent(FCS_CMD_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "SET_LAW length %u, expected %u: ignored",
-                          (unsigned int)Size, (unsigned int)sizeof(FcsSetLawCmd_t));
+                          "SET_CONTROL_MODE length %u, expected %u: ignored",
+                          (unsigned int)Size, (unsigned int)sizeof(FcsSetControlModeCmd_t));
         return;
     }
 
-    Law        = Cmd->Payload.Law;
+    ControlMode        = Cmd->Payload.ControlMode;
     Mode       = Cmd->Payload.Mode;
     ApplyFrame = Cmd->Payload.ApplyFrame;
-    if (Law != FCS_LAW_POINTING && Law != FCS_LAW_STATION_KEEPING)
+    if (ControlMode != FCS_CONTROL_MODE_POINTING && ControlMode != FCS_CONTROL_MODE_STATION_KEEPING)
     {
         FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
         CFE_EVS_SendEvent(FCS_CMD_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "SET_LAW law %u unknown: need 1 (pointing) or 2 (station-keeping): ignored",
-                          (unsigned int)Law);
+                          "SET_CONTROL_MODE control mode %u unknown: need 1 (pointing) or 2 (station-keeping): ignored",
+                          (unsigned int)ControlMode);
         return;
     }
     if (Mode != 1 && Mode != 2)
     {
         FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
         CFE_EVS_SendEvent(FCS_CMD_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "SET_LAW mode %u unknown: need 1 (ENABLE) or 2 (DISABLE): ignored",
+                          "SET_CONTROL_MODE mode %u unknown: need 1 (ENABLE) or 2 (DISABLE): ignored",
                           (unsigned int)Mode);
         return;
     }
 
-    Owner              = (Mode == 1) ? FCS_LAW_OWNER_LAW : FCS_LAW_OWNER_GROUND;
+    Owner              = (Mode == 1) ? FCS_OWNER_ONBOARD : FCS_OWNER_GROUND;
     FCS_AppData.HkTlm.Payload.CommandCounter++;
 
     if (ApplyFrame == 0 || ApplyFrame <= FCS_AppData.LastFrameNumber)
@@ -552,28 +552,28 @@ static void FCS_HandleSetLaw(const CFE_SB_Buffer_t *BufPtr)
         /* Immediate, or late (reported as an error). */
         if (ApplyFrame != 0)
         {
-            CFE_EVS_SendEvent(FCS_SET_LAW_LATE_ERR_EID, CFE_EVS_EventType_ERROR,
-                              "SET_LAW apply frame %llu already past (last frame %llu): handed over on arrival",
+            CFE_EVS_SendEvent(FCS_SET_CONTROL_MODE_LATE_ERR_EID, CFE_EVS_EventType_ERROR,
+                              "SET_CONTROL_MODE apply frame %llu already past (last frame %llu): handed over on arrival",
                               (unsigned long long)ApplyFrame,
                               (unsigned long long)FCS_AppData.LastFrameNumber);
         }
-        FCS_AppData.PendingLawValid = 0; /* replaces any staged command */
+        FCS_AppData.PendingControlModeValid = 0; /* replaces any staged command */
         memset(&Last, 0, sizeof(Last));
         Last.SimTimeS = FCS_AppData.LastSimTimeS;
         Last.Frame    = FCS_AppData.LastFrameNumber;
-        FCS_EgressLawFrame(&Last, Law, Owner);
+        FCS_EgressControlModeFrame(&Last, ControlMode, Owner);
         return;
     }
 
     /* Stage for FCS_ControlStep; a later command restages. */
-    FCS_AppData.PendingLaw      = Law;
-    FCS_AppData.PendingLawOwner = Owner;
-    FCS_AppData.PendingLawFrame = ApplyFrame;
-    FCS_AppData.PendingLawValid = 1;
-    CFE_EVS_SendEvent(FCS_SET_LAW_STAGED_INF_EID, CFE_EVS_EventType_INFORMATION,
-                      "law handover staged: %s to %s from frame %llu",
-                      (Law == FCS_LAW_STATION_KEEPING) ? "station-keeping" : "pointing",
-                      (Owner == FCS_LAW_OWNER_GROUND) ? "ground" : "law",
+    FCS_AppData.PendingControlMode      = ControlMode;
+    FCS_AppData.PendingControlModeOwner = Owner;
+    FCS_AppData.PendingControlModeFrame = ApplyFrame;
+    FCS_AppData.PendingControlModeValid = 1;
+    CFE_EVS_SendEvent(FCS_SET_CONTROL_MODE_STAGED_INF_EID, CFE_EVS_EventType_INFORMATION,
+                      "control-mode handover staged: %s to %s from frame %llu",
+                      (ControlMode == FCS_CONTROL_MODE_STATION_KEEPING) ? "station-keeping" : "pointing",
+                      (Owner == FCS_OWNER_GROUND) ? "ground" : "control mode",
                       (unsigned long long)ApplyFrame);
 }
 
@@ -916,8 +916,8 @@ static int32 FCS_AppInit(void)
         {FCS_CMD_MID, "commands"},
         {FCS_SET_GAIN_MID, "gain upload"},
         {FCS_SET_WHEEL_LIMIT_MID, "wheel limit upload"},
-        {FCS_SET_AUTHORITY_MID, "authority law"},
-        {FCS_SET_LAW_MID, "plant-law handover"},
+        {FCS_SET_AUTHORITY_MID, "authority rule"},
+        {FCS_SET_CONTROL_MODE_MID, "control-mode handover"},
         {FCS_CFDP_DOWN_MID, "file downlink request"},
         {FCS_BURN_MID, "burn quota request"},
         {FCS_SEND_HK_MID, "housekeeping request"},
@@ -1042,8 +1042,8 @@ void FCS_AppMain(void)
                     FCS_HandleSetAuthority(BufPtr);
                     break;
 
-                case FCS_SET_LAW_MID:
-                    FCS_HandleSetLaw(BufPtr);
+                case FCS_SET_CONTROL_MODE_MID:
+                    FCS_HandleSetControlMode(BufPtr);
                     break;
 
                 case FCS_CFDP_DOWN_MID:

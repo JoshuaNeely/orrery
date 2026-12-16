@@ -134,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
                     "gcc_station": vcc_tlm.wire_get(pkt, ".GccStation"),
                     "gcc_lost": vcc_tlm.wire_get(pkt, ".GccLost"),
                     "boot_met": vcc_tlm.wire_get(pkt, ".MetSecsAtBoot"),
-                    "law": vcc_tlm.wire_get(pkt, ".Enforcement"),
+                    "enforcement": vcc_tlm.wire_get(pkt, ".Enforcement"),
                 }
 
             if stage == "wait-world" and log.sensor_count >= 3:
@@ -158,11 +158,9 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     break
                 if _count(line, "gcc") != 1:
-                    reason = (
-                        f"EID {EID_STAMP} quoted gcc={_count(line, 'gcc')!r}, expected 1: byte law"
-                    )
+                    reason = f"EID {EID_STAMP} quoted gcc={_count(line, 'gcc')!r}, expected 1"
                     break
-                print(f"byte law quoted back: {line!r}")
+                print(f"stamp quoted back: {line!r}")
                 ask_hk()
                 stage, moved_at = "check-obey", now
             elif stage == "check-obey" and now >= moved_at + 1.0 and fresh():
@@ -316,7 +314,7 @@ def _grade(
     if ctr.command != int(verdict["heal"] or -99):
         return (
             f"FCS took {ctr.command} commands after the bare frame, expected "
-            f"{verdict['heal']}: the bare frame was OBEYED - no count no obey is law"
+            f"{verdict['heal']}: the bare frame was OBEYED although it carried no count"
         )
     want = {
         "vcc": gcc_end,
@@ -325,7 +323,7 @@ def _grade(
         "resyncs": 1,
         "bad_gcc": gap_at,  # the most recent refusal is the gap
         "bad_mid": msgid,
-        "law": 1,  # strict enforcement
+        "enforcement": 1,  # strict enforcement
         # gcc_station counts the frame without a count; gcc_lost the replay and the gap.
         "gcc_station": 1,
         "gcc_lost": 2,
@@ -348,12 +346,12 @@ def _grade(
     if accepted is None or accepted < 3:
         return f"row.accepted={accepted!r}: ENABLE, the landed NOOP and the healed NOOP all count"
     print(
-        f"  the law held on every branch: land (+1), replay refused, gap refused,\n"
+        f"  enforcement held on every branch: land (+1), replay refused, gap refused,\n"
         f"  ONE resync healed (announced gcc={resync_to}) and the killed frame landed,\n"
         f"  bare refused - FCS took exactly 2 across my NOOPs "
         f"({verdict['base']} -> {ctr.command}).\n"
         f"  the row closes the books: vcc={gcc_end} accepted={accepted} rejected=2 bare=1\n"
-        f"  resyncs=1 last offender={gap_at}@{msgid:#06x} boot marker={boot}s law=strict.\n"
+        f"  resyncs=1 last offender={gap_at}@{msgid:#06x} boot marker={boot}s enforcement=strict.\n"
         f"  the cost columns: want-of-a-number=1 (a sender that does not stamp),\n"
         f"  out-of-window=2 (a fault no stamper saves), shadow={shadow} at the anchor.\n"
         f"  the station still writes bare: those refusals are the ruling, and the tally."

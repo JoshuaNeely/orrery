@@ -5,7 +5,7 @@
 # require a bit-identical trajectory hash from both build paths.
 
 [simulation]
-name = "orrery detumble (forge plant)"
+name = "orrery detumble (forge sim)"
 duration = 120.0
 
 [simulation.dt]

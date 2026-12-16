@@ -20,7 +20,7 @@ GATE_C = REPO / "cfs_mission/mission/apps/gs_tcp/fsw/src/gs_tcp.c"
 def _define(header: str, name: str) -> int:
     """Parse one `#define NAME 0xNN[u]` from a header as an int."""
     found = re.search(rf"^#define\s+{name}\s+(0x[0-9A-Fa-f]+|\d+)u?", header, re.MULTILINE)
-    assert found, f"{name} is not defined in gs_tcp_app.h: did the prefix law move?"
+    assert found, f"{name} is not defined in gs_tcp_app.h: did the prefix rule move?"
     return int(found.group(1), 0)
 
 
@@ -47,7 +47,7 @@ def test_a_command_frame_can_never_wear_the_tag() -> None:
             )
 
 
-def test_the_counter_wraps_by_law_and_never_silently_aliases() -> None:
+def test_the_counter_wraps_by_rule_and_never_silently_aliases() -> None:
     """The counter wraps to zero past the 28-bit maximum."""
     assert gcc_link.MAX_COUNTER == (1 << 28) - 1
     assert gcc_link.stamp(gcc_link.MAX_COUNTER + 1) == gcc_link.stamp(0)
@@ -76,7 +76,7 @@ def test_the_craft_reads_the_same_wire_the_ground_writes() -> None:
     assert "0x0Fu" in read, "the craft must mask the tag nibble out of the counter"
 
 
-def test_the_cost_model_is_the_same_law_in_both_languages() -> None:
+def test_the_cost_model_is_the_same_rule_in_both_languages() -> None:
     """The station count model in gs_tcp.c matches `gcc_link.station_model`.
 
     The model is the count announced at the last resync plus one per frame read.
@@ -137,10 +137,10 @@ def test_the_bench_grades_events_the_craft_owns() -> None:
         )
 
 
-def test_the_law_is_a_leaf() -> None:
+def test_the_rule_is_a_leaf() -> None:
     """`gcc_link` imports only `struct`, so the station plugin can share it."""
     text = (REPO / "sim/gcc_link.py").read_text(encoding="utf-8")
     imports = re.findall(r"^(?:import|from)\s+([\w.]+)", text, re.MULTILINE)
     assert imports == ["__future__", "struct"], (
-        f"the byte law should be a leaf, it imports {imports}"
+        f"the byte rule should be a leaf, it imports {imports}"
     )

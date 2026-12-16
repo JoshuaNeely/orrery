@@ -133,7 +133,7 @@ def armed_flight() -> Iterator[Path]:
         _wait_for(
             lambda: ENABLE_WORDS in _console(),
             90.0,
-            "fcs never reported the law armed; its log ends: " + _console()[-400:],
+            "fcs never reported the controller armed; its log ends: " + _console()[-400:],
         )
         _wait_for(lambda: not _world_running(), FLIGHT_TIMEOUT_S, "the flying world never stopped")
         # `wait` copies the world's logs out before teardown; the test checks the result.
@@ -154,14 +154,14 @@ def test_the_scenario_starts_spinning_and_can_be_commanded() -> None:
     import tomllib
 
     with SCENARIO.open("rb") as handle:
-        plant = tomllib.load(handle)
-    craft = plant["spacecraft"][0]
+        sim = tomllib.load(handle)
+    craft = sim["spacecraft"][0]
     omega = craft["attitude"]["initial"]["omega_BN_B"]
     rate = sum(component * component for component in omega) ** 0.5
     assert rate > 0.05, f"{SCENARIO.name} starts at {rate:.4f} rad/s: nothing to detumble"
-    stations = len(plant.get("ground_station", [])) + len(craft.get("ground_stations", []))
+    stations = len(sim.get("ground_station", [])) + len(craft.get("ground_stations", []))
     assert stations, f"{SCENARIO.name} names no ground station: ENABLE has no route to the craft"
-    assert not (plant.get("camera") or craft.get("camera")), (
+    assert not (sim.get("camera") or craft.get("camera")), (
         f"{SCENARIO.name} draws frames: the flight would wait on a renderer"
     )
 
@@ -196,7 +196,7 @@ def test_the_craft_still_says_the_words_the_flight_listens_for() -> None:
 
 
 @needs_fleet
-def test_ground_enable_arms_the_law_and_the_spin_damps(armed_flight: Path) -> None:
+def test_ground_enable_arms_the_controller_and_the_spin_damps(armed_flight: Path) -> None:
     """One ground ENABLE makes fcs command torque, and the rate falls below the acceptance ratio."""
     from sim.detumble_scenario import CONVERGENCE_RATIO
 
@@ -206,7 +206,7 @@ def test_ground_enable_arms_the_law_and_the_spin_damps(armed_flight: Path) -> No
     assert peak, f"no peak torque in the world's summary: {log[-400:]}"
     assert float(peak.group(1)) > 0.0, (
         f"peak torque is {peak.group(1)} N m: the craft received ENABLE and still commanded "
-        "nothing, so the law never closed"
+        "nothing, so the loop never closed"
     )
 
     final = re.search(r"final\s+\|omega\|\s*=\s*([0-9.]+) rad/s \(([0-9.]+)% of initial\)", log)

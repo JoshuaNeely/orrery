@@ -52,8 +52,8 @@
 #define CFE_MISSION_GS_TCP_VCC_TLM_TOPICID 221
 
 /* Control mode handover: the ground command and the frame fcs sends to the simulation. */
-#define CFE_MISSION_FCS_SET_LAW_TOPICID 221
-#define CFE_MISSION_BSK_LINK_LAW_COMMAND_TLM_TOPICID 225
+#define CFE_MISSION_FCS_SET_CONTROL_MODE_TOPICID 221
+#define CFE_MISSION_BSK_LINK_CONTROL_MODE_COMMAND_TLM_TOPICID 225
 
 /* cFS TIME command topic (TELECOMMAND_BASE_TOPICID + 5); bsk_link sets MET through it. */
 #define ORRERY_TIME_CMD_TOPICID 5

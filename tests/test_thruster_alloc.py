@@ -1,6 +1,6 @@
 """`allocate_on_times`: per-step force demand to thruster on-times, in pure Python.
 
-Basilisk-level burn tests live in tests/test_burn_plant.py.
+Basilisk-level burn tests live in tests/test_burn_dynamics.py.
 """
 
 from __future__ import annotations

@@ -44,7 +44,7 @@
 #define BSK_LINK_THERMAL_STATE_INF_EID   39 /* basilisk temperature gauge (thermal)  */
 #define BSK_LINK_HINGE_STATE_INF_EID     40 /* basilisk hinged appendage (structure) */
 #define BSK_LINK_DOWNLINK_STATE_INF_EID  41 /* basilisk downlink counters (traffic)  */
-#define BSK_LINK_LAW_INF_EID               42 /* control mode change forwarded      */
+#define BSK_LINK_CONTROL_MODE_INF_EID               42 /* control mode change forwarded      */
 #define BSK_LINK_AUTHORITY_STATE_INF_EID  43 /* basilisk effector authority table   */
 #define BSK_LINK_SUN_ASPECT_INF_EID      33 /* basilisk sun aspect                  */
 

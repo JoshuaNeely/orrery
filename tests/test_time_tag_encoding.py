@@ -49,7 +49,7 @@ def test_the_header_wire_shape_is_the_v2_identity() -> None:
     assert "_Static_assert(sizeof(SC_AtsEntryHeader_t) == 8" in src
 
 
-def test_the_sentinel_and_the_two_bus_fields_widened_with_the_law() -> None:
+def test_the_sentinel_and_the_two_bus_fields_widened_with_the_rule() -> None:
     """SC_MAX_TIME is all 64 bits and NextAtsTime and NewTime are u64."""
     msg = MSG_H.read_text(encoding="utf-8")
     assert "#define SC_MAX_TIME       0xFFFFFFFFFFFFFFFFULL" in msg
@@ -100,7 +100,7 @@ def test_tag_order_survives_the_widening() -> None:
     assert (2**64 - 1) > max(packed), "the sentinel no longer outranks the legal tags"
 
 
-def test_the_boot_line_names_the_law_a_console_can_check() -> None:
+def test_the_boot_line_names_the_rule_a_console_can_check() -> None:
     """The boot event (EID 139) states u32 seconds with the suffix the probes search for."""
     line = APP_C.read_text(encoding="utf-8")
     assert '"ATS tag law: secs u32 (max %u) + frac u16 @ 1/65536 s - subsecond fire armed"' in line
@@ -123,7 +123,7 @@ def test_the_dictionary_describes_the_same_wire() -> None:
     assert 'type="BASE_TYPES/uint64" name="NewTime"' in xml
 
 
-def test_the_jump_evs_prints_through_the_law_not_by_hand() -> None:
+def test_the_jump_evs_prints_through_the_rule_not_by_hand() -> None:
     """The jump event decodes the packed tag with SC_UnpackAbsTime."""
     src = ATSRQ_C.read_text(encoding="utf-8")
     assert "NewTime = SC_UnpackAbsTime(ListCmdTime);" in src
@@ -159,7 +159,7 @@ def test_pack_and_unpack_agree_at_the_ceiling_and_the_corner() -> None:
     pack_n = " ".join(pack.split())
     unpack_n = " ".join(unpack.split())
     assert "(Seconds << 16)" in pack_n and "Tag >> 16" in unpack_n, (
-        "the halves moved; update this law"
+        "the halves moved; update this rule"
     )
     for secs, frac16 in [(0, 0), (59, 1), (65535, 65535), (30 * DAY_S, 32768), (2**32 - 1, 0)]:
         tag = (secs << 16) | frac16

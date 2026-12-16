@@ -140,7 +140,7 @@
               </EnumeratedValueConstraint>
             </Constraints>
           </Entry>
-          <Entry name="FittedPower" type="BASE_TYPES/uint8" shortDescription="electrical plant presence (battery/array/loads)">
+          <Entry name="FittedPower" type="BASE_TYPES/uint8" shortDescription="electrical sim presence (battery/array/loads)">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>

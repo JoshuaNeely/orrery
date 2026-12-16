@@ -86,7 +86,7 @@ name = "altimeter"
 display = "radar altimeter (altitude)"
 landed = false                     # set true once the full path works
 bskforge_type = "radarAltimeter"   # a type in bskforge's schema
-plant_output = "altimeter"         # which device output message this row reads
+bsk_output_msg = "altimeter"         # which device output message this row reads
 zmq_topic = "ALTSTATE"             # link channel name
 eds_container = "BSK_LINK/AltitudeState"
 container_bytes = 32               # the size step 4 prints
@@ -161,7 +161,7 @@ row's `presence` names an entry in `STREAM_FACTS` and its `provider` names one i
 
 ```python
 @property
-def has_plant_altimeter(self) -> bool:
+def has_sim_altimeter(self) -> bool:
     """Whether the spacecraft has the device that feeds ALTSTATE."""
     return self._altimeter_sub is not None
 
@@ -179,7 +179,7 @@ def altimeter_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
 ```
 
 ```python
-STREAM_FACTS = {..., "plant_altimeter": lambda b: b.has_plant_altimeter}
+STREAM_FACTS = {..., "sim_altimeter": lambda b: b.has_sim_altimeter}
 STREAM_PROVIDERS = {..., "altimeter_state": "altimeter_state_bytes"}
 ```
 
@@ -253,7 +253,7 @@ digest.
 | `name` / `display` / `evs_label` | names in logs, screens and boot reports | operators |
 | `landed` | `false` registers the part; `true` enrolls it in every audit | the registry audit |
 | `bskforge_type` / `bskforge_types` | which devices' readings are in these bytes | bskforge's schema |
-| `plant_output` | which output message of the device this row reads | the provider |
+| `bsk_output_msg` | which output message of the device this row reads | the provider |
 | `zmq_topic` | link channel name | the lockstep loop's topic set |
 | `eds_container` / `container_bytes` | byte layout and its size | `edslink` computes it; the audit rejects a mismatch |
 | `topic_offset` / `topic_name` / `mid_name` | bus identity on the generated files | mirror tests; collisions fail at load |

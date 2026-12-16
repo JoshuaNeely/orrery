@@ -93,7 +93,7 @@ def test_the_declared_duration_is_the_one_the_world_was_told() -> None:
     assert facts["id"] == "ae3a335108fb"
 
 
-def test_a_stale_frame_leaves_the_ledger_unhealthy_though_the_world_exited_clean() -> None:
+def test_a_stale_frame_leaves_the_log_unhealthy_though_the_world_exited_clean() -> None:
     """A clean exit with nonzero stale or foreign counters is unhealthy."""
     clean = {"stale": 0, "foreign": 0, "bad": 0, "retransmits": 4}
     assert healthy_for("ok", clean) is True
@@ -142,7 +142,7 @@ def test_the_summary_says_frames_only_when_there_are_frames() -> None:
     assert "verdict=ok" in line and "stale=0" in line and "digests=1" in line
 
 
-def test_show_reads_a_landed_receipt_back(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+def test_show_reads_a_written_report_back(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     """`--show` prints the summary of a written report."""
     side = write_receipt(tmp_path, _payload())
     assert main(["--show", str(tmp_path)]) == 0
@@ -166,14 +166,14 @@ def test_a_receipt_survives_a_frame_store_that_cannot_be_copied(
 
     monkeypatch.setattr(flight_receipt, "read_log", lambda *a, **k: FLEET_LOG)
     monkeypatch.setattr(flight_receipt, "container_facts", lambda runtime, container: _END)
-    plant = tmp_path / "plant.toml"
-    plant.write_text('[[spacecraft]]\nname = "chief"\n', encoding="utf-8")
-    out = tmp_path / "flights" / "plant-20261211T170512Z"
+    sim = tmp_path / "sim.toml"
+    sim.write_text('[[spacecraft]]\nname = "chief"\n', encoding="utf-8")
+    out = tmp_path / "flights" / "sim-20261211T170512Z"
 
-    payload = collect("false", "orrery-world", plant, out)
+    payload = collect("false", "orrery-world", sim, out)
 
     assert payload["flight"]["verdict"] == "ok"
-    assert payload["flight"]["plant_sha256"] and len(payload["flight"]["plant_sha256"]) == 64
+    assert payload["flight"]["sim_sha256"] and len(payload["flight"]["sim_sha256"]) == 64
     assert [s["camera"] for s in payload["store"]] == ["0", "1"]
     assert all("error" in s for s in payload["store"])
     assert (out / "world.log").is_file()

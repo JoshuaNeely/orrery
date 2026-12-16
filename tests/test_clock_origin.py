@@ -4,26 +4,26 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from sim.lockstep import LockstepRig
+from sim.lockstep import LockstepDriver
 from sim.parts import REPO
 
 FORGE_SRC = (REPO / "sim/forge_scenario.py").read_text(encoding="utf-8")
 LOCKSTEP_SRC = (REPO / "sim/lockstep.py").read_text(encoding="utf-8")
 
 
-def test_the_clock_origin_labels_the_wire_never_the_plant() -> None:
-    """The origin offsets `LockstepRig.sim_time_s`; ForgeBody and the pacer use raw sim time."""
-    rig = object.__new__(LockstepRig)  # exercise the property without Basilisk
-    rig.sim = SimpleNamespace(TotalSim=SimpleNamespace(CurrentNanos=5_000_000_000))
-    rig.time_origin_s = 0.0
-    assert rig.sim_time_s == 5.0, "the default origin must move NOTHING (digest safety)"
-    rig.time_origin_s = 2_591_900.0
-    assert rig.sim_time_s == 2_591_905.0, "the offset must land whole on the label"
+def test_the_clock_origin_labels_the_wire_never_the_sim() -> None:
+    """The origin offsets `LockstepDriver.sim_time_s`; ForgeBody and the pacer use raw sim time."""
+    driver = object.__new__(LockstepDriver)  # exercise the property without Basilisk
+    driver.sim = SimpleNamespace(TotalSim=SimpleNamespace(CurrentNanos=5_000_000_000))
+    driver.time_origin_s = 0.0
+    assert driver.sim_time_s == 5.0, "the default origin must move NOTHING (digest safety)"
+    driver.time_origin_s = 2_591_900.0
+    assert driver.sim_time_s == 2_591_905.0, "the offset must land whole on the label"
 
     body = FORGE_SRC[FORGE_SRC.index("class ForgeBody") : FORGE_SRC.index("class ForgeScenario")]
     assert "self._sim.TotalSim.CurrentNanos * 1e-9" in body, (
-        "the plant's raw clock read moved: "
-        "burn stamps and cam deadlines are PLANT-internal - keep them off the label"
+        "the simulation's raw clock read moved: "
+        "burn stamps and cam deadlines are SIM-internal - keep them off the label"
     )
     assert "time_origin" not in body and "clock_offset" not in body, (
         "the clock origin leaked into ForgeBody: physics would read its own label"

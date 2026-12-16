@@ -56,7 +56,7 @@ def test_file_order_and_stream_order_legitimately_differ() -> None:
     assert file_order[0] == "gnss" and FLOWN_ORDER[0] == "onboard"
 
 
-def test_rig_knows_every_row_by_name() -> None:
+def test_driver_knows_every_row_by_name() -> None:
     """Every streamed row's presence and provider are registered in `forge_scenario`."""
     for p in _streamed():
         assert p.presence in forge.STREAM_FACTS
@@ -101,9 +101,9 @@ def test_streamed_row_without_a_provider_refuses(tmp_path: Path) -> None:
 
 def test_presence_without_a_slot_is_half_a_wire() -> None:
     """A row with a presence but no stream_slot fails validation."""
-    from sim.parts import _validate_stream_law
+    from sim.parts import _validate_stream_rule
 
     row = next(p for p in load_registry() if p.stream_slot)
-    ghost = dataclasses.replace(row, name="ghost", stream_slot=0, presence="plant_nav", provider="")
+    ghost = dataclasses.replace(row, name="ghost", stream_slot=0, presence="sim_nav", provider="")
     with pytest.raises(ValueError, match="ghost"):
-        _validate_stream_law([*load_registry(), ghost], Path("synthetic"))
+        _validate_stream_rule([*load_registry(), ghost], Path("synthetic"))

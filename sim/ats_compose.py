@@ -222,7 +222,7 @@ class AtsSequence:
         if time_s > ATS_TAG_MAX_SECS:
             raise AtsComposeError(
                 f"time tag {time_s} is past the {ATS_TAG_MAX_SECS} s ceiling of the "
-                "seconds half (u32, ~136 y): the tag law cannot express it"
+                "seconds half (u32, ~136 y): the tag rule cannot express it"
             )
         if len(image) < 8:
             raise AtsComposeError(f"entry image is {len(image)} B: shorter than a command header")

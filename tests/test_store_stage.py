@@ -149,7 +149,7 @@ def test_a_craft_honors_the_marker_and_a_second_craft_honors_it_too(tmp_path: Pa
     assert "stale KEEP_STORE" in other.stdout, "the fence must say it ended someone's override"
 
 
-def test_a_seed_written_for_one_plant_does_not_vouch_for_another(tmp_path: Path) -> None:
+def test_a_seed_written_for_one_sim_does_not_vouch_for_another(tmp_path: Path) -> None:
     """A KEEP_STORE marker for another scenario is removed and the store swept."""
     seed(tmp_path)
     (tmp_path / "KEEP_STORE").write_text("camera_store\n", encoding="utf-8")
@@ -173,7 +173,7 @@ def test_the_inherited_bytes_that_broke_the_ladder_cannot_survive_a_boot(
     assert not (tmp_path / "img").exists()
 
 
-def test_both_doors_speak_the_law_and_neither_invents_its_own() -> None:
+def test_both_doors_speak_the_rule_and_neither_invents_its_own() -> None:
     """container-start and fleet.sh both call store_stage.sh; neither deletes the store itself."""
     boot = BOOT_DOOR.read_text(encoding="utf-8")
     assert "store_stage.sh" in boot, "the craft's boot door no longer sweeps the store"

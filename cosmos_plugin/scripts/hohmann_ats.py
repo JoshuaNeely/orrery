@@ -229,7 +229,7 @@ birth_ok = (
     abs(r_now - R_PARK) / R_PARK < 0.02 and abs(v_now - V1) < 50.0 and guard["SIM_TIME_S"] < 300.0
 )
 assert birth_ok, (
-    f"this is not the hohmann plant at birth (r={r_now:.0f}, v={v_now:.1f}, "
+    f"this is not the hohmann sim at birth (r={r_now:.0f}, v={v_now:.1f}, "
     f"t={guard['SIM_TIME_S']:.0f}); refusing to burn anyone else's tank"
 )
 assert abs(V1 - V_CIRC) <= 0.1, "the plan's coast arithmetic assumes an impulse at periapsis"
@@ -452,7 +452,7 @@ if VERDICTS == "bus":
     d_spent = abs(quote["FUEL_SPENT_KG"] - end["FUEL_SPENT_KG"])
     require(
         d_spent == 0.0 and quote["FUEL_REMAINING_KG"] == end["FUEL_REMAINING_KG"],
-        f"two wires, one ledger: bus {end['FUEL_SPENT_KG']:.6f} kg spent vs truth "
+        f"two wires, one log: bus {end['FUEL_SPENT_KG']:.6f} kg spent vs truth "
         f"{quote['FUEL_SPENT_KG']:.6f} (delta {d_spent:.1e})",
     )
 else:

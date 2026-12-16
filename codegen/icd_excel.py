@@ -279,7 +279,7 @@ def _readme_lines(
         (False, f"    {len(telemetry)} telemetry packets"),
         (False, f"    {len(enums)} enumerated values"),
         (False, ""),
-        (False, "Reading laws:"),
+        (False, "Reading rules:"),
         (False, "    Bit Start/End count from the packet start; bit 0 is the first"),
         (False, "    transmitted bit of the primary header; BOTH ends inclusive"),
         (False, "    (a uint16 at bits 16..31 occupies bytes 2-3)."),

@@ -28,8 +28,8 @@ from sim.lockstep import (
     TOPIC_CMD,
     TOPIC_SENSOR,
     LockStalled,
-    LockstepRig,
-    RigChannel,
+    LockstepChannel,
+    LockstepDriver,
     bind_link,
     trajectory_sha256,
 )
@@ -128,8 +128,8 @@ class _Acker:
         self._push.close(linger=0)
 
 
-def _channel(name: str, sink: list[np.ndarray]) -> RigChannel:
-    return RigChannel(
+def _channel(name: str, sink: list[np.ndarray]) -> LockstepChannel:
+    return LockstepChannel(
         name=name,
         gyro=lambda: np.array([0.05, -0.04, 0.03]),
         apply_torque=lambda torque: sink.append(np.asarray(torque, dtype=float).copy()),
@@ -141,7 +141,7 @@ def _channel(name: str, sink: list[np.ndarray]) -> RigChannel:
 def test_channel_publishes_only_registered_topics() -> None:
     """A channel rejects an observer topic that is not an implemented registry part."""
     with pytest.raises(ValueError, match="not landed registry parts"):
-        RigChannel(
+        LockstepChannel(
             name="bogus",
             gyro=lambda: np.zeros(3),
             apply_torque=lambda torque: None,
@@ -151,15 +151,15 @@ def test_channel_publishes_only_registered_topics() -> None:
         )
 
 
-def _rig(
+def _driver(
     tmp_path: Path,
-    channels: list[RigChannel],
+    channels: list[LockstepChannel],
     *,
     lockstep: bool = True,
     ack_timeout_s: float = 2.0,
     ack_retry_s: float = 0.1,
-) -> tuple[LockstepRig, list[dict]]:
-    rig = LockstepRig(
+) -> tuple[LockstepDriver, list[dict]]:
+    driver = LockstepDriver(
         _FakeSim(),
         control_period_s=1.0,
         channels=channels,
@@ -177,44 +177,44 @@ def _rig(
         for i in range(len(channels))
     ]
     for index, sockets in enumerate(socket_sets):
-        rig.attach_channel(index, sockets)
-    rig.flush_link()
-    return rig, socket_sets
+        driver.attach_channel(index, sockets)
+    driver.flush_link()
+    return driver, socket_sets
 
 
-def test_every_channel_gates_one_world_tick(tmp_path: Path) -> None:
+def test_every_channel_blocks_one_world_tick(tmp_path: Path) -> None:
     """A step returns only after both fake containers ack the same frame."""
     sink_a: list[np.ndarray] = []
     sink_b: list[np.ndarray] = []
-    rig, _ = _rig(tmp_path, [_channel("alpha", sink_a), _channel("beta", sink_b)])
+    driver, _ = _driver(tmp_path, [_channel("alpha", sink_a), _channel("beta", sink_b)])
     ackers = [_Acker(f"ipc://{tmp_path}/sensor{i}", f"ipc://{tmp_path}/cmd{i}") for i in range(2)]
     try:
         for _ in range(3):
-            torque = rig.control_tick()
+            torque = driver.control_tick()
             assert torque == pytest.approx(np.zeros(3))
-        assert rig.frame == 3
+        assert driver.frame == 3
         for acker in ackers:
             assert sorted(set(acker.frames_acked)) == [1, 2, 3], (
                 "an acker missed a frame or gated a different counter"
             )
         for name in ("alpha", "beta"):
-            channel = next(ch for ch in rig.channels if ch.name == name)
+            channel = next(ch for ch in driver.channels if ch.name == name)
             assert len(channel.rate_history) == 3
             assert len(channel.external_torque_history) == 3
             assert all(entry_t is None for _, entry_t in channel.external_torque_history)
         assert sink_a and sink_b
-        assert (rig.stale_torques, rig.foreign_frames, rig.bad_frames) == (0, 0, 0)
+        assert (driver.stale_torques, driver.foreign_frames, driver.bad_frames) == (0, 0, 0)
     finally:
         for acker in ackers:
             acker.close()
-        rig.close()
+        driver.close()
 
 
 def test_each_gate_books_its_own_torque(tmp_path: Path) -> None:
     """Each channel applies only its own commanded torque."""
     sink_a: list[np.ndarray] = []
     sink_b: list[np.ndarray] = []
-    rig, _ = _rig(tmp_path, [_channel("alpha", sink_a), _channel("beta", sink_b)])
+    driver, _ = _driver(tmp_path, [_channel("alpha", sink_a), _channel("beta", sink_b)])
     ackers = [
         _Acker(
             f"ipc://{tmp_path}/sensor0",
@@ -229,9 +229,9 @@ def test_each_gate_books_its_own_torque(tmp_path: Path) -> None:
     ]
     try:
         for _ in range(3):
-            rig.control_tick()
+            driver.control_tick()
         for name, want in (("alpha", (0.5, -0.25, 0.0)), ("beta", (-1.0, 0.0, 2.0))):
-            channel = next(ch for ch in rig.channels if ch.name == name)
+            channel = next(ch for ch in driver.channels if ch.name == name)
             assert len(channel.torque_history) == 3
             for _, applied in channel.torque_history:
                 assert applied == pytest.approx(np.array(want))
@@ -240,18 +240,18 @@ def test_each_gate_books_its_own_torque(tmp_path: Path) -> None:
         assert sink_a and all(t == pytest.approx(np.array(sink_a[0])) for t in sink_a)
         assert sink_b and all(t == pytest.approx(np.array(sink_b[0])) for t in sink_b)
         assert not np.allclose(sink_a[0], sink_b[0])
-        assert (rig.stale_torques, rig.foreign_frames, rig.bad_frames) == (0, 0, 0)
+        assert (driver.stale_torques, driver.foreign_frames, driver.bad_frames) == (0, 0, 0)
     finally:
         for acker in ackers:
             acker.close()
-        rig.close()
+        driver.close()
 
 
 def test_silent_mission_stalls_the_world_and_is_named(tmp_path: Path) -> None:
     """One silent container raises `LockStalled` naming it and nothing is applied."""
     sink_live: list[np.ndarray] = []
     sink_dead: list[np.ndarray] = []
-    rig, _ = _rig(
+    driver, _ = _driver(
         tmp_path,
         [_channel("alive", sink_live), _channel("dead-mission", sink_dead)],
         ack_timeout_s=0.6,
@@ -259,12 +259,12 @@ def test_silent_mission_stalls_the_world_and_is_named(tmp_path: Path) -> None:
     acker = _Acker(f"ipc://{tmp_path}/sensor0", f"ipc://{tmp_path}/cmd0")
     try:
         with pytest.raises(LockStalled, match="dead-mission"):
-            rig.control_tick()
-        assert rig.frame == 1
+            driver.control_tick()
+        assert driver.frame == 1
         assert sink_live == [] and sink_dead == []
     finally:
         acker.close()
-        rig.close()
+        driver.close()
 
 
 # --- first-step wait for peers ------------------------------------
@@ -279,7 +279,9 @@ def test_first_tick_holds_for_a_late_dialer(
     """
     monkeypatch.setenv("ORRERY_FIRST_TICK_WAIT_S", "10")
     sink: list[np.ndarray] = []
-    rig, _ = _rig(tmp_path, [_channel("late-dialer", sink)], ack_timeout_s=3.0, ack_retry_s=0.1)
+    driver, _ = _driver(
+        tmp_path, [_channel("late-dialer", sink)], ack_timeout_s=3.0, ack_retry_s=0.1
+    )
     late: list[_Acker] = []
     appended = threading.Event()
 
@@ -291,13 +293,13 @@ def test_first_tick_holds_for_a_late_dialer(
 
     threading.Thread(target=_dial_late, daemon=True).start()
     try:
-        rig.control_tick()
-        assert rig.frame == 1
+        driver.control_tick()
+        assert driver.frame == 1
     finally:
         appended.wait(3.0)
         for acker in late:
             acker.close()
-        rig.close()
+        driver.close()
 
 
 def test_world_waits_then_stalls_when_nobody_dials(
@@ -305,22 +307,22 @@ def test_world_waits_then_stalls_when_nobody_dials(
 ) -> None:
     """With no peer, the first step waits for the timeout and then raises `LockStalled`."""
     monkeypatch.setenv("ORRERY_FIRST_TICK_WAIT_S", "0.2")
-    rig, _ = _rig(tmp_path, [_channel("lonely", [])], ack_timeout_s=0.5, ack_retry_s=0.1)
+    driver, _ = _driver(tmp_path, [_channel("lonely", [])], ack_timeout_s=0.5, ack_retry_s=0.1)
     started = time.monotonic()
     try:
         with pytest.raises(LockStalled, match="no StepAck"):
-            rig.control_tick()
+            driver.control_tick()
         assert time.monotonic() - started >= 0.2
-        assert rig.frame == 1
+        assert driver.frame == 1
     finally:
-        rig.close()
+        driver.close()
 
 
 def test_legacy_single_channel_entry_is_unchanged(tmp_path: Path) -> None:
     """The single-channel constructor with loose callbacks runs as channel 0."""
     applied: list[np.ndarray] = []
-    rig, _ = (
-        LockstepRig(
+    driver, _ = (
+        LockstepDriver(
             _FakeSim(),
             control_period_s=1.0,
             gyro=lambda: np.array([0.1, 0.0, 0.0]),
@@ -339,27 +341,27 @@ def test_legacy_single_channel_entry_is_unchanged(tmp_path: Path) -> None:
         f"ipc://{tmp_path}/truth",
         f"ipc://{tmp_path}/echo",
     )
-    rig.attach_link(sockets)
-    rig.flush_link()
+    driver.attach_link(sockets)
+    driver.flush_link()
     acker = _Acker(f"ipc://{tmp_path}/sensor", f"ipc://{tmp_path}/cmd")
     try:
         for _ in range(2):
-            rig.control_tick()
-        assert rig.frame == 2
-        assert len(rig.rate_history) == 2
-        assert rig.rate_history is rig.channels[0].rate_history
+            driver.control_tick()
+        assert driver.frame == 2
+        assert len(driver.rate_history) == 2
+        assert driver.rate_history is driver.channels[0].rate_history
         assert len(applied) == 2
     finally:
         acker.close()
-        rig.close()
+        driver.close()
 
 
-def test_rig_refuses_an_empty_fleet_and_a_bare_single() -> None:
+def test_driver_refuses_an_empty_fleet_and_a_bare_single() -> None:
     """The constructor rejects an empty channel list and a single channel without a gyro."""
     with pytest.raises(ValueError, match="channels"):
-        LockstepRig(_FakeSim(), control_period_s=1.0, channels=[])
+        LockstepDriver(_FakeSim(), control_period_s=1.0, channels=[])
     with pytest.raises(ValueError, match="gyro"):
-        LockstepRig(_FakeSim(), control_period_s=1.0, kp=np.zeros(3))
+        LockstepDriver(_FakeSim(), control_period_s=1.0, kp=np.zeros(3))
 
 
 def test_ack_decodes_what_fcs_would_answer(tmp_path: Path) -> None:
@@ -372,13 +374,13 @@ def test_ack_decodes_what_fcs_would_answer(tmp_path: Path) -> None:
 def test_perpetual_run_stops_on_request_at_a_boundary(tmp_path: Path) -> None:
     """``run_to(inf)`` runs until ``request_stop()`` and stops on a step boundary."""
     sink: list[np.ndarray] = []
-    rig, _ = _rig(tmp_path, [_channel("eternal", sink)])
+    driver, _ = _driver(tmp_path, [_channel("eternal", sink)])
     acker = _Acker(f"ipc://{tmp_path}/sensor0", f"ipc://{tmp_path}/cmd0")
     outcome: dict[str, object] = {}
 
     def _run() -> None:
         try:
-            rig.run_to(math.inf)
+            driver.run_to(math.inf)
             outcome["ok"] = True
         except BaseException as exc:
             outcome["error"] = exc
@@ -390,26 +392,26 @@ def test_perpetual_run_stops_on_request_at_a_boundary(tmp_path: Path) -> None:
         while time.monotonic() < deadline and len(acker.frames_acked) < 3:
             time.sleep(0.02)
         assert len(acker.frames_acked) >= 3, "a perpetual world should just keep turning"
-        rig.request_stop()
+        driver.request_stop()
         thread.join(timeout=10.0)
         assert not thread.is_alive(), "the stop request must end run_to at a boundary"
         assert outcome.get("ok") is True, outcome
-        assert rig.frame >= 3
-        assert len(rig.rate_history) == rig.frame
-        assert len(sink) == rig.frame
-        assert (rig.stale_torques, rig.foreign_frames, rig.bad_frames) == (0, 0, 0)
+        assert driver.frame >= 3
+        assert len(driver.rate_history) == driver.frame
+        assert len(sink) == driver.frame
+        assert (driver.stale_torques, driver.foreign_frames, driver.bad_frames) == (0, 0, 0)
     finally:
         acker.close()
-        rig.close()
+        driver.close()
 
 
 def test_stop_before_run_ends_immediately_without_scanning(tmp_path: Path) -> None:
     """A stop requested before ``run_to`` returns without stepping."""
     sink: list[np.ndarray] = []
-    rig, _ = _rig(tmp_path, [_channel("never", sink)])
-    rig.request_stop()
-    rig.run_to(math.inf)
-    assert rig.frame == 0
+    driver, _ = _driver(tmp_path, [_channel("never", sink)])
+    driver.request_stop()
+    driver.run_to(math.inf)
+    assert driver.frame == 0
     assert sink == []
 
 

@@ -5,7 +5,7 @@
 #   uv run python -m sim.forge_scenario --scenario sim/scenarios/chief.toml --duration 60
 
 [simulation]
-name = "chief operations plant"
+name = "chief operations sim"
 duration = 120.0
 
 [simulation.dt]

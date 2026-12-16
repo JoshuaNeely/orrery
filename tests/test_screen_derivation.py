@@ -26,7 +26,7 @@ def _part(**over: Any) -> Part:  # noqa: ANN401 - arbitrary Part field overrides
         kind="opinion",
         landed=True,
         bskforge_types=("reeldrive",),
-        plant_output="",
+        bsk_output_msg="",
         zmq_topic="REELSTATE",
         eds_container="BSK_LINK/ReelState",
         container_bytes=32,
@@ -155,7 +155,7 @@ def _ship_scratch(tmp_path: Path, *targets: str) -> Path:
     return plugin
 
 
-def test_twin_pair_and_the_eye_catalog_their_own_mounts(tmp_path: Path) -> None:
+def test_pair_and_camera_scenarios_catalog_their_own_mounts(tmp_path: Path) -> None:
     """Each vehicle's screen lists its own camera rows and store sizing."""
     plugin = _ship_scratch(tmp_path, "SAT_CHIEF", "SAT_DEPUTY")
     write_screens(SCENARIOS / "twin_ops.toml", plugin=plugin)

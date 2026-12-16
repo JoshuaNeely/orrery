@@ -6,7 +6,7 @@
 # The narrow window is chosen for test speed. The controller stays off until the
 # ground sends FCS ENABLE.
 [simulation]
-name = "chief operations plant"
+name = "chief operations sim"
 duration = 120.0
 
 [simulation.dt]

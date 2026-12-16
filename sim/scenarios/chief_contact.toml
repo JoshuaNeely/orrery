@@ -7,7 +7,7 @@
 # at t ~= 12 s, inside the checked window.
 
 [simulation]
-name = "chief operations plant"
+name = "chief operations sim"
 duration = 120.0
 
 [simulation.dt]

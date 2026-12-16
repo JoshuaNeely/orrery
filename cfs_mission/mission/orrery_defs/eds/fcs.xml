@@ -68,7 +68,7 @@
       <ContainerDataType name="SetAuthorityCmd" baseType="CFE_HDR/CommandHeader">
       </ContainerDataType>
 
-      <ContainerDataType name="SetAuthorityPayload" shortDescription="fcs authority law parameters">
+      <ContainerDataType name="SetAuthorityPayload" shortDescription="fcs authority rule parameters">
         <EntryList>
           <Entry name="Mode" type="BASE_TYPES/uint8" shortDescription="1 = ENABLE, 2 = DISABLE (FCS_CMD vocabulary)" />
           <Entry name="Pad" type="BASE_TYPES/uint8" arraySize="7" shortDescription="explicit alignment filler" />
@@ -86,12 +86,12 @@
            (0 = on arrival). Mode 1 is pointing (wheels), 2 is station-keeping (thrusters). Mode 1 = ENABLE
            (the controller commands), 2 = DISABLE (the ground commands). The simulation counts refused
            handovers, such as an effector the vehicle does not have. -->
-      <ContainerDataType name="SetLawCmd" baseType="CFE_HDR/CommandHeader">
+      <ContainerDataType name="SetControlModeCmd" baseType="CFE_HDR/CommandHeader">
       </ContainerDataType>
 
-      <ContainerDataType name="SetLawPayload" shortDescription="one plant law: who commands its effector, from which frame">
+      <ContainerDataType name="SetControlModePayload" shortDescription="one control mode: who commands its effector, from which frame">
         <EntryList>
-          <Entry name="Law" type="BASE_TYPES/uint8" shortDescription="1 = pointing (wheels), 2 = station-keeping (nozzles)">
+          <Entry name="ControlMode" type="BASE_TYPES/uint8" shortDescription="1 = pointing (wheels), 2 = station-keeping (nozzles)">
             <EnumeratedValueConstraint>
               <EnumerationList>
                 <Enumeration label="POINTING" value="1" />
@@ -99,7 +99,7 @@
               </EnumerationList>
             </EnumeratedValueConstraint>
           </Entry>
-          <Entry name="Mode" type="BASE_TYPES/uint8" shortDescription="1 = ENABLE the law, 2 = DISABLE it (FCS_CMD vocabulary)">
+          <Entry name="Mode" type="BASE_TYPES/uint8" shortDescription="1 = ENABLE the control mode, 2 = DISABLE it (FCS_CMD vocabulary)">
             <EnumeratedValueConstraint>
               <EnumerationList>
                 <Enumeration label="ENABLE" value="1" />
@@ -112,9 +112,9 @@
         </EntryList>
       </ContainerDataType>
 
-      <ContainerDataType name="SetLawPkt" baseType="SetLawCmd">
+      <ContainerDataType name="SetControlModePkt" baseType="SetControlModeCmd">
         <EntryList>
-          <Entry name="Payload" type="SetLawPayload" />
+          <Entry name="Payload" type="SetControlModePayload" />
         </EntryList>
       </ContainerDataType>
 
@@ -273,9 +273,9 @@
               <GenericTypeMap name="TelecommandDataType" type="SetAuthorityPkt" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="SET_LAW" shortDescription="Frame-stamped plant-law handover: which side commands an effector" type="CFE_SB/Telecommand">
+          <Interface name="SET_CONTROL_MODE" shortDescription="Frame-stamped control-mode handover: which side commands an effector" type="CFE_SB/Telecommand">
             <GenericTypeMapSet>
-              <GenericTypeMap name="TelecommandDataType" type="SetLawPkt" />
+              <GenericTypeMap name="TelecommandDataType" type="SetControlModePkt" />
             </GenericTypeMapSet>
           </Interface>
           <Interface name="CFDP_DOWN" shortDescription="Request one file to CFDP downlink" type="CFE_SB/Telecommand">
@@ -301,7 +301,7 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetGainTopicId" initialValue="${CFE_MISSION/FCS_SET_GAIN_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetWheelLimitTopicId" initialValue="${CFE_MISSION/FCS_SET_WHEEL_LIMIT_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetAuthorityTopicId" initialValue="${CFE_MISSION/FCS_SET_AUTHORITY_TOPICID}" />
-            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetLawTopicId" initialValue="${CFE_MISSION/FCS_SET_LAW_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetControlModeTopicId" initialValue="${CFE_MISSION/FCS_SET_CONTROL_MODE_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CfdpDownTopicId" initialValue="${CFE_MISSION/FCS_CFDP_DOWN_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="BurnTopicId" initialValue="${CFE_MISSION/FCS_BURN_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="HkTlmTopicId" initialValue="${CFE_MISSION/FCS_HK_TLM_TOPICID}" />
@@ -312,7 +312,7 @@
             <ParameterMap interface="SET_GAIN" parameter="TopicId" variableRef="SetGainTopicId" />
             <ParameterMap interface="SET_WHEEL_LIMIT" parameter="TopicId" variableRef="SetWheelLimitTopicId" />
             <ParameterMap interface="SET_AUTHORITY" parameter="TopicId" variableRef="SetAuthorityTopicId" />
-            <ParameterMap interface="SET_LAW" parameter="TopicId" variableRef="SetLawTopicId" />
+            <ParameterMap interface="SET_CONTROL_MODE" parameter="TopicId" variableRef="SetControlModeTopicId" />
             <ParameterMap interface="CFDP_DOWN" parameter="TopicId" variableRef="CfdpDownTopicId" />
             <ParameterMap interface="BURN" parameter="TopicId" variableRef="BurnTopicId" />
             <ParameterMap interface="HK_TLM" parameter="TopicId" variableRef="HkTlmTopicId" />

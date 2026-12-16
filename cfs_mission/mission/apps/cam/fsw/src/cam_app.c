@@ -217,7 +217,7 @@ static int32 CAM_AppInit(void)
         {CAM_SET_CONFIG_MID, "config upload"},
         {CAM_SEND_HK_MID, "housekeeping request"},
         {BSK_LINK_CAM_STATE_TLM_MID, "cam state (recorded witness)"},
-        {BSK_LINK_CAM_STORAGE_TLM_MID, "image ledger (stored witness)"},
+        {BSK_LINK_CAM_STORAGE_TLM_MID, "image index (stored witness)"},
         {CF_EOT_TLM_MID, "file transactions (transferred witness)"},
     };
 

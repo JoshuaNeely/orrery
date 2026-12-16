@@ -1,7 +1,7 @@
 """The SCH_LAB schedule table only targets the core and baseline apps every vehicle runs.
 
 Optional app housekeeping such as CAM_HK is polled from the ground through the scoped dictionary,
-so a scenario can omit an app without a timer commanding it. `LEDGER` lists the scheduled
+so a scenario can omit an app without a timer commanding it. `LOG` lists the scheduled
 messages; when a mission build exists, the built .tbl's MsgIds resolve to the same owners.
 """
 
@@ -26,7 +26,7 @@ MISSION_DEFS = REPO / "cfs_mission" / "mission" / "orrery_defs" / "eds"
 CORE = "core"
 
 # Scheduled topicid stems (macro name minus _MID) and the app each belongs to.
-LEDGER = {
+LOG = {
     "CFE_ES_SEND_HK": CORE,
     "CFE_EVS_SEND_HK": CORE,
     "CFE_TIME_SEND_HK": CORE,
@@ -92,18 +92,16 @@ def owners_on_wire() -> Counter[str]:
 # --- committed table source ------------------------------------------------------
 
 
-def test_the_committed_schedule_is_exactly_the_ledger() -> None:
-    """The table source schedules exactly the messages in `LEDGER`."""
-    stems, ledger = scheduled_stems(), set(LEDGER)
-    assert stems == ledger, (
-        f"schedule moved: gained {sorted(stems - ledger)}, lost {sorted(ledger - stems)}"
-    )
+def test_the_committed_schedule_is_exactly_the_log() -> None:
+    """The table source schedules exactly the messages in `LOG`."""
+    stems, log = scheduled_stems(), set(LOG)
+    assert stems == log, f"schedule moved: gained {sorted(stems - log)}, lost {sorted(log - stems)}"
 
 
 def test_every_timer_target_is_an_organ_every_vehicle_grows() -> None:
     """Every scheduled app is core or a baseline app in the inventory."""
     rows = {row.name: row for row in load_apps()}
-    for stem, app in LEDGER.items():
+    for stem, app in LOG.items():
         if app == CORE:
             continue
         assert app in rows, f"{stem}: scheduled app {app!r} is not in the inventory"
@@ -112,7 +110,7 @@ def test_every_timer_target_is_an_organ_every_vehicle_grows() -> None:
 
 def test_the_eye_never_ticks_from_the_timer() -> None:
     """No CAM message is scheduled; camera housekeeping is ground-polled."""
-    assert "cam" not in LEDGER.values()
+    assert "cam" not in LOG.values()
     assert not [stem for stem in scheduled_stems() if stem.startswith("CAM_")]
 
 
@@ -120,13 +118,13 @@ def test_the_eye_never_ticks_from_the_timer() -> None:
 
 
 @pytest.mark.skipif(not TABLE_BIN.exists(), reason="no mission build on this machine")
-def test_the_built_table_schedules_exactly_the_ledger() -> None:
-    """The built table has the same count and owners as `LEDGER`.
+def test_the_built_table_schedules_exactly_the_log() -> None:
+    """The built table has the same count and owners as `LOG`.
 
     Owners are compared because topicid macro names differ from packet names
     (OBC_HK_SEND_HK_MID schedules OBC_SEND_HK).
     """
-    assert len(scheduled_msgids()) == len(LEDGER)
-    assert owners_on_wire() == Counter(a for a in LEDGER.values() if a != CORE) + Counter(
-        {CORE: sum(1 for a in LEDGER.values() if a == CORE)}
+    assert len(scheduled_msgids()) == len(LOG)
+    assert owners_on_wire() == Counter(a for a in LOG.values() if a != CORE) + Counter(
+        {CORE: sum(1 for a in LOG.values() if a == CORE)}
     )

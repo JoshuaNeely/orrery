@@ -144,7 +144,7 @@ def hk_field(log: BurnLog, key: str) -> float:
     return float(value)
 
 
-class LegLedger:
+class LegTracker:
     """Per-burn impulse and fuel deltas from the cumulative truth rows.
 
     Burns are delimited by truth row BurnId; a burn's delta is final at the
@@ -409,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
                 ):
                     require(
                         abs(truth.latest[IMPULSE] - claimed) <= 4 * 3.0 * TICK_S,
-                        f"two ledgers rise together: craft claims {claimed:.1f} N s "
+                        f"two logs rise together: craft claims {claimed:.1f} N s "
                         f"({int(hk_field(log, 'forwarded'))} frames, "
                         f"{log.burn_frames_on_beacon} on beacon), "
                         f"world applied {truth.latest[IMPULSE]:.1f} N s "
@@ -465,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     uplink(burn_packet(pkts, 8.0, 4.0, (0.0, 1.0, 0.0)))
                     stage = "saturate"
-                    print("uplinked 8 N along +Y: the door allows it, the 5 N plant must not")
+                    print("uplinked 8 N along +Y: the door allows it, the 5 N sim must not")
                 continue
 
             if stage == "saturate":
@@ -486,16 +486,16 @@ def main(argv: list[str] | None = None) -> int:
                     require(
                         saturated_ticks >= 3,
                         f"world says saturated: {int(saturated_ticks)} ticks over-authority "
-                        f"(craft door capped nonsense, not the plant - as designed)",
+                        f"(craft door capped nonsense, not the simulation - as designed)",
                     )
                     require(
                         abs(applied - claimed_total) > 0.5 * MAX_NOZZLE_N,
-                        f"the ledgers DIVERGE honestly: craft claims {claimed_total:.1f} N s, "
+                        f"the logs DIVERGE honestly: craft claims {claimed_total:.1f} N s, "
                         f"world applied {applied:.1f} N s over {int(applied_ticks)} ticks",
                     )
                     require(
                         log.torque_packets == 0,
-                        f"the disabled law stayed silent through every burn "
+                        f"the disabled controller stayed silent through every burn "
                         f"({log.torque_packets} torque pkts)",
                     )
                     stage = "done"

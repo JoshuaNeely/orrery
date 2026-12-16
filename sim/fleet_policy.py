@@ -22,7 +22,7 @@ class FleetPolicyError(RuntimeError):
 
 
 _COST = (
-    "Why this is a law and not a style rule: a part that is not a named schema "
+    "Why this is a rule and not a style rule: a part that is not a named schema "
     "type is not a part, it is wiring, and nothing downstream can see it. No "
     "registry row names it; the fit manifest never declares it, so the boot "
     "handshake cannot report a channel it was never told about; no ground defs "

@@ -373,21 +373,21 @@ typedef struct
     BskBurnCmd_Payload_t      Payload;
 } BskBurnCmdTlm_t;
 
-/* BSK_LINK/LawCommand: hand one simulation control mode's effector to the controller or the ground.
+/* BSK_LINK/ControlModeCommand: hand one simulation control mode's effector to the controller or the ground.
  * Applied once per frame, so a lost frame leaves the mode unchanged. */
 typedef struct
 {
     double   SimTimeS;   /* sim time at the handover [s]   */
     uint64   Frame;      /* sim frame the handover rode     */
-    uint64   Law;        /* 1 pointing, 2 station-keeping   */
+    uint64   ControlMode;        /* 1 pointing, 2 station-keeping   */
     uint64   Owner;      /* 1 controller, 2 ground          */
-} __attribute__((packed)) BskLawCmd_Payload_t;
+} __attribute__((packed)) BskControlModeCmd_Payload_t;
 
 typedef struct
 {
     CFE_MSG_TelemetryHeader_t TelemetryHeader;
-    BskLawCmd_Payload_t       Payload;
-} BskLawCmdTlm_t;
+    BskControlModeCmd_Payload_t       Payload;
+} BskControlModeCmdTlm_t;
 
 /* Time-sync ground commands (bsk_link). In FOLLOW each sensor frame sets MET and TIME SET is refused;
  * in FREEZE the frame leaves the clock alone and TIME SET is accepted, forward only. */
@@ -449,21 +449,21 @@ typedef struct
     FcsBurn_Payload_t       Payload;
 } FcsBurnCmd_t;
 
-/* FCS/SetLawPayload: enable or disable one simulation control mode (1 pointing via wheels,
+/* FCS/SetControlModePayload: enable or disable one simulation control mode (1 pointing via wheels,
  * 2 station-keeping via thrusters) from sensor frame ApplyFrame; 0 = on arrival. */
 typedef struct
 {
-    uint8  Law;         /* 1 = pointing, 2 = station-keeping                */
+    uint8  ControlMode;         /* 1 = pointing, 2 = station-keeping                */
     uint8  Mode;        /* 1 = ENABLE the mode, 2 = DISABLE it              */
     uint8  Pad[6];      /* explicit filler, the EDS declares it too          */
     uint64 ApplyFrame;  /* apply from sensor frames >= this; 0 = on arrival  */
-} __attribute__((packed)) FcsSetLaw_Payload_t;
+} __attribute__((packed)) FcsSetControlMode_Payload_t;
 
 typedef struct
 {
     CFE_MSG_CommandHeader_t CommandHeader;
-    FcsSetLaw_Payload_t     Payload;
-} FcsSetLawCmd_t;
+    FcsSetControlMode_Payload_t     Payload;
+} FcsSetControlModeCmd_t;
 
 /* BSK_LINK/CamStorage: onboard image store status, owned by bsk_link, which writes /cf/img.
  * The capacity fields come from the scenario's [[store]] row (codegen/emit_store).
@@ -640,8 +640,8 @@ _Static_assert(sizeof(CamHkTlm_Payload_t) == 48, "CAM HK payload drift vs cam.xm
 _Static_assert(sizeof(BskCamConfig_Payload_t) == 48, "CamConfig payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskBurnCmd_Payload_t) == 56, "BurnCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(FcsBurn_Payload_t) == 40, "Burn payload drift vs fcs.xml");
-_Static_assert(sizeof(FcsSetLaw_Payload_t) == 16, "SetLaw payload drift vs fcs.xml");
-_Static_assert(sizeof(BskLawCmd_Payload_t) == 32, "LawCommand payload drift vs bsk_link.xml");
+_Static_assert(sizeof(FcsSetControlMode_Payload_t) == 16, "SetControlMode payload drift vs fcs.xml");
+_Static_assert(sizeof(BskControlModeCmd_Payload_t) == 32, "ControlModeCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskCamStorage_Payload_t) == 96, "CamStorage payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskCamState_Payload_t) == 64, "CamState payload drift vs bsk_link.xml row");
 _Static_assert(sizeof(BskImageChunkHeader_t) == 24, "IMG chunk header drift vs sim framing");

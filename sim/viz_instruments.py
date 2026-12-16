@@ -26,7 +26,7 @@ class PlumeEffector(Protocol):
     r_PcP_P: Any  # cluster offset, used for plume placement
 
 
-class PlumeLedger:
+class PlumeTracker:
     """Per-nozzle plume messages for the viz stream, written once per tick.
 
     ``order`` stores the pending force; ``pump`` writes it (or zero) and clears it,
@@ -94,7 +94,7 @@ def register_plumes(
     effector: PlumeEffector | None,
     dirs_B: Sequence[Sequence[float]],
     umax_n: Sequence[float],
-) -> PlumeLedger | None:
+) -> PlumeTracker | None:
     """Register this spacecraft's thruster plumes with vizInterface.
 
     Returns None when visualization is off or the vehicle has no thrusters.
@@ -127,4 +127,4 @@ def register_plumes(
     sc_data.thrInMsgs = messaging.THROutputMsgInMsgsVector(subs)
     sc_data.thrInfo = vizInterface.ThrClusterVector(clusters)
     vizSupport.setActuatorGuiSetting(viz, spacecraftName=sc_name, viewThrusterHUD=1)
-    return PlumeLedger(msgs, umax_n, dirs_B)
+    return PlumeTracker(msgs, umax_n, dirs_B)

@@ -202,7 +202,7 @@ def test_burn_frame_round_trips_at_its_pinned_length() -> None:
     assert cmd.burn_id == 2
 
 
-def test_truth_frame_carries_the_applied_ledger() -> None:
+def test_truth_frame_carries_the_applied_log() -> None:
     """The 176 B truth frame carries the applied-burn counters."""
     frame = truth_bytes(
         Truth(
@@ -225,7 +225,7 @@ def test_truth_frame_carries_the_applied_ledger() -> None:
     assert float(obj["BurnId"]()) == 3.0
 
 
-def test_burn_frame_rides_the_cmd_socket_and_never_gates() -> None:
+def test_burn_frame_rides_the_cmd_socket_and_never_blocks() -> None:
     """A BURN frame on the cmd socket applies for exactly one tick and does not block the step."""
     ports = {
         "sensor": "tcp://127.0.0.1:17640",
@@ -251,7 +251,7 @@ def test_burn_frame_rides_the_cmd_socket_and_never_gates() -> None:
     stats = scenario.body._burn_stats
     assert stats["applied"] == 1, "one frame, one tick: apply-once across the wire too"
     assert stats["impulse_applied_ns"] == pytest.approx(3.0, rel=1e-12)
-    assert scenario.rig.burn_frames == 1
+    assert scenario.driver.burn_frames == 1
     assert (scenario.stale_torques, scenario.foreign_frames, scenario.bad_frames) == (0, 0, 0)
     assert scenario.frame == 2
 

@@ -25,11 +25,11 @@ from bskforge import step_processes
 from sim.eds_link import (
     BurnCommand,
     CamConfig,
-    LawCommand,
+    ControlModeCommand,
     StepAck,
     decode_burn_command,
     decode_cam_config,
-    decode_law_command,
+    decode_mode_command,
     decode_step_ack,
     decode_torque_command,
     encode_sensor_frame,
@@ -42,12 +42,12 @@ from sim.parts import load_registry
 TOPIC_SENSOR = b"SENSOR"
 TOPIC_ACK = b"ACK"
 TOPIC_CMD = b"CMD"
-# CAM, BURN and LAW arrive on the cmd socket and are applied on receipt without
+# CAM, BURN and MODE arrive on the cmd socket and are applied on receipt without
 # releasing the barrier. BURN applies for one tick only, so a lost frame shortens
-# a burn instead of extending it; LAW is never re-sent.
+# a burn instead of extending it; MODE is never re-sent.
 TOPIC_CAM = b"CAM"
 TOPIC_BURN = b"BURN"
-TOPIC_LAW = b"LAW"
+TOPIC_CONTROL_MODE = b"MODE"
 TOPIC_TRUTH = b"TRUTH"
 # Ground-station access truth, on the truth socket; the gateway maps TRUTH=1, TRUTH_CONTACT=2.
 TOPIC_TRUTH_CONTACT = b"TRUTH_CONTACT"
@@ -174,7 +174,7 @@ def bind_link(
 
 
 @dataclass
-class RigChannel:
+class LockstepChannel:
     """One vehicle's callbacks, link sockets, counters and histories.
 
     The frame counter and clock belong to the driver, not the channel.
@@ -196,7 +196,7 @@ class RigChannel:
     # decoded, counted and dropped.
     cam_sink: Callable[[CamConfig], None] | None = None
     burn_sink: Callable[[BurnCommand], None] | None = None
-    law_sink: Callable[[LawCommand], str] | None = None
+    mode_sink: Callable[[ControlModeCommand], str] | None = None
     sockets: dict[str, zmq.Socket] = field(default_factory=dict)
 
     stale_torques: int = 0  # torque or ack frames for an earlier frame number
@@ -205,7 +205,7 @@ class RigChannel:
     bad_frames: int = 0  # undecodable or malformed multipart frames
     cam_configs: int = 0  # camera configs received
     burn_frames: int = 0  # burn frames received
-    law_frames: int = 0  # control-mode frames received
+    mode_frames: int = 0  # control-mode frames received
     rate_history: list[tuple[float, float]] = field(default_factory=list)
     torque_history: list[tuple[float, np.ndarray]] = field(default_factory=list)
     external_torque_history: list[tuple[float, np.ndarray | None]] = field(default_factory=list)
@@ -216,11 +216,11 @@ class RigChannel:
         if unknown:
             raise ValueError(
                 f"{self.name}: observer topics {unknown} are not landed registry parts - "
-                "the rig publishes only what registry/parts.toml lands"
+                "the driver publishes only what registry/parts.toml lands"
             )
 
 
-class LockstepRig:
+class LockstepDriver:
     """Steps a Basilisk simulation in lockstep with one FSW instance per channel.
 
     On each control boundary: measure and publish every channel's sensor frame, wait
@@ -238,7 +238,7 @@ class LockstepRig:
         apply_torque: Callable[[np.ndarray], None] | None = None,
         truth_provider: Callable[[], bytes] | None = None,
         kp: np.ndarray | None = None,
-        channels: list[RigChannel] | None = None,
+        channels: list[LockstepChannel] | None = None,
         lockstep: bool = False,
         ack_timeout_s: float = ACK_TIMEOUT_S,
         ack_retry_s: float = ACK_RETRY_S,
@@ -247,7 +247,7 @@ class LockstepRig:
         fit_provider: Callable[[], bytes] | None = None,
         cam_sink: Callable[[CamConfig], None] | None = None,
         burn_sink: Callable[[BurnCommand], None] | None = None,
-        law_sink: Callable[[LawCommand], str] | None = None,
+        mode_sink: Callable[[ControlModeCommand], str] | None = None,
         truth_contact_provider: Callable[[], bytes] | None = None,
         time_origin_s: float = 0.0,
     ) -> None:
@@ -269,11 +269,11 @@ class LockstepRig:
                 if value is None
             ]
             if missing:
-                raise ValueError(f"single-channel rig needs {', '.join(missing)} (or channels)")
+                raise ValueError(f"single-channel driver needs {', '.join(missing)} (or channels)")
             assert gyro is not None and apply_torque is not None
             assert truth_provider is not None and kp is not None
             channels = [
-                RigChannel(
+                LockstepChannel(
                     name="solo",
                     gyro=gyro,
                     apply_torque=apply_torque,
@@ -283,12 +283,12 @@ class LockstepRig:
                     fit_provider=fit_provider,
                     cam_sink=cam_sink,
                     burn_sink=burn_sink,
-                    law_sink=law_sink,
+                    mode_sink=mode_sink,
                     truth_contact_provider=truth_contact_provider,
                 )
             ]
         if not channels:
-            raise ValueError("a rig without channels commands nothing")
+            raise ValueError("a driver without channels commands nothing")
 
         self.sim = sim
         self.channels = channels
@@ -350,9 +350,9 @@ class LockstepRig:
         return sum(ch.burn_frames for ch in self.channels)
 
     @property
-    def law_frames(self) -> int:
+    def mode_frames(self) -> int:
         """Control-mode frames received, summed over channels."""
-        return sum(ch.law_frames for ch in self.channels)
+        return sum(ch.mode_frames for ch in self.channels)
 
     @property
     def rate_history(self) -> list[tuple[float, float]]:
@@ -455,7 +455,9 @@ class LockstepRig:
         self._last_alive = now
         return now - self._frozen_s
 
-    def _await_barrier(self, ch: RigChannel, frame: int, sensor_bytes: bytes) -> np.ndarray | None:
+    def _await_barrier(
+        self, ch: LockstepChannel, frame: int, sensor_bytes: bytes
+    ) -> np.ndarray | None:
         """Wait until ``fcs`` acks this frame and return its torque, or None if it sent none.
 
         Earlier frames are counted and dropped; a later frame or a timeout raises
@@ -504,11 +506,11 @@ class LockstepRig:
                     if ch.burn_sink is not None:
                         ch.burn_sink(burn)
                     continue
-                if topic == TOPIC_LAW:
-                    handover = decode_law_command(body)
-                    ch.law_frames += 1
-                    if ch.law_sink is not None:
-                        ch.law_sink(handover)
+                if topic == TOPIC_CONTROL_MODE:
+                    handover = decode_mode_command(body)
+                    ch.mode_frames += 1
+                    if ch.mode_sink is not None:
+                        ch.mode_sink(handover)
                     continue
                 if topic == TOPIC_CMD:
                     cmd = decode_torque_command(body)
@@ -552,14 +554,14 @@ class LockstepRig:
             if wait_s > 0:
                 self._await_subscribers(wait_s)
             self._link_ready = True
-        samples: list[tuple[RigChannel, np.ndarray, bytes]] = []
+        samples: list[tuple[LockstepChannel, np.ndarray, bytes]] = []
         for ch in self.channels:
             omega_meas = np.asarray(ch.gyro(), dtype=float)
             samples.append((ch, omega_meas, b""))
         self.frame += 1
         sim_time_s = self.sim_time_s
 
-        published: list[tuple[RigChannel, np.ndarray, bytes]] = []
+        published: list[tuple[LockstepChannel, np.ndarray, bytes]] = []
         for ch, omega_meas, _ in samples:
             sensor_bytes = b""
             if ch.sockets:
@@ -580,7 +582,7 @@ class LockstepRig:
                         ch.sockets["sensor"].send_multipart([topic.encode("ascii"), payload])
             published.append((ch, omega_meas, sensor_bytes))
 
-        gated: list[tuple[RigChannel, np.ndarray, np.ndarray]] = []
+        gated: list[tuple[LockstepChannel, np.ndarray, np.ndarray]] = []
         for ch, omega_meas, sensor_bytes in published:
             if self.lockstep:
                 external = self._await_barrier(ch, self.frame, sensor_bytes)
@@ -682,11 +684,11 @@ class LockstepRig:
                 return
 
 
-def install_stop_handlers(rig: LockstepRig) -> None:
+def install_stop_handlers(driver: LockstepDriver) -> None:
     """Stop the run at the next control boundary on SIGINT or SIGTERM."""
 
     def _request_stop(_signum: int, _frame: object) -> None:
-        rig.request_stop()
+        driver.request_stop()
 
     signal.signal(signal.SIGINT, _request_stop)
     signal.signal(signal.SIGTERM, _request_stop)

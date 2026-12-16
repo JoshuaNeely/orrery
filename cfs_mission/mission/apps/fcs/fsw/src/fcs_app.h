@@ -52,10 +52,10 @@ typedef enum
 } FCS_Mode_t;
 
 /* Control modes and their owners; values match the fcs.xml enumeration. */
-#define FCS_LAW_POINTING        1 /* torque on the wheels  */
-#define FCS_LAW_STATION_KEEPING 2 /* force on the thrusters */
-#define FCS_LAW_OWNER_LAW       1
-#define FCS_LAW_OWNER_GROUND    2
+#define FCS_CONTROL_MODE_POINTING        1 /* torque on the wheels  */
+#define FCS_CONTROL_MODE_STATION_KEEPING 2 /* force on the thrusters */
+#define FCS_OWNER_ONBOARD       1
+#define FCS_OWNER_GROUND    2
 
 typedef struct
 {
@@ -75,12 +75,12 @@ typedef struct
     uint64 PendingAuthFrame;
     uint8  PendingAuthValid;
 
-    /* Frame-stamped SET_LAW control-mode handover. SAFE and DISABLE keep it;
+    /* Frame-stamped SET_CONTROL_MODE control-mode handover. SAFE and DISABLE keep it;
      * a simulation restart clears it. */
-    uint8  PendingLaw;       /* FCS_LAW_POINTING or FCS_LAW_STATION_KEEPING */
-    uint8  PendingLawOwner;  /* FCS_LAW_OWNER_LAW or FCS_LAW_OWNER_GROUND   */
-    uint64 PendingLawFrame;
-    uint8  PendingLawValid;
+    uint8  PendingControlMode;       /* FCS_CONTROL_MODE_POINTING or FCS_CONTROL_MODE_STATION_KEEPING */
+    uint8  PendingControlModeOwner;  /* FCS_OWNER_ONBOARD or FCS_OWNER_GROUND   */
+    uint64 PendingControlModeFrame;
+    uint8  PendingControlModeValid;
 
     uint32 CommandCounter;
     uint32 CommandErrorCounter;
