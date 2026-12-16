@@ -228,7 +228,7 @@ type.
 
 | Path | Contents |
 | --- | --- |
-| `sim/` | Basilisk simulation and lockstep loop: `forge_scenario.py` builds the world from `scenarios/*.toml`, `lockstep.py` is the tick barrier and contact link, `truth_gateway.py` serves truth per spacecraft |
+| `sim/` | Basilisk simulation and lockstep loop: `forge_scenario/` builds the world from `scenarios/*.toml`, `lockstep.py` is the tick barrier and contact link, `truth_gateway.py` serves truth per spacecraft |
 | `sim/scenarios/` | example scenarios: `pair_ops.toml` (two spacecraft), `chief.toml` (one), `burn.toml`, `fuel.toml`, `hohmann.toml` (thrust and fuel), and more |
 | `cfs_mission/` | cFS mission: orrery apps (`fcs`, `bsk_link`, `gs_tcp`, …), mission defs, and config for unmodified upstream apps (`sc`, `cf`, `sch_lab`); the cFS core is fetched to `cfs.lock`'s pin |
 | `registry/` | `parts.toml` (parts: byte layout, identity, required app, acceptance check) and `apps.toml` (apps cFE can start) |

@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parent.parent
 FENCE = REPO / "scripts" / "store_stage.sh"
 BOOT_CHECK = REPO / "cfs_mission" / "mission" / "orrery_defs" / "cpu1" / "container-start"
 STACK_CHECK = REPO / "scripts" / "fleet.sh"
-WORLD = REPO / "sim" / "forge_scenario.py"
+WORLD = REPO / "sim" / "forge_scenario"
 
 
 def run(
@@ -207,7 +207,7 @@ def test_the_world_does_not_sweep_and_that_is_not_an_oversight() -> None:
     The simulation starts after flight software has published its inventory, so sweeping there
     would delete it.
     """
-    world = WORLD.read_text(encoding="utf-8")
+    world = "".join(path.read_text(encoding="utf-8") for path in sorted(WORLD.glob("*.py")))
     assert "store_stage.sh sweep" not in world, (
         "the world must not sweep the stage: it boots after the spacecraft's census"
     )

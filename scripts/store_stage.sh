@@ -106,7 +106,7 @@ status() {
         "$([ -e "$stage/$MARKER" ] && head -n1 "$stage/$MARKER" | tr -d '[:space:]' || echo none)"
 }
 
-# Host temp dirs written per recording camera (sim/forge_scenario.py); a world that
+# Host temp dirs written per recording camera (sim/forge_scenario/camera.py); a world that
 # dies before writing its flight record leaves them behind.
 CAM_TEMP_GLOB="cam_store_*"
 CAM_TEMP_GRACE_S=120

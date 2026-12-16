@@ -154,10 +154,11 @@ different registries.
 
 ### 5. Produce the data in the simulation
 
-In `sim/forge_scenario.py`, add a property that reports whether the spacecraft
+In `sim/forge_scenario/frames.py`, add a property that reports whether the spacecraft
 has the device and a provider that packs the device's own output message. A
 row's `presence` names an entry in `STREAM_FACTS` and its `provider` names one in
-`STREAM_PROVIDERS`; the module refuses to import if either is missing.
+`STREAM_PROVIDERS` (both in `sim/forge_scenario/streams.py`); the package refuses
+to import if either is missing.
 
 ```python
 @property

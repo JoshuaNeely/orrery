@@ -442,6 +442,12 @@ def test_cam_frames_apply_between_ticks_and_never_open_the_barrier() -> None:
     sensor.close(linger=0)
 
 
+def _forge_source() -> str:
+    """Return the source of every module in the `sim.forge_scenario` package."""
+    package = Path(fz.__file__).parent
+    return "".join(path.read_text(encoding="utf-8") for path in sorted(package.glob("*.py")))
+
+
 def test_the_driver_keeps_no_startup_window_for_the_renderer() -> None:
     """The lockstep loop has no renderer startup window, port probe, or sentinel file."""
     import inspect
@@ -451,7 +457,7 @@ def test_the_driver_keeps_no_startup_window_for_the_renderer() -> None:
     assert "LOAD_GRACE_S" not in inspect.getsource(ls), (
         "the load-window retry is retired: patience is in the assembly, not the driver"
     )
-    fz_src = inspect.getsource(fz)
+    fz_src = _forge_source()
     assert "_await_renderer" not in fz_src, (
         "the renderer starts with the stack; nothing waits on its port"
     )
@@ -463,15 +469,12 @@ def test_the_driver_is_wired_before_the_player_clock_starts() -> None:
 
     Basilisk's render cadence divides by a renderRate the first scan sets.
     """
-    import inspect
-
-    src = inspect.getsource(fz)
+    src = _forge_source()
     assert "_greet_the_renderer" not in src, (
         "no message or step may answer the player outside the loop - "
         "both substitutions were flown and both failed"
     )
-    helper = src.split("class ForgeError", 1)[0]
-    assert "WriteProtobuffer" not in helper.split('"""')[-1], (
+    assert "WriteProtobuffer" not in src, (
         "no snapshot may fire before the first scan: its cadence check "
         "divides by a renderRate nothing has copied yet"
     )

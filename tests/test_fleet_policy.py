@@ -125,11 +125,12 @@ def test_the_sim_refuses_before_it_builds_anything(
 ) -> None:
     """ForgeScenario and ForgeFleet refuse a bad scenario before building anything."""
     import sim.forge_scenario as forge
+    import sim.forge_scenario.world as world
 
     def _bomb(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("a simulation was built from an unaudited manifest")
 
-    monkeypatch.setattr(forge, "ScenarioRunner", _bomb)
+    monkeypatch.setattr(world, "ScenarioRunner", _bomb)
     path = _write(tmp_path, "[custom]\n")
     for build in (forge.ForgeScenario, forge.ForgeFleet):
         with pytest.raises(FleetPolicyError):

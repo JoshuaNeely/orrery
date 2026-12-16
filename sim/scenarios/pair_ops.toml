@@ -202,7 +202,7 @@ directivity_db = 30.0
 sample_time = 1.0
 
 # Onboard attitude control: these sections give the wheels to the pointing
-# controller (one controller per effector, sim/forge_scenario.py).
+# controller (one controller per effector, sim/forge_scenario/effectors.py).
 [spacecraft.fsw.estimator]
 type = "simpleNav"
 

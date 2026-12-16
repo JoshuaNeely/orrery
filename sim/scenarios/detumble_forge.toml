@@ -1,5 +1,5 @@
 # Detumble reference spacecraft built by bskforge. No [spacecraft.fsw]: the
-# controller is cFS fcs; sim/forge_scenario.py rejects onboard bskforge FSW.
+# controller is cFS fcs; sim/forge_scenario/world.py rejects onboard bskforge FSW.
 #
 # Constants match sim/detumble_scenario.py exactly so the parity test can
 # require a bit-identical trajectory hash from both build paths.

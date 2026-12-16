@@ -7,7 +7,10 @@ from types import SimpleNamespace
 from sim.lockstep import LockstepDriver
 from sim.parts import REPO
 
-FORGE_SRC = (REPO / "sim/forge_scenario.py").read_text(encoding="utf-8")
+BODY_SRC = "".join(
+    (REPO / "sim/forge_scenario" / name).read_text(encoding="utf-8")
+    for name in ("common.py", "body.py", "camera.py", "effectors.py", "frames.py")
+)
 LOCKSTEP_SRC = (REPO / "sim/lockstep.py").read_text(encoding="utf-8")
 
 
@@ -20,7 +23,7 @@ def test_the_clock_origin_labels_the_wire_never_the_sim() -> None:
     driver.time_origin_s = 2_591_900.0
     assert driver.sim_time_s == 2_591_905.0, "the offset must land whole on the label"
 
-    body = FORGE_SRC[FORGE_SRC.index("class ForgeBody") : FORGE_SRC.index("class ForgeScenario")]
+    body = BODY_SRC
     assert "self._sim.TotalSim.CurrentNanos * 1e-9" in body, (
         "the simulation's raw clock read moved: "
         "burn stamps and cam deadlines are SIM-internal - keep them off the label"
