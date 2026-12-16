@@ -1,0 +1,144 @@
+<script setup lang="ts">
+import { Camera, History, PlaneTakeoff } from 'lucide-vue-next'
+import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { api } from '@/api/client'
+import type { FlightRecord } from '@/api/types'
+import { formatDuration, formatTime, secondsBetween, statusLabel, statusTone } from '@/components/run/status'
+import { isActive, useRunsStore } from '@/stores/runs'
+import { useToasts } from '@/stores/toasts'
+
+const router = useRouter()
+const runs = useRunsStore()
+const toasts = useToasts()
+const flights = ref<FlightRecord[]>([])
+const flightsLoaded = ref(false)
+
+onMounted(async () => {
+  try {
+    await runs.refresh()
+    flights.value = (await api.flights()).flights
+  } catch (err) {
+    toasts.error(err, 'Could not list runs')
+  } finally {
+    flightsLoaded.value = true
+  }
+})
+
+function flightTime(name: string): string {
+  const m = /(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(name)
+  return m ? formatTime(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`) : '—'
+}
+
+function flightStem(name: string): string {
+  return name.replace(/-\d{8}T\d{6}Z$/, '')
+}
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h1>Runs</h1>
+        <p>Fleets flown from the console, newest first. Open a scenario and press Fly to start one.</p>
+      </div>
+    </div>
+
+    <section class="card">
+      <table v-if="runs.runs.length" class="table">
+        <thead>
+          <tr>
+            <th>Scenario</th>
+            <th>Status</th>
+            <th>Started</th>
+            <th>Took</th>
+            <th>Fleet</th>
+            <th>Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in runs.runs" :key="r.id" class="clickable" @click="router.push(`/runs/${r.id}`)">
+            <td>
+              <div class="mono strong">{{ r.stem }}</div>
+              <div class="faint small">{{ r.title }}</div>
+            </td>
+            <td>
+              <span class="badge" :class="statusTone(r.status)">
+                <span v-if="isActive(r.status)" class="dot pulse" />{{ statusLabel(r.status) }}
+              </span>
+            </td>
+            <td class="muted">{{ formatTime(r.created) }}</td>
+            <td class="muted mono">{{ formatDuration(secondsBetween(r.created, r.finished)) }}</td>
+            <td>
+              <span class="badge">{{ r.vehicles.length }} spacecraft</span>
+              <span v-if="r.cameras.length" class="badge badge-teal"><Camera />{{ r.cameras.length }}</span>
+            </td>
+            <td class="small">
+              <span v-if="r.flight?.verdict" :class="r.flight.verdict === 'ok' ? 'ok' : 'bad'">{{ r.flight.verdict }}</span>
+              <span v-else-if="r.error" class="bad">{{ r.error }}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div v-else class="empty"><PlaneTakeoff />No runs yet.</div>
+    </section>
+
+    <div class="section-head">
+      <h2>Flight records</h2>
+      <p class="muted">Everything <code>fleet.sh run</code> and <code>fleet.sh wait</code> saved to <code>state/flights</code>, including runs started from a terminal.</p>
+    </div>
+    <section class="card">
+      <table v-if="flights.length" class="table">
+        <thead>
+          <tr>
+            <th>Scenario</th>
+            <th>Finished</th>
+            <th>Verdict</th>
+            <th>Stored frames</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="f in flights" :key="f.name" class="clickable" @click="router.push(`/flights/${f.name}`)">
+            <td class="mono strong">{{ flightStem(f.name) }}</td>
+            <td class="muted">{{ flightTime(f.name) }}</td>
+            <td>
+              <span v-if="f.flight?.verdict" class="badge" :class="f.flight.verdict === 'ok' ? 'badge-success' : 'badge-danger'">
+                {{ f.flight.verdict }}
+              </span>
+              <span v-else class="faint">—</span>
+            </td>
+            <td>
+              <span v-for="(n, cam) in f.cameras" :key="cam" class="badge badge-teal"><Camera />cam {{ cam }}: {{ n }}</span>
+              <span v-if="!Object.keys(f.cameras).length" class="faint">none</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div v-else class="empty"><History />{{ flightsLoaded ? 'No flight records.' : 'Loading…' }}</div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.strong {
+  font-weight: 500;
+}
+.small {
+  font-size: 12px;
+}
+.ok {
+  color: var(--success);
+}
+.bad {
+  color: var(--danger);
+}
+td .badge + .badge {
+  margin-left: 4px;
+}
+.section-head {
+  margin: var(--space-6) 0 var(--space-3);
+}
+.section-head p {
+  margin: var(--space-1) 0 0;
+}
+</style>

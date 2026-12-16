@@ -1,0 +1,262 @@
+"""Check scenario text as a launch would: TOML syntax, the bskforge schema, then orrery's rules.
+
+Each finding is a diagnostic with a document path where one is known, so the block
+editor can mark the field and the text editor can jump to its line.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import difflib
+import shutil
+import tempfile
+import tomllib
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+from bskforge.schema import ScenarioConfig
+from pydantic import ValidationError
+
+from codegen.compose_fleet import unknown as unknown_vehicles
+from codegen.emit_applist import checked_vehicle
+from codegen.emit_startup import StartupTableError, load_apps, select_apps
+from codegen.emit_store import StoreConfigError, store_rows
+from console.schema import SchemaIndex
+from console.tomledit import PathPart, path_lines
+from sim.fleet import scenario_vehicles
+from sim.parts import load_registry, mount_rule_violations
+
+Severity = Literal["error", "warning"]
+Source = Literal["toml", "schema", "orrery"]
+
+
+@dataclass
+class Diagnostic:
+    """One finding about a scenario."""
+
+    severity: Severity
+    source: Source
+    message: str
+    path: list[PathPart] | None = None
+    line: int | None = None
+    column: int | None = None
+
+
+@dataclass
+class Report:
+    """Everything known about one scenario text."""
+
+    ok: bool
+    diagnostics: list[Diagnostic] = field(default_factory=list)
+    doc: dict[str, Any] | None = None
+    lines: list[tuple[list[PathPart], int]] = field(default_factory=list)
+
+    def to_json(self) -> dict[str, Any]:
+        """Return the report as JSON-ready data."""
+        return {
+            "ok": self.ok,
+            "diagnostics": [asdict(d) for d in self.diagnostics],
+            "doc": _jsonable(self.doc),
+            "lines": [{"path": p, "line": n} for p, n in self.lines],
+        }
+
+
+def _jsonable(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, dt.date | dt.time):
+        return value.isoformat()
+    return value
+
+
+def doc_path(loc: Sequence[Any], doc: object) -> list[PathPart]:
+    """Map a pydantic error location onto document keys, dropping union tags."""
+    path: list[PathPart] = []
+    node = doc
+    for part in loc:
+        if isinstance(node, Mapping) and isinstance(part, str) and part in node:
+            path.append(part)
+            node = node[part]
+        elif isinstance(node, list) and isinstance(part, int) and 0 <= part < len(node):
+            path.append(part)
+            node = node[part]
+        elif isinstance(node, Mapping) and isinstance(part, str) and part not in node:
+            # A missing required field or an extra key: name it unless it is a union tag.
+            if not _is_union_tag(part):
+                path.append(part)
+                break
+    return path
+
+
+def _is_union_tag(part: str) -> bool:
+    return "[" in part or part[:1].isupper() or part in _TAGS
+
+
+_TAGS = {
+    "elements",
+    "rv",
+    "camera",
+    "coarseSunSensor",
+    "gpsReceiver",
+    "imuSensor",
+    "magnetometer",
+    "starTracker",
+    "mtb",
+    "reactionWheels",
+    "thrusters",
+}
+
+
+def _schema_message(
+    error: Mapping[str, Any], path: list[PathPart], index: SchemaIndex, doc: object
+) -> str:
+    kind = error.get("type", "")
+    msg = str(error.get("msg", "invalid"))
+    if kind == "extra_forbidden" and path:
+        parent = index.node_at(path[:-1], doc)
+        names = list(parent.get("properties", {})) if parent else []
+        close = difflib.get_close_matches(str(path[-1]), names, n=1)
+        hint = f"; did you mean {close[0]!r}?" if close else ""
+        return f"unknown field {path[-1]!r}{hint}"
+    if kind == "missing":
+        return "required field is missing"
+    return msg.removeprefix("Value error, ")
+
+
+def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
+    """Validate scenario text as the file ``<stem>.toml`` would be at launch.
+
+    ``scratch`` holds a temporary copy for the orrery generators, which read files.
+    """
+    report = Report(ok=False)
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        report.diagnostics.append(
+            Diagnostic(
+                "error",
+                "toml",
+                str(getattr(exc, "msg", exc)),
+                line=getattr(exc, "lineno", None),
+                column=getattr(exc, "colno", None),
+            )
+        )
+        return report
+    report.doc = doc
+    report.lines = path_lines(text)
+    line_of = {tuple(p): n for p, n in report.lines}
+
+    def locate(path: list[PathPart]) -> int | None:
+        for depth in range(len(path), -1, -1):
+            if (line := line_of.get(tuple(path[:depth]))) is not None:
+                return line
+        return None
+
+    if "extends" in doc:
+        report.diagnostics.append(
+            Diagnostic(
+                "warning",
+                "schema",
+                "`extends` is checked against its base only at launch; the console"
+                " validates this file on its own",
+                path=["extends"],
+                line=locate(["extends"]),
+            )
+        )
+        doc = {k: v for k, v in doc.items() if k != "extends"}
+
+    index = SchemaIndex()
+    schema_ok = True
+    try:
+        ScenarioConfig.model_validate(doc)
+    except ValidationError as exc:
+        schema_ok = False
+        for error in exc.errors():
+            path = doc_path(error.get("loc", ()), doc)
+            report.diagnostics.append(
+                Diagnostic(
+                    "error", "schema", _schema_message(error, path, index, doc), path, locate(path)
+                )
+            )
+    except ValueError as exc:
+        schema_ok = False
+        report.diagnostics.append(Diagnostic("error", "schema", str(exc)))
+
+    if schema_ok:
+        report.diagnostics.extend(_orrery_checks(text, doc, stem, scratch, locate))
+    report.ok = not any(d.severity == "error" for d in report.diagnostics)
+    return report
+
+
+def _orrery_checks(
+    text: str,
+    doc: Mapping[str, Any],
+    stem: str,
+    scratch: Path,
+    locate: Callable[[list[PathPart]], int | None],
+) -> list[Diagnostic]:
+    out: list[Diagnostic] = []
+    spacecraft = [s for s in doc.get("spacecraft", []) if isinstance(s, Mapping)]
+    if not spacecraft:
+        out.append(
+            Diagnostic(
+                "error", "orrery", "a fleet needs at least one [[spacecraft]]", ["spacecraft"]
+            )
+        )
+        return out
+    scratch.mkdir(parents=True, exist_ok=True)
+    workdir = Path(tempfile.mkdtemp(prefix="validate-", dir=scratch))
+    try:
+        path = workdir / f"{stem}.toml"
+        path.write_text(text, encoding="utf-8")
+        try:
+            unknown_vehicles(scenario_vehicles(path))
+        except ValueError as exc:
+            out.append(
+                Diagnostic("error", "orrery", str(exc), ["spacecraft"], locate(["spacecraft"]))
+            )
+        apps = load_apps()
+        parts = load_registry()
+        for index, vehicle in enumerate(spacecraft):
+            name = str(vehicle.get("name", ""))
+            where: list[PathPart] = ["spacecraft", index, "name"]
+            try:
+                checked_vehicle(name)
+                select_apps(apps, parts, path, name)
+            except StartupTableError as exc:
+                out.append(Diagnostic("error", "orrery", str(exc), where, locate(where)))
+            mounts = [
+                str(device.get("type"))
+                for section in ("sensors", "effectors")
+                for device in vehicle.get(section, [])
+                if isinstance(device, Mapping) and "type" in device
+            ]
+            for message in mount_rule_violations(mounts, parts):
+                out.append(
+                    Diagnostic("error", "orrery", f"{name}: {message}", where, locate(where))
+                )
+        try:
+            store_rows(path, parts)
+        except StoreConfigError as exc:
+            out.append(Diagnostic("error", "orrery", str(exc), ["store"], locate(["store"])))
+        names = {str(s.get("name")) for s in spacecraft}
+        for index, camera in enumerate(doc.get("camera", [])):
+            if isinstance(camera, Mapping) and str(camera.get("parent")) not in names:
+                where = ["camera", index, "parent"]
+                out.append(
+                    Diagnostic(
+                        "error",
+                        "orrery",
+                        f"camera {camera.get('camera_id', 1)} names no spacecraft"
+                        f" {camera.get('parent')!r}",
+                        where,
+                        locate(where),
+                    )
+                )
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    return out

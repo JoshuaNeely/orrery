@@ -1,0 +1,104 @@
+<script setup lang="ts">
+import { ArrowLeft, CircleAlert, LoaderCircle } from 'lucide-vue-next'
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import { api } from '@/api/client'
+import type { FlightRecord, FrameIndex, LogLine } from '@/api/types'
+import CameraGrid, { type CameraTile } from '@/components/run/CameraGrid.vue'
+import FrameViewer from '@/components/run/FrameViewer.vue'
+import LogView from '@/components/run/LogView.vue'
+
+const props = defineProps<{ name: string }>()
+const index = ref<FrameIndex | null>(null)
+const record = ref<FlightRecord | null>(null)
+const lines = ref<LogLine[]>([])
+const error = ref<string | null>(null)
+const open = ref<string | null>(null)
+
+onMounted(async () => {
+  try {
+    const [frames, flights, log] = await Promise.all([
+      api.flightFrames(props.name),
+      api.flights(),
+      api.flightLog(props.name),
+    ])
+    index.value = frames
+    record.value = flights.flights.find((f) => f.name === props.name) ?? null
+    lines.value = log.text.split('\n').map((line, i) => ({ seq: i, source: 'world', line }))
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err)
+  }
+})
+
+const tiles = computed<CameraTile[]>(() =>
+  Object.entries(index.value?.cameras ?? {}).map(([id, data]) => ({
+    id,
+    label: `camera ${id}`,
+    count: data.count,
+    latest: data.frames.at(-1)?.name ?? null,
+  })),
+)
+const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
+</script>
+
+<template>
+  <div class="page flight">
+    <div class="page-header">
+      <div class="heading">
+        <RouterLink to="/runs" class="btn btn-ghost btn-icon" aria-label="Back to runs"><ArrowLeft /></RouterLink>
+        <div>
+          <h1 class="mono">{{ name }}</h1>
+          <p>
+            Flight record from <code>state/flights</code>.
+            <template v-if="record?.flight">
+              Verdict <strong>{{ record.flight.verdict }}</strong>, {{ record.flight.declared_duration || '?' }} s declared.
+            </template>
+            Frames here are the onboard store, every frame the camera recorded.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div v-if="error" class="empty"><CircleAlert />{{ error }}</div>
+    <div v-else-if="!index" class="empty"><LoaderCircle class="spin" />Loading…</div>
+    <div v-else class="columns">
+      <section>
+        <div class="panel-title">Cameras</div>
+        <CameraGrid v-if="tiles.length" :cameras="tiles" :url-for="urlFor" @open="(c) => (open = c)" />
+        <p v-else class="faint">This flight recorded no frames.</p>
+      </section>
+      <LogView :lines="lines" class="logs" />
+    </div>
+    <FrameViewer
+      v-if="open && index"
+      :title="`${name} · camera ${open}`"
+      :frames="index.cameras[open]?.frames ?? []"
+      :url-for="urlFor"
+      @close="open = null"
+    />
+  </div>
+</template>
+
+<style scoped>
+.heading {
+  display: flex;
+  gap: var(--space-2);
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(0, 1.4fr);
+  gap: var(--space-4);
+}
+.columns section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.logs {
+  height: calc(100vh - 200px);
+}
+@media (max-width: 1100px) {
+  .columns {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

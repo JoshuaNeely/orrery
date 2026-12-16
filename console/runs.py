@@ -1,0 +1,439 @@
+"""Run scenarios: snapshot the file, hand it to a fleet backend, record what happened.
+
+A run flies an immutable snapshot (``runs/<id>/<stem>.toml``), so editing the scenario
+during a flight changes nothing in the air. One run is active at a time: a host's fleet
+shares fixed container names, host-network ports and the renderer's scene socket.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import datetime as dt
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+from typing import Any, Literal, Protocol
+
+from console.config import Settings
+from console.events import Channel
+from console.frames import dump_frames
+
+log = logging.getLogger(__name__)
+
+Status = Literal[
+    "preparing",
+    "building",
+    "booting",
+    "flying",
+    "collecting",
+    "finishing",
+    "succeeded",
+    "failed",
+    "stopped",
+    "interrupted",
+]
+TERMINAL: frozenset[str] = frozenset({"succeeded", "failed", "stopped", "interrupted"})
+ACTIVE_ORDER = ("preparing", "building", "booting", "flying", "collecting", "finishing")
+_RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def strip_ansi(text: str) -> str:
+    """Remove terminal colour and cursor escapes."""
+    return _ANSI.sub("", text)
+
+
+class RunError(Exception):
+    """A run cannot start or be found; ``status`` is the HTTP status to report."""
+
+    status = 400
+
+
+class RunBusy(RunError):
+    """Another run, or a fleet started elsewhere, owns the host."""
+
+    status = 409
+
+
+class RunNotFound(RunError):
+    """No run by that id."""
+
+    status = 404
+
+
+@dataclass
+class RunOptions:
+    """How to fly a run.
+
+    ``duration`` is in simulated seconds (None runs until stopped); ``pace`` is simulated
+    seconds per wall second (None runs as fast as the host allows).
+    """
+
+    duration: float | None
+    gpu: Literal["", "dri", "nvidia"] = ""
+    pace: float | None = 1.0
+
+
+@dataclass
+class RunRecord:
+    """The persistent record of one run (``runs/<id>/run.json``)."""
+
+    id: str
+    scenario_id: str
+    stem: str
+    title: str | None
+    created: str
+    status: Status
+    options: RunOptions
+    vehicles: list[str]
+    cameras: list[dict[str, Any]]
+    firmware: dict[str, Any] | None = None
+    phases: dict[str, str] = field(default_factory=dict)
+    finished: str | None = None
+    exit_code: int | None = None
+    flight_dir: str | None = None
+    flight: dict[str, Any] | None = None
+    error: str | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        """Return the record as JSON-ready data."""
+        return asdict(self)
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> RunRecord:
+        """Rebuild a record written by :meth:`to_json`."""
+        data = dict(data)
+        known = {f.name for f in fields(RunOptions)}
+        data["options"] = RunOptions(**{k: v for k, v in data["options"].items() if k in known})
+        return cls(**data)
+
+    @property
+    def active(self) -> bool:
+        """True until the run reaches a final status."""
+        return self.status not in TERMINAL
+
+
+def now_iso() -> str:
+    """Return the current UTC time as ISO 8601 with a ``Z`` suffix."""
+    return dt.datetime.now(dt.UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+@dataclass
+class Outcome:
+    """How a backend's flight ended."""
+
+    status: Literal["succeeded", "failed", "stopped"]
+    exit_code: int | None = None
+    flight_dir: str | None = None
+    error: str | None = None
+
+
+class RunContext:
+    """What a backend may touch while it flies one run."""
+
+    def __init__(
+        self,
+        record: RunRecord,
+        run_dir: Path,
+        settings: Settings,
+        emit: Callable[[str, str], None],
+        set_status: Callable[[Status], None],
+    ) -> None:
+        """Bind a run's record, directory and callbacks."""
+        self.record = record
+        self.run_dir = run_dir
+        self.settings = settings
+        self.stopping = asyncio.Event()
+        self.frame_counts: dict[str, int] = {}
+        self._emit = emit
+        self._set_status = set_status
+
+    @property
+    def scenario_path(self) -> Path:
+        """The snapshot the fleet flies."""
+        return self.run_dir / f"{self.record.stem}.toml"
+
+    @property
+    def frames_dir(self) -> Path:
+        """Where the renderer writes every camera frame for this run."""
+        return self.run_dir / "frames"
+
+    def log(self, source: str, line: str) -> None:
+        """Record one line of output from ``source``."""
+        self._emit(source, strip_ansi(line.rstrip("\r\n")))
+
+    def phase(self, status: Status) -> None:
+        """Advance the run to ``status`` unless it is already past it."""
+        current = self.record.status
+        if current in TERMINAL or status not in ACTIVE_ORDER:
+            return
+        if ACTIVE_ORDER.index(status) > ACTIVE_ORDER.index(current):
+            self._set_status(status)
+
+
+class FleetBackend(Protocol):
+    """Builds firmware and flies a fleet for one run; the local backend wraps ``fleet.sh``."""
+
+    name: str
+
+    async def preflight(self) -> None:
+        """Raise :class:`RunBusy` or :class:`RunError` when a run cannot start now."""
+        ...
+
+    async def fly(self, ctx: RunContext) -> Outcome:
+        """Build, boot, fly and tear down one run; return how it ended."""
+        ...
+
+    async def stop(self, ctx: RunContext) -> None:
+        """Ask a flying run to end at its next tick boundary."""
+        ...
+
+    async def describe(self) -> dict[str, Any]:
+        """Report the backend's name, readiness and any fleet it can see running."""
+        ...
+
+    async def stop_fleet(self) -> tuple[int, str]:
+        """Tear down a fleet the console did not start; return exit code and output."""
+        ...
+
+
+class RunManager:
+    """Start, stop, list and observe runs."""
+
+    def __init__(self, settings: Settings, backend: FleetBackend) -> None:
+        """Load run records from disk; runs left active by a previous server are interrupted."""
+        self.settings = settings
+        self.backend = backend
+        self.updates = Channel(keep=200)
+        self._records: dict[str, RunRecord] = {}
+        self._channels: dict[str, Channel] = {}
+        self._contexts: dict[str, RunContext] = {}
+        self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._lock = asyncio.Lock()
+        self._load()
+
+    # ---- records -------------------------------------------------------------------
+
+    def _load(self) -> None:
+        root = self.settings.runs_dir
+        if not root.is_dir():
+            return
+        for entry in root.iterdir():
+            record_file = entry / "run.json"
+            if not _RUN_ID.match(entry.name) or not record_file.is_file():
+                continue
+            try:
+                record = RunRecord.from_json(json.loads(record_file.read_text("utf-8")))
+            except (ValueError, TypeError, KeyError) as exc:
+                log.warning("skipping unreadable run record %s: %s", record_file, exc)
+                continue
+            if record.active:
+                record.status = "interrupted"
+                record.error = "the console stopped while this run was active"
+                record.finished = record.finished or now_iso()
+                self._save(record)
+            self._records[record.id] = record
+
+    def run_dir(self, run_id: str) -> Path:
+        """Return a run's directory, refusing ids that are not run ids."""
+        if not _RUN_ID.match(run_id):
+            raise RunNotFound(f"no run {run_id!r}")
+        return self.settings.runs_dir / run_id
+
+    def _save(self, record: RunRecord) -> None:
+        path = self.run_dir(record.id) / "run.json"
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(record.to_json(), indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+
+    def get(self, run_id: str) -> RunRecord:
+        """Return one run's record."""
+        try:
+            return self._records[run_id]
+        except KeyError:
+            raise RunNotFound(f"no run {run_id!r}") from None
+
+    def records(self) -> list[RunRecord]:
+        """Return every run, newest first."""
+        return sorted(self._records.values(), key=lambda r: r.id, reverse=True)
+
+    def active(self) -> RunRecord | None:
+        """Return the run in progress, if any."""
+        return next((r for r in self._records.values() if r.active), None)
+
+    def channel(self, run_id: str) -> Channel:
+        """Return the event channel for a run, replaying its log for finished runs."""
+        self.get(run_id)
+        channel = self._channels.get(run_id)
+        if channel is None:
+            channel = Channel()
+            log_file = self.run_dir(run_id) / "console.log"
+            if log_file.is_file():
+                for line in log_file.read_text("utf-8", errors="replace").splitlines()[-5000:]:
+                    source, _, text = line.partition("\t")
+                    channel.publish("log", {"source": source, "line": text})
+            channel.publish("status", self.get(run_id).to_json())
+            if not self.get(run_id).active:
+                channel.close()
+            self._channels[run_id] = channel
+        return channel
+
+    def delete(self, run_id: str) -> None:
+        """Delete a finished run's record, log and frames."""
+        record = self.get(run_id)
+        if record.active:
+            raise RunBusy("stop the run before deleting it")
+        shutil.rmtree(self.run_dir(run_id), ignore_errors=True)
+        self._records.pop(run_id, None)
+        self._channels.pop(run_id, None)
+        self.updates.publish("deleted", {"id": run_id})
+
+    # ---- lifecycle -----------------------------------------------------------------
+
+    async def start(
+        self,
+        *,
+        scenario_id: str,
+        stem: str,
+        text: str,
+        summary: dict[str, Any],
+        options: RunOptions,
+        firmware: dict[str, Any] | None,
+    ) -> RunRecord:
+        """Snapshot ``text`` and fly it in the background; return the new record."""
+        async with self._lock:
+            if (running := self.active()) is not None:
+                raise RunBusy(f"run {running.id} ({running.stem}) is still {running.status}")
+            await self.backend.preflight()
+            stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
+            run_id = f"{stamp}-{secrets.token_hex(3)}"
+            run_dir = self.run_dir(run_id)
+            (run_dir / "frames").mkdir(parents=True)
+            (run_dir / f"{stem}.toml").write_text(text, encoding="utf-8")
+            record = RunRecord(
+                id=run_id,
+                scenario_id=scenario_id,
+                stem=stem,
+                title=summary.get("title"),
+                created=now_iso(),
+                status="preparing",
+                options=options,
+                vehicles=list(summary.get("spacecraft", [])),
+                cameras=list(summary.get("cameras", [])),
+                firmware=firmware,
+                phases={"preparing": now_iso()},
+            )
+            self._records[run_id] = record
+            self._save(record)
+            channel = Channel()
+            self._channels[run_id] = channel
+            ctx = RunContext(
+                record,
+                run_dir,
+                self.settings,
+                emit=lambda source, line: self._log(record, channel, source, line),
+                set_status=lambda status: self._status(record, channel, status),
+            )
+            self._contexts[run_id] = ctx
+            channel.publish("status", record.to_json())
+            self.updates.publish("run", record.to_json())
+            self._tasks[run_id] = asyncio.create_task(self._fly(ctx, channel))
+            return record
+
+    async def stop(self, run_id: str) -> RunRecord:
+        """Ask an active run to stop; it keeps its flight record."""
+        record = self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        if not record.active or ctx is None:
+            raise RunError(f"run {run_id} is not active")
+        if not ctx.stopping.is_set():
+            ctx.stopping.set()
+            ctx.log("console", "stop requested")
+            await self.backend.stop(ctx)
+        return record
+
+    async def shutdown(self) -> None:
+        """Stop every active run and wait for teardown (server shutdown)."""
+        for run_id, task in list(self._tasks.items()):
+            if not task.done():
+                with contextlib.suppress(RunError):
+                    await self.stop(run_id)
+        if self._tasks:
+            await asyncio.wait(list(self._tasks.values()), timeout=90)
+
+    async def _fly(self, ctx: RunContext, channel: Channel) -> None:
+        record = ctx.record
+        watcher = asyncio.create_task(self._watch_frames(ctx, channel))
+        try:
+            outcome = await self.backend.fly(ctx)
+        except Exception as exc:
+            log.exception("run %s failed", record.id)
+            outcome = Outcome("failed", error=f"{type(exc).__name__}: {exc}")
+        finally:
+            watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher
+        self._publish_frames(ctx, channel)
+        record.exit_code = outcome.exit_code
+        record.flight_dir = outcome.flight_dir
+        record.flight = read_flight_summary(outcome.flight_dir)
+        record.error = outcome.error
+        record.finished = now_iso()
+        self._status(record, channel, outcome.status)
+        channel.close()
+        self._contexts.pop(record.id, None)
+        self._tasks.pop(record.id, None)
+
+    def _log(self, record: RunRecord, channel: Channel, source: str, line: str) -> None:
+        with (self.run_dir(record.id) / "console.log").open("a", encoding="utf-8") as fh:
+            fh.write(f"{source}\t{line}\n")
+        channel.publish("log", {"source": source, "line": line})
+
+    def _status(self, record: RunRecord, channel: Channel, status: Status) -> None:
+        record.status = status
+        record.phases.setdefault(status, now_iso())
+        self._save(record)
+        channel.publish("status", record.to_json())
+        self.updates.publish("run", record.to_json())
+
+    async def _watch_frames(self, ctx: RunContext, channel: Channel) -> None:
+        while True:
+            self._publish_frames(ctx, channel)
+            await asyncio.sleep(0.5)
+
+    def _publish_frames(self, ctx: RunContext, channel: Channel) -> None:
+        seen = ctx.frame_counts
+        for camera, frames in dump_frames(ctx.frames_dir).items():
+            if len(frames) != seen.get(camera, 0):
+                seen[camera] = len(frames)
+                channel.publish(
+                    "frame", {"camera": camera, "count": len(frames), "latest": frames[-1].name}
+                )
+
+
+def read_flight_summary(flight_dir: str | None) -> dict[str, Any] | None:
+    """Return the ``flight`` section of a flight record's summary file, if one was written."""
+    if not flight_dir:
+        return None
+    for name in ("report.json", "receipt.json"):
+        path = Path(flight_dir) / name
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text("utf-8"))
+            except ValueError:
+                return None
+            flight = data.get("flight")
+            if not isinstance(flight, dict):
+                return None
+            # report.json names the verdict "result"; receipt.json names it "verdict".
+            if "verdict" not in flight and "result" in flight:
+                flight = {**flight, "verdict": flight["result"]}
+            return flight
+    return None
