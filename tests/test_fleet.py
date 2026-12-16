@@ -1,8 +1,8 @@
 """Fleet addressing tests: port blocks and names.
 
 The binding contract is the FIRST test: instance 0 must be every pre-fleet
-port exactly, because every frozen trajectory digest was flown on it and the
-fleet promises physics-neutrality. The contract: a scenario's vehicles
+port exactly, because the yard's bench dials instance 0 and the fleet
+promises physics-neutrality. The contract: a scenario's vehicles
 are *derived* - block index is the port slot, the name is the COSMOS
 target - and the hand-authored ground map (plugin.txt) must agree.
 """
@@ -32,14 +32,14 @@ TWIN_OPS = REPO / "sim" / "scenarios" / "twin_ops.toml"
 
 
 def test_instance_zero_is_the_legacy_port_set() -> None:
-    """Ports the frozen digests (25fc027b..., 4688fc5d...) were flown on.
+    """Ports the twin fleet's first vehicle dials: the yard's bench set.
 
-    The twin fleet's frozen pair, measured over an anchored 180 s choreography
-    at the epoch the file declares: chief and deputy both 7a603d7d... . One
-    digest for two birds is a property of this plant, not one channel feeding
-    both hashes: a 5% change to the deputy's ``izz`` moves the deputy's digest
-    alone. Vehicles share an environment, never physics - the chief hashes the
-    same alone as in fleet.
+    A fleet index moves a vehicle's slots, never instance 0's: the bench, the ground
+    map and the COSMOS targets are cut against these numbers. The fleet's trajectory
+    hashes are measured where the flight is - ``tests/test_station_keeping.py`` -
+    where chief and deputy hash apart because one of them burns, and a 5% change to
+    the deputy's ``izz`` moves the chief's hash too: the chief is pointing at the
+    bird the nozzles move.
     """
     p = ports(0)
     assert (p.beacon, p.uplink) == (5050, 5051)

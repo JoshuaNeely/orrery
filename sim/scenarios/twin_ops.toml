@@ -8,8 +8,9 @@
 # and the block NAME is the COSMOS target (SAT_<NAME>, TRUTH_<NAME>).
 # Launch:  scripts/fleet.sh up
 #
-# GEO formation plant: both birds ride one geostationary circle, 100 m
-# along-track, quiet-pointed at each other; orrery site below holds the link.
+# GEO formation plant: both birds ride one geostationary circle, the deputy born
+# 110 m along-track and buying its way back to 100 m with its own nozzles, each
+# bird staring at the other through a pointing law; orrery site below holds the link.
 # Changing the geometry re-anchors the digests in the same commit, because the
 # digests describe THIS plant and nothing else.
 #
@@ -30,7 +31,8 @@
 #     nadir-pointing attitude painting the Earth (whose centre is [BN] * z).
 #     Boresights stay tangential, so the 0.30 rad Earth disc is outside the
 #     frame and the background behind the sister is black sky. Zero initial
-#     rate: the FCS only holds, and GEO supplies no disturbance.
+#     rate; the closed gaze then turns each bird about 1.2e-4 rad/s by the
+#     horizon, which is the sightline keeping up with the orbit.
 #   * Dayside +X start keeps css1 sun-full, so the SUNASPECT rows read a stable
 #     pattern instead of a tumbler's teardown.
 # Both IMUs inherit Basilisk's constant default sensor seed (RNGSeed is fixed
@@ -276,10 +278,35 @@ directivity_db = 30.0
 [spacecraft.logging.state]
 sample_time = 1.0
 
+# Flight software on the plant's own authority. Naming these sections is what
+# hands the wheels to the law rather than to the bus (sim/forge_scenario.py: one
+# authority per effector); the bus torque still answers every barrier tick and is
+# counted as refused, so the gate and the gaze are never mistaken for each other.
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+[spacecraft.fsw.guidance]
+# The stare is closed loop, not a pose: the pointing module reads both birds'
+# navigation states every tick, so the sightline stays on -Z_B as the orbit turns
+# it instead of holding the direction it happened to start in.
+type = "vehiclePoint"
+target = "deputy"
+point_axis_B = [0.0, 0.0, -1.0]    # the camera's own axis: frame centre is [BN] * z_hat
+scan_axis_B = [0.0, 1.0, 0.0]
+
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 3.5
+p = 30.0
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
 # --- vehicle 1: deputy (block 1 = beacon 5052/5053, link 5600/5601, truth 5152) -
-# same blueprint, own world-body: 100 m AHEAD on the same circle, gazing
-# back. The separation is a phase offset, not a different orbit: same r,
-# same speed rotated by delta = d/r - the distance is held by Kepler.
+# same blueprint, own world-body: born 110 m AHEAD on the same circle and holding
+# 100 m, gazing back. The separation is a phase offset, not a different orbit:
+# same r, same speed rotated by delta = d/r. Kepler holds the distance; the hold
+# law holds the point.
 
 [[spacecraft]]
 name = "deputy"
@@ -302,13 +329,16 @@ type = "rv"
 
 [spacecraft.orbit.rv]
 # The chief's derived state rotated about the date's spin axis by
-# delta = 100 / 42164169.6 rad: a pure along-track offset, computed from the
+# delta = 110 / 42164169.6 rad: a pure along-track offset, computed from the
 # epoch state rather than typed, so the separation is a rotation of a state the
-# ephemeris vouched for. It measures 100.000000 m and the two birds share the
+# ephemeris vouched for. It measures 109.999911 m and the two birds share the
 # same |r|, which is what keeps the distance a constant of the motion instead
-# of a race against drift.
-position = [42118057.3977, -1968480.3165, -107351.4836]
-velocity = [143.543458, 3071.307521, -0.342861]
+# of a race against drift. The hold law's point is 100 m ([spacecraft.fsw.
+# translation] below), so the bird starts 10 m past where it means to fly and
+# buys its way back with its own propellant: a plant parked on its hold point
+# would show the law firing and prove nothing.
+position = [42118057.8646, -1968470.3274, -107351.4836]
+velocity = [143.542730, 3071.307555, -0.342861]
 
 [spacecraft.attitude.initial]
 # The mirror gaze: body -Z_B along the sightline back at the chief, with the
@@ -422,6 +452,102 @@ directivity_db = 30.0
 [spacecraft.logging.state]
 sample_time = 1.0
 
+# Station-keeping, and the hardware that pays for it. The bird holds a declared
+# point in the chief's Hill frame and the force leaves the nozzles as pulses, so
+# every newton-second is metered against the tank and lands in the fuel row.
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+[spacecraft.fsw.guidance]
+# The mirror stare, closed loop for the same reason as the chief's.
+type = "vehiclePoint"
+target = "chief"
+point_axis_B = [0.0, 0.0, -1.0]
+scan_axis_B = [0.0, 1.0, 0.0]
+
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 3.5
+p = 30.0
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
+[spacecraft.fsw.translation]
+# 100 m along-track in the chief's Hill frame against the declared state's 110 m.
+# authority = "pulses" is the hard road: the demanded force is allocated across
+# the nozzles as non-negative firings, so a hold the hardware cannot command
+# shows up as a gap between demanded and delivered, not as a free lunch.
+#
+# The gains are sized to the horizon, not to the textbook: sqrt(k) is the loop's
+# own rate, and k = 1.0e-4 gives a 628 s period - on these nozzles the bird is
+# still +3.019 m out when the flight ends. k = 9.0e-4 closes it inside 240 s -
+# measured +7.208 m at 60 s, +2.282 at 120, +0.604 at 180 and -0.027 m at 240, on
+# 0.064 kg of propellant. p = 6.0e-2 is the damping that lands it: at 9.0e-2 the
+# bird is still +0.952 m out at 240 s, outside the inner band, having spent less.
+type = "hillFrameRelative"
+target = "chief"
+hold_H = [0.0, 100.0, 0.0]
+k = 9.0e-4
+p = 6.0e-2
+period = 10.0
+inner_m = 0.5
+outer_m = 1.0
+authority = "pulses"
+
+[[spacecraft.effectors]]
+type = "thrusters"
+
+[spacecraft.effectors.fuel_tank]
+fuel_mass = 2.0
+radius_m = 0.2
+
+# Three axes, both signs: the hold law demands force in whatever direction the
+# offset points, and a bird that can only push one way cannot hold a point. 0.5 N
+# on a 300 kg bus is the canonical hold's cluster; at 0.1 N the same law only
+# reaches +1.288 m at 240 s, so the horizon is what sets the nozzle size here.
+[[spacecraft.effectors.thrusters]]
+model = "Blank_Thruster"
+max_thrust = 0.5
+min_on_time = 0.02
+direction_B = [1.0, 0.0, 0.0]
+position_B = [0.0, 0.0, 0.0]
+
+[[spacecraft.effectors.thrusters]]
+model = "Blank_Thruster"
+max_thrust = 0.5
+min_on_time = 0.02
+direction_B = [-1.0, 0.0, 0.0]
+position_B = [0.0, 0.0, 0.0]
+
+[[spacecraft.effectors.thrusters]]
+model = "Blank_Thruster"
+max_thrust = 0.5
+min_on_time = 0.02
+direction_B = [0.0, 1.0, 0.0]
+position_B = [0.0, 0.0, 0.0]
+
+[[spacecraft.effectors.thrusters]]
+model = "Blank_Thruster"
+max_thrust = 0.5
+min_on_time = 0.02
+direction_B = [0.0, -1.0, 0.0]
+position_B = [0.0, 0.0, 0.0]
+
+[[spacecraft.effectors.thrusters]]
+model = "Blank_Thruster"
+max_thrust = 0.5
+min_on_time = 0.02
+direction_B = [0.0, 0.0, 1.0]
+position_B = [0.0, 0.0, 0.0]
+
+[[spacecraft.effectors.thrusters]]
+model = "Blank_Thruster"
+max_thrust = 0.5
+min_on_time = 0.02
+direction_B = [0.0, 0.0, -1.0]
+position_B = [0.0, 0.0, 0.0]
+
 # --- the rendered cameras (the plant's whole reason to be pointed) -----------
 # The rendered camera needs the interface; cameras render through it.
 [visualization]
@@ -476,3 +602,12 @@ parent = "deputy"
 payload = "cam"
 capacity_bytes = 33554432
 capacity_files = 256
+
+# The row the hold law and the ground both read: the deputy's state relative to
+# the chief, in the chief's Hill frame. Without it the offset is two truth
+# channels that nothing puts together, and the law has no frame to hold a point in.
+[[formations]]
+name = "stare"
+members = ["chief", "deputy"]
+relative_to = "chief"
+barycenter = false
