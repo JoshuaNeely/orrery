@@ -50,9 +50,32 @@ fsw = 1.0
 
 [world]
 central_body = "earth"
+# The kernels place the Sun and the Moon and the Earth's own spin; the scenario
+# asks rather than invents. The date is a POWER decision, in lunar_pair's words:
+# 2026-03-20 12:00 TDB puts the ephemeris sun 0.478 deg off inertial +X, so the
+# dayside +X body axis below is sun-full and the array earns, and it puts hq at
+# local noon under both birds, so GEO stays out of the penumbra. Move the date
+# and those two sentences stop being true: at the September equinox the same
+# axes face away from the sun and both arrays read 0 W.
+epoch = "2026-03-20 12:00:00.0 TDB"
+
+[world.spice]
+enabled = true
 
 [world.sun]
-position = [1.496e11, 0.0, 0.0]
+# The kernels' own answer at the declared epoch, spelled so that dropping the
+# Sun from [[world.gravities]] would change this world's pull and not its light.
+position = [1.489772e11, -1.139155e9, -4.944177e8]
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+[[world.gravities]]
+name = "moon"
+
+[[world.gravities]]
+name = "sun"
 
 [environment]
 
@@ -60,10 +83,11 @@ position = [1.496e11, 0.0, 0.0]
 type = "centered_dipole"
 
 # --- orrery's own site (places on the planet, not parts) ---
-# One station, held continuously by construction: the birds are sidereal-
-# synced and the site's meridian sits under inertial +X at t=0 (contact_-
-# door's phase convention), so "in view" never flips for 24 hours. The
-# budget is honest X-band (contact_door's site hardware), and the FIRST
+# One station, held continuously by construction: the birds are placed AT the
+# site's inertial direction for the declared epoch (derived above), and a
+# circular orbit of the geostationary radius along it co-rotates exactly, so
+# "in view" never flips for 24 hours. The budget is honest X-band (contact_door's
+# site hardware), and the FIRST
 # FLIGHT corrected the paper: measured CNR 16.2 dB at el 90.00 deg
 # (orrery directly under the birds, phase convention confirmed), not the
 # ~36 dB my slant-range arithmetic guessed - I subtracted a radius from a
@@ -108,34 +132,46 @@ izz = 540.0
 type = "rv"
 
 [spacecraft.orbit.rv]
-# GEO, sidereal-synced: r = (mu*(T_sid/2pi)^2)^(1/3) = 42 164 169.6 m,
-# circular speed sqrt(mu/r) = 3074.660 m/s (SI again - the falling-fleet
-# rule from the LEO era guards these numbers as physics, and GEO is no
-# exemption: a km/s decimal here would make the station drift).
-position = [4.21641696e7, 0.0, 0.0]
-velocity = [0.0, 3074.660, 0.0]
+# GEO over hq, DERIVED at the declared epoch, not typed: the site's inertial
+# direction is Earth's own orientation at the epoch (the planet-fixed radius
+# vector rotated by the transpose of the kernels' J2000-to-fixed DCM), and the
+# state is a circular orbit of radius 42 164 169.6 m along it, velocity
+# sqrt(mu/r) along the spin axis crossed into it. Two facts the ephemeris forces:
+#   * the site is not on inertial +X. It stands 2.6760 deg off it at this epoch,
+#     and that angle is Earth's own rotation, not a phase choice;
+#   * the true-of-date equator is tilted 0.1460 deg off the J2000 plane (the
+#     equatorial wedge: precession plus nutation). An orbit held in the J2000
+#     plane walks the pair 107 km off the site's latitude inside the hour; held
+#     in the date's equator, as these numbers are, the pair stays overhead.
+# The state is circular to the last digit printed: |v| = 3074.6601 m/s and
+# r . v = -5e-19.
+position = [42118052.7290, -1968580.2074, -107351.4724]
+velocity = [143.550742, 3071.307181, -0.342880]
 
 [spacecraft.attitude.initial]
-# Gaze held from tick zero: body -Z_B along inertial +Y, straight down the
-# track at the deputy, tangential, Earth out of frame (the view rule in the
-# header: the frame centre is [BN] * z_hat, body -Z). The MRP for -90 deg about
-# X is sigma_x = -tan(22.5 deg) = -0.41421356; the positive sign carries the
-# view to -Y, 180 deg from the sister, so the sign is the difference between
-# imaging the deputy and imaging empty sky. Zero rate: nothing to detumble,
-# everything to hold. Verify this attitude by rendering, not by reasoning: the
-# DCM and the picture disagree more often than the picture does.
-sigma_BN = [-0.41421356, 0.0, 0.0]
+# Gaze held from tick zero: body -Z_B along the sightline to the deputy,
+# tangential, Earth out of frame (the view rule: the frame centre is
+# [BN] * z_hat, body -Z). Derived, and derived twice over - the sightline is
+# the actual chief-to-deputy offset at the epoch rather than inertial +Y, and
+# the roll about it is set so body +X_B faces the ephemeris sun, which is what
+# makes css1 sun-full and the array an earner instead of a guess. It lands
+# within 2.5% of the old hand-set -tan(22.5 deg) about X, which is the wedge
+# and the 2.6760 deg site angle and nothing else. Zero rate: nothing to
+# detumble, everything to hold. Verify by rendering, not by reasoning: the DCM
+# and the picture disagree more often than the picture does.
+sigma_BN = [-0.41413710, 0.00898556, 0.01036028]
 omega_BN_B = [0.0, 0.0, 0.0]
 
 # ELECTRICAL BUDGET (power rung): a 300 kg bus carries a real budget, and
-# the gaze geometry makes it readable: the -90-about-X gaze leaves body +X
-# pointing inertial +X - straight at the fixed sun of this analytic world,
-# with GEO sunward of Earth so the penumbra module never darkens this pair.
-# The array is therefore an always-earner and the battery a slow climber;
-# eclipse drama lives in the bskforge offline tests (analytic shadow, craft
-# behind the planet), not here. READ-ONLY RULE: these modules watch the
-# flight - the anchored twin digests must print unchanged with the section
-# on or off. That is the rule.
+# the gaze geometry makes it readable: the roll about the boresight is chosen so
+# body +X_B faces the ephemeris sun, which at this epoch stands 0.478 deg off
+# inertial +X - so the array is an always-earner and the battery a slow climber.
+# The date is what buys that: pick the September equinox and the same axes face
+# away from the sun. Eclipse drama lives in the bskforge offline tests (analytic
+# shadow, craft behind the planet), not here - hq is at local noon under a
+# sunward GEO pair. READ-ONLY RULE: these modules watch the flight - the
+# anchored twin digests must print unchanged with the section on or off.
+# That is the rule.
 [spacecraft.power]
 [spacecraft.power.battery]
 capacity_ws = 1800000.0                 # 500 W-h of books (joules; the W-h
@@ -265,22 +301,27 @@ izz = 540.0
 type = "rv"
 
 [spacecraft.orbit.rv]
-# r*cos(delta), r*sin(delta) with delta = 100/42164169.6 rad - the exact
-# along-track rotation of the chief's state, computed not typed. Verified
-# against the truth wire: separation 100.0000 m, pure along-track.
-position = [42164169.5999, 100.0000, 0.0]
-velocity = [-0.007292, 3074.660000, 0.000000]
+# The chief's derived state rotated about the date's spin axis by
+# delta = 100 / 42164169.6 rad: a pure along-track offset, computed from the
+# epoch state rather than typed, so the separation is a rotation of a state the
+# ephemeris vouched for. It measures 100.000000 m and the two birds share the
+# same |r|, which is what keeps the distance a constant of the motion instead
+# of a race against drift.
+position = [42118057.3977, -1968480.3165, -107351.4836]
+velocity = [143.543458, 3071.307521, -0.342861]
 
 [spacecraft.attitude.initial]
-# The mirror gaze: +90 deg about X, body -Z_B along -Y - straight BACK
-# down the track at the chief. Mutual record, two honest instruments.
-# (Same empirical rule as chief: the view centre is [BN]*z_hat; the mirror
-# of -90-about-X is +90-about-X, and the PICTURE, not the prose, decides.)
-sigma_BN = [0.41421356, 0.0, 0.0]
+# The mirror gaze: body -Z_B along the sightline back at the chief, with the
+# same sun-facing roll rule as the chief, so both birds earn sun the whole
+# pass. (Same empirical rule as chief: the view centre is [BN] * z_hat; the
+# mirror of the chief's gaze is the opposite sightline, and the PICTURE, not
+# the prose, decides.)
+sigma_BN = [0.41415704, -0.01036042, 0.00898568]
 omega_BN_B = [0.0, 0.0, 0.0]
 
-# The mirror plant: same budget, and the +90-about-X mirror gaze likewise
-# leaves body +X along inertial +X - both birds earn sun the whole pass.
+# The mirror plant: same budget, and the same sun-facing roll rule about the
+# mirrored boresight leaves body +X_B at the sun as well - both birds earn
+# sun the whole pass.
 [spacecraft.power]
 [spacecraft.power.battery]
 capacity_ws = 1800000.0

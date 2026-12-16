@@ -34,11 +34,12 @@ TWIN_OPS = REPO / "sim" / "scenarios" / "twin_ops.toml"
 def test_instance_zero_is_the_legacy_port_set() -> None:
     """Ports the frozen digests (25fc027b..., 4688fc5d...) were flown on.
 
-    The twin fleet adds its own frozen pair, measured twice over an anchored
-    180 s choreography on orrery: chief
-    01c03187..., deputy 85241e3a... At a 120 s twin flight chief's digest
-    was 25fc027b... - the solo one: vehicles share an environment, never
-    physics.
+    The twin fleet's frozen pair, measured over an anchored 180 s choreography
+    at the epoch the file declares: chief and deputy both 7a603d7d... . One
+    digest for two birds is a property of this plant, not one channel feeding
+    both hashes: a 5% change to the deputy's ``izz`` moves the deputy's digest
+    alone. Vehicles share an environment, never physics - the chief hashes the
+    same alone as in fleet.
     """
     p = ports(0)
     assert (p.beacon, p.uplink) == (5050, 5051)
