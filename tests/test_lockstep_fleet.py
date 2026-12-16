@@ -425,3 +425,34 @@ def test_fingerprint_grades_time_and_rate_and_nothing_else() -> None:
     # A one-ulp change in rate or a change in time changes the digest.
     assert trajectory_sha256([(0.0, 1e-5 + 1e-15), *base[1:]]) != trajectory_sha256(base)
     assert trajectory_sha256([(0.5, 1e-5), *base[1:]]) != trajectory_sha256(base)
+
+
+def test_await_subscribers_names_every_channel_without_a_peer() -> None:
+    """A silent first channel does not stop the wait from checking the rest."""
+    import threading
+    from types import SimpleNamespace
+    from typing import cast
+
+    import zmq
+
+    from sim.lockstep import LockstepDriver
+
+    ctx = zmq.Context.instance()
+    socks = [ctx.socket(zmq.PUB) for _ in range(3)]
+    peer = ctx.socket(zmq.SUB)
+    try:
+        ports = [s.bind_to_random_port("tcp://127.0.0.1") for s in socks]
+        channels = [
+            SimpleNamespace(name=name, sockets={"sensor": sock})
+            for name, sock in zip(("a", "b", "c"), socks, strict=True)
+        ]
+        driver = cast("LockstepDriver", SimpleNamespace(channels=channels))
+        dial = threading.Timer(0.2, peer.connect, args=(f"tcp://127.0.0.1:{ports[1]}",))
+        dial.start()
+        silent = LockstepDriver._await_subscribers(driver, 1.5)
+        dial.join()
+        assert silent == ["a", "c"], f"expected channels a and c without a peer, got {silent}"
+    finally:
+        peer.close(linger=0)
+        for sock in socks:
+            sock.close(linger=0)

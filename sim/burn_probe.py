@@ -59,7 +59,7 @@ class TruthWatcher:
             except zmq.Again:
                 return
             if len(parts) == 2 and len(parts[1]) == TRUTH_F64_COUNT * 8:
-                self.latest = struct.unpack("<22d", parts[1])
+                self.latest = struct.unpack(f"<{TRUTH_F64_COUNT}d", parts[1])
                 self.frames += 1
 
 

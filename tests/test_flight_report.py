@@ -150,6 +150,24 @@ def test_show_reads_a_written_report_back(tmp_path: Path, capsys: pytest.Capture
     assert "result=ok" in out and "stale=0" in out and str(side) in out
 
 
+def test_a_failed_write_leaves_the_previous_report_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write that fails midway leaves the existing report.json untouched."""
+    side = write_report(tmp_path, _payload())
+    before = side.read_text(encoding="utf-8")
+
+    def broken(self: Path, text: str, encoding: str | None = None) -> int:
+        self.open("w", encoding=encoding).write(text[:10])
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_text", broken)
+    with pytest.raises(OSError):
+        write_report(tmp_path, {**_payload(), "result": "changed"})
+    monkeypatch.undo()
+    assert side.read_text(encoding="utf-8") == before, "a failed write truncated report.json"
+
+
 def test_show_names_the_directory_when_the_report_is_missing(
     tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:

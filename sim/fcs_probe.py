@@ -34,7 +34,7 @@ EVS_FCS_SET_AUTH_LATE_EID = 28  # stamped authority arrived after its frame (fai
 EVS_FCS_SET_AUTH_REJ_EID = 29  # staged ENABLE refused at its frame (fail)
 NEW_KP = (25.0, 25.0, 25.0)
 
-ECHO_ENDPOINT = "tcp://127.0.0.1:5591"
+ECHO_ENDPOINT = ports(0).echo_dial
 
 
 @dataclass

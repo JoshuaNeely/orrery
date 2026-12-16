@@ -51,13 +51,15 @@ def test_driver_topics_are_exactly_the_implemented_rows() -> None:
 def test_every_implemented_part_ships_its_check() -> None:
     """Every implemented row with a check appears in the truth checks and the pair's sigma map."""
     from sim.fleet import scenario_vehicles
-    from sim.truth_checks import SIGMAS, TRUTH_PAIR_ROWS
+    from sim.truth_checks import declared_sigmas, truth_pair_rows
 
+    pair_ops = REPO / "sim/scenarios/pair_ops.toml"
+    sigmas = declared_sigmas(pair_ops)
     promised = {p.name for p in PARTS if p.implemented and p.check is not None}
-    assert {row.name for row in TRUTH_PAIR_ROWS} == promised
-    pair_fleet = scenario_vehicles(REPO / "sim/scenarios/pair_ops.toml")
-    assert set(SIGMAS) == {v.name for v in pair_fleet}
-    for per_part in SIGMAS.values():
+    assert {row.name for row in truth_pair_rows()} == promised
+    pair_fleet = scenario_vehicles(pair_ops)
+    assert set(sigmas) == {v.name for v in pair_fleet}
+    for per_part in sigmas.values():
         assert per_part["gnss"] is not None
 
 
@@ -403,3 +405,15 @@ def test_two_rows_may_legislate_the_same_cap(tmp_path: Path) -> None:
     others = [p for p in parts if p.name != css[0].name]
     with pytest.raises(ValueError, match="disagree"):
         _validate_mount_rules([*others, squatter], Path("synthetic"))
+
+
+def test_equipment_bit_reads_the_registry_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Repeated equipment_bit lookups do not reload the registry."""
+    import sim.parts as parts
+
+    parts.equipment_bit("gnss")
+    calls: list[object] = []
+    monkeypatch.setattr(parts, "load_registry", lambda *a: calls.append(a) or PARTS)
+    for _ in range(3):
+        parts.equipment_bit("gnss")
+    assert calls == [], f"expected no registry reload, saw {len(calls)}"

@@ -246,16 +246,21 @@ class ForgeError(RuntimeError):
 
 
 def restore_effector_order(sim: Any, ext_ft: Any) -> None:  # noqa: ANN401 - SWIG types
-    """Re-register the external-torque effector so the spacecraft reads this tick's torque.
+    """Move an effector ahead of the spacecraft so the spacecraft reads this tick's output.
 
     Call after ``ScenarioRunner.build()`` and before ``InitializeSimulation``:
-    Basilisk sorts models by priority only on insertion.
+    Basilisk sorts models by priority only on insertion, so the effector is removed
+    and re-inserted at ``EFFECTOR_TASK_PRIORITY``, leaving one registration.
     """
     for task in sim.TaskList:
         if task.Name == DYNAMICS_TASK:
-            tags = [model.ModelPtr.ModelTag for model in task.TaskData.TaskModels]
-            if ext_ft.ModelTag not in tags:
-                raise ForgeError(f"{ext_ft.ModelTag} is not on {DYNAMICS_TASK}")
+            models = task.TaskData.TaskModels
+            tag = ext_ft.ModelTag
+            slots = [i for i, pair in enumerate(models) if pair.ModelPtr.ModelTag == tag]
+            if not slots:
+                raise ForgeError(f"{tag} is not on {DYNAMICS_TASK}")
+            for i in reversed(slots):
+                del models[i]
             task.TaskData.AddNewObject(ext_ft, EFFECTOR_TASK_PRIORITY)
             return
     raise ForgeError(f"no {DYNAMICS_TASK} in the built sim")
@@ -413,7 +418,6 @@ class ForgeBody:
             "refused_out_of_band": 0,
             "refused_same": 0,
             "refused_unknown_mode": 0,
-            "refused_no_effector": 0,
         }
         # Hill-frame error accepted by the last station-keeping handover.
         self._offset_at_grant: float | None = None
@@ -1456,7 +1460,6 @@ class ForgeBody:
         """Move one effector's command input and return the result; the caller counts it."""
         if self._driver_command(group) is None:
             self._mode_stats["refused_no_hardware"] += 1
-            self._mode_stats["refused_no_effector"] += 1
             return "no_hardware"
         controller = self._attitude_controller if group == "wheels" else self._hold_controller
         if wanted == self._authority[group]:
@@ -1496,7 +1499,6 @@ class ForgeBody:
         wanted = MODE_OWNERS.get(int(cmd.owner))
         if group is None or wanted is None:
             self._mode_stats["refused_unknown_mode"] += 1
-            self._mode_stats["refused_no_effector"] += 1
             return "unknown_mode"
         return self.request_authority(group, wanted, offset_m=offset_m)
 
@@ -1528,6 +1530,7 @@ class ForgeBody:
             )
 
         wheels, nozzles = books("wheels"), books("nozzles")
+        stats = self._mode_stats
         return encode_container(
             "BSK_LINK/AuthorityState",
             {
@@ -1541,7 +1544,7 @@ class ForgeBody:
                 "NozzlesAsks": nozzles["asks"],
                 "NozzlesHonoured": nozzles["honoured"],
                 "NozzlesRefused": nozzles["refused"],
-                "RefusedNoEffector": self._mode_stats["refused_no_effector"],
+                "RefusedNoEffector": stats["refused_no_hardware"] + stats["refused_unknown_mode"],
             },
         )
 

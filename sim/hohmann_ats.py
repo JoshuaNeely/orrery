@@ -162,6 +162,7 @@ class Step:
     enter: str = ""  # command sent on entering this step
     stuck: str = ""  # event text that means "abort and retry the load"
     deadline: float = 0.0
+    wait: float = 0.0  # s allowed for the event, set on entry
 
     def command(self, pkts: dict, client: GroundClient) -> None:
         """Send this step's entry command."""
@@ -269,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
         w.mark = len(log.events)
         w.due_at = time.monotonic() + GAP
         if next_stage in STEPS:
+            STEPS[next_stage].wait = wait
             STEPS[next_stage].deadline = time.monotonic() + wait
             STEPS[next_stage].command(pkts, client)
         elif next_stage == "start-wait":
@@ -362,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
                 if now >= step.deadline:
                     print(
                         f"{stage}: the spacecraft never said {' or '.join(step.words)!r} within "
-                        f"{STEP_WAIT:.0f} s - {step.refusal}"
+                        f"{step.wait:.0f} s - {step.refusal}"
                     )
                     w.stage = "stuck"
                 continue
@@ -572,8 +574,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         client.close()
 
-    if fails or w.stage == "stuck":
-        print(f"stage ended at {w.stage!r}; results failed: {len(fails)}")
+    if fails or w.stage != "done":
+        print(f"stage ended at {w.stage!r}, not 'done'; results failed: {len(fails)}")
         for line in fails:
             print(f"  - {line}")
         print("HOHMANN ATS CHECK FAILED")

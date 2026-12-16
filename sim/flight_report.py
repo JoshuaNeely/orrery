@@ -12,6 +12,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -148,7 +149,9 @@ def write_report(out: Path, payload: dict[str, Any]) -> Path:
     """Write report.json; written last, so its presence means collection finished."""
     out.mkdir(parents=True, exist_ok=True)
     side = out / "report.json"
-    side.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    staged = side.with_name(f".{side.name}.tmp")
+    staged.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(staged, side)
     return side
 
 

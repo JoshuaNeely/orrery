@@ -27,6 +27,7 @@ EID_NOOP = 21  # gs_tcp NOOP (not checked here)
 
 FCS_NOOP_FC = 0  # fcs_app.h: FC 0 NOOP
 FCS_ENABLE_FC = 1  # fcs_app.h: FC 1 ENABLE
+SEND_VCC_FC = 1  # gs_tcp.xml: request one GS_TCP_VCC_TLM packet
 SETTLE = 4.0  # wall seconds to wait for a response after a command
 
 
@@ -58,7 +59,6 @@ def main(argv: list[str] | None = None) -> int:
     gs_cmd: Packet = pkts["GS_TCP_CMD"]
     gs_resync: Packet = pkts["GS_TCP_RESYNC"]
     vcc_tlm: Packet = pkts["GS_TCP_VCC_TLM"]
-    SEND_VCC_FC = 1  # gs_tcp.xml: request one GS_TCP_VCC_TLM packet
 
     client = GroundClient(tlm_port=block.downlink, cmd_port=block.uplink)
     log = FrameLog(pkts)

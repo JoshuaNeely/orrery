@@ -7,13 +7,14 @@ with it, and that the truth target accepts no commands.
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import sys
 import time
 import urllib.error
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from sim.cosmos_api import login, rpc, wait_interface
 from sim.fleet import flight_interface, scenario_vehicles, truth_interface
@@ -26,13 +27,21 @@ SCENARIO = Path(
     or Path(__file__).resolve().parents[1] / "sim" / "scenarios" / "pair_ops.toml"
 )
 
-# With a camera, InitializeSimulation blocks until the renderer connects, delaying the first packet.
-FIRST_PACKET_S = 300.0 if load_fleet(SCENARIO).camera else 120.0
+
+@functools.cache
+def _fleet(path: Path) -> Any:  # noqa: ANN401 - bskforge config
+    """The scenario's bskforge config, loaded once per path."""
+    return load_fleet(path)
+
+
+def first_packet_s() -> float:
+    """Wait for the first packet; a camera delays it until the renderer connects."""
+    return 300.0 if _fleet(SCENARIO).camera else 120.0
 
 
 def opnav_camera_sky(name: str) -> str:
     """Skybox of the first camera mounted on this vehicle, or '' if it has no camera."""
-    config = load_fleet(SCENARIO)
+    config = _fleet(SCENARIO)
     for cam in config.camera:
         if cam.parent == name:
             return str(getattr(cam, "sky_box", "") or "")
@@ -44,7 +53,7 @@ def declared_omega_norm(name: str) -> float:
 
     Raises AssertionError if the vehicle or its initial ``omega_BN_B`` is missing.
     """
-    for sc in load_fleet(SCENARIO).spacecraft:
+    for sc in _fleet(SCENARIO).spacecraft:
         if sc.name != name:
             continue
         initial = getattr(getattr(sc, "attitude", None), "initial", None)
@@ -63,8 +72,9 @@ def fleet_rows(path: Path = SCENARIO) -> list[tuple[str, str, str, str, str]]:
     ]
 
 
-def truth_pair_rows() -> list[Part]:
-    """Implemented registry parts with a truth-pair check.
+@functools.cache
+def truth_pair_rows() -> tuple[Part, ...]:
+    """Implemented registry parts with a truth-pair check, loaded once.
 
     Raises NotImplementedError for a check kind this module cannot run.
     """
@@ -86,9 +96,7 @@ def truth_pair_rows() -> list[Part]:
         if executable:
             if ex.compare == "vector3":
                 executable = {"pos_sigma", "vel_sigma"} <= part.declared.keys()
-            elif ex.compare == "rotation_mrp":
-                executable = "angle_sigma" in part.declared and bool(ex.flight_pos and ex.truth_pos)
-            elif ex.compare == "los_angle":
+            elif ex.compare in {"rotation_mrp", "los_angle"}:
                 executable = "angle_sigma" in part.declared and bool(ex.flight_pos and ex.truth_pos)
             else:
                 executable = False
@@ -99,10 +107,7 @@ def truth_pair_rows() -> list[Part]:
                 f"ceiling={ex.ceiling}, epoch={ex.epoch}) - implement it here, never skip it"
             )
         rows.append(part)
-    return rows
-
-
-TRUTH_PAIR_ROWS = truth_pair_rows()
+    return tuple(rows)
 
 
 def _sigma(block: object, field: str, vehicle: str, part: str) -> float:
@@ -128,11 +133,11 @@ def declared_sigmas(
     Each row's ``declared`` map names the sensor-block fields holding the sigmas;
     ``None`` means the part is not installed on that vehicle.
     """
-    config = load_fleet(path)
+    config = _fleet(path)
     per_vehicle: dict[str, dict[str, tuple[float, ...] | None]] = {}
     for sc in config.spacecraft:
         per_part: dict[str, tuple[float, ...] | None] = {}
-        for row in TRUTH_PAIR_ROWS:
+        for row in truth_pair_rows():
             block = next((s for s in sc.sensors if s.type == row.bskforge_types[0]), None)
             if block is None and row.bskforge_types[0] == "camera":
                 # the camera is declared in a [[camera]] block, not in sensors
@@ -149,10 +154,6 @@ def declared_sigmas(
                 )
         per_vehicle[sc.name] = per_part
     return per_vehicle
-
-
-FLEET_ROWS = fleet_rows()
-SIGMAS = declared_sigmas()
 
 
 # Max time skew for a "strict" epoch pair; position is propagated by v*dt across it.
@@ -447,12 +448,12 @@ def check_vehicle(
 ) -> None:
     """Run every truth-boundary check for one vehicle."""
     for iface in (flight_iface, truth_iface):
-        row = wait_interface(token, timeout=FIRST_PACKET_S, name=iface)
+        row = wait_interface(token, timeout=first_packet_s(), name=iface)
         assert row[1] == "CONNECTED" and row[6] > 0, f"{iface} not streaming: {row}"
     print(f"[{name}] flight {flight_iface} + truth {truth_iface}: both CONNECTED, both streaming")
 
     # truth is streaming, finite, matches the declared rate and is orbit-scaled
-    t0 = wait_stream(token, truth, "TRUTH_STATE_TLM", FIRST_PACKET_S, f"{name} truth")
+    t0 = wait_stream(token, truth, "TRUTH_STATE_TLM", first_packet_s(), f"{name} truth")
     w_truth = omega_norm(t0)
     r_norm = sum(num(t0, f"R_BN_N_{a}") ** 2 for a in range(3)) ** 0.5
     declared_w = declared_omega_norm(name)
@@ -488,7 +489,7 @@ def check_vehicle(
         f"differ by {gap:.2e} rad/s - biased+noisy, same world"
     )
 
-    for row in TRUTH_PAIR_ROWS:
+    for row in truth_pair_rows():
         run_truth_pair(token, name, flight, truth, row, sigmas.get(row.name))
 
     # Confirm the uplink accepted the command before checking its physical effect.
@@ -554,14 +555,16 @@ def check_vehicle(
 def main() -> int:
     """Run the two-vehicle truth acceptance; returns process exit code."""
     token = login()
+    rows = fleet_rows()
+    sigmas = declared_sigmas()
     targets = cast("list[str]", rpc(token, "get_target_names"))
-    for _, flight, _, truth, _ in FLEET_ROWS:
+    for _, flight, _, truth, _ in rows:
         for t in (flight, truth):
             assert t in targets, f"{t} target not installed"
     print(f"targets installed: {len(targets)} (incl. all flight + truth pairs)")
 
-    for name, flight, flight_iface, truth, truth_iface in FLEET_ROWS:
-        check_vehicle(token, name, flight, flight_iface, truth, truth_iface, SIGMAS[name])
+    for name, flight, flight_iface, truth, truth_iface in rows:
+        check_vehicle(token, name, flight, flight_iface, truth, truth_iface, sigmas[name])
 
     print("TRUTH CHECK OK")
     return 0

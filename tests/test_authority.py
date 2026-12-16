@@ -102,6 +102,8 @@ def test_a_declared_controller_boots_in_charge_of_what_it_named(tmp_path: Path) 
         }, f"the deputy boots with {deputy.authority}"
         assert world.request_authority("chief", "nozzles", "onboard") == "no_hardware"
         assert chief.mode_stats["refused_no_hardware"] == 1
+        refusals = sum(v or 0 for k, v in chief.mode_stats.items() if k.startswith("refused_"))
+        assert refusals == 1, f"one refusal counted under several causes: {chief.mode_stats}"
         assert chief.mode_stats["handovers"] == 0, "a refused grant moved authority"
     finally:
         world.close()

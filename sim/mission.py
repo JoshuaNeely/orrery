@@ -753,7 +753,6 @@ def main(argv: list[str] | None = None) -> int:
     m = Mission(args.container, out, args.runtime)
     m.session()
     m.ensure_link()
-    wanted = [f.strip() for f in args.only.split(",") if f.strip()]
     print(f"\n=== ONE MISSION: one satellite, {len(FEATURES)} features, one report ===")
     for name, fn in FEATURES:
         if wanted and not any(w in name for w in wanted):

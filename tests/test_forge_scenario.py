@@ -93,7 +93,7 @@ def test_effector_runs_before_the_spacecraft_after_the_build_fix() -> None:
     (task,) = [t for t in scenario.sim.TaskList if t.Name == fz.DYNAMICS_TASK]
     tags = [model.ModelPtr.ModelTag for model in task.TaskData.TaskModels]
     ft = f"{scenario.name}_extFT"
-    assert tags.count(ft) >= 1
+    assert tags.count(ft) == 1, f"expected one {ft} registration: {tags}"
     assert tags.index(ft) < tags.index(scenario.name), (
         f"spacecraft integrates before the torque port updates: {tags}"
     )
@@ -254,15 +254,12 @@ def test_wheeled_sim_detumbles_through_the_wheels() -> None:
 
 
 def test_wheel_effector_runs_before_the_spacecraft() -> None:
-    """The wheel effector is registered twice, the first ahead of the spacecraft.
-
-    The duplicate UpdateState is safe only while it reads messages and assigns.
-    """
+    """The wheel effector is registered once, ahead of the spacecraft."""
     scenario = fz.ForgeScenario(ORRERY_TOML)
     (task,) = [t for t in scenario.sim.TaskList if t.Name == fz.DYNAMICS_TASK]
     tags = [model.ModelPtr.ModelTag for model in task.TaskData.TaskModels]
     rw = f"{scenario.name}_rwEff"
-    assert tags.count(rw) == 2, f"expected [lead, duplicate] registrations: {tags}"
+    assert tags.count(rw) == 1, f"expected one {rw} registration: {tags}"
     assert tags.index(rw) < tags.index(scenario.name), (
         f"spacecraft integrates before the wheel array updates: {tags}"
     )

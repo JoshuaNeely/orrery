@@ -6,6 +6,7 @@ part's wire meaning; bskforge's schema defines its physics type.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import tomllib
 from collections.abc import Iterable, Mapping
@@ -338,13 +339,20 @@ def declared_types_mask(
     return sum(1 << bit for bit, name in enumerate(order) if name in declared)
 
 
-def equipment_bit(name: str) -> int:
-    """The part's bit in the equipment mask (``frame_rows`` order)."""
-    names = [row.name for row in frame_rows(load_registry())]
+@functools.cache
+def _equipment_bit_names() -> tuple[str, ...]:
+    """Frame row names of the committed registry, in equipment-mask bit order."""
+    names = tuple(row.name for row in frame_rows(load_registry()))
     if len(names) > EQUIPMENT_BIT_CAPACITY:
         raise ValueError(
             f"{len(names)} frame rows exceed the {EQUIPMENT_BIT_CAPACITY}-bit equipment mask"
         )
+    return names
+
+
+def equipment_bit(name: str) -> int:
+    """The part's bit in the equipment mask (``frame_rows`` order)."""
+    names = _equipment_bit_names()
     if name not in names:
         raise ValueError(
             f"{name}: no equipment bit (a row must be implemented with consumer=bsk_link)"

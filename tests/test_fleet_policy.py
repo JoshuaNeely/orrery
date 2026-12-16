@@ -7,6 +7,7 @@ its error explains the allowed route. bskforge tests the audit itself
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -148,3 +149,20 @@ writeToDynamics = true
     )
     with pytest.raises(FleetPolicyError):
         declared_sigmas(path)
+
+
+def test_truth_checks_imports_without_reading_the_scenario(tmp_path: Path) -> None:
+    """Importing sim.truth_checks reads no scenario, so a missing one fails only when used."""
+    import subprocess
+    import sys
+
+    missing = tmp_path / "absent.toml"
+    done = subprocess.run(
+        [sys.executable, "-c", "import sim.truth_checks"],
+        env={**os.environ, "ORRERY_SCENARIO": str(missing)},
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=Path(__file__).resolve().parent.parent,
+    )
+    assert done.returncode == 0, f"import read {missing}: {done.stderr[-400:]}"

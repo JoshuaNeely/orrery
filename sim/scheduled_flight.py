@@ -127,6 +127,7 @@ class Sequence:
     stage: str = "idle"  # see SEQUENCE below; ends at "live" or "stuck"
     due_at: float = math.inf
     deadline: float = math.inf
+    wait: float = math.inf  # s allowed for the current stage's event
     mark: int = 0
     starts: int = 0  # START_ATS commands sent, including refused ones
     refusals: int = 0  # STARTs refused because the table was not yet active
@@ -213,6 +214,7 @@ def go(log: FrameLog, lad: Sequence, stage: str, now: float, gap: float, wait: f
     lad.stage = stage
     lad.due_at = now + gap
     lad.deadline = now + gap + wait
+    lad.wait = wait
     lad.mark = len(log.evs_events)
 
 
@@ -367,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
                 elif now >= lad.deadline:
                     print(
                         f"{lad.stage}: the spacecraft never said {' or '.join(step.words)!r} "
-                        f"within {STEP_WAIT:.0f} s - {step.refusal}"
+                        f"within {lad.wait:.0f} s - {step.refusal}"
                     )
                     lad.stage = "stuck"
 

@@ -412,39 +412,40 @@ class LockstepDriver:
                 except zmq.Again:  # pragma: no cover - poll said readable
                     break
 
-    def _await_subscribers(self, timeout_s: float = SUBSCRIBER_WAIT_S) -> bool:
-        """Wait until each channel's sensor socket has accepted a peer connection.
+    def _await_subscribers(self, timeout_s: float = SUBSCRIBER_WAIT_S) -> list[str]:
+        """Wait up to ``timeout_s`` for every sensor socket to accept a peer.
 
         Re-sending cannot reach an FSW that connected before the socket was bound, so
-        the first tick waits for a real accepted connection. A timeout prints a warning
-        and returns False; the barrier then raises if no ack arrives.
+        the first tick waits for a real accepted connection. Returns the names of the
+        channels no peer dialed; the barrier then raises if their ack never arrives.
         """
-        for ch in self.channels:
-            sensor = ch.sockets.get("sensor")
-            if sensor is None:
-                continue
-            endpoint = f"inproc://orrery-peer-check-{id(ch)}"
-            monitor = sensor.get_monitor_socket(events=zmq.EVENT_ACCEPTED, addr=endpoint)
+        monitors: dict[zmq.Socket, tuple[str, zmq.Socket]] = {}
+        poller = zmq.Poller()
+        try:
+            for ch in self.channels:
+                sensor = ch.sockets.get("sensor")
+                if sensor is None:
+                    continue
+                endpoint = f"inproc://orrery-peer-check-{id(ch)}"
+                monitor = sensor.get_monitor_socket(events=zmq.EVENT_ACCEPTED, addr=endpoint)
+                monitors[monitor] = (ch.name, sensor)
+                poller.register(monitor, zmq.POLLIN)
+            waiting = set(monitors)
             deadline = time.monotonic() + timeout_s
-            accepted = False
-            try:
-                while time.monotonic() < deadline:
-                    if monitor.poll(250, zmq.POLLIN):
-                        monitor.recv()
-                        accepted = True
-                        break
-            finally:
+            while waiting:
+                left_ms = int((deadline - time.monotonic()) * 1000)
+                if left_ms <= 0:
+                    break
+                for monitor, _ in poller.poll(min(250, left_ms)):
+                    monitor.recv_multipart()
+                    if monitor in waiting:
+                        waiting.discard(monitor)
+                        poller.unregister(monitor)
+            return [name for monitor, (name, _) in monitors.items() if monitor in waiting]
+        finally:
+            for monitor, (_, sensor) in monitors.items():
                 sensor.disable_monitor()
                 monitor.close()
-            if accepted:
-                continue
-            print(
-                f"WAIT TIMEOUT: no live peer dialed channel {ch.name} within {timeout_s:g}s"
-                " - the barrier may stall on frame 1 (spacecraft down? port squatted?)",
-                flush=True,
-            )
-            return False
-        return True
 
     def _awake_now(self) -> float:
         """Return monotonic time minus any gap longer than ``_freeze_jump_s`` (a pause)."""
@@ -552,17 +553,21 @@ class LockstepDriver:
             # while the FSW boots. Tests set ORRERY_FIRST_TICK_WAIT_S=0.
             wait_s = float(os.environ.get("ORRERY_FIRST_TICK_WAIT_S", SUBSCRIBER_WAIT_S))
             if wait_s > 0:
-                self._await_subscribers(wait_s)
+                silent = self._await_subscribers(wait_s)
+                if silent:
+                    print(
+                        f"WAIT TIMEOUT: no live peer dialed channel(s) {', '.join(silent)} "
+                        f"within {wait_s:g}s - the barrier may stall on frame 1 "
+                        "(spacecraft down? port squatted?)",
+                        flush=True,
+                    )
             self._link_ready = True
-        samples: list[tuple[LockstepChannel, np.ndarray, bytes]] = []
-        for ch in self.channels:
-            omega_meas = np.asarray(ch.gyro(), dtype=float)
-            samples.append((ch, omega_meas, b""))
+        samples = [(ch, np.asarray(ch.gyro(), dtype=float)) for ch in self.channels]
         self.frame += 1
         sim_time_s = self.sim_time_s
 
         published: list[tuple[LockstepChannel, np.ndarray, bytes]] = []
-        for ch, omega_meas, _ in samples:
+        for ch, omega_meas in samples:
             sensor_bytes = b""
             if ch.sockets:
                 if ch.equipment_provider is not None:

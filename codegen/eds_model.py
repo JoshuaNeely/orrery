@@ -397,11 +397,8 @@ class Eds:
             if tag in ("Entry", "LengthEntry"):
                 ref = entry.get("type", "")
                 sub = entry.get("name", "") or ref.rsplit("/", 1)[-1]
-                try:
-                    leaves = self.leaf(ref, f"{prefix}.{sub}", depth + 1, owner)
-                except UnknownType:
-                    # An unsized entry would misalign later fields; the caller skips the packet.
-                    raise
+                # An UnknownType propagates: an unsized entry would misalign later fields.
+                leaves = self.leaf(ref, f"{prefix}.{sub}", depth + 1, owner)
                 # arraySize repeats the entry's type.
                 count = self.constants.expand_to_int(entry.get("arraySize", "1"))
                 if count > 1:

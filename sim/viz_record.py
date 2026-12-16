@@ -207,10 +207,14 @@ def _classic_walk(buf: bytes, frames: list[Frame]) -> None:
         i = end
 
 
+#: Envelope header leads ``0a <ln> 08`` for 1-, 2- and 3-byte sequence varints.
+_ENVELOPE_LEADS = (b"\x0a\x0b\x08", b"\x0a\x0c\x08", b"\x0a\x0d\x08")
+
+
 def _envelope_anchors(buf: bytes) -> list[int]:
     """Offsets of decodable envelope headers ``0a <ln> 08 <seq varint> 11 <ns double>``."""
     out: list[int] = []
-    for pat in (b"\x0a\x0b\x08", b"\x0a\x0c\x08", b"\x0a\x0d\x08"):
+    for pat in _ENVELOPE_LEADS:
         start = 0
         while True:
             p = buf.find(pat, start)
@@ -223,7 +227,7 @@ def _envelope_anchors(buf: bytes) -> list[int]:
                 continue
             try:
                 _, k = _varint(buf, p + 3)
-            except Exception:
+            except ValueError:
                 continue
             if k != tag2:  # the sequence varint must end exactly at the 0x11 tag
                 continue
@@ -262,7 +266,7 @@ def _read_anchored_frames(buf: bytes, anchors: list[int]) -> list[Frame]:
                     j = j2 + 4
                 else:
                     break  # unparseable remainder of the block
-        except Exception:
+        except (ValueError, struct.error, IndexError):
             pass  # trailing bytes end the block; the envelope is already parsed
         if seq >= 0 and time_ns >= 0.0:
             frames.append(Frame(seq=seq, time_ns=time_ns, states=states))
@@ -270,8 +274,6 @@ def _read_anchored_frames(buf: bytes, anchors: list[int]) -> list[Frame]:
 
 
 # -------------------------------------------------------------------------- repair
-
-_ENVELOPE_LEADS = (b"\x0a\x0b\x08", b"\x0a\x0c\x08", b"\x0a\x0d\x08")
 
 
 def _envelope_lead(buf: bytes, start: int) -> tuple[int, float] | None:

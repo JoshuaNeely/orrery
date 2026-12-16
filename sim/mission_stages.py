@@ -162,11 +162,24 @@ def f_attitude(m: Mission) -> None:
     )
 
 
+#: FCS commands in the scheduled sequence: a NOOP and a SET_GAIN.
+SEQUENCE_FCS_COMMANDS = 2
+
+
+def sequence_commands(before: int, after: int, ground_noops: int) -> int:
+    """FCS commands the sequence ran: the counter delta minus the ground's own NOOPs.
+
+    The counter is a wrapping uint8, as FCS HK reports it.
+    """
+    return (after - before) % 256 - ground_noops
+
+
 def f_scheduled_actions(m: Mission) -> None:
     """Upload an ATS table over CFDP, start it, and check its commands execute unattended.
 
     Passes when the table loads, validates, activates and starts, the fcs command counter
-    moves, and FSW reports the scheduled gain. A
+    moves by both sequence commands beyond the ground's own polls, and FSW reports the
+    scheduled gain. A
     calibration upload with already-expired entries first measures how many frames an
     upload takes, so the real entries are scheduled after the table arrives. Times are
     in simulation frames, which FSW MET follows.
@@ -268,7 +281,7 @@ def f_scheduled_actions(m: Mission) -> None:
         )
         # Wait for the ATS to finish before reading the counters.
         m.wait_event(2 * ATS_FIRE_GRACE_S + 15.0, "Execution Completed")
-        m.ask_hk()
+        m.ask_hk()  # its FCS NOOP lands before `counted` is read
         m.watch_telemetry(5)
         counted = m.fcs_count()
         counted_ats = m.ats_count()
@@ -276,7 +289,7 @@ def f_scheduled_actions(m: Mission) -> None:
         m.ask_hk()  # the only ground command in this window
         m.watch_telemetry(6)
         if before_fcs is not None and counted is not None:
-            moved_by = counted - before_fcs
+            moved_by = sequence_commands(before_fcs, counted, ground_noops=1)
         if before_ats is not None and counted_ats is not None:
             ats_by = counted_ats - before_ats
         gain_rows = [g for _f, g in measured(m) if fits(g, SCHEDULED_KP)]
@@ -288,7 +301,7 @@ def f_scheduled_actions(m: Mission) -> None:
         bool(landed)
         and len(step_words) == 4
         and all("ok" in w for w in step_words)
-        and moved_by >= 1
+        and moved_by >= SEQUENCE_FCS_COMMANDS
         and bool(sequence_words)
     )
     image_bytes = len(build(noop_at, gain_at, m.log.max_frame))
@@ -304,13 +317,14 @@ def f_scheduled_actions(m: Mission) -> None:
         f"steps {' '.join(step_words)}; entries {noop_at:.0f} and {gain_at:.0f} "
         f"(scheduled from frame {base}, chain cost {chain_cost} frames, calibrated "
         f"{cal_cost}), "
-        f"ground silent except one poll: FCS took {moved_by} more commands, {report}, "
+        f"ground silent except its polls: FCS took {moved_by} commands from the sequence, "
+        f"{report}, "
         f"spacecraft said "
         f"{sequence_words[-1] if sequence_words else skipped or 'nothing about the gain'}"
         f"; {len(gain_rows)} frames also ran the sequence's gain {say_kp(SCHEDULED_KP)}",
         ""
         if result_ok
-        else f"landed={bool(landed)} steps={step_words} counter_moved={moved_by} "
+        else f"landed={bool(landed)} steps={step_words} "
         f"narrated={bool(sequence_words)} ran={ran} fcs_moved={moved_by} "
         f"ats_moved={'unread' if ats_by is None else ats_by} "
         f"scheduled_from={base} "
