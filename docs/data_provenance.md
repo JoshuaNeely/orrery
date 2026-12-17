@@ -8,7 +8,7 @@ a test, the test is right and this page needs fixing.
 | | Onboard knowledge | Truth |
 | --- | --- | --- |
 | Producer | Basilisk *sensors* (biased, noisy) decoded by cFS `bsk_link` | Basilisk *navigator state*, straight from the simulation |
-| Path | simulation → ZMQ link (`:5580+20N`) → cFS bus → `gs_tcp` telemetry (`:5050+2N`) | simulation → ZMQ truth (`:5590+20N`) → truth gateway → TCP (`:5150+2N`) |
+| Path | simulation → ZMQ link (`:5580+20N`) → cFS bus → `gs_tcp` (`:5400+2N`) → link emulator → TCP (`:5050+2N`) | simulation → ZMQ truth (`:5590+20N`) → truth gateway → TCP (`:5150+2N`) |
 | COSMOS targets | `SAT_*` | `TRUTH_*` |
 | Packets | CCSDS, cFS-stamped, defined by EDS and TopicId | EDS `BSK_LINK/TruthState` under a 4-byte ground header |
 | Commandable | yes (uplink `:5051+2N`) | **no: no command definitions exist** |
@@ -17,9 +17,11 @@ a test, the test is right and this page needs fixing.
 flowchart LR
   SIM["Basilisk simulation"]
   SIM -- "sensor messages<br/>bias + noise applied" --> BL["bsk_link → cFS bus<br/>(flight software decodes)"]
-  BL --> TLM["gs_tcp telemetry :5050+2N<br/>outbound only"]
-  TLM --> SAT["SAT_* target<br/>= knowledge"]
-  GND["ground commands"] -- "uplink :5051+2N<br/>the only inbound path" --> BL
+  BL --> TLM["gs_tcp telemetry :5400+2N<br/>outbound only"]
+  TLM --> LINK["link emulator<br/>passes frames in contact"]
+  LINK -- ":5050+2N" --> SAT["SAT_* target<br/>= knowledge"]
+  GND["ground commands"] -- "uplink :5051+2N<br/>the only inbound path" --> LINK
+  LINK -- ":5401+2N" --> BL
   SIM -- "navigator state,<br/>unmodified" --> GW["truth gateway<br/>:5590+20N → :5150+2N"]
   GW --> TRT["TRUTH_* target<br/>= truth"]
 ```
@@ -36,15 +38,18 @@ writes to the truth port and expects the refusal to be logged.
 | Actuator and environment bundle | `BSK_LINK_ONBOARD_STATE_TLM`, `OBC_HK_TLM` | the simulation's device messages each tick, mirrored by `obc_hk` | the FCS supervisor; counts against producers |
 | **Sensor readings** | `BSK_LINK_NAV_STATE_TLM` (0x08CF), `BSK_LINK_ATTITUDE_STATE_TLM` (0x08D0) | modelled instruments (`gpsReceiver`, `starTracker`), seeded, with the sigmas the scenario declares | must differ from truth at device scale and agree within bounds |
 | **Fuel tank state** | `BSK_LINK_FUEL_STATE_TLM` (0x08D8) | the simulation's `FuelTank` output message each tick, the same value truth reports. No app subscribes: the spacecraft has no fuel sensor | identical to the TRUTH rows; starved and throttled tick counts included; no tank means no frame |
-| **Ground contact** | `BSK_LINK_CONTACT_STATE_TLM` (0x08DA) | one Basilisk `groundLocation` per referenced `[[ground_station]]`, sampled each tick and combined per spacecraft (visible if any station sees it). With a `[[spacecraft.link]]`, the best station's `LinkBudget` adds `CNR_DB`, `MARGIN_DB` (against the declared floor, which is not transmitted), `RX_POWER_DBW`, `FSPL_DB`, and `DARK_CODE` (LINK / BELOW HORIZON / BELOW MARGIN). Not hardware: no bskforge type, no subscriber | computed every tick in and out of contact; no station means no frame; a station without a link sends zeros in the RF fields (Basilisk's "no RF declared" value). `NaN` is never sent, because the two streams are compared for equality |
+| **Transponder** | `BSK_LINK_TRANSPONDER_STATE_TLM` (0x08DA) | what the spacecraft's receiver observes of the uplink, from the world's access result for the referenced `[[ground_station]]`s: `CARRIER_LOCK`, `RECEIVER_STATE` (NO SIGNAL below the horizon, ACQUIRING above it but under the CNR floor, LOCKED in contact), `CNR_EST_DB` (the link budget's CNR, 0 with no signal, plus seeded noise of 0.5 dB) and `LOCK_COUNT`. No bskforge type, no subscriber yet | no station means no frame; lock follows the access result, not the instructor's link mode |
 | **Power** | `BSK_LINK_POWER_STATE_TLM` (0x08DC) | the Basilisk power modules' outputs each tick (battery `batPowerOutMsg`, panel and load `nodePowerOutMsg`) for a spacecraft with `[spacecraft.power]`; loads plus array sum to the battery net | Basilisk's sign convention (loads negative); before the first step the level is the declared capacity and initial charge; no power section means no frame; no subscriber, and digests are unchanged with or without the section |
-| **Link state** (ground only) | `LINK_STATE_TLM` (truth stream id 3, `BSK_LINK/LinkState`) | produced by the **truth gateway**: whether contact is forced, which source set it (default, boot env, flag file), the last contact state seen, rows seen, frames suppressed | sent only while the link is up, so it is absent during a blackout. Under `force-link` it shows `FORCE-LINK` while `LAST_VISIBLE` still shows `OUT OF CONTACT` |
+| **Ground contact** (ground only) | `CONTACT_STATE_TLM` (truth stream id 2, `BSK_LINK/ContactState`) | one Basilisk `groundLocation` per referenced `[[ground_station]]`, sampled each tick and combined per spacecraft (visible if any station sees it). With a `[[spacecraft.link]]`, the best station's `LinkBudget` adds `CNR_DB`, `MARGIN_DB` (against the declared floor), `RX_POWER_DBW`, `FSPL_DB`, and `DARK_CODE` (LINK / BELOW HORIZON / BELOW MARGIN) | computed every tick in and out of contact; no station means no row; a station without a link sends zeros in the RF fields. `NaN` is never sent |
+| **Link state** (ground only) | `LINK_STATE_TLM` (truth stream id 3, `BSK_LINK/LinkState`) | produced by the **link emulator**: the instructor mode, the access result it follows, whether the uplink and downlink are open, and frames passed and dropped each way | sent every tick, and about twice a second for a spacecraft without a station |
 
-The contact state also **controls both links**: `gs_tcp` and the truth gateway
-stop telemetry and refuse uplink while the spacecraft is out of contact,
-logging to the mission console and nothing onboard. It is the only packet field
-either bridge reads. The bypass is a flag file written by
-`python -m control contact`, not a command, because uplink is what is blocked.
+The access result **controls the space link**, on the ground: the link emulator
+between COSMOS and `gs_tcp` passes whole frames only while the link is open and
+drops them otherwise, at the granularity of a tick. The spacecraft is not told;
+it sees only its transponder. Instructor modes (`force-link`, `outage`,
+`uplink-loss`, `downlink-loss`) are set with `python -m control contact`, not a
+command, because the uplink may be what is closed. The truth stream is never
+gated.
 
 Each sensor reading is a row in `registry/parts.toml` (container, MsgId, event
 id, check). Its acceptance bound is read from the scenario block that built the

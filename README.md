@@ -52,13 +52,14 @@ starts processes inside them ([docs/architecture.md](docs/architecture.md)):
 | `firmware` | builds each spacecraft's cFS firmware on request and keeps it by stamp |
 | `fsw-<i>` | a flight computer: runs one cFS core per flight slot it owns |
 | `world` | the Basilisk world and the truth gateways |
+| `link` | one ground link emulator per spacecraft: the space link between COSMOS and `gs_tcp`, on the ground ports |
 | `render` | scryer, for scenarios with `[[camera]]` |
 
 A run goes: **plan** (each spacecraft's slot, ports, app list, startup table
 and the scenario's store header), **firmware** (the firmware service builds
 what its store does not already hold, stamped by a hash of the flight-software
-source plus those generated inputs), **boot** (renderer, world, then each core
-on its own build, startup table and ports), **fly**, and **finish** (the world
+source plus those generated inputs), **boot** (renderer, link emulators, world,
+then each core on its own build, startup table and ports), **fly**, and **finish** (the world
 log, report and camera frames become a flight record in `control`'s volume).
 
 Spacecraft *n* in block order flies in slot *n*. `fsw-<i>` owns slots
@@ -117,39 +118,47 @@ build, and an end-to-end mission (`scripts/mission.sh`, about five minutes).
 **Truth never passes through cFS.** Simulation truth goes world → truth
 gateway (`sim/truth_gateway.py`) → COSMOS target `TRUTH_<vehicle>`. Spacecraft
 knowledge goes noisy sensors → `bsk_link` → cFS bus → flight software →
-`gs_tcp` → COSMOS target `SAT_<vehicle>`. The telemetry socket is outbound only:
+`gs_tcp` → link emulator → COSMOS target `SAT_<vehicle>`. The telemetry socket is outbound only:
 inbound bytes are counted, refused and logged. See
 [docs/data_provenance.md](docs/data_provenance.md).
 
-**Ground contact.** A spacecraft that references a `[[ground_station]]` has its
-link gated by that station's horizon, and, with a `[[spacecraft.link]]`, by
-Basilisk's `LinkBudget` margin. Out of contact, `gs_tcp` sends no telemetry and
-refuses uplink, and the flight software is not told. The truth stream keeps
-reporting contact state. `python -m control contact <vehicle|all>
-<enforce|force-link>` bypasses contact with a flag file re-read about once a
-second; every run starts enforcing, and COSMOS shows the state as
-`LINK_STATE_TLM` on the truth target. A spacecraft with no station is always in contact. The
-horizon cycle is not covered by a live check, only by offline tests.
+**Ground contact.** The space link lives on the ground. COSMOS connects to the
+`link` service, whose emulator for each spacecraft passes whole CCSDS frames to
+and from that spacecraft's `gs_tcp` only while the link is open, and drops them
+otherwise; nothing is queued. A spacecraft that references a `[[ground_station]]`
+is in contact while that station's horizon, and with a `[[spacecraft.link]]`
+Basilisk's `LinkBudget` margin, allow; the world sends that result every tick and
+the emulator applies it at the tick. A spacecraft with no station is always in
+contact. `python -m control contact <vehicle|all>
+<enforce|force-link|outage|uplink-loss|downlink-loss>` sets the instructor mode,
+applied at the next tick; every run starts in `enforce`. The truth stream is
+never gated: it carries the access result (`CONTACT_STATE_TLM`) and the
+emulator's state (`LINK_STATE_TLM`) through every outage. The flight software
+sees only its transponder (`BSK_LINK_TRANSPONDER_STATE_TLM`: carrier lock, a
+noisy CNR estimate, receiver state).
 
 **Downlink traffic.** `[[downlinks]]` queues data on a station link and drains
 it only while the station is in view. `BSK_LINK/DownlinkState` reports the
 request, delivered rate, queued bits and cumulative counters. The flight
-software sees neither the queue nor the contact state.
+software sees neither the queue nor the access result.
 `sim/scenarios/downlink_probe.toml` tests this offline.
 
 Ports for the spacecraft in slot 0; slot *N* adds `2N` to the ground ports and
-`20N` to the link ports (`sim/fleet.py`). The ground and truth ports are
-published on the host; the rest stay on the services' network.
+`20N` to the link ports (`sim/fleet.py`). The ground ports (on the
+`link` service) and truth ports are published on the host; the rest stay on the
+services' network.
 
 | Port | Side | What |
 | --- | --- | --- |
-| `5050` | TCP (cFS → ground) | `gs_tcp` telemetry; inbound bytes refused; silent out of contact |
-| `5051` | TCP (ground → cFS) | `gs_tcp` commands; refused out of contact |
+| `5050` | TCP (cFS → ground) | telemetry from the link emulator; inbound bytes discarded; frames dropped while the downlink is closed |
+| `5051` | TCP (ground → cFS) | commands to the link emulator; frames dropped while the uplink is closed |
+| `5400` / `5401` | TCP (link ↔ cFS) | `gs_tcp` downlink and uplink on the flight computer, reached only by the link emulator |
+| `5592` | ZMQ PUB (link → ground) | link emulator state → truth gateway → `LINK_STATE_TLM` |
 | `5580` | ZMQ PUB (sim → cFS) | sensor frames (EDS-encoded, biased and noisy) |
 | `5581` | ZMQ PULL (cFS → sim) | effector commands into the simulation (`bsk_link`): wheel torques, burns |
 | `5590` | ZMQ PUB (sim → ground) | truth state → truth gateway → `TRUTH_<vehicle>` |
 | `5591` | ZMQ PUB (sim) | echo of the applied torque, frame-matched |
-| `5150` | TCP (ground) | truth gateway server: telemetry only, inbound refused; carries state, contact state and link state; silent out of contact |
+| `5150` | TCP (ground) | truth gateway server: telemetry only, inbound refused; carries state, contact state and link state; never gated |
 | `5556` | TCP (sim ↔ renderer) | vizInterface scene socket: scryer binds, the world connects and receives rendered camera views |
 | `2900` | HTTP | COSMOS web UI and JSON-RPC API |
 
@@ -159,6 +168,7 @@ flowchart LR
   VEH["spacecraft: cFS flight software<br/>+ bsk_link"]
   REND["scryer renderer"]
   GW["truth gateway"]
+  LINK["link emulator"]
   subgraph GS["COSMOS ground station"]
     SAT["SAT_&lt;vehicle&gt;<br/>what the spacecraft knows"]
     TRT["TRUTH_&lt;vehicle&gt;<br/>simulation truth"]
@@ -166,8 +176,9 @@ flowchart LR
   WORLD -- "sensors :5580, biased + noisy" --> VEH
   WORLD -- "scene state :5556" --> REND
   WORLD -- "truth :5590" --> GW -- ":5150, COSMOS connects" --> TRT
-  VEH -- "telemetry :5050" --> SAT
-  SAT -. "commands :5051" .-> VEH
+  VEH -- "telemetry :5400" --> LINK -- ":5050, in contact" --> SAT
+  SAT -. "commands :5051" .-> LINK -. ":5401, in contact" .-> VEH
+  WORLD -- "access, every tick" --> LINK
   VEH -- "effector commands :5581" --> WORLD
   REND -- "rendered camera views" --> WORLD
 ```
@@ -222,7 +233,7 @@ type.
 
 | Path | Contents |
 | --- | --- |
-| `sim/` | Basilisk simulation and lockstep loop: `forge_scenario/` builds the world from `scenarios/*.toml`, `lockstep.py` is the tick barrier and contact link, `truth_gateway.py` serves truth per spacecraft |
+| `sim/` | Basilisk simulation and lockstep loop: `forge_scenario/` builds the world from `scenarios/*.toml`, `lockstep.py` is the tick barrier, `truth_gateway.py` serves truth and `link_emulator.py` the space link per spacecraft |
 | `sim/scenarios/` | example scenarios: `pair_ops.toml` (two spacecraft), `chief.toml` (one), `burn.toml`, `fuel.toml`, `hohmann.toml` (thrust and fuel), and more |
 | `cfs_mission/` | cFS mission: orrery apps (`fcs`, `bsk_link`, `gs_tcp`, …), mission defs, and config for unmodified upstream apps (`sc`, `cf`, `sch_lab`); the cFS core is fetched to `cfs.lock`'s pin |
 | `registry/` | `parts.toml` (parts: byte layout, identity, required app, acceptance check) and `apps.toml` (apps cFE can start) |
@@ -230,7 +241,7 @@ type.
 | `edslink/` | the mission EDS compiled to an EdsLib runtime database and Python binding |
 | `cosmos_plugin/` | the COSMOS plugin: `SAT_<vehicle>` and `TRUTH_<vehicle>` targets, screens, interfaces |
 | `control/` | the control service and its terminal client (`python -m control`) |
-| `services/` | the agents inside the firmware, flight-computer, world and render services |
+| `services/` | the agents inside the firmware, flight-computer, world, link and render services |
 | `console/` | the web console (FastAPI backend, Vue app in `console/web`) |
 | `scripts/` | `cosmos_stack.sh`, `mission.sh` (end-to-end check), `verify.sh` (all checks) |
 | `docs/` | [architecture](docs/architecture.md), [your first mission](docs/your_first_mission.md), [adding a scenario](docs/adding_a_scenario.md), [adding a sensor](docs/adding_a_sensor.md), [adding a spacecraft](docs/adding_a_spacecraft.md), [what the scenario decides](docs/what_the_scenario_rules.md), [data provenance](docs/data_provenance.md), and `ICD.xlsx` (generated interface control document) |

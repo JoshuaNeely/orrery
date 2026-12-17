@@ -11,13 +11,17 @@ Docker or Kubernetes API.
                              ▼                   ▼
                       ┌────────────── control ──────────────┐
                       │ runs: plan → firmware → boot → fly  │
-                      └──┬──────────┬───────────┬───────────┘
-                 HTTP    │          │           │
-              ┌──────────▼─┐ ┌──────▼─────┐ ┌───▼────────────┐ ┌────────┐
-              │ firmware   │ │ fsw-0..N   │ │ world          │ │ render │
-              │ builder    │ │ cFS cores  │ │ Basilisk +     │ │ scryer │
-              │ + store    │ │ (K slots)  │ │ truth gateways │ │        │
-              └────────────┘ └────────────┘ └────────────────┘ └────────┘
+                      └──┬──────────┬──────────┬──────────┬─┘
+                 HTTP    │          │          │          │
+              ┌──────────▼─┐ ┌──────▼─────┐ ┌──▼───────┐ ┌▼───────────────┐ ┌────────┐
+              │ firmware   │ │ fsw-0..N   │ │ link     │ │ world          │ │ render │
+              │ builder    │ │ cFS cores  │ │ ground   │ │ Basilisk +     │ │ scryer │
+              │ + store    │ │ (K slots)  │ │ link     │ │ truth gateways │ │        │
+              └────────────┘ └────────────┘ └──────────┘ └────────────────┘ └────────┘
+
+     COSMOS ── ground ports ──▶ link ── radio ports ──▶ fsw-<i> (gs_tcp)
+                                 ▲
+                       world ────┘ access result, every tick
 ```
 
 ## Services
@@ -29,6 +33,7 @@ Docker or Kubernetes API.
 | `firmware` | `orrery-firmware` | Builds a spacecraft's flight software from generated inputs and serves the result by provenance stamp. |
 | `fsw-<i>` | `orrery-fsw` | A flight computer. Hosts up to `ORRERY_FSW_SLOTS` cFS cores, each in its own workspace. |
 | `world` | `orrery-app` | Runs the Basilisk world for a run, and one truth gateway per spacecraft. |
+| `link` | `orrery-app` | Runs one ground link emulator per spacecraft (`sim/link_emulator.py`): the space link between COSMOS and the spacecraft's `gs_tcp`, open or closed per tick from the world's access result and the instructor's link mode. |
 | `render` | `orrery-render` | Runs scryer for runs with cameras; restarted per run. |
 
 Every service except `console` and `control` runs an agent (`services/`): a
@@ -67,9 +72,20 @@ A new workspace per run is what empties the onboard store between flights.
 
 ## Networking
 
-Services find each other by name (`world`, `render`, `fsw-0`, …). The world binds
+Services find each other by name (`world`, `link`, `render`, `fsw-0`, …). The world binds
 each spacecraft's simulation link; a slot's core connects to `tcp://world:<port>`.
-Ground ports are published to the host, so COSMOS connects as it always has.
+
+The `link` service publishes every slot's ground ports (downlink 5050+2n, uplink
+5051+2n) to the host, so COSMOS connects as it always has. Each emulator dials its
+spacecraft's `gs_tcp` on the radio ports (5400+2n, 5401+2n) of the flight computer
+that hosts the slot, which are not published. It reads the world's access result
+from the truth channel (`tcp://world:5590+20n`) once per tick and publishes its own
+state (`5592+20n`), which the truth gateway relays as `LINK_STATE_TLM`. A frame is
+judged when it is complete, by the state of the newest tick the emulator has read;
+out of contact it is dropped, never queued. `python -m control contact <vehicle>
+<mode>` sets the link mode (`enforce`, `force-link`, `outage`, `uplink-loss`,
+`downlink-loss`) on the link service; it takes effect at the next tick. Only
+slot 0's CFDP port (5060) is published by `fsw-0` directly.
 
 ## A run
 
@@ -77,9 +93,9 @@ Ground ports are published to the host, so COSMOS connects as it always has.
    than exist, and derives each spacecraft's app list, store sizes, startup table
    and ports.
 2. **Firmware.** `control` requests each spacecraft's build from `firmware`.
-3. **Boot.** `control` starts `render` (cameras only), then `world`, then every
-   spacecraft's core in its slot, and waits until each core reports its scenario
-   startup table.
+3. **Boot.** `control` starts `render` (cameras only), then the run's link
+   emulators, then `world`, then every spacecraft's core in its slot, and waits
+   until each core reports its scenario startup table.
 4. **Fly.** `control` watches every process. A process that exits early fails the
    run.
 5. **Finish.** The world ends at its duration, or at its next tick after a stop.
@@ -118,5 +134,5 @@ workspace, so the onboard store and the CDS survive it.
 
 Each service maps to a Deployment and a Service; the flight computers map to a
 StatefulSet, whose pod ordinal is the `fsw-<i>` index (`ORRERY_FSW_INDEX` falls
-back to the hostname's ordinal). Ground ports need a Service per slot range.
+back to the hostname's ordinal). The ground ports are the `link` Service's.
 No volume is shared between pods.
