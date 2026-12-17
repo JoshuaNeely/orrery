@@ -236,7 +236,7 @@ def render_fault_protection(rules: Sequence[fp.Rule] | None, safe_mode: int) -> 
         for row in _per_line(["ORRERY_LC_AP_UNUSED"] * (fp.LC_MAX_ACTIONPOINTS - len(ap)), 4)
     ]
     lines += ["", "", "/* SC RTS images: 1 and 2 at boot, 3 and 4 the fault responses. */"]
-    for number, image in fp.rts_images().items():
+    for number, image in fp.rts_images(protected=bool(rules)).items():
         body = ", ".join(f"0x{b:02X}u" for b in image)
         lines.append(f"#define ORRERY_SC_RTS{number}_BYTES {{{body}}}")
     lines.append("")

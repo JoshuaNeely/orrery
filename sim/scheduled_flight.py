@@ -458,21 +458,15 @@ def _verify(
     if not bad_refused:
         return "the malformed ATS table was never refused by SC (no verify error event)"
 
-    # SC's boot-time RTS autostart rejection can land after the first HK packet, so it
-    # is counted from EVS rather than assumed into the baseline.
     base = sc_base.cmd if sc_base else 0
     if sc_last.cmd - base != 1:
         return f"SC CmdCtr delta {sc_last.cmd - base}: expected 1 (START_ATS)"
     base_err = sc_base.err if sc_base else 0
-    boot_refusals = sum(
-        1 for app, _eid, text in log.evs_events if app == "SC" and "Rejected: RTS Disabled" in text
-    )
-    if sc_last.err - base_err != lad.refusals + boot_refusals:
+    if sc_last.err - base_err != lad.refusals:
         return (
-            f"SC CmdErrCtr delta {sc_last.err - base_err}: expected {lad.refusals + boot_refusals} "
-            f"({boot_refusals} boot RTS-autostart refusals + {lad.refusals} refused STARTs of the "
-            f"{lad.starts} the bench sent); an error with no monitor on EVS means the sequencer "
-            "was unhappy on its own"
+            f"SC CmdErrCtr delta {sc_last.err - base_err}: expected {lad.refusals} "
+            f"(refused STARTs of the {lad.starts} the bench sent); an error with no monitor on "
+            "EVS means the sequencer was unhappy on its own"
         )
 
     # Three of four entries are sent; the FC-200 entry is sent by SC and refused by FCS.

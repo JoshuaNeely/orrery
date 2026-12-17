@@ -115,9 +115,10 @@ def test_the_adt_image_starts_the_rules_rts_after_its_persistence() -> None:
     assert fp.ADT_ENTRY.unpack_from(image, fp.ADT_ENTRY.size * 4)[0] == fp.LC_APSTATE_NOT_USED
 
 
-def test_the_rts_images_fit_and_check_their_sums() -> None:
+@pytest.mark.parametrize("protected", [True, False])
+def test_the_rts_images_fit_and_check_their_sums(protected: bool) -> None:
     """Every RTS fits SC's buffer and the XOR of each command's bytes is 0xFF."""
-    images = fp.rts_images()
+    images = fp.rts_images(protected)
     assert sorted(images) == [1, 2, 3, 4]
     for number, image in images.items():
         assert len(image) <= fp.SC_RTS_BUFF_BYTES, number
@@ -142,6 +143,14 @@ def test_the_rts_commands_equal_the_ground_dictionary() -> None:
     assert enable == build_command("SC_CMD.EnableRtsCmd", {"RtsNum": 3})
     active = fp.command(fp.LC_CMD_MID, fp.LC_SET_LC_STATE_CC, struct.pack("<HH", 1, 0))
     assert active == build_command("LC_CMD.SetLCStateCmd", {"NewLCState": 1})
+    assert fp.command(fp.SC_CMD_MID, fp.SC_NOOP_CC) == build_command("SC_CMD.NoopCmd")
+
+
+def test_an_unprotected_vehicle_boots_a_no_op_rts() -> None:
+    """Without fault protection RTS 1 and 2 hold one SC no-op, so SC's boot start succeeds."""
+    images = fp.rts_images(protected=False)
+    noop = fp.rts_image([fp.command(fp.SC_CMD_MID, fp.SC_NOOP_CC)])
+    assert images[1] == images[2] == noop
 
 
 @needs_eds

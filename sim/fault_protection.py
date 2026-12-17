@@ -53,6 +53,7 @@ FCS_SAFE_FC = 4
 #: Sequence word of every RTS command: flags 01, count 0, as the ground dictionary builds.
 CMD_SEQUENCE_WORD = 0x4000
 LC_SET_LC_STATE_CC = 2
+SC_NOOP_CC = 0
 SC_ENABLE_RTS_CC = 7
 
 # LC table geometry and codes (lc_interface_cfg.h, lc_tbldefs.h, lc_msgdefs.h).
@@ -409,10 +410,19 @@ def rts_image(commands: Sequence[bytes]) -> bytes:
     return bytes(body)
 
 
-def rts_images() -> dict[int, bytes]:
-    """The four RTSs: boot RTSs enable the responses and activate LC; responses enter SAFE."""
-    boot = [command(SC_CMD_MID, SC_ENABLE_RTS_CC, struct.pack("<HH", n, 0)) for n in RTS_RESPONSES]
-    boot.append(command(LC_CMD_MID, LC_SET_LC_STATE_CC, struct.pack("<HH", LC_STATE_ACTIVE, 0)))
+def rts_images(protected: bool = True) -> dict[int, bytes]:
+    """The four RTSs: boot RTSs 1 and 2, then responses 3 and 4 that enter SAFE.
+
+    SC starts a boot RTS on every vehicle. With fault protection it enables the responses
+    and activates LC; without, it is one SC no-op, so the start succeeds and leaves no trace.
+    """
+    if protected:
+        boot = [
+            command(SC_CMD_MID, SC_ENABLE_RTS_CC, struct.pack("<HH", n, 0)) for n in RTS_RESPONSES
+        ]
+        boot.append(command(LC_CMD_MID, LC_SET_LC_STATE_CC, struct.pack("<HH", LC_STATE_ACTIVE, 0)))
+    else:
+        boot = [command(SC_CMD_MID, SC_NOOP_CC)]
     safe = [command(FCS_CMD_MID, FCS_SAFE_FC)]
     return {1: rts_image(boot), 2: rts_image(boot), 3: rts_image(safe), 4: rts_image(safe)}
 
