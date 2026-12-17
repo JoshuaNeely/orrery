@@ -27,24 +27,20 @@ jobs:
           path: bskforge
       - name: Install
         run: uv sync --locked
-      - name: Run tool
-        id: tool
-        # The override lives outside the checkout, so lint and type checks never read it.
+      - name: Install the bskforge override
+        if: vars.BSKFORGE_REF != ''
+        # Moved out of the checkout, so lint and type checks never read its source.
         run: |
-          if [ -d bskforge ]; then
-            mv bskforge "$RUNNER_TEMP/bskforge"
-            echo "run=uv run --with-editable $RUNNER_TEMP/bskforge" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=uv run" >> "$GITHUB_OUTPUT"
-          fi
+          mv bskforge "$RUNNER_TEMP/bskforge"
+          uv pip install --no-deps "$RUNNER_TEMP/bskforge"
       - name: pytest
-        run: ${{ steps.tool.outputs.run }} pytest -q
+        run: uv run --no-sync pytest -q
       - name: ruff
-        run: uv run ruff check .
+        run: uv run --no-sync ruff check .
       - name: format
-        run: uv run ruff format --check .
+        run: uv run --no-sync ruff format --check .
       - name: types
-        run: ${{ steps.tool.outputs.run }} ty check .
+        run: uv run --no-sync ty check .
 
   console-web:
     runs-on: ubuntu-latest
