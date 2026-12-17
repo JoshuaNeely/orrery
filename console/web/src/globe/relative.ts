@@ -1,7 +1,8 @@
 // Relative motion in a reference spacecraft's RIC frame: values, history and chart scales.
 // A RIC vector is [radial, in-track, cross-track] in metres.
 import { dot, norm, ricBasis, sub, toRic, type Vec3 } from './math'
-import type { Track, TrackSample } from './track'
+import { covers, pointNear, pointsBetween, type PathSet } from './paths'
+import type { Track } from './track'
 
 /** One spacecraft's RIC position relative to the reference at sim time `t`. */
 export interface RelPoint {
@@ -31,51 +32,38 @@ export function relativeNow(track: Track, ref: number, k: number, t: number): Om
   return { ric: toRic(ricBasis(a.r, a.v), rho), range, rate: range > 0 ? dot(rho, sub(b.v, a.v)) / range : 0 }
 }
 
-/** RIC positions already computed, per sample and per `ref * count + k`; samples never change. */
-const sampleCache = new WeakMap<TrackSample, Map<number, Vec3>>()
-
-/** Spacecraft `k` relative to `ref` at sample `i`, computed once per sample. */
-export function relativeAtSample(track: Track, ref: number, k: number, i: number): Vec3 {
-  const sample = track.samples[i]
-  let known = sampleCache.get(sample)
-  if (!known) sampleCache.set(sample, (known = new Map()))
-  const key = ref * track.header.spacecraft.length + k
-  let ric = known.get(key)
-  if (!ric) {
-    const a = track.stateAt(ref, i)
-    ric = toRic(ricBasis(a.r, a.v), sub(track.stateAt(k, i).r, a.r))
-    known.set(key, ric)
-  }
-  return ric
+/** Spacecraft `k` relative to `ref` at held row `i`, from the recorded states. */
+export function relativeAtRow(track: Track, ref: number, k: number, i: number): Vec3 {
+  const a = track.stateAt(ref, i)
+  return toRic(ricBasis(a.r, a.v), sub(track.stateAt(k, i).r, a.r))
 }
 
-/** Spacecraft `k` relative to `ref` at the samples between `t0` and `t`, at most `maxPoints` of them. */
-export function relativeHistory(track: Track, ref: number, k: number, t0: number, t: number, maxPoints = 400): RelPoint[] {
-  const [first, last] = track.between(t0, t)
-  // A power-of-two stride on fixed indices picks the same samples as the window slides.
-  const step = 2 ** Math.ceil(Math.log2(Math.max(1, (last - first) / maxPoints)))
+/**
+ * Spacecraft `k` relative to `ref` from `t0` to `t`: the RIC path set's kept steps, the
+ * held rows past its end, and the exact point now. Empty until a matching set arrives.
+ */
+export function relativeHistory(track: Track, set: PathSet | null, ref: number, k: number, t0: number, t: number): RelPoint[] {
+  if (!set || set.query.frame !== 'ric' || set.query.ref !== ref || !covers(set, track, t0, t)) return []
+  const exact = (at: number) => relativeNow(track, ref, k, at).ric
   const out: RelPoint[] = []
-  for (let i = Math.ceil(first / step) * step; i < last; i += step)
-    out.push({ t: track.samples[i].t, ric: relativeAtSample(track, ref, k, i) })
-  out.push({ t, ric: relativeNow(track, ref, k, t).ric })
+  const first = pointNear(set, track, k, t0, exact)
+  if (first) out.push({ t: t0, ric: first })
+  for (const { t: at, p } of pointsBetween(set, track, k, t0, t, (i) => relativeAtRow(track, ref, k, i))) out.push({ t: at, ric: p })
+  out.push({ t, ric: exact(t) })
   return out
 }
 
-/** Points per trail for `shown` trails: a fleet-wide budget, between 60 and 400 each. */
-export function trailPoints(shown: number, budget = 60_000): number {
-  return Math.max(60, Math.min(400, Math.floor(budget / Math.max(1, shown))))
-}
-
-/** Every spacecraft but `ref`, with history only for those `shown` accepts. */
+/** Every spacecraft but `ref`, with history from the RIC path set for those `shown` accepts. */
 export function relativeTo(
   track: Track,
+  set: PathSet | null,
   ref: number,
   t: number,
   history: number,
   colors: string[],
   shown: (k: number) => boolean,
 ): Relative[] {
-  const points = trailPoints(track.header.spacecraft.filter((_, k) => k !== ref && shown(k)).length)
+  const from = Math.max(t - history, track.start ?? t)
   return track.header.spacecraft.flatMap((name, k) => {
     if (k === ref) return []
     const now = relativeNow(track, ref, k, t)
@@ -85,7 +73,7 @@ export function relativeTo(
         name,
         color: colors[k % colors.length],
         ...now,
-        path: shown(k) ? relativeHistory(track, ref, k, t - history, t, points) : [],
+        path: shown(k) ? relativeHistory(track, set, ref, k, from, t) : [],
       },
     ]
   })

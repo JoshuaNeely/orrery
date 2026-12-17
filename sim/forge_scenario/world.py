@@ -30,9 +30,8 @@ from sim.lockstep import (
 )
 from sim.pointing import pointing_wrap
 from sim.track import (
-    DEFAULT_PERIOD_S,
     Camera,
-    Sources,
+    Recorders,
     Station,
     TrackRecorder,
     camera_boresight,
@@ -145,51 +144,46 @@ class _ForgeWorld:
     def _track_bodies(self) -> list[ForgeBody]:
         raise NotImplementedError
 
-    def attach_track(self, path: str | Path, period_s: float = DEFAULT_PERIOD_S) -> TrackRecorder:
-        """Record every spacecraft's truth to ``path`` on each tick (``sim.track``)."""
+    def attach_track(self, directory: str | Path) -> TrackRecorder:
+        """Record every spacecraft's truth at every dynamics step into ``directory``."""
         bodies = self._track_bodies()
         index = {body.name: i for i, body in enumerate(bodies)}
         stations = list(self.config.ground_station)
-        access = [
-            (s, index[vehicle], msg)
-            for s, station in enumerate(stations)
-            for (name, vehicle), msg in self.ctx.ground_access_msgs.items()
-            if name == station.name and vehicle in index
-        ]
-
-        def planet() -> tuple[list[float], list[float]]:
-            payload = self._planet_msg.read()
-            pfix = np.asarray(payload.J20002Pfix, dtype=float).reshape(-1).tolist()
-            return pfix, list(payload.PositionVector)
-
         moon_msg = self.ctx.planet_state_msgs.get("moon")
-        sources = Sources(
-            states=lambda: [body.state() for body in bodies],
-            planet=planet,
-            sun=lambda: list(self._sun_msg.read().PositionVector),
-            access=lambda: [(s, v) for s, v, msg in access if msg.read().hasAccess],
-            moon=(lambda: list(moon_msg.read().PositionVector)) if moon_msg is not None else None,
+        recorders = Recorders(
+            spacecraft=[body.bundle.sc.scStateOutMsg.recorder() for body in bodies],
+            planet=self._planet_msg.recorder(),
+            sun=self._sun_msg.recorder(),
+            moon=moon_msg.recorder() if moon_msg is not None else None,
+            access=[
+                (s, index[vehicle], msg.recorder())
+                for s, station in enumerate(stations)
+                for (name, vehicle), msg in self.ctx.ground_access_msgs.items()
+                if name == station.name and vehicle in index
+            ],
         )
-        recorder = TrackRecorder(
-            Path(path),
+        for recorder in recorders.all():
+            self.ctx.add_dyn(recorder)
+        track = TrackRecorder(
+            Path(directory),
             header(
                 scenario=Path(self.scenario_path).stem,
                 central_body=self.config.world.central_body.lower(),
                 radius_m=float(self.ctx.central_body.radEquator),
                 epoch=self.config.world.epoch,
-                period_s=period_s,
+                dt_s=float(self.config.simulation.dt.dynamics),
                 spacecraft=[body.name for body in bodies],
                 stations=[
                     Station(s.name, s.lat, s.long, s.elevation, s.min_elevation) for s in stations
                 ],
                 cameras=self._track_cameras(index),
             ),
-            sources,
-            period_s,
+            recorders,
+            self._driver.time_origin_s,
         )
-        self._driver.tick_listeners.append(recorder.tick)
-        self.track = recorder
-        return recorder
+        self._driver.tick_listeners.append(track.tick)
+        self.track = track
+        return track
 
     def _track_cameras(self, index: dict[str, int]) -> list[Camera]:
         """Every rendered ``[[camera]]`` and landmark camera on a tracked spacecraft."""
@@ -262,9 +256,9 @@ class _ForgeWorld:
         self._driver.flush_link()
 
     def close(self) -> None:
-        """Record the final track sample, then release the link sockets."""
+        """Write the track's last steps, then release the link sockets."""
         if self.track is not None:
-            self.track.close(self.sim_time_s)
+            self.track.close()
         self._driver.close()
 
     def run_to(self, sim_time_s: float) -> None:

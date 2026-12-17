@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Vec3 } from '../math'
 import { formatDistance, niceTicks, relativeHistory, relativeNow, relativeTo, roundLimit, tickLabel } from '../relative'
-import { Track, type TrackHeader, type TrackSample } from '../track'
+import type { PathSet } from '../paths'
+import type { Track } from '../track'
+import { header, trackOf } from './fixtures'
 
 const MU = 3.986004418e14
 const R0 = 7_000_000
@@ -15,32 +17,28 @@ function circular(t: number, phase: number): number[] {
   return [R0 * Math.cos(a), R0 * Math.sin(a), 0, -speed * Math.sin(a), speed * Math.cos(a), 0, 0, 0, 0]
 }
 
-const HEADER: TrackHeader = {
-  format: 'orrery-track',
-  version: 1,
-  scenario: 'pair',
-  central_body: 'earth',
-  radius_m: 6378136.6,
-  epoch: null,
-  period_s: 5,
-  spacecraft: ['chief', 'deputy', 'third'],
-  stations: [],
-}
-
-function sample(t: number): TrackSample {
-  return {
-    t,
-    pfix: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-    sun: [1.5e11, 0, 0],
-    sc: [circular(t, 0), circular(t, LEAD), circular(t, -LEAD)],
-    access: [],
-  }
-}
+const HEADER = header(['chief', 'deputy', 'third'], 5)
+const PHASE = [0, LEAD, -LEAD]
 
 function pair(): Track {
-  const track = new Track(HEADER)
-  track.append(Array.from({ length: 21 }, (_, i) => sample(i * 5)))
-  return track
+  return trackOf(
+    HEADER,
+    Array.from({ length: 21 }, (_, i) => i * 5),
+    (t, k) => circular(t, PHASE[k]),
+  )
+}
+
+/** A RIC path set relative to chief, with deputy's vertices every 10 s up to `dataEnd`. */
+function ricSet(dataEnd: number): PathSet {
+  const times = Array.from({ length: Math.floor(dataEnd / 10) + 1 }, (_, i) => i * 10)
+  const p = new Float64Array(times.length * 3).fill(1)
+  const empty = { t: new Float64Array(0), p: new Float64Array(0) }
+  return {
+    query: { frame: 'ric', ref: 0, since: 0, until: dataEnd, tol: 1 },
+    dataEnd,
+    craft: [empty, { t: Float64Array.from(times), p }, empty],
+    id: 1,
+  }
 }
 
 const close = (got: Vec3, want: Vec3, digits: number) => got.forEach((x, i) => expect(x).toBeCloseTo(want[i], digits))
@@ -53,19 +51,30 @@ describe('relative motion', () => {
     expect(Math.abs(now.rate), 'range rate of a co-orbiting spacecraft').toBeLessThan(1e-6)
   })
 
-  it('records history from the window start to the current time', () => {
-    const path = relativeHistory(pair(), 0, 1, 20, 62)
-    expect(path.map((p) => p.t)).toEqual([25, 30, 35, 40, 45, 50, 55, 60, 62])
+  it('draws history from the path vertices, then the exact point now', () => {
+    const path = relativeHistory(pair(), ricSet(100), 0, 1, 22, 62)
+    expect(path.map((p) => p.t)).toEqual([22, 30, 40, 50, 60, 62])
+    close(path[path.length - 1].ric, relativeNow(pair(), 0, 1, 62).ric, 6)
   })
 
-  it('thins history to the point budget and keeps the current point', () => {
-    const path = relativeHistory(pair(), 0, 1, 0, 100, 4)
-    expect(path.length).toBeLessThanOrEqual(6)
-    expect(path[path.length - 1].t).toBe(100)
+  it('fills past the end of the path set from the held rows', () => {
+    const path = relativeHistory(pair(), ricSet(50), 0, 1, 22, 62)
+    expect(path.map((p) => p.t)).toEqual([22, 30, 40, 50, 55, 60, 62])
+  })
+
+  it('draws nothing from a set that does not cover the window', () => {
+    expect(relativeHistory(pair(), ricSet(20), 0, 1, 22, 62), 'ends 42 s short').toEqual([])
+    const late = { ...ricSet(100), query: { ...ricSet(100).query, since: 40 } }
+    expect(relativeHistory(pair(), late, 0, 1, 22, 62), 'starts after the window').toEqual([])
+  })
+
+  it('draws no history until a RIC set for the reference arrives', () => {
+    expect(relativeHistory(pair(), null, 0, 1, 22, 62)).toEqual([])
+    expect(relativeHistory(pair(), ricSet(100), 2, 1, 22, 62)).toEqual([])
   })
 
   it('lists every other spacecraft and draws history only for the shown ones', () => {
-    const rel = relativeTo(pair(), 0, 50, 30, ['#a', '#b'], (k) => k === 1)
+    const rel = relativeTo(pair(), ricSet(100), 0, 50, 30, ['#a', '#b'], (k) => k === 1)
     expect(rel.map((r) => r.name)).toEqual(['deputy', 'third'])
     expect(rel[0].path.length).toBeGreaterThan(1)
     expect(rel[1].path).toEqual([])

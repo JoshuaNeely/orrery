@@ -1,17 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { arrowsFor } from '../arrows'
 import type { TrackHeader } from '../track'
+import { header as base } from './fixtures'
 
 const header: TrackHeader = {
-  format: 'orrery-track',
-  version: 1,
-  scenario: 'pair',
-  central_body: 'earth',
-  radius_m: 6378136.6,
-  epoch: null,
-  period_s: 5,
-  spacecraft: ['chief', 'deputy'],
-  stations: [],
+  ...base(['chief', 'deputy']),
   cameras: [
     { name: 'camera 1', spacecraft: 0, boresight_B: [0, 0, 1], fov_rad: Math.PI / 4 },
     { name: 'nav cam', spacecraft: 1, boresight_B: [1, 0, 0], fov_rad: 0.2 },

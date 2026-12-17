@@ -22,7 +22,6 @@ from sim.lockstep import (
     trajectory_sha256,
 )
 from sim.parts import REPO
-from sim.track import DEFAULT_PERIOD_S
 from sim.viz_record import write_manifest
 
 DESCRIPTION = "A bskforge TOML simulation driven by the orrery lockstep loop."
@@ -121,15 +120,8 @@ def _parser() -> argparse.ArgumentParser:
         "--track",
         type=Path,
         default=None,
-        metavar="PATH",
-        help="append every spacecraft's truth to PATH as newline-delimited JSON (sim/track.py)",
-    )
-    ap.add_argument(
-        "--track-period",
-        type=float,
-        default=DEFAULT_PERIOD_S,
-        metavar="S",
-        help=f"sim seconds between track samples (default {DEFAULT_PERIOD_S:g})",
+        metavar="DIR",
+        help="record every spacecraft's truth at every dynamics step into DIR (sim/track.py)",
     )
     ap.add_argument(
         "--clock-offset",
@@ -224,11 +216,9 @@ def _attach_track(world: Any, args: argparse.Namespace) -> None:  # noqa: ANN401
     """Start the flight track when ``--track`` names a file."""
     if args.track is None:
         return
-    if not args.track_period > 0:
-        raise SystemExit(f"--track-period must be positive, got {args.track_period:g}")
-    world.attach_track(args.track, args.track_period)
+    world.attach_track(args.track)
     if not args.quiet:
-        print(f"track = {args.track} every {args.track_period:g} s", flush=True)
+        print(f"track = {args.track} at every dynamics step", flush=True)
 
 
 def _dump_rates(name: str, history: list[tuple[float, float]]) -> None:

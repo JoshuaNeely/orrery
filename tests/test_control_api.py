@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
 import pytest
 
 pytest.importorskip("fastapi")
@@ -26,13 +27,22 @@ PAIR_CAM = REPO / "sim" / "scenarios" / "pair_cam.toml"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
-TRACK = (
-    "\n".join(
-        [json.dumps({"type": "header", "format": "orrery-track", "spacecraft": ["chief"]})]
-        + [json.dumps({"t": 5.0 * i, "sc": [[7e6, 0, 0, 0, 7546, 0, 0, 0, 0]]}) for i in range(50)]
-    )
-    + "\n"
-)
+def _write_track(base: Path) -> None:
+    """One spacecraft on a circular orbit, a row every 0.1 s for 25 s."""
+    directory = base / "track"
+    directory.mkdir(parents=True, exist_ok=True)
+    head = {"format": "orrery-track", "version": 2, "spacecraft": ["chief"], "dt_s": 0.1}
+    head["row"] = {"width": 25, "leading": 16, "per_spacecraft": 9}
+    (directory / "track.json").write_text(json.dumps(head) + "\n", encoding="utf-8")
+    t = np.arange(251) / 10
+    rows = np.zeros((len(t), 25))
+    rows[:, 0] = t
+    rows[:, 1:10] = np.eye(3).reshape(-1)
+    a = 1.1e-3 * t
+    rows[:, 16:19] = np.column_stack([6.9e6 * np.cos(a), 6.9e6 * np.sin(a), 0 * a])
+    rows[:, 19:22] = np.column_stack([-7590 * np.sin(a), 7590 * np.cos(a), 0 * a])
+    (directory / "track.f64").write_bytes(rows.astype("<f8").tobytes())
+    (directory / "access.ndjson").write_text('{"t":0.0,"pairs":[]}\n', encoding="utf-8")
 
 
 class FakeBackend:
@@ -61,7 +71,7 @@ class FakeBackend:
         ctx.frames_dir.mkdir(parents=True, exist_ok=True)
         for i in range(3):
             (ctx.frames_dir / f"{i:03d}-cam1.png").write_bytes(PNG)
-        (ctx.run_dir / "track.ndjson").write_text(TRACK, encoding="utf-8")
+        _write_track(ctx.run_dir)
         if self.hold:
             await ctx.stopping.wait()
             return Outcome("stopped", exit_code=0)
@@ -269,28 +279,39 @@ def test_a_record_with_an_option_control_dropped_still_loads() -> None:
     assert record.options == RunOptions(duration=20.0, pace=1.0)
 
 
-def test_a_run_serves_its_track_thinned_to_a_budget(client: TestClient) -> None:
-    """The whole track comes back by default; a budget thins it evenly and keeps the last sample."""
+def test_a_run_serves_its_track_summary_rows_access_and_path(client: TestClient) -> None:
+    """The summary states the span; rows come back exact; a path keeps few recorded steps."""
     run_id = client.post("/api/runs", json=_body()).json()["id"]
     _wait_status(client, run_id, {"succeeded"})
-    whole = client.get(f"/api/runs/{run_id}/track").json()
-    assert whole["header"]["spacecraft"] == ["chief"], whole["header"]
-    assert len(whole["samples"]) == 50 and whole["span"] == [0.0, 245.0], whole["span"]
-    assert whole["live"] is False
-    thin = client.get(f"/api/runs/{run_id}/track", params={"max_samples": 10}).json()
-    times = [s["t"] for s in thin["samples"]]
-    assert thin["stride"] == 5 and times[-1] == 245.0, times
-    window = client.get(f"/api/runs/{run_id}/track", params={"since": 100, "until": 120}).json()
-    assert [s["t"] for s in window["samples"]] == [100.0, 105.0, 110.0, 115.0, 120.0]
+    summary = client.get(f"/api/runs/{run_id}/track").json()
+    assert summary["header"]["spacecraft"] == ["chief"], summary["header"]
+    assert summary["span"] == [0.0, 25.0] and summary["rows"] == 251 and summary["live"] is False
+    reply = client.get(f"/api/runs/{run_id}/track/rows", params={"since": 10, "until": 11})
+    rows = np.frombuffer(reply.content, dtype="<f8").reshape(-1, 25)
+    assert int(reply.headers["x-rows"]) == len(rows) == 11, len(rows)
+    assert rows[0, 0] == 10.0 and rows[-1, 0] == 11.0
+    events = client.get(f"/api/runs/{run_id}/track/access").json()["events"]
+    assert events == [{"t": 0.0, "pairs": []}]
+    path = client.get(f"/api/runs/{run_id}/track/path", params={"frame": "inertial", "tol": 1.0})
+    values = np.frombuffer(path.content, dtype="<f8")
+    count = int(values[0])
+    assert 2 <= count < 251 and len(values) == 1 + 4 * count, count
 
 
-def test_a_finished_runs_track_stream_sends_what_is_newer_and_ends(client: TestClient) -> None:
-    """Following a finished run sends the header, the samples after ``after`` and ``end``."""
+def test_a_path_needs_a_tolerance(client: TestClient) -> None:
+    """Without tol, or angle with eye, the server refuses rather than send every step."""
     run_id = client.post("/api/runs", json=_body()).json()["id"]
     _wait_status(client, run_id, {"succeeded"})
-    text = client.get(f"/api/runs/{run_id}/track/events", params={"after": 230}).text
-    events = [block.split("\n") for block in text.strip().split("\n\n")]
-    kinds = [lines[0].removeprefix("event: ") for lines in events]
-    assert kinds == ["header", "samples", "end"], kinds
-    samples = json.loads(events[1][1].removeprefix("data: "))
-    assert [s["t"] for s in samples] == [235.0, 240.0, 245.0], samples
+    assert client.get(f"/api/runs/{run_id}/track/path").status_code == 422
+    bad = client.get(f"/api/runs/{run_id}/track/path", params={"frame": "x", "tol": 1})
+    assert bad.status_code == 422 and "frame" in bad.json()["detail"]
+    path = f"/api/runs/{run_id}/track/path"
+    ragged = client.get(path, params={"angle": 1e-4, "eye": "1,2,3,4"})
+    assert ragged.status_code == 422, f"an eye of four numbers is refused, got {ragged.status_code}"
+    camera = {"angle": 1e-4, "eye": "7e6,0,0", "follow": 0, "offset": "0,0,1000"}
+    partial = client.get(path, params=camera)
+    assert partial.status_code == 422, f"follow needs its span, got {partial.status_code}"
+    following = client.get(path, params={**camera, "follow_since": 0, "follow_until": 10})
+    assert following.status_code == 200, (
+        f"a following camera is served, got {following.status_code}"
+    )

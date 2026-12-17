@@ -10,7 +10,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { RIC_COLORS } from './arrows'
 import { norm, type Vec3 } from './math'
-import { niceTicks, relativeHistory, relativeNow, roundLimit, tickLabel, trailPoints, type RelPoint } from './relative'
+import type { PathSet } from './paths'
+import { niceTicks, relativeHistory, relativeNow, roundLimit, tickLabel, type RelPoint } from './relative'
 import type { Track } from './track'
 
 export interface RicSceneOptions {
@@ -120,6 +121,8 @@ export class RicScene {
   /** The largest distance from the reference along all trails, computed when they rebuild. */
   private pathExtent = 1
   private trailsAt: number | null = null
+  /** The RIC paths the trails are drawn from. */
+  private pathSet: PathSet | null = null
   /** The sim time last drawn. */
   private now = 0
   private limit = 0
@@ -244,6 +247,19 @@ export class RicScene {
     this.limit = 0
   }
 
+  /** Draw trails from `set`, a RIC path set relative to the reference. */
+  setPaths(set: PathSet | null): void {
+    this.pathSet = set
+    this.trailsAt = null
+  }
+
+  /** Metres that span half a pixel at the orbit target, the finest the trails need. */
+  tolerance(): number {
+    const height = this.container.clientHeight || 1
+    const distance = this.camera.position.distanceTo(this.controls.target)
+    return (distance * Math.tan(((this.camera.fov / 2) * Math.PI) / 180)) / height
+  }
+
   setHidden(indices: Iterable<number>): void {
     this.hidden = new Set(indices)
     this.trailsAt = null
@@ -264,13 +280,13 @@ export class RicScene {
   /** Draw the formation at sim time `t`. */
   update(t: number): void {
     const track = this.track
-    if (this.destroyed || !track || !track.samples.length) return
+    if (this.destroyed || !track || !track.holds(t)) return
     this.now = t
     const n = track.header.spacecraft.length
     const ref = Math.min(this.reference, n - 1)
     const shown = (k: number) => k === ref || !this.hidden.has(k)
-    // Trail history follows time in steps of half a period; the newest point joins each frame.
-    if (this.trailsAt === null || Math.abs(t - this.trailsAt) >= track.header.period_s / 2) {
+    // Trail history follows time in steps of a second; the newest point joins each frame.
+    if (this.trailsAt === null || Math.abs(t - this.trailsAt) >= 1) {
       this.rebuildTrails(track, ref, shown, t)
       this.trailsAt = t
     }
@@ -316,14 +332,13 @@ export class RicScene {
   /** Recompute every shown trail's history and load it into its line. */
   private rebuildTrails(track: Track, ref: number, shown: (k: number) => boolean, t: number): void {
     const n = track.header.spacecraft.length
-    const others = track.header.spacecraft.filter((_, k) => k !== ref && shown(k)).length
-    const points = trailPoints(others)
     this.paths.clear()
     this.pathExtent = 1
     const p = new THREE.Vector3()
     for (let k = 0; k < n; k++) {
       const trail = this.trails[k]
-      const path = k !== ref && shown(k) ? relativeHistory(track, ref, k, t - this.options.trailSeconds, t, points) : null
+      const from = Math.max(t - this.options.trailSeconds, track.start ?? t)
+      const path = k !== ref && shown(k) ? relativeHistory(track, this.pathSet, ref, k, from, t) : null
       trail.visible = this.options.trails && !!path && path.length > 1
       if (!path) continue
       this.paths.set(k, path)

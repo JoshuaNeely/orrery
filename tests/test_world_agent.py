@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from services.world import Run, World, track_chunk
+from services.agent import HttpError
+from services.world import Run, World, track_chunk, track_file
 
 
 def _argv(tmp_path: Path, **body: object) -> list[str]:
@@ -58,9 +59,9 @@ def test_world_options_and_equipment_tests_become_flags(tmp_path: Path) -> None:
 
 
 def test_every_world_records_its_track_in_the_run(tmp_path: Path) -> None:
-    """The world appends its flight track to the run's track file."""
+    """The world records its flight track into the run's track directory."""
     argv = _argv(tmp_path, duration=5)
-    assert ("--track", str(tmp_path / "track.ndjson")) in list(pairwise(argv)), argv
+    assert ("--track", str(tmp_path / "track")) in list(pairwise(argv)), argv
 
 
 def test_a_track_chunk_holds_only_whole_lines(tmp_path: Path) -> None:
@@ -72,3 +73,18 @@ def test_a_track_chunk_holds_only_whole_lines(tmp_path: Path) -> None:
     assert track_chunk(path, len(first)) == b"", "the unfinished line waits"
     assert track_chunk(path, 0, limit=10) == b'{"a":1}\n', "a capped chunk ends at a line"
     assert track_chunk(tmp_path / "missing.ndjson", 0) == b""
+
+
+def test_a_rows_chunk_holds_only_whole_rows(tmp_path: Path) -> None:
+    """The rows file is served in whole rows, sized from the header, so no row is split."""
+    (tmp_path / "track.json").write_text('{"row": {"width": 2}}\n')
+    (tmp_path / "track.f64").write_bytes(bytes(range(40)))
+    assert track_file(tmp_path, "track.f64", 0) == bytes(range(32)), "the half row waits"
+    assert track_file(tmp_path, "track.f64", 16) == bytes(range(16, 32))
+    assert track_file(tmp_path / "none", "track.f64", 0) == b"", "no header yet"
+
+
+def test_only_the_track_files_are_served(tmp_path: Path) -> None:
+    """A name outside the track's own files is refused."""
+    with pytest.raises(HttpError):
+        track_file(tmp_path, "../secrets", 0)

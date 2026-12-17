@@ -1,5 +1,5 @@
 /** Wire types of the console API (`console/api.py`). */
-import type { TrackHeader, TrackSample } from '@/globe/track'
+import type { TrackHeader } from '@/globe/track'
 
 export type PathPart = string | number
 export type DocPath = PathPart[]
@@ -153,20 +153,36 @@ export interface FlightRecord {
   track: boolean
 }
 
-export interface TrackQuery {
-  since?: number
-  until?: number
-  max_samples?: number
+/** A flight track (sim/track.py): its header, the time span recorded so far and its row count. */
+export interface TrackSummary {
+  header: TrackHeader | null
+  span: [number, number] | null
+  rows: number
+  live: boolean
 }
 
-/** A window of a flight track (sim/track.py), thinned evenly to the requested budget. */
-export interface TrackWindow {
-  header: TrackHeader | null
-  samples: TrackSample[]
-  stride: number
-  total: number
-  span: [number, number] | null
-  live: boolean
+/** A ground-access change: the station-spacecraft pairs in view from `t`. */
+export interface AccessEvent {
+  t: number
+  pairs: [number, number][]
+}
+
+/** What a reduced path asks for: positions in a frame, within a stated distance of every step. */
+export interface PathQuery {
+  frame: 'inertial' | 'fixed' | 'ric'
+  ref: number
+  since: number
+  until: number
+  /** Metres every recorded step may lie from the drawn line. */
+  tol?: number
+  /** Radians of that distance per metre from `eye`, for a perspective view. */
+  angle?: number
+  eye?: [number, number, number]
+  /**
+   * A camera following spacecraft `k` at `offset` (inertial axes, or east-north-up in the
+   * fixed frame) from sim time `since` to `until`.
+   */
+  follow?: { k: number; offset: [number, number, number]; since: number; until: number }
 }
 
 export interface ServiceHealth {

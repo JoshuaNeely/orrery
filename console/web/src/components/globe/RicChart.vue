@@ -26,7 +26,7 @@ const props = withDefaults(
   }>(),
   { compact: false, equal: false, expandable: false },
 )
-defineEmits<{ expand: [] }>()
+const emit = defineEmits<{ expand: []; scale: [metresPerPixel: number | null] }>()
 
 const PICK_PX = 14
 const TEXT = '#8b93a7'
@@ -140,6 +140,22 @@ function dataOption(): echarts.EChartsCoreOption {
 
 function render(): void {
   chart.value?.setOption(dataOption(), { replaceMerge: ['series'], lazyUpdate: true })
+  reportScale()
+}
+
+let reported = 0
+/** Tell the parent how many metres one pixel spans, so paths are fetched fine enough. */
+function reportScale(): void {
+  const c = chart.value
+  if (!c) return
+  const a = c.convertFromPixel({ gridIndex: 0 }, [0, 0]) as number[] | null
+  const b = c.convertFromPixel({ gridIndex: 0 }, [1, 1]) as number[] | null
+  if (!a || !b) return
+  // The finer axis sets the scale: a step off the line by that much moves a pixel on it.
+  const scale = Math.min(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]))
+  if (!(scale > 0) || Math.abs(scale - reported) <= reported * 0.1) return
+  reported = scale
+  emit('scale', scale)
 }
 
 onMounted(() => {
@@ -159,6 +175,7 @@ onMounted(() => {
     const zoom = (c.getOption().dataZoom ?? []) as { start?: number; end?: number }[]
     zoomed.value = zoom.some((z) => (z.start ?? 0) > 0 || (z.end ?? 100) < 100)
     hover.value = null
+    reportScale()
   })
   chart.value = c
   observer = new ResizeObserver(([entry]) => {
@@ -169,6 +186,7 @@ onMounted(() => {
   render()
 })
 onBeforeUnmount(() => {
+  emit('scale', null)
   observer?.disconnect()
   chart.value?.dispose()
 })

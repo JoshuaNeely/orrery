@@ -205,10 +205,14 @@ class World:
         raw = await _call(self.client, "GET", f"{self.url}/run/world.log", timeout=60)
         return raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
 
-    async def track(self, offset: int) -> bytes:
-        """Return the flight track's whole lines from byte ``offset``."""
+    async def track(self, name: str, offset: int) -> bytes:
+        """Return whole records of the track file ``name`` from byte ``offset``."""
         raw = await _call(
-            self.client, "GET", f"{self.url}/run/track", params={"offset": offset}, timeout=60
+            self.client,
+            "GET",
+            f"{self.url}/run/track/{name}",
+            params={"offset": offset},
+            timeout=60,
         )
         return raw if isinstance(raw, bytes) else b""
 

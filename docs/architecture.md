@@ -89,13 +89,16 @@ Ground ports are published to the host, so COSMOS connects as it always has.
 
 ## Data
 
-`control`'s volume holds runs, flight records and frames. The world writes a
-flight track, `track.ndjson`: a header naming the spacecraft, ground stations
-and cameras with their body-frame boresights, then a sample every few sim
-seconds of each spacecraft's inertial state and attitude, the Earth's
-orientation, the Sun, the Moon when the ephemeris has it, and ground access.
-Control copies it from the world as the run flies and keeps it in the flight
-record; Visualize reads it whole or as a stream. Agents return
+`control`'s volume holds runs, flight records and frames. The world records a
+flight track (`sim/track.py`) from Basilisk message recorders on the dynamics
+task, one row for every dynamics step: each spacecraft's inertial state and
+attitude, the Earth's orientation, the Sun and, when the ephemeris has it, the
+Moon. Its header names the spacecraft, ground stations and cameras with their
+body-frame boresights; ground access is written each time it changes. Control
+copies the track from the world as the run flies and keeps it in the flight
+record. Visualize asks control for exact rows around the time it shows, and
+for trails as reduced paths: the recorded steps a line needs so that every
+step lies within half a pixel of it. Agents return
 logs, reports and frames over HTTP, so no two services share a volume. The
 firmware store and build trees are `firmware`'s own volume. `console` reads
 scenarios from its own volume and everything about runs from `control`.

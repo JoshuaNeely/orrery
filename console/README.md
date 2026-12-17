@@ -111,6 +111,14 @@ with no end. It has four views, switched in the top bar or with keys 1 to 4:
 - **I–R** and **I–C**: the in-track/radial and in-track/cross-track planes,
   full screen.
 
+Visualize shows the recorded track and nothing else. Positions, attitude,
+arrows and readouts come from the recorded rows around the time shown, filled
+in between two rows only within one dynamics step. Trails and plots are drawn
+from recorded steps chosen so every step lies within half a pixel of the line,
+and fetch more of them as you zoom. Playback waits while rows load rather than
+guess, and the timeline states the resolution: every dynamics step, or the
+sample period of a track in the version 1 format, sampled every five seconds.
+
 The RIC views place every other spacecraft relative to the selected one; a
 checklist picks which of them appear. Hovering a point or a trail shows its
 radial, in-track and cross-track offsets and range at that time; the planes

@@ -3,8 +3,9 @@ import type {
   FirmwarePlan,
   FlightRecord,
   FrameIndex,
-  TrackQuery,
-  TrackWindow,
+  AccessEvent,
+  PathQuery,
+  TrackSummary,
   Library,
   Registry,
   Report,
@@ -70,11 +71,32 @@ function describe(data: unknown): string | null {
 const enc = encodeURIComponent
 const lastQuery = (last?: number) => (last === undefined ? '' : `?last=${last}`)
 
-function trackQuery(query: TrackQuery): string {
+function query(values: Record<string, string | number | undefined>): string {
   const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value))
+  for (const [key, value] of Object.entries(values)) if (value !== undefined) params.set(key, String(value))
   const text = params.toString()
   return text ? `?${text}` : ''
+}
+
+/** GET `url` as little-endian float64 values. */
+async function float64s(url: string): Promise<{ values: Float64Array }> {
+  let response: Response
+  try {
+    response = await fetch(url)
+  } catch {
+    throw new ApiError(0, 'The console server is not answering.', null)
+  }
+  if (!response.ok) {
+    const text = await response.text()
+    let data: unknown = text
+    try {
+      data = JSON.parse(text)
+    } catch {
+      /* plain text */
+    }
+    throw new ApiError(response.status, describe(data) ?? `${response.status} ${response.statusText}`, data)
+  }
+  return { values: new Float64Array(await response.arrayBuffer()) }
 }
 
 function scenarioUrl(id: string): string {
@@ -115,15 +137,24 @@ export const api = {
     request<FrameIndex>('GET', `/api/runs/${enc(id)}/frames${lastQuery(last)}`),
   runFrameUrl: (id: string, name: string) => `/api/runs/${enc(id)}/frames/${name}`,
 
-  /** A window of a run's flight track, thinned to `max_samples`. */
-  runTrack: (id: string, query: TrackQuery = {}) =>
-    request<TrackWindow>('GET', `/api/runs/${enc(id)}/track${trackQuery(query)}`),
-  runTrackEventsUrl: (id: string, after: number | null) =>
-    `/api/runs/${enc(id)}/track/events${after === null ? '' : `?after=${after}`}`,
-
   flights: () => request<{ flights: FlightRecord[] }>('GET', '/api/flights'),
-  flightTrack: (name: string, query: TrackQuery = {}) =>
-    request<TrackWindow>('GET', `/api/flights/${enc(name)}/track${trackQuery(query)}`),
+
+  /** The track routes of a run (`runs/<id>`) or a flight record (`flights/<name>`). */
+  trackBase: (kind: 'run' | 'flight', key: string) => `/api/${kind === 'run' ? 'runs' : 'flights'}/${enc(key)}/track`,
+  trackSummary: (base: string) => request<TrackSummary>('GET', base),
+  /** Exact recorded rows covering `[since, until]` from `since`, as many as one reply carries. */
+  trackRows: async (base: string, since: number, until: number) =>
+    (await float64s(`${base}/rows${query({ since, until })}`)).values,
+  trackAccess: (base: string, since: number, until: number) =>
+    request<{ events: AccessEvent[] }>('GET', `${base}/access${query({ since, until })}`),
+  /** A reduced path per spacecraft: its vertex count, then `t, x, y, z` per vertex. */
+  trackPath: async (base: string, q: PathQuery) => {
+    const { eye, follow, ...rest } = q
+    const camera = follow
+      ? { follow: follow.k, offset: follow.offset.join(','), follow_since: follow.since, follow_until: follow.until }
+      : {}
+    return (await float64s(`${base}/path${query({ ...rest, eye: eye?.join(','), ...camera })}`)).values
+  },
   flightFrames: (name: string, last?: number) =>
     request<FrameIndex>('GET', `/api/flights/${enc(name)}/frames${lastQuery(last)}`),
   flightFrameUrl: (name: string, frame: string) => `/api/flights/${enc(name)}/frames/${frame}`,

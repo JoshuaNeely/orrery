@@ -27,8 +27,9 @@ from control.agents import AgentError, Firmware, Fleet, FlightComputer, Render, 
 from control.config import Settings
 from control.plan import PlanError, RunPlan, VehiclePlan, plan_scenario
 from control.runs import BuildState, Outcome, RunBusy, RunContext, RunError, SlotMissing
-from control.track import TRACK_FILE
+from control.track import TRACK_DIR
 from sim.flight_report import build_report, parse_closing, write_report
+from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
 
 #: How long a core may take to report its scenario startup table and ground ports.
 BOOT_TIMEOUT = 120
@@ -429,18 +430,21 @@ class ServicesBackend:
             partial.rename(path)
 
     async def _mirror_track(self, ctx: RunContext) -> None:
-        """Append the world's new track lines to the run's copy, until it has no more."""
-        path = ctx.run_dir / TRACK_FILE
-        while True:
-            offset = path.stat().st_size if path.is_file() else 0
-            try:
-                data = await self.world.track(offset)
-            except AgentError:
-                return
-            if not data:
-                return
-            with path.open("ab") as handle:
-                handle.write(data)
+        """Append the world's new track records to the run's copy, until it has no more."""
+        directory = ctx.run_dir / TRACK_DIR
+        directory.mkdir(parents=True, exist_ok=True)
+        for name in (HEADER_FILE, ROWS_FILE, ACCESS_FILE):
+            path = directory / name
+            while True:
+                offset = path.stat().st_size if path.is_file() else 0
+                try:
+                    data = await self.world.track(name, offset)
+                except AgentError:
+                    return
+                if not data:
+                    break
+                with path.open("ab") as handle:
+                    handle.write(data)
 
     async def _collect(
         self, ctx: RunContext, plan: RunPlan, flight: _Flight, exit_code: int | None
@@ -450,8 +454,8 @@ class ServicesBackend:
         out = self.settings.flights_dir / f"{plan.stem}-{stamp:%Y%m%dT%H%M%SZ}"
         out.mkdir(parents=True, exist_ok=True)
         await self._mirror_track(ctx)
-        if (ctx.run_dir / TRACK_FILE).is_file():
-            shutil.copyfile(ctx.run_dir / TRACK_FILE, out / TRACK_FILE)
+        if (ctx.run_dir / TRACK_DIR).is_dir():
+            shutil.copytree(ctx.run_dir / TRACK_DIR, out / TRACK_DIR, dirs_exist_ok=True)
         log = await self.world.full_log()
         (out / "world.log").write_text(log, encoding="utf-8")
         scenario = out / f"{plan.stem}.toml"

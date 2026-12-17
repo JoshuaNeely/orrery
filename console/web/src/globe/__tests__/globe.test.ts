@@ -18,7 +18,7 @@ import {
   type Vec3,
 } from '../math'
 import { epochLabel, formatElapsed } from '../time'
-import { Track, type TrackHeader, type TrackSample } from '../track'
+import { header, rows, trackOf } from './fixtures'
 
 const MU = 3.986004418e14
 const R0 = 7_000_000
@@ -40,27 +40,20 @@ function rotZ(theta: number): Mat3 {
   return [c, s, 0, -s, c, 0, 0, 0, 1]
 }
 
-const HEADER: TrackHeader = {
-  format: 'orrery-track',
-  version: 1,
-  scenario: 'test',
-  central_body: 'earth',
-  radius_m: 6378136.6,
-  epoch: null,
-  period_s: 5,
-  spacecraft: ['chief'],
-  stations: [],
-}
+const HEADER = header(['chief'], 5)
 
-function sample(t: number, sigma: Vec3 = [0, 0, 0]): TrackSample {
-  const { r, v } = circular(t)
-  return { t, pfix: rotZ(7.2921159e-5 * t), sun: [1.5e11, 0, 0], sc: [[...r, ...v, ...sigma]], access: [] }
-}
+/** Spacecraft state at `t`: on the circular orbit with attitude `sigma`. */
+const state =
+  (sigma: Vec3 = [0, 0, 0]) =>
+  (t: number): number[] => {
+    const { r, v } = circular(t)
+    return [...r, ...v, ...sigma]
+  }
+const earth = (t: number) => rotZ(7.2921159e-5 * t)
 
 describe('interpolation', () => {
   it('reproduces a circular orbit between 5 s samples to well under a millimetre', () => {
-    const track = new Track(HEADER)
-    track.append([0, 5, 10, 15].map((t) => sample(t)))
+    const track = trackOf(HEADER, [0, 5, 10, 15], state(), earth)
     for (const t of [1.3, 7.7, 12.2]) {
       const err = norm(sub(track.state(0, t).r, circular(t).r))
       expect(err).toBeLessThan(1e-3)
@@ -91,34 +84,73 @@ describe('interpolation', () => {
   })
 
   it('holds the end state outside the recorded span', () => {
-    const track = new Track(HEADER)
-    track.append([sample(0), sample(5)])
+    const track = trackOf(HEADER, [0, 5], state(), earth)
     expect(track.state(0, 99).r).toEqual(circular(5).r)
     expect(track.state(0, -3).r).toEqual(circular(0).r)
   })
 })
 
-describe('the store', () => {
-  it('ignores repeated times and samples that do not match the header', () => {
-    const track = new Track(HEADER)
-    expect(track.append([sample(0), sample(5), sample(5), sample(3)])).toBe(2)
-    expect(track.append([{ ...sample(10), sc: [] }])).toBe(0)
-    expect(track.end).toBe(5)
+describe('the held rows', () => {
+  it('merges a window that joins the held rows and keeps them in time order', () => {
+    const track = trackOf(HEADER, [0, 5, 10], state())
+    track.addRows(rows(HEADER, [10, 15, 20], state()), 3, 10)
+    expect([0, 1, 2, 3, 4].map((i) => track.rowTime(i))).toEqual([0, 5, 10, 15, 20])
+    expect(track.held).toBe(5)
+    track.addRows(rows(HEADER, [-5, 0], state()), 2, 0)
+    expect(track.heldStart).toBe(-5)
+    expect(track.held).toBe(6)
   })
 
-  it('drops the oldest samples past its cap', () => {
-    const track = new Track(HEADER, 3)
-    track.append([0, 5, 10, 15, 20].map((t) => sample(t)))
-    expect(track.samples.map((s) => s.t)).toEqual([10, 15, 20])
-    expect(track.dropped).toBe(2)
+  it('appends many windows in turn and keeps every row once', () => {
+    const track = trackOf(HEADER, [0], state())
+    for (let s = 0; s < 50; s++) {
+      const times = [s * 50, s * 50 + 25, s * 50 + 50]
+      track.addRows(rows(HEADER, times, state()), 3, s * 50)
+    }
+    expect(track.held).toBe(101)
+    expect(Array.from({ length: 101 }, (_, i) => track.rowTime(i))).toEqual(Array.from({ length: 101 }, (_, i) => i * 25))
+    expect(track.state(0, 1234).r[0]).toBeCloseTo(circular(1234).r[0], 0)
   })
 
-  it('lists the samples strictly inside a window', () => {
-    const track = new Track(HEADER)
-    track.append([0, 5, 10, 15, 20].map((t) => sample(t)))
+  it('replaces the held rows with a window apart from them', () => {
+    const track = trackOf(HEADER, [0, 5, 10], state())
+    track.addRows(rows(HEADER, [100, 105], state()), 2, 100)
+    expect([track.heldStart, track.heldEnd, track.held]).toEqual([100, 105, 2])
+    expect(track.holds(102)).toBe(true)
+    expect(track.holds(50)).toBe(false)
+  })
+
+  it('keeps the rows nearest the time shown past its capacity', () => {
+    const wide = header(Array.from({ length: 2000 }, (_, k) => `sc${k}`), 5)
+    const times = Array.from({ length: 600 }, (_, i) => i * 5)
+    const track = trackOf(wide, times.slice(0, 1), () => [7e6, 0, 0, 0, 7.5e3, 0, 0, 0, 0])
+    const cap = track.capacity
+    track.addRows(rows(wide, times, () => [7e6, 0, 0, 0, 7.5e3, 0, 0, 0, 0]), times.length, 2000)
+    expect(track.held).toBe(cap)
+    expect(track.holds(2000)).toBe(true)
+  })
+
+  it('lists the rows strictly inside a window', () => {
+    const track = trackOf(HEADER, [0, 5, 10, 15, 20], state())
     const [a, b] = track.between(5, 20)
-    expect(track.samples.slice(a, b).map((s) => s.t)).toEqual([10, 15])
+    expect([a, b].map((i) => track.rowTime(i))).toEqual([10, 20])
+    expect(b - a).toBe(2)
     expect(track.between(6, 9)).toEqual([2, 2])
+  })
+
+  it('answers access from the last change at or before a time', () => {
+    const track = trackOf(HEADER, [0, 5], state())
+    track.addAccess([
+      { t: 0, pairs: [] },
+      { t: 3, pairs: [[0, 0]] },
+    ])
+    expect(track.access(2)).toEqual([])
+    expect(track.access(4)).toEqual([[0, 0]])
+    expect(track.access(-1)).toEqual([])
+  })
+
+  it('reads no Moon from a track without one', () => {
+    expect(trackOf(HEADER, [0, 5], state()).moon(2)).toBeNull()
   })
 })
 

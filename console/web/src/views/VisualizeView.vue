@@ -19,10 +19,12 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AxesLegend from '@/components/globe/AxesLegend.vue'
 import RicChart from '@/components/globe/RicChart.vue'
 import RicPlot from '@/components/globe/RicPlot.vue'
+import SelectBox from '@/components/ui/SelectBox.vue'
 import RicReadout from '@/components/globe/RicReadout.vue'
 import { useWindowed } from '@/components/ui/windowed'
 import { arrowsFor } from '@/globe/arrows'
 import { apply, geodetic, norm } from '@/globe/math'
+import { covers, PathFeed, type PathSet } from '@/globe/paths'
 import { formatDistance, relativeTo } from '@/globe/relative'
 import type { RicHover, RicScene, RicSceneOptions } from '@/globe/ricScene'
 import { GlobeScene, SPACECRAFT_COLORS, type EarthStyle, type SceneOptions, type ViewFrame } from '@/globe/scene'
@@ -35,7 +37,28 @@ const source = computed<TrackSource>(() =>
   props.id ? { kind: 'run', id: props.id } : { kind: 'flight', name: props.name ?? '' },
 )
 const back = computed(() => (props.id ? `/runs/${encodeURIComponent(props.id)}` : `/flights/${props.name}`))
-const { track, live, loading, error, revision } = useTrack(source)
+const { track, live, loading, error, revision, base, ensure } = useTrack(source)
+const craftCount = () => track.value?.header.spacecraft.length ?? 0
+/** Trail paths for the globe, in its frame and at half a pixel from its camera. */
+const globeFeed = new PathFeed(() => base.value, craftCount, () => (dirty = true), () => (dirty = true))
+/** RIC paths for the plots and RIC 3D, relative to the reference. */
+const ricPaths = shallowRef<PathSet | null>(null)
+const ricFeed = new PathFeed(
+  () => base.value,
+  craftCount,
+  (set) => {
+    ricPaths.value = set
+    space.value?.setPaths(set)
+    dirty = true
+  },
+  () => (dirty = true),
+)
+/** Metres per pixel of each RIC plot on screen, by plot. */
+const chartScales = reactive(new Map<string, number>())
+function onScale(key: string, metresPerPixel: number | null): void {
+  if (metresPerPixel === null) chartScales.delete(key)
+  else chartScales.set(key, metresPerPixel)
+}
 
 // ---- settings, kept between visits ----------------------------------------------------
 
@@ -182,6 +205,7 @@ async function openSpace(): Promise<void> {
       error: (message) => (sceneError.value = message),
     })
     space.value.setTrack(track.value)
+    space.value.setPaths(ricPaths.value)
     space.value.setReference(reference.value)
     space.value.setHidden(ricHidden.value)
     dirty = true
@@ -245,7 +269,11 @@ function recenter(): void {
 
 // ---- time -----------------------------------------------------------------------------
 
+/** Sim time shown; the frame loop sets the scrubber, so a re-render never moves it. */
 const t = ref(0)
+const scrubber = ref<HTMLInputElement | null>(null)
+const speedOptions = SPEEDS.map((s) => ({ value: s, label: `${s}×` }))
+const trailOptions = TRAILS.map((tr) => ({ value: tr.seconds, label: tr.label }))
 /** `t` at a few updates a second, for the panels that need not move every frame. */
 const slowT = ref(0)
 const playing = ref(false)
@@ -269,16 +297,23 @@ const end = computed(() => {
 })
 const hasSamples = computed(() => {
   void revision.value
-  return (track.value?.samples.length ?? 0) > 0
+  return !!track.value?.span
 })
-/** How far behind the newest sample a live view stays, so motion is interpolated. */
-const lag = computed(() => (track.value ? track.value.header.period_s * 1.5 : 0))
+/** How far behind the newest recorded step a live view stays, so its rows have arrived. */
+const lag = computed(() => (track.value ? Math.max(3, (track.value.header.sampled_s ?? 0) * 1.5) : 0))
+/** Whether the time shown waits for its recorded rows. */
+const waiting = ref(false)
 
 function adoptTrack(): void {
   const tr = track.value
   if (!tr || !scene.value) return
+  globeFeed.reset()
+  ricFeed.reset()
+  ricPaths.value = null
   scene.value.setTrack(tr)
+  scene.value.setPaths(globeFeed)
   space.value?.setTrack(tr)
+  space.value?.setPaths(null)
   scene.value.setSelected(selected.value)
   followed.value = null
   const duration = (tr.end ?? 0) - (tr.start ?? 0)
@@ -325,29 +360,70 @@ function frame(now: number): void {
   const dt = lastWall ? Math.min((now - lastWall) / 1000, 0.25) : 0
   lastWall = now
   const tr = track.value
-  if (tr && tr.samples.length) {
+  if (tr && tr.span) {
     const before = t.value
+    let next = before
     if (following.value && live.value) {
       const target = Math.max(start.value, end.value - lag.value)
-      t.value = Math.min(target, t.value + dt * arrivalRate + (target - t.value) * (1 - Math.exp(-dt / 2)))
+      next = Math.min(target, before + dt * arrivalRate + (target - before) * (1 - Math.exp(-dt / 2)))
     } else if (playing.value) {
-      t.value = Math.min(t.value + dt * speed.value, end.value)
-      if (t.value >= end.value) {
+      next = Math.min(before + dt * speed.value, end.value)
+      if (next >= end.value) {
         playing.value = false
         if (live.value) following.value = true
       }
     }
+    // Time moves only through recorded rows: playback waits at the last row held.
+    if (next !== before && !tr.holds(next) && tr.holds(before)) next = Math.max(before, Math.min(next, tr.heldEnd!))
+    t.value = next
+    ensure(t.value, playRate())
+    scene.value?.setRate(playRate())
+    waiting.value = !tr.holds(t.value)
+    requestRicPaths(tr)
     if (t.value !== before || dirty) {
       if (activeView.value === 'globe') scene.value?.update(t.value)
       else if (activeView.value === 'space') space.value?.update(t.value)
       dirty = false
     }
+    if (scrubber.value) scrubber.value.value = String(t.value)
     if (now - lastPanel > 125) {
       lastPanel = now
       slowT.value = t.value
     }
   }
   loop = requestAnimationFrame(frame)
+}
+
+/** Ask for RIC paths fine enough for the plots and RIC 3D on screen. */
+function requestRicPaths(tr: NonNullable<typeof track.value>): void {
+  if (!multi.value || !tr.span) return
+  const scales = [...chartScales.values()].map((s) => s / 2)
+  if (activeView.value === 'space' && space.value) scales.push(space.value.tolerance())
+  if (!scales.length) return
+  const needed = Math.max(1e-4, Math.min(...scales))
+  const tol = 2 ** Math.floor(Math.log2(needed))
+  const ref = reference.value
+  const [first, last] = tr.span
+  const now = t.value
+  const needStart = Math.max(first, now - options.trailSeconds)
+  const fits = (set: PathSet): boolean => {
+    const q = set.query
+    if (q.frame !== 'ric' || q.ref !== ref || !q.tol || q.tol > needed || q.tol < needed / 4) return false
+    return covers(set, tr, needStart, now)
+  }
+  const margin = Math.min(options.trailSeconds / 2, 300)
+  // Ahead by a few seconds of playback, so a set lasts a while at any speed.
+  const until = now + Math.min(Math.max(margin, playRate() * 5), 3600)
+  ricFeed.want(
+    { frame: 'ric', ref, since: Math.max(first, needStart - margin), until, tol },
+    fits,
+    Math.min(until, last),
+  )
+}
+
+/** Sim seconds per wall second the time shown moves at now. */
+function playRate(): number {
+  return following.value ? arrivalRate : playing.value ? speed.value : 0
 }
 
 function togglePlay(): void {
@@ -392,12 +468,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 // ---- panels ---------------------------------------------------------------------------
 
-const rows = computed(() => {
+type Row = { name: string; index: number; color: string; altitude: number; speed: number; lat: number; lon: number }
+let lastRows: Row[] = []
+const rows = computed((): Row[] => {
   void revision.value
   const tr = track.value
-  if (!tr || !tr.samples.length) return []
+  if (!tr || !tr.holds(slowT.value)) return lastRows
   const pfix = tr.pfix(slowT.value)
-  return tr.header.spacecraft.map((name, k) => {
+  return (lastRows = tr.header.spacecraft.map((name, k) => {
     const s = tr.state(k, slowT.value)
     const where = geodetic(apply(pfix, s.r))
     return {
@@ -409,7 +487,7 @@ const rows = computed(() => {
       lat: where.lat,
       lon: where.lon,
     }
-  })
+  }))
 })
 const query = ref('')
 const visibleRows = computed(() => {
@@ -438,20 +516,22 @@ const legendArrows = computed(() => {
   void revision.value
   const tr = track.value
   if (!tr) return []
-  return arrowsFor(tr.header, selected.value ?? -1, !!(tr.samples[0]?.moon || tr.samples.at(-1)?.moon))
+  return arrowsFor(tr.header, selected.value ?? -1, tr.header.moon)
 })
 watch(reference, (index) => {
   space.value?.setReference(index)
   dirty = true
 })
 
+let lastRelative: ReturnType<typeof relativeTo> = []
 /** Every other spacecraft relative to the reference, with history for the shown ones. */
 const relative = computed(() => {
   void revision.value
   const tr = track.value
-  if (!tr || !tr.samples.length || !multi.value) return []
+  if (!tr || !multi.value) return []
+  if (!tr.holds(slowT.value)) return lastRelative
   const hidden = new Set(ricHidden.value)
-  return relativeTo(tr, reference.value, slowT.value, options.trailSeconds, SPACECRAFT_COLORS, (k) => !hidden.has(k))
+  return (lastRelative = relativeTo(tr, ricPaths.value, reference.value, slowT.value, options.trailSeconds, SPACECRAFT_COLORS, (k) => !hidden.has(k)))
 })
 const relativeShown = computed(() => relative.value.filter((r) => r.path.length))
 
@@ -482,9 +562,11 @@ const frameHint = computed(() => {
   if (options.frame === 'inertial') return 'The camera turns with the stars; trails trace the orbits.'
   return `Centred on ${track.value?.header.spacecraft[reference.value] ?? 'the selected spacecraft'}: up is radial, ahead is in-track. Select another spacecraft to change it.`
 })
-const dropped = computed(() => {
-  void revision.value
-  return track.value?.dropped ?? 0
+/** What one recorded row stands for: every dynamics step, or the sample period of a version 1 track. */
+const resolution = computed(() => {
+  const h = track.value?.header
+  if (!h) return ''
+  return h.sampled_s ? `samples every ${h.sampled_s} s` : `every dynamics step, ${h.dt_s} s`
 })
 
 const fmt = (n: number, digits = 1) => n.toFixed(digits)
@@ -532,7 +614,13 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
         <span class="faint">{{ relativeShown.length }} of {{ relative.length }} shown · hover a point for its values</span>
       </div>
       <div class="stage-chart">
-        <RicChart :series="relativeShown" :plane="planeView" :reference="referenceName" :equal="ricOptions.equal" />
+        <RicChart
+          :series="relativeShown"
+          :plane="planeView"
+          :reference="referenceName"
+          :equal="ricOptions.equal"
+          @scale="onScale(`full:${planeView}`, $event)"
+        />
       </div>
     </section>
 
@@ -670,9 +758,7 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
           </label>
           <label class="toggle">
             <span>Trail length</span>
-            <select v-model.number="options.trailSeconds" class="input select compact">
-              <option v-for="tr in TRAILS" :key="tr.seconds" :value="tr.seconds">{{ tr.label }}</option>
-            </select>
+            <SelectBox v-model="options.trailSeconds" :options="trailOptions" aria-label="Trail length" />
           </label>
           <p v-if="activeView === 'space'" class="hint faint">Drag to orbit, scroll to zoom, click a spacecraft to make it the reference.</p>
         </section>
@@ -732,17 +818,12 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
         </label>
         <label class="toggle">
           <span>Trail length</span>
-          <select v-model.number="options.trailSeconds" class="input select compact">
-            <option v-for="tr in TRAILS" :key="tr.seconds" :value="tr.seconds">{{ tr.label }}</option>
-          </select>
+          <SelectBox v-model="options.trailSeconds" :options="trailOptions" aria-label="Trail length" />
         </label>
       </section>
       </template>
       <p class="hint faint credits">
         Globe by CesiumJS; coastlines, borders and imagery from Natural Earth. All served by this console.
-      </p>
-      <p v-if="dropped" class="hint faint">
-        The oldest {{ dropped.toLocaleString() }} samples were let go to keep this tab light.
       </p>
     </aside>
 
@@ -762,6 +843,7 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
       :rows="relative"
       :reference="referenceName"
       @expand="setView"
+      @scale="onScale"
     />
 
     <footer v-if="track && hasSamples" class="timeline glass">
@@ -769,20 +851,20 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
       <button class="btn btn-ghost btn-icon" :aria-label="playing ? 'Pause' : 'Play'" @click="togglePlay">
         <component :is="playing ? Pause : Play" />
       </button>
-      <select v-model.number="speed" class="input select compact speed" aria-label="Playback speed">
-        <option v-for="s in SPEEDS" :key="s" :value="s">{{ s }}×</option>
-      </select>
+      <SelectBox v-model="speed" class="speed" :options="speedOptions" aria-label="Playback speed" />
       <input
         class="scrubber"
         type="range"
         :min="start"
         :max="end"
         step="any"
-        :value="t"
+        ref="scrubber"
         aria-label="Sim time"
         @input="scrub"
       />
       <span class="mono span faint">{{ formatElapsed(end) }}</span>
+      <span v-if="waiting" class="faint loading-rows"><LoaderCircle class="spin" />Loading recorded steps…</span>
+      <span v-else class="faint resolution" :title="`The view shows the recorded track: ${resolution}`">{{ resolution }}</span>
       <button v-if="live" class="btn btn-sm live" :class="{ on: following }" @click="goLive">
         <Radio />Live
       </button>
@@ -1171,6 +1253,20 @@ h1 {
 }
 .span {
   font-size: 11.5px;
+}
+.resolution,
+.loading-rows {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.loading-rows {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.loading-rows svg {
+  width: 13px;
+  height: 13px;
 }
 .live {
   gap: 6px;

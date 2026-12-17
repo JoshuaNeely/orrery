@@ -11,13 +11,14 @@ import json
 import re
 import tempfile
 import tomllib
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from control.agents import AgentError
@@ -27,7 +28,17 @@ from control.events import Channel
 from control.frames import dump_frames, resolve_frame, store_frames
 from control.plan import PlanError, RunPlan, plan_scenario, summarize
 from control.runs import RunError, RunManager, RunOptions, read_flight_summary, strip_ansi
-from control.track import MAX_SAMPLES, TRACK_FILE, follow_track, read_track
+from control.track import (
+    Follow,
+    TrackData,
+    TrackError,
+    access_events,
+    has_track,
+    open_track,
+    path_arrays,
+    path_bytes,
+    rows_bytes,
+)
 
 _FLIGHT = re.compile(r"^[A-Za-z0-9_-]+-\d{8}T\d{6}Z$")
 STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -83,6 +94,74 @@ async def _sse(channel: Channel, since: int, request: Request) -> AsyncIterator[
             return
         payload = json.dumps(event.data, separators=(",", ":"))
         yield f"id: {event.seq}\nevent: {event.kind}\ndata: {payload}\n\n"
+
+
+def _track_routes(
+    app: FastAPI, prefix: str, base: Callable[[str], Path], live: Callable[[str], bool]
+) -> None:
+    """The track routes under ``prefix``, reading the track recorded under ``base(key)``."""
+
+    def load(key: str) -> TrackData:
+        track = open_track(base(key))
+        if track is None:
+            raise HTTPException(404, "no track recorded")
+        return track
+
+    @app.get(prefix)
+    def summary(key: str) -> dict[str, Any]:
+        track = open_track(base(key))
+        if track is None:
+            return {"header": None, "span": None, "rows": 0, "live": live(key)}
+        return {**track.summary(), "live": live(key)}
+
+    @app.get(prefix + "/rows")
+    def rows(key: str, since: float | None = None, until: float | None = None) -> Response:
+        body, count = rows_bytes(load(key), since, until)
+        return Response(body, media_type="application/octet-stream", headers={"X-Rows": str(count)})
+
+    @app.get(prefix + "/access")
+    def access(key: str, since: float | None = None, until: float | None = None) -> dict[str, Any]:
+        return {"events": access_events(load(key), since, until)}
+
+    @app.get(prefix + "/path")
+    def path(
+        key: str,
+        frame: str = "inertial",
+        ref: int = 0,
+        since: float | None = None,
+        until: float | None = None,
+        tol: float = Query(0.0, ge=0),
+        angle: float = Query(0.0, ge=0),
+        eye: str | None = None,
+        craft: str | None = None,
+        follow: int | None = None,
+        offset: str | None = None,
+        follow_since: float | None = None,
+        follow_until: float | None = None,
+    ) -> Response:
+        try:
+            at = np.array([float(x) for x in eye.split(",")]) if eye else None
+            shift = np.array([float(x) for x in offset.split(",")]) if offset else None
+            chosen = [int(x) for x in craft.split(",") if x] if craft is not None else None
+        except ValueError as exc:
+            raise HTTPException(
+                422, "eye and offset are x,y,z; craft is a list of indices"
+            ) from exc
+        if (at is not None and at.shape != (3,)) or (shift is not None and shift.shape != (3,)):
+            raise HTTPException(422, "eye and offset are x,y,z")
+        if tol <= 0 and (angle <= 0 or at is None):
+            raise HTTPException(422, "give tol, or angle with eye")
+        moving = None
+        if follow is not None:
+            if shift is None or follow_since is None or follow_until is None:
+                raise HTTPException(422, "follow needs offset, follow_since and follow_until")
+            moving = Follow(follow, shift, follow_since, follow_until)
+        try:
+            data = load(key)
+            paths = path_arrays(data, frame, ref, since, until, tol, angle, at, chosen, moving)
+        except TrackError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return Response(path_bytes(paths), media_type="application/octet-stream")
 
 
 def _sse_response(channel: Channel, since: int, request: Request) -> StreamingResponse:
@@ -189,31 +268,11 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
         runs.get(run_id)
         return _frame_file(runs.run_dir(run_id) / "frames", name)
 
-    @app.get("/api/runs/{run_id}/track")
-    def run_track(
-        run_id: str,
-        since: float | None = None,
-        until: float | None = None,
-        max_samples: int = Query(MAX_SAMPLES, ge=2, le=200_000),
-    ) -> dict[str, Any]:
-        record = runs.get(run_id)
-        track = read_track(runs.run_dir(run_id) / TRACK_FILE, since, until, max_samples)
-        return {**track, "live": record.active}
-
-    @app.get("/api/runs/{run_id}/track/events")
-    def run_track_events(
-        run_id: str, request: Request, after: float | None = None
-    ) -> StreamingResponse:
+    def run_base(run_id: str) -> Path:
         runs.get(run_id)
+        return runs.run_dir(run_id)
 
-        def live() -> bool:
-            return runs.get(run_id).active
-
-        return StreamingResponse(
-            follow_track(runs.run_dir(run_id) / TRACK_FILE, after, live, request.is_disconnected),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
+    _track_routes(app, "/api/runs/{key}/track", run_base, lambda key: runs.get(key).active)
 
     # ---- slots: the flight computers' own endpoints, for ground tools -------------
 
@@ -277,7 +336,7 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
                         "name": entry.name,
                         "flight": read_flight_summary(str(entry)),
                         "cameras": {cam: len(frames) for cam, frames in cameras.items()},
-                        "track": (entry / TRACK_FILE).is_file(),
+                        "track": has_track(entry),
                     }
                 )
         return {"flights": out}
@@ -290,15 +349,7 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
     def flight_frame(name: str, frame: str) -> FileResponse:
         return _frame_file(flight_dir(name) / "store", frame)
 
-    @app.get("/api/flights/{name}/track")
-    def flight_track(
-        name: str,
-        since: float | None = None,
-        until: float | None = None,
-        max_samples: int = Query(MAX_SAMPLES, ge=2, le=200_000),
-    ) -> dict[str, Any]:
-        track = read_track(flight_dir(name) / TRACK_FILE, since, until, max_samples)
-        return {**track, "live": False}
+    _track_routes(app, "/api/flights/{key}/track", flight_dir, lambda _key: False)
 
     @app.get("/api/flights/{name}/log")
     def flight_log(name: str) -> dict[str, Any]:

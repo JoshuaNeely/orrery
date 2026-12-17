@@ -11,7 +11,7 @@ const props = defineProps<{
   /** Spacecraft left out of the plots. */
   hidden: number[]
 }>()
-defineEmits<{ 'update:hidden': [indices: number[]]; expand: [plane: 'ir' | 'ic'] }>()
+defineEmits<{ 'update:hidden': [indices: number[]]; expand: [plane: 'ir' | 'ic']; scale: [key: string, metresPerPixel: number | null] }>()
 
 const shown = computed(() => props.rows.filter((r) => r.path.length))
 </script>
@@ -25,11 +25,27 @@ const shown = computed(() => props.rows.filter((r) => r.path.length))
     <template v-else>
       <div class="planes">
         <figure>
-          <RicChart :series="shown" plane="ir" :reference="reference" compact expandable @expand="$emit('expand', 'ir')" />
+          <RicChart
+            :series="shown"
+            plane="ir"
+            :reference="reference"
+            compact
+            expandable
+            @expand="$emit('expand', 'ir')"
+            @scale="$emit('scale', 'panel:ir', $event)"
+          />
           <figcaption class="faint">In-track · radial</figcaption>
         </figure>
         <figure>
-          <RicChart :series="shown" plane="ic" :reference="reference" compact expandable @expand="$emit('expand', 'ic')" />
+          <RicChart
+            :series="shown"
+            plane="ic"
+            :reference="reference"
+            compact
+            expandable
+            @expand="$emit('expand', 'ic')"
+            @scale="$emit('scale', 'panel:ic', $event)"
+          />
           <figcaption class="faint">In-track · cross-track</figcaption>
         </figure>
       </div>

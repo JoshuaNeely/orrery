@@ -38,6 +38,7 @@ from services.agent import (
     require,
     stop_all,
 )
+from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
 
 log = logging.getLogger("orrery.world")
 
@@ -58,17 +59,35 @@ CONTACT = ("enforce", "force-link")
 TRACK_CHUNK = 4 << 20
 
 
-def track_chunk(path: Path, offset: int, limit: int = TRACK_CHUNK) -> bytes:
-    """Return the whole lines of ``path`` from byte ``offset``, at most ``limit`` bytes."""
+def track_chunk(path: Path, offset: int, limit: int = TRACK_CHUNK, row: int = 0) -> bytes:
+    """Return whole records of ``path`` from byte ``offset``, at most ``limit`` bytes.
+
+    A record is ``row`` bytes when ``row`` is set, else one line.
+    """
     if offset < 0:
         raise HttpError(HTTPStatus.BAD_REQUEST, "offset must not be negative")
     if not path.is_file():
         return b""
     with path.open("rb") as handle:
         handle.seek(offset)
-        data = handle.read(limit)
+        data = handle.read(max(limit, row))
+    if row:
+        return data[: len(data) - len(data) % row]
     end = data.rfind(b"\n")
     return data[: end + 1] if end >= 0 else b""
+
+
+def track_file(directory: Path, name: str, offset: int) -> bytes:
+    """Return whole records of the track file ``name`` from byte ``offset``."""
+    if name not in (HEADER_FILE, ROWS_FILE, ACCESS_FILE):
+        raise HttpError(HTTPStatus.NOT_FOUND, f"no track file {name!r}")
+    if name != ROWS_FILE:
+        return track_chunk(directory / name, offset)
+    head = track_chunk(directory / HEADER_FILE, 0)
+    if not head:
+        return b""
+    width = int(json.loads(head)["row"]["width"]) * 8
+    return track_chunk(directory / name, offset, row=width)
 
 
 @dataclass(frozen=True)
@@ -110,8 +129,8 @@ class Run:
 
     @property
     def track(self) -> Path:
-        """The flight track the world appends to."""
-        return self.root / "track.ndjson"
+        """The flight track directory the world appends to."""
+        return self.root / "track"
 
     @property
     def stores(self) -> Path:
@@ -314,14 +333,14 @@ def build_server(world: World) -> Server:
             )
         )
 
-    @server.route("GET", "/run/track")
+    @server.route("GET", "/run/track/(?P<name>[a-z0-9.]+)")
     def track(request: Request) -> Reply:
         raw = request.query.get("offset", "0")
         if not raw.isdigit():
             raise HttpError(HTTPStatus.BAD_REQUEST, "offset must be a byte count")
         return Reply(
-            body=track_chunk(world.current().track, int(raw)),
-            content_type="application/x-ndjson",
+            body=track_file(world.current().track, request.params["name"], int(raw)),
+            content_type="application/octet-stream",
         )
 
     @server.route("GET", "/run/stores/(?P<name>cam_store_\\w+)\\.tar")
