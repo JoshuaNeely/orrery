@@ -150,9 +150,11 @@ def _of_gem(names: list[str], gem: str) -> list[str]:
     return [n for n in names if n.split("__")[0].rsplit("-", 1)[0] == gem]
 
 
-def cfdp_wanted(vehicles: list[Vehicle]) -> list[str]:
+def cfdp_wanted(
+    vehicles: list[Vehicle], timers: dict[str, emit_plugin.CfdpTimers] | None = None
+) -> list[str]:
     """Return the CFDP plugin's plugin.txt lines for a fleet."""
-    return emit_plugin.cfdp_plugin_lines(vehicles, CFDP_ROOT)
+    return emit_plugin.cfdp_plugin_lines(vehicles, CFDP_ROOT, timers)
 
 
 def cfdp_engines(lines: list[str]) -> dict[str, list[str]]:
@@ -168,9 +170,14 @@ def cfdp_engines(lines: list[str]) -> dict[str, list[str]]:
     return engines
 
 
-def ensure_cfdp(token: str, vehicles: list[Vehicle], log: Callable[[str], None]) -> bool:
+def ensure_cfdp(
+    token: str,
+    vehicles: list[Vehicle],
+    log: Callable[[str], None],
+    timers: dict[str, emit_plugin.CfdpTimers] | None = None,
+) -> bool:
     """Install the CFDP plugin with one engine per vehicle unless it is in place."""
-    lines = cfdp_wanted(vehicles)
+    lines = cfdp_wanted(vehicles, timers)
     have = _of_gem(installed(token), CFDP_GEM)
     if len(have) == 1 and plugin_info(token, have[0]).get("plugin_txt_lines") == lines:
         return False
@@ -296,7 +303,8 @@ def prepare(
             interfaces += [r.interface for r in routes]
             new_cfdp = False
             if ready.cfdp:
-                new_cfdp = ensure_cfdp(token, vehicles, log)
+                timers = emit_plugin.scenario_cfdp_timers(scenario)
+                new_cfdp = ensure_cfdp(token, vehicles, log, timers)
             else:
                 ready.detail = f"no CFDP plugin gem at {CFDP_GEM_FILE}: no CFDP from COSMOS"
                 log(ready.detail)

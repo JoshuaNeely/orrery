@@ -35,6 +35,7 @@ from codegen.eds_model import Leaf, Packet
 from codegen.emit_startup import StartupTableError, load_apps, select_apps
 from sim import fault_protection as fp
 from sim.fsw_tables import TABLES, TableError, Values, scenario_defaults
+from sim.light_time import CfdpTimers, cfdp_timers, max_round_trip_s
 from sim.parts import load_registry, max_torquers, max_wheels
 from sim.payload import MAX_TARGETS, Payload, PayloadError, vehicle_payload
 from sim.pdu import MAX_HEATERS, MAX_SWITCHES, Pdu, PduError, vehicle_pdu
@@ -429,6 +430,18 @@ def _unload_ap(rules: Sequence[fp.Rule]) -> str:
     return "0xFFFFu" if number is None else f"{number}u"
 
 
+def render_cfdp(timers: CfdpTimers) -> list[str]:
+    """CF's class 2 timers and limits, grown with the link's round trip (``sim/light_time``)."""
+    return [
+        f"#define ORRERY_CF_ACK_TIMER_S {timers.ack_s}u",
+        f"#define ORRERY_CF_NAK_TIMER_S {timers.nak_s}u",
+        f"#define ORRERY_CF_INACTIVITY_S {timers.inactivity_s}u",
+        f"#define ORRERY_CF_ACK_LIMIT {timers.limit}u",
+        f"#define ORRERY_CF_NAK_LIMIT {timers.limit}u",
+        "",
+    ]
+
+
 def render(
     values: Mapping[str, Values],
     source: str,
@@ -441,6 +454,7 @@ def render(
     recorder: Recorder | None = None,
     payload: Payload | None = None,
     apps: Collection[str] = (),
+    cfdp: CfdpTimers | None = None,
 ) -> str:
     """The header: table values, modes, geometry, PDU, protection, schedule, recorder, payload."""
     lines = [
@@ -466,6 +480,7 @@ def render(
     lines += render_recorder(recorder)
     lines += render_hk_copy(apps)
     lines += render_payload(payload)
+    lines += render_cfdp(cfdp or cfdp_timers(0.0))
     lines.append("#endif /* ORRERY_TABLES_H */")
     return "\n".join(lines) + "\n"
 
@@ -507,6 +522,7 @@ def vehicle_header(scenario: Path, vehicle: str) -> str:
         recorder,
         payload,
         apps,
+        cfdp_timers(max_round_trip_s(config, vehicle)),
     )
 
 

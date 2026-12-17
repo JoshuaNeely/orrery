@@ -21,15 +21,17 @@
  * @file
  *  The CF Application default configuration table, with orrery's class 2 timers.
  *
- *  tick_sch wakes CF ten times a second of host time. A sender waits 5 s for each ACK
- *  and tries 12 times, and a receiver NAKs every 5 s up to 12 times, so a class 2
- *  transfer rides out a link outage of up to a minute; a transaction with no PDU for
- *  120 s is abandoned.
+ *  tick_sch wakes CF ten times a second of host time. A sender waits ORRERY_CF_ACK_TIMER_S
+ *  (5 s plus twice the scenario's longest round trip) for each ACK and tries 12 times,
+ *  and a receiver NAKs as often up to 12 times, so a class 2 transfer rides out a link
+ *  outage of a minute or more; a transaction with no PDU for ORRERY_CF_INACTIVITY_S is
+ *  abandoned. codegen/emit_tables.py writes the values into orrery_tables.h.
  */
 #include "cfe.h"
 #include "cfe_tbl_filedef.h"
 #include "cf_tbldefs.h"
 #include "cf_msgids.h"
+#include "orrery_tables.h"
 
 CF_ConfigTable_t CF_config_table = {
     10, /* ticks_per_second */
@@ -40,11 +42,11 @@ CF_ConfigTable_t CF_config_table = {
           /* channel 0 */
           5,             /* max number of outgoing messages per wakeup */
           5,             /* max number of rx messages per wakeup */
-          5,             /* ACK timer */
-          5,             /* NAK timer */
-          120,           /* inactivity timer */
-          12,            /* ACK limit */
-          12,            /* NAK limit */
+          ORRERY_CF_ACK_TIMER_S, /* ACK timer */
+          ORRERY_CF_NAK_TIMER_S, /* NAK timer */
+          ORRERY_CF_INACTIVITY_S, /* inactivity timer */
+          ORRERY_CF_ACK_LIMIT, /* ACK limit */
+          ORRERY_CF_NAK_LIMIT, /* NAK limit */
           CF_CH0_RX_MID, /* input message id */
           CF_CH0_TX_MID, /* output message id */
           16,            /* input pipe depth */
@@ -68,11 +70,11 @@ CF_ConfigTable_t CF_config_table = {
       }, {                /* channel 1 */
         5,             /* max number of outgoing messages per wakeup */
         5,             /* max number of rx messages per wakeup */
-        5,             /* ack timer */
-        5,             /* nak timer */
-        120,           /* inactivity timer */
-        12,            /* ack limit */
-        12,            /* nak limit */
+        ORRERY_CF_ACK_TIMER_S, /* ack timer */
+        ORRERY_CF_NAK_TIMER_S, /* nak timer */
+        ORRERY_CF_INACTIVITY_S, /* inactivity timer */
+        ORRERY_CF_ACK_LIMIT, /* ack limit */
+        ORRERY_CF_NAK_LIMIT, /* nak limit */
         CF_CH1_RX_MID, /* input message id */
         CF_CH1_TX_MID, /* output message id */
         16,            /* input pipe depth */
