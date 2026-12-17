@@ -1,0 +1,104 @@
+# orrery onboard schedule: the periodic requests tick_sch sends, read by
+# codegen/emit_tables.py into each vehicle's TICK_SCH.Schedule default table.
+#
+#   [[entry]]   one scheduled command, header only, function code 0
+#     message   the EDS packet name of the command
+#     mid       the C macro of its MsgId (cfe_msgids.h or orrery_msgids.h)
+#     app       the app it addresses: "core" for cFE services, otherwise a
+#               registry/apps.toml name; a vehicle without that app gets no row
+#     period    simulation seconds between sends; 0 sends on every frame
+#     offset    simulation seconds of the first send
+#
+# tick_sch sends a row on the first frame at or past offset + k * period, at
+# most once per frame, so a period shorter than the frame step sends every
+# frame. Camera housekeeping is polled from the ground.
+
+schema_version = 1
+
+[[entry]]
+message = "CFE_ES_SEND_HK"
+mid = "CFE_ES_SEND_HK_MID"
+app = "core"
+period = 4.0
+offset = 0.0
+
+[[entry]]
+message = "CFE_EVS_SEND_HK"
+mid = "CFE_EVS_SEND_HK_MID"
+app = "core"
+period = 4.0
+offset = 1.0
+
+[[entry]]
+message = "CFE_TIME_SEND_HK"
+mid = "CFE_TIME_SEND_HK_MID"
+app = "core"
+period = 4.0
+offset = 2.0
+
+[[entry]]
+message = "CFE_SB_SEND_HK"
+mid = "CFE_SB_SEND_HK_MID"
+app = "core"
+period = 4.0
+offset = 3.0
+
+[[entry]]
+message = "CFE_TBL_SEND_HK"
+mid = "CFE_TBL_SEND_HK_MID"
+app = "core"
+period = 4.0
+offset = 0.0
+
+[[entry]]
+message = "TICK_SCH_SEND_HK"
+mid = "TICK_SCH_SEND_HK_MID"
+app = "tick_sch"
+period = 4.0
+offset = 1.0
+
+[[entry]]
+message = "FCS_SEND_HK"
+mid = "FCS_SEND_HK_MID"
+app = "fcs"
+period = 4.0
+offset = 2.0
+
+[[entry]]
+message = "OBC_SEND_HK"
+mid = "OBC_HK_SEND_HK_MID"
+app = "obc_hk"
+period = 1.0
+offset = 0.0
+
+# CF counts its timers in wakeups: emit_tables sets its ticks per second to the
+# frame rate.
+[[entry]]
+message = "CF_WAKE_UP"
+mid = "ORRERY_CF_WAKE_UP_MID"
+app = "cf"
+period = 0.0
+offset = 0.0
+
+[[entry]]
+message = "CF_SEND_HK"
+mid = "ORRERY_CF_SEND_HK_MID"
+app = "cf"
+period = 4.0
+offset = 3.0
+
+# The first SC housekeeping request starts SC's boot RTS, so it goes on the
+# first frame.
+[[entry]]
+message = "SC_SEND_HK"
+mid = "ORRERY_SC_SEND_HK_MID"
+app = "sc"
+period = 4.0
+offset = 0.0
+
+[[entry]]
+message = "LC_SEND_HK"
+mid = "ORRERY_LC_SEND_HK_MID"
+app = "lc"
+period = 4.0
+offset = 2.0

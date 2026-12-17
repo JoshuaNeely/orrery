@@ -70,7 +70,7 @@ the camera app). Apps it does not need are not compiled into its firmware
 Removing a mount removes its app from that spacecraft's startup table, its
 firmware and its COSMOS dictionary. Limits:
 
-- Apps shipped with the core (`sch_lab` and others) are on every spacecraft,
+- Baseline apps (`tick_sch`, `bsk_link` and others) are on every spacecraft,
   and core packets are never removed from the dictionary.
 - An app is removed only when the last part that needs it is removed: four sun
   sensors share one app.

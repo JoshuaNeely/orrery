@@ -7,7 +7,7 @@ function (generate_cfs_startup_script CFS_INSTALL_DIR)
     # One ES startup record per app (eight fields, ';' ends each, no comments).
     # cfe_assert is always written; each app is written only if it was built.
     set (LINE_cfe_assert   "CFE_LIB, cfe_assert,  CFE_Assert_LibInit, ASSERT_LIB,    0,   0,     0x0, 0;\n")
-    set (LINE_sch_lab      "CFE_APP, sch_lab,     SCH_LAB_AppMain,    SCH_LAB,      35,   32768, 0x0, 0;\n")
+    set (LINE_tick_sch     "CFE_APP, tick_sch,     TICK_SCH_AppMain,   TICK_SCH,     35,   32768,  0x0, 0;\n")
     set (LINE_bsk_link     "CFE_APP, bsk_link,     BSK_LINK_AppMain,   BSK_LINK,     55,   131072, 0x0, 0;\n")
     set (LINE_fcs          "CFE_APP, fcs,          FCS_AppMain,        FCS,          65,   65536,  0x0, 0;\n")
     set (LINE_obc_hk       "CFE_APP, obc_hk,       OBC_HK_AppMain,     OBC_HK,       66,   65536,  0x0, 0;\n")
@@ -20,7 +20,7 @@ function (generate_cfs_startup_script CFS_INSTALL_DIR)
 
     file (WRITE ${STARTUP_FILE} "${LINE_cfe_assert}")
     # sc starts last, after every app its ATS commands is listening.
-    foreach (APP sch_lab bsk_link fcs obc_hk cam cf_tcp gs_tcp cf lc sc)
+    foreach (APP tick_sch bsk_link fcs obc_hk cam cf_tcp gs_tcp cf lc sc)
         # list(FIND) rather than IN_LIST, which needs policy CMP0057.
         list (FIND ARGN ${APP} SHOULD_START)
         if (SHOULD_START GREATER -1)

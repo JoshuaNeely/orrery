@@ -28,7 +28,7 @@ checks every row against the topic tables, MsgIds, EVS ids and EDS containers.
 scenario's parts. A spacecraft without a camera does not start the camera app,
 so a startup bug cannot hide behind an idle app with zero counters.
 
-Baseline apps (`bsk_link`, `gs_tcp`, `sch_lab`, the file transfer apps) start
+Baseline apps (`tick_sch`, `bsk_link`, `gs_tcp`, the file transfer apps) start
 on every spacecraft; `registry/apps.toml` marks them `when = "baseline"`.
 
 ## When a part needs its own app
@@ -66,11 +66,11 @@ or an app whose `requires` are not met.
    hand-run `cfs_mission/build.sh` with no vehicle compiles the all-parts list.
 2. **Ground dictionary**: `eds2cosmos --scope-scenario` drops commands for apps
    a spacecraft does not start. `CFE_*` commands always stay, as do frames on
-   the generic consumer. The onboard schedule table
-   (`orrery_defs/tables/sch_lab_table.c`) addresses only core and baseline apps,
-   so leaving an app out never strands a scheduled message;
-   `tests/test_schedule_table.py` checks this. Payload housekeeping is polled
-   from the ground.
+   the generic consumer. The onboard schedule (`registry/schedule.toml`, built
+   into each spacecraft's `tick_sch` table) keeps only rows for core and the
+   apps that spacecraft starts, so leaving an app out never strands a scheduled
+   message; `tests/test_schedule_table.py` checks this. Payload housekeeping is
+   polled from the ground.
 3. **Firmware**: the control service plans one app list per spacecraft and the
    firmware service builds one firmware per spacecraft. A spacecraft without a
    camera has no `cam` object. The app list and the store header are provenance
@@ -88,6 +88,18 @@ Three clocks:
   many times faster than real time.
 
 World frames and MET convert exactly; wall time converts to neither.
+
+Periodic onboard work follows MET. `tick_sch` sends each request in
+`registry/schedule.toml` when a sensor frame's sim time reaches its slot;
+`bsk_link` sends SC's wakeup and `fcs` LC's actionpoint sample on every frame;
+CF ticks once per frame, so its ACK, NAK and inactivity timers count sim
+seconds. A paused world sends no frames, so housekeeping, FCS's sensor-stall
+watchdog, LC persistence, SC sequences and CF timers all stop with it.
+
+Host time drives socket polling and software-bus receive timeouts in
+`bsk_link`, `gs_tcp` and `cf_tcp`, ES's background task, EVS's flood squelch
+(an app's event burst budget refills per host second) and the TCP connections
+themselves. None of them moves MET or sends a scheduled request.
 
 Schedule on world frames, which the ground and the ATS share. Uploading and
 activating an ATS table takes a variable number of frames, so stamp entries a

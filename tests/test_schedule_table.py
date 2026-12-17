@@ -1,8 +1,9 @@
-"""The SCH_LAB schedule table only targets the core and baseline apps every vehicle runs.
+"""The tick_sch schedule only addresses apps the vehicle runs, and each row names its command.
 
-Optional app housekeeping such as CAM_HK is polled from the ground through the scoped dictionary,
-so a scenario can omit an app without a timer commanding it. `LOG` lists the scheduled
-messages; when a mission build exists, the built .tbl's MsgIds resolve to the same owners.
+`registry/schedule.toml` lists the periodic requests; codegen/emit_tables keeps the rows for
+core services and the vehicle's own apps, so a scenario can omit an app without a scheduled
+message stranded on the bus. Camera housekeeping stays ground-polled. When a mission build
+exists, the built table's MsgIds resolve to the same owners.
 """
 
 from __future__ import annotations
@@ -11,120 +12,200 @@ import functools
 import re
 import struct
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
 from codegen.eds2cosmos import build_eds, mission_packets
-from codegen.emit_startup import load_apps
-from sim.parts import REPO
+from codegen.eds_model import Packet
+from codegen.emit_startup import load_apps, select_apps
+from codegen.emit_tables import (
+    ScheduleEntry,
+    TableError,
+    default_header,
+    load_schedule,
+    render_cf,
+    vehicle_header,
+    vehicle_schedule,
+)
+from sim.parts import REPO, load_registry
 
-TABLE_SRC = REPO / "cfs_mission" / "mission" / "orrery_defs" / "tables" / "sch_lab_table.c"
-TABLE_BIN = REPO / "cfs_mission" / "mission" / "build" / "exe" / "cpu1" / "cf" / "sch_lab_table.tbl"
+SCENARIOS = REPO / "sim" / "scenarios"
+TABLE_BIN = REPO / "cfs_mission" / "mission" / "build" / "exe" / "cpu1" / "cf" / "tick_sch.tbl"
 CFS = REPO / "cfs_mission" / "cFS"
 MISSION_DEFS = REPO / "cfs_mission" / "mission" / "orrery_defs" / "eds"
+INC = REPO / "cfs_mission" / "mission" / "orrery_defs" / "inc"
 
 CORE = "core"
-
-# Scheduled topicid stems (macro name minus _MID) and the app each belongs to.
-LOG = {
-    "CFE_ES_SEND_HK": CORE,
-    "CFE_EVS_SEND_HK": CORE,
-    "CFE_TIME_SEND_HK": CORE,
-    "CFE_SB_SEND_HK": CORE,
-    "CFE_TBL_SEND_HK": CORE,
-    "CF_SEND_HK": "cf",
-    "CF_WAKE_UP": "cf",
-    "FCS_SEND_HK": "fcs",
-    "OBC_HK_SEND_HK": "obc_hk",
-    "SC_SEND_HK": "sc",
-}
-
-ENTRY = re.compile(r"CFE_SB_MSGID_WRAP_VALUE\((\w+)_MID\)")
-GUARD = re.compile(r"#ifdef\s+(\w+)")
-
-
-def scheduled_stems() -> set[str]:
-    """Return every scheduled topicid stem in the table source.
-
-    The table has no #ifdef guards; any new guard fails the test rather than being parsed.
-    """
-    stems: set[str] = set()
-    guards: set[str] = set()
-    depth = 0
-    for line in TABLE_SRC.read_text(encoding="utf-8").splitlines():
-        if line.lstrip().startswith("#ifdef"):
-            guards.update(m.group(1) for m in GUARD.finditer(line))
-            depth += 1
-        elif line.lstrip().startswith("#endif"):
-            depth -= 1
-        elif depth == 0:
-            stems.update(m.group(1) for m in ENTRY.finditer(line))
-    assert not guards, f"schedule guards returned: {sorted(guards)}"
-    return stems
+CMD_MID_BASE = 0x1800
 
 
 @functools.lru_cache(maxsize=1)
-def scheduled_msgids() -> list[int]:
-    """Return the nonzero MsgIds of the built table, in slot order.
-
-    Layout: big-endian cFE header (64 B), big-endian table header (12 B + 40 B name), then data from
-    byte 116 in native order: TickRate u32 and 32 entries of stride 76 with MsgId u32 first. No CRC.
-    """
-    raw = TABLE_BIN.read_bytes()
-    assert struct.unpack_from(">I", raw, 0)[0] == 0x63464531  # 'cFE1'
-    assert raw[76:93].split(b"\0")[0] == b"SCH_LAB.Schedule"
-    data = raw[116:]
-    return [mid for i in range(32) if (mid := struct.unpack_from("<I", data, 4 + i * 76)[0]) != 0]
+def packets_by_name() -> dict[str, Packet]:
+    """The mission's EDS packets by name."""
+    return {p.name: p for p in mission_packets(build_eds(CFS, MISSION_DEFS).packets())}
 
 
-@functools.lru_cache(maxsize=1)
-def owners_on_wire() -> Counter[str]:
-    """Return the owning app of each scheduled MsgId, resolved through the EDS."""
-    byid = {p.msgid: p for p in mission_packets(build_eds(CFS, MISSION_DEFS).packets())}
-    owner = {pkg: row.name for row in load_apps() for pkg in row.eds_packages}
-    seen: Counter[str] = Counter()
-    for mid in scheduled_msgids():
-        pkg = byid[mid].target_app
-        seen[CORE if pkg.startswith("CFE_") else owner[pkg]] += 1
-    return seen
+def owner_of(package: str) -> str:
+    """The app owning an EDS package, or core for cFE services."""
+    if package.startswith("CFE_"):
+        return CORE
+    return next(row.name for row in load_apps() if package in row.eds_packages)
 
 
-# --- committed table source ------------------------------------------------------
+def header_rows(header: str) -> list[str]:
+    """The MsgId macro of each schedule row in a generated orrery_tables.h."""
+    return re.findall(r"\{(\w+_MID), \d+u, \d+u\}, /\*", header)
 
 
-def test_the_committed_schedule_is_exactly_the_log() -> None:
-    """The table source schedules exactly the messages in `LOG`."""
-    stems, log = scheduled_stems(), set(LOG)
-    assert stems == log, f"schedule moved: gained {sorted(stems - log)}, lost {sorted(log - stems)}"
+def mission_mid_values() -> dict[str, int]:
+    """MsgId values of the orrery_msgids.h command macros a schedule row may name."""
+    topics = {
+        name: int(value)
+        for name, value in re.findall(
+            r"#define (\w+_TOPICID) (\d+)\b",
+            (INC / "orrery_topicids.h").read_text(encoding="utf-8"),
+        )
+    }
+    mids = {}
+    for name, topic in re.findall(
+        r"#define (\w+_MID)\s+\(SAMPLE_CPU1_CMD_MID_BASE \+ (\w+_TOPICID)\)",
+        (INC / "orrery_msgids.h").read_text(encoding="utf-8"),
+    ):
+        mids[name] = CMD_MID_BASE + topics[topic]
+    return mids
 
 
-def test_every_timer_target_is_an_app_every_vehicle_grows() -> None:
-    """Every scheduled app is core or a baseline app in the inventory."""
-    rows = {row.name: row for row in load_apps()}
-    for stem, app in LOG.items():
-        if app == CORE:
+# --- the registry ------------------------------------------------------------------
+
+
+def test_every_row_addresses_core_or_an_inventory_app() -> None:
+    """Each schedule row's app is core or a row of registry/apps.toml."""
+    apps = {row.name for row in load_apps()}
+    for entry in load_schedule():
+        assert entry.app == CORE or entry.app in apps, f"{entry.message}: unknown app {entry.app!r}"
+
+
+def test_every_row_names_a_command_its_app_owns() -> None:
+    """The EDS packet a row names exists and belongs to the row's app."""
+    known = packets_by_name()
+    for entry in load_schedule():
+        assert entry.message in known, f"{entry.message} is no EDS packet"
+        package = known[entry.message].target_app
+        assert owner_of(package) == entry.app, (
+            f"{entry.message}: owned by {package}, row says {entry.app}"
+        )
+
+
+def test_mission_macros_resolve_to_the_named_packet() -> None:
+    """A row's orrery_msgids.h macro has the MsgId of the EDS packet the row names."""
+    known, mids = packets_by_name(), mission_mid_values()
+    for entry in load_schedule():
+        if entry.mid.startswith("CFE_"):
             continue
-        assert app in rows, f"{stem}: scheduled app {app!r} is not in the inventory"
-        assert rows[app].baseline, f"{stem}: the timer may not speak to declared {app!r}"
+        assert entry.mid in mids, f"{entry.message}: {entry.mid} is not a command MsgId macro"
+        msgid = known[entry.message].msgid
+        assert mids[entry.mid] == msgid, (
+            f"{entry.mid} = 0x{mids[entry.mid]:04X}, {entry.message} is 0x{msgid:04X}"
+        )
 
 
-def test_the_camera_never_ticks_from_the_timer() -> None:
+def test_the_camera_is_never_scheduled() -> None:
     """No CAM message is scheduled; camera housekeeping is ground-polled."""
-    assert "cam" not in LOG.values()
-    assert not [stem for stem in scheduled_stems() if stem.startswith("CAM_")]
+    assert not [e for e in load_schedule() if e.app == "cam" or e.message.startswith("CAM_")]
+
+
+def test_the_first_sc_housekeeping_request_goes_on_the_first_frame() -> None:
+    """SC_SEND_HK has offset 0: SC starts its boot RTS on the first request."""
+    (sc,) = [e for e in load_schedule() if e.message == "SC_SEND_HK"]
+    assert sc.offset == 0.0
+
+
+def test_a_row_past_a_day_is_refused(tmp_path: Path) -> None:
+    """A period longer than the table can hold is a TableError, not a wrapped integer."""
+    path = tmp_path / "schedule.toml"
+    path.write_text(
+        '[[entry]]\nmessage = "X"\nmid = "X_MID"\napp = "core"\nperiod = 90000.0\noffset = 0.0\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(TableError, match="period"):
+        load_schedule(path)
+
+
+# --- per vehicle --------------------------------------------------------------------
+
+
+def vehicle_apps(scenario: Path, vehicle: str) -> set[str]:
+    """The apps a scenario's vehicle starts."""
+    return {row.name for row in select_apps(load_apps(), load_registry(), scenario, vehicle)}
+
+
+@pytest.mark.parametrize(
+    ("scenario", "vehicle"),
+    [
+        ("chief.toml", "chief"),
+        ("camera_ops.toml", "chief"),
+        ("fault_protection_overspeed.toml", "chief"),
+        ("lesson_wheel_failure_pyramid.toml", "chief"),
+    ],
+)
+def test_a_vehicle_schedules_only_its_own_apps(scenario: str, vehicle: str) -> None:
+    """The header's rows are the registry rows for core and the apps the vehicle runs."""
+    path = SCENARIOS / scenario
+    apps = vehicle_apps(path, vehicle)
+    rows = header_rows(vehicle_header(path, vehicle))
+    assert rows == [e.mid for e in vehicle_schedule(apps)]
+    owners = {e.mid: e.app for e in load_schedule()}
+    assert {owners[mid] for mid in rows} <= apps | {CORE}
+
+
+def test_lc_housekeeping_is_scheduled_only_with_fault_protection() -> None:
+    """LC_SEND_HK appears exactly on the vehicles that run lc."""
+    protected = vehicle_header(SCENARIOS / "fault_protection_overspeed.toml", "chief")
+    plain = vehicle_header(SCENARIOS / "chief.toml", "chief")
+    assert "ORRERY_LC_SEND_HK_MID" in header_rows(protected)
+    assert "ORRERY_LC_SEND_HK_MID" not in header_rows(plain)
+
+
+def test_the_default_header_schedules_every_app() -> None:
+    """With no scenario every registry row is scheduled (the all-parts build runs every app)."""
+    assert header_rows(default_header()) == [e.mid for e in load_schedule()]
+
+
+def test_a_row_outside_the_vehicle_is_dropped() -> None:
+    """vehicle_schedule keeps core rows and the named apps' rows, in registry order."""
+    rows = vehicle_schedule({"fcs"})
+    assert {e.app for e in rows} == {CORE, "fcs"}
+    assert all(isinstance(e, ScheduleEntry) for e in rows)
+
+
+@pytest.mark.parametrize(("dt", "ticks"), [(1.0, 1), (0.1, 10), (0.5, 2), (2.0, 1)])
+def test_cf_ticks_once_per_frame(dt: float, ticks: int) -> None:
+    """CF's ticks per second is the frame rate, so its timers count simulated seconds."""
+    assert f"#define ORRERY_CF_TICKS_PER_SECOND {ticks}u" in render_cf(dt)
 
 
 # --- built table, when a mission build exists -------------------------------------
 
 
 @pytest.mark.skipif(not TABLE_BIN.exists(), reason="no mission build on this machine")
-def test_the_built_table_schedules_exactly_the_log() -> None:
-    """The built table has the same count and owners as `LOG`.
+def test_the_built_table_schedules_every_registry_row() -> None:
+    """The all-parts build's table holds one row per registry row, with the same owners.
 
-    Owners are compared because topicid macro names differ from packet names
-    (OBC_HK_SEND_HK_MID schedules OBC_SEND_HK).
+    Layout: big-endian cFE header (64 B), table header (12 B + 40 B name), then data from
+    byte 116 in native order: 32 rows of (MsgId, PeriodMs, OffsetMs) u32.
     """
-    assert len(scheduled_msgids()) == len(LOG)
-    assert owners_on_wire() == Counter(a for a in LOG.values() if a != CORE) + Counter(
-        {CORE: sum(1 for a in LOG.values() if a == CORE)}
+    raw = TABLE_BIN.read_bytes()
+    assert struct.unpack_from(">I", raw, 0)[0] == 0x63464531  # 'cFE1'
+    assert raw[76:93].split(b"\0")[0] == b"TICK_SCH.Schedule"
+    data = raw[116:]
+    rows = [struct.unpack_from("<III", data, i * 12) for i in range(32)]
+    built = [(mid, period, offset) for mid, period, offset in rows if mid != 0]
+    registry = load_schedule()
+    assert [(p, o) for _, p, o in built] == [
+        (round(e.period * 1000), round(e.offset * 1000)) for e in registry
+    ]
+    byid = {p.msgid: p for p in mission_packets(build_eds(CFS, MISSION_DEFS).packets())}
+    assert Counter(owner_of(byid[mid].target_app) for mid, _, _ in built) == Counter(
+        e.app for e in registry
     )

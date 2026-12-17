@@ -64,9 +64,17 @@
  * A wrong value means the ATS never runs. */
 #define ORRERY_SC_WAKEUP_TOPICID 171
 
-/* SC housekeeping request (TELECOMMAND_BASE_TOPICID + 170). fcs sends one on the first
- * frame of a fault-protection vehicle, so SC's boot RTS runs at a frame, not a timer. */
+/* Requests tick_sch schedules for upstream apps (TELECOMMAND_BASE_TOPICID + their
+ * upstream numbers). SC starts its boot RTS on the first housekeeping request. */
+#define ORRERY_LC_SEND_HK_TOPICID 165
 #define ORRERY_SC_SEND_HK_TOPICID 170
+#define ORRERY_CF_SEND_HK_TOPICID 180
+#define ORRERY_CF_WAKE_UP_TOPICID 181
+
+/* tick_sch: the frame-driven scheduler. */
+#define CFE_MISSION_TICK_SCH_CMD_TOPICID 223
+#define CFE_MISSION_TICK_SCH_SEND_HK_TOPICID 224
+#define CFE_MISSION_TICK_SCH_HK_TLM_TOPICID 230
 
 /* FCS fault-protection monitor, one per frame on a vehicle with fault protection. */
 #define CFE_MISSION_FCS_MON_TLM_TOPICID 229

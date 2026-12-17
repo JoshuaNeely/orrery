@@ -1,0 +1,8 @@
+#ifndef TICK_SCH_VERSION_H
+#define TICK_SCH_VERSION_H
+
+#define TICK_SCH_APP_VERSION   1
+#define TICK_SCH_APP_REV_MAJOR 0
+#define TICK_SCH_APP_REV_MINOR 0
+
+#endif /* TICK_SCH_VERSION_H */

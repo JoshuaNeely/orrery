@@ -22,15 +22,16 @@ stack = 0
 when = "baseline"
 shipped_with = "core"
 
+# tick_sch sends the periodic requests in registry/schedule.toml on sensor frames.
 [[app]]
-name = "sch_lab"
+name = "tick_sch"
 class = "CFE_APP"
-entry = "SCH_LAB_AppMain"
-short = "SCH_LAB"
+entry = "TICK_SCH_AppMain"
+short = "TICK_SCH"
 priority = 35
 stack = 32768
 when = "baseline"
-shipped_with = "core"
+eds_packages = ["TICK_SCH"]
 
 [[app]]
 name = "bsk_link"

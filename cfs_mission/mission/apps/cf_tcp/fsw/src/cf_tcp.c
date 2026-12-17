@@ -20,6 +20,7 @@
 
 #include "cfe.h"
 #include "cf_msgids.h"
+#include "orrery_msgids.h"
 #include "orrery_port.h"
 
 CF_TCP_AppData_t CF_TCP_AppData;
@@ -234,8 +235,8 @@ static void CF_TCP_DrainFrames(CF_TCP_Client_t *Client, bool Eof)
                     if (Client->RxThrottle == 1 || Client->RxThrottle % 50 == 1)
                     {
                         CFE_EVS_SendEvent(CF_TCP_PACE_INF_EID, CFE_EVS_EventType_INFORMATION,
-                                          "cfdp socket paced: %u segments to CF this tick, the "
-                                          "rest waits on the socket (tick %lu)",
+                                          "cfdp socket paced: %u segments to CF this frame, the "
+                                          "rest waits on the socket (paced frame %lu)",
                                           (unsigned)CF_TCP_INJECT_BUDGET,
                                           (unsigned long)Client->RxThrottle);
                     }
@@ -269,9 +270,6 @@ static void CF_TCP_ServiceRx(CF_TCP_Client_t *Client)
 {
     bool Eof = false;
 
-    Client->RxThrottled = false;
-    Client->RxInjected  = 0; /* budget is per tick, not per read */
-
     while (Client->Used)
     {
         ssize_t Got;
@@ -284,7 +282,7 @@ static void CF_TCP_ServiceRx(CF_TCP_Client_t *Client)
         }
         if (Client->RxThrottled)
         {
-            return; /* budget spent until the next tick */
+            return; /* budget spent until the next frame */
         }
         if (Eof)
         {
@@ -381,7 +379,7 @@ static int32 CF_TCP_AppInit(void)
     CF_TCP_AppData.Client[0].Fd = -1;
     CF_TCP_AppData.ListenFd     = -1;
 
-    Status = CFE_SB_CreatePipe(&CF_TCP_AppData.Pipe, 32, "CF_TCP.Pipe");
+    Status = CFE_SB_CreatePipe(&CF_TCP_AppData.Pipe, CF_TCP_PIPE_DEPTH, "CF_TCP.Pipe");
     if (Status != CFE_SUCCESS)
     {
         CFE_EVS_SendEvent(CF_TCP_INIT_ERR_EID, CFE_EVS_EventType_ERROR,
@@ -389,12 +387,23 @@ static int32 CF_TCP_AppInit(void)
         return Status;
     }
 
-    Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(CF_CH0_TX_MID), CF_TCP_AppData.Pipe);
+    Status = CFE_SB_SubscribeEx(CFE_SB_ValueToMsgId(CF_CH0_TX_MID), CF_TCP_AppData.Pipe, CFE_SB_DEFAULT_QOS,
+                                CF_TCP_TX_LIMIT);
     if (Status != CFE_SUCCESS)
     {
         CFE_EVS_SendEvent(CF_TCP_INIT_ERR_EID, CFE_EVS_EventType_ERROR,
                           "subscribe CF CH0 TX (0x%04X) failed, status=%08X",
                           (unsigned int)CF_CH0_TX_MID, (unsigned int)Status);
+        return Status;
+    }
+
+    /* Each sensor frame renews the uplink budget, so CF sees segments only as fast as it wakes. */
+    Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(BSK_LINK_SENSOR_FRAME_TLM_MID), CF_TCP_AppData.Pipe);
+    if (Status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(CF_TCP_INIT_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "subscribe sensor frame (0x%04X) failed, status=%08X",
+                          (unsigned int)BSK_LINK_SENSOR_FRAME_TLM_MID, (unsigned int)Status);
         return Status;
     }
 
@@ -433,14 +442,19 @@ void CF_TCP_AppMain(void)
     {
         while (CFE_ES_RunLoop(&RunStatus))
         {
-            /* Poll sooner while inbound segments are held back by pacing. */
-            Status = CFE_SB_ReceiveBuffer(
-                &BufPtr, CF_TCP_AppData.Pipe,
-                CF_TCP_AppData.Client[0].RxThrottled ? CF_TCP_SB_BUSY_TIMEOUT : CF_TCP_SB_TIMEOUT);
+            Status = CFE_SB_ReceiveBuffer(&BufPtr, CF_TCP_AppData.Pipe, CF_TCP_SB_TIMEOUT);
             if (Status == CFE_SUCCESS)
             {
+                CFE_SB_MsgId_t MsgId = CFE_SB_INVALID_MSG_ID;
+
+                CFE_MSG_GetMsgId(&BufPtr->Msg, &MsgId);
                 CFE_MSG_GetSize(&BufPtr->Msg, &MsgSize);
-                if (MsgSize > CF_TCP_TX_HDR)
+                if (CFE_SB_MsgIdToValue(MsgId) == BSK_LINK_SENSOR_FRAME_TLM_MID)
+                {
+                    CF_TCP_AppData.Client[0].RxInjected  = 0;
+                    CF_TCP_AppData.Client[0].RxThrottled = false;
+                }
+                else if (MsgSize > CF_TCP_TX_HDR)
                 {
                     size_t PduLen = (size_t)MsgSize - CF_TCP_TX_HDR;
 

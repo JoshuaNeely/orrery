@@ -95,7 +95,7 @@ def enable() -> None:
 
 
 def lc_hk() -> None:
-    """Request LC housekeeping (no timer sends it) and wait for the fresh packet."""
+    """Request LC housekeeping and wait for the fresh packet."""
     count = int(tlm(f"{TARGET} LC_HK_TLM RECEIVED_COUNT"))
     cmd(TARGET, "LC_SEND_HK")
     wait_check(f"{TARGET} LC_HK_TLM RECEIVED_COUNT > {count}", TIMEOUT_S)

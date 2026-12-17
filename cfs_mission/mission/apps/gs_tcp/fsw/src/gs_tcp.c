@@ -848,7 +848,7 @@ void GS_TCP_AppMain(void)
     uint32           BurstPeak   = 0;  /* most rows taken from one queue at once   */
     uint32           GapWarned   = 0;  /* thresholds already reported              */
     uint32           BurstWarned = 0;
-    time_t           PaceEventAt   = 0;  /* next periodic pacing event              */
+    uint32           PaceEventAt   = 0;  /* MET second of the next pacing event     */
     uint64           PaceEventBase = 0;  /* rows drained at the last pacing event      */
     struct timespec  Tdone;            /* when the previous pass finished            */
     bool             First       = true;
@@ -962,9 +962,10 @@ void GS_TCP_AppMain(void)
 
             clock_gettime(CLOCK_MONOTONIC, &Tdone);
 
-            /* Periodic pacing event: rows since the last event, cumulative peaks. */
+            /* Periodic pacing event on MET, so a paused world sends none: rows since the
+             * last event, cumulative peaks. */
             {
-                time_t Now = time(NULL);
+                uint32 Now = CFE_TIME_GetMETseconds();
                 if (PaceEventAt == 0)
                 {
                     PaceEventAt = Now + GS_TCP_PACE_EVENT_S;

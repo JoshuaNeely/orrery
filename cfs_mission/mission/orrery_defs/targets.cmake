@@ -112,7 +112,7 @@ elseif (NOT ORRERY_APPLIST_FILE STREQUAL "mission_applist.cmake")
         "- a per-vehicle image never falls back to the union")
 else ()
     set(ORRERY_SCENARIO_APPLIST
-        bsk_link fcs gs_tcp obc_hk cam cf_tcp cf lc sc)
+        tick_sch bsk_link fcs gs_tcp obc_hk cam cf_tcp cf lc sc)
     message(STATUS "orrery build '${MISSION_BINARY_DIR}' fed by the ALL-PARTS UNION fallback")
 endif ()
 list(APPEND MISSION_GLOBAL_APPLIST ${ORRERY_SCENARIO_APPLIST})
@@ -142,8 +142,9 @@ endif ()
 # all the CFS apps.  RISCV-64 is selected as the platform
 # to line up with expectations of next-gen flight hardware.
 SET(cpu1_PROCESSORID 1)
-# ci_lab and to_lab are not built on cpu1: gs_tcp handles uplink and downlink.
-SET(cpu1_APPLIST sch_lab)
+# ci_lab and to_lab are not built on cpu1: gs_tcp handles uplink and downlink, and
+# tick_sch (a mission app) is the scheduler.
+SET(cpu1_APPLIST)
 SET(cpu1_SYSTEM riscv64-poky-linux)
 
 # The "cpu2" is a contrived example of a helper system,

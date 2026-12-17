@@ -124,8 +124,8 @@ typedef struct
     double OnboardSunCosine;
     uint32 ModeTrips; /* ENABLED -> SAFE transitions this boot */
 
-    /* Stall watchdog: watermark at the last HK wake and wakes since it moved.
-     * Trips only from ENABLED and latches SAFE. */
+    /* Stall watchdog: watermark at the last HK request and requests since it moved.
+     * tick_sch sends the requests on sensor frames; trips only from ENABLED and latches SAFE. */
     uint64 StallLastFrame;
     uint32 SensorSilenceBeats;
 

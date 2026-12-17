@@ -245,7 +245,10 @@ static CFE_Status_t FCS_InitTables(void)
     return CFE_SUCCESS;
 }
 
-/** Serve table services, run the sensor-stall watchdog, then send housekeeping. */
+/**
+ * Serve table services, run the sensor-stall watchdog, then send housekeeping.
+ * tick_sch sends the request on sensor frames, so a beat counts frames that reached the
+ * scheduler and not fcs; a paused world sends no beats. */
 static void FCS_SendHk(void)
 {
     FCS_ManageTables(FCS_AppData.LastFrameNumber + 1, false);
@@ -464,21 +467,12 @@ static void FCS_StepAck(const BskSensorFrame_Payload_t *Sensor)
 #if ORRERY_FAULT_PROTECTION
 /**
  * Publish this frame's FCS_MON_TLM, then ask LC to sample every actionpoint against it.
- * The first frame also requests SC housekeeping, which starts SC's boot RTS (LC active).
  */
 static void FCS_SendMonitor(const BskSensorFrame_Payload_t *Sensor)
 {
-    FcsMonTlm_t             Mon;
-    OrreryLcSampleApCmd_t   Sample;
-    CFE_MSG_CommandHeader_t ScHk;
-    CFE_Status_t            Status;
-
-    if (FCS_AppData.SensorFramesReceived == 1)
-    {
-        memset(&ScHk, 0, sizeof(ScHk));
-        CFE_MSG_Init(CFE_MSG_PTR(ScHk), CFE_SB_ValueToMsgId(ORRERY_SC_SEND_HK_MID), sizeof(ScHk));
-        CFE_SB_TransmitMsg(CFE_MSG_PTR(ScHk), true);
-    }
+    FcsMonTlm_t           Mon;
+    OrreryLcSampleApCmd_t Sample;
+    CFE_Status_t          Status;
 
     memset(&Mon, 0, sizeof(Mon));
     CFE_MSG_Init(CFE_MSG_PTR(Mon.TelemetryHeader), CFE_SB_ValueToMsgId(FCS_MON_TLM_MID), sizeof(Mon));

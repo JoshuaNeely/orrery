@@ -7,7 +7,8 @@ Environment (Script Runner "Environment"):
 enable sets the actionpoints ACTIVE, disable sets them DISABLED; LC refuses a
 change to an unused or permanently-off actionpoint, which shows as CMD_ERR_COUNT.
 reset clears LC's command and RTS counters and the actionpoints' statistics.
-No timer requests LC housekeeping: the procedure sends LC_SEND_HK before each read.
+tick_sch requests LC housekeeping every 4 s of sim time; the procedure sends
+LC_SEND_HK before each read so it never reads a packet older than its command.
 Thresholds live in the LC tables: sim/fault_protection.py builds new ones.
 """
 

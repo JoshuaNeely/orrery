@@ -219,6 +219,11 @@
     <!-- TM 218 belongs to BSK_LINK_TRANSPONDER_STATE_TLM; tests/test_eds2cosmos.py checks that topic IDs are unique. -->
     <Define name="GS_TCP_VCC_TLM_TOPICID"             value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 221"/>
 
+    <!-- tick_sch: the frame-driven scheduler. -->
+    <Define name="TICK_SCH_CMD_TOPICID"               value="${CFE_MISSION/TELECOMMAND_BASE_TOPICID} + 223"/>
+    <Define name="TICK_SCH_SEND_HK_TOPICID"           value="${CFE_MISSION/TELECOMMAND_BASE_TOPICID} + 224"/>
+    <Define name="TICK_SCH_HK_TLM_TOPICID"            value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 230"/>
+
     <!-- BEGIN GENERATED (codegen/emit_frames.py): registered part topics -->
     <Define name="BSK_LINK_NAV_STATE_TLM_TOPICID"         value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 207" />
     <Define name="BSK_LINK_ONBOARD_STATE_TLM_TOPICID"     value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 204" />

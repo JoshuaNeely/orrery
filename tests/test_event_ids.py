@@ -28,6 +28,7 @@ def test_every_app_has_an_events_header() -> None:
         "fcs",
         "gs_tcp",
         "obc_hk",
+        "tick_sch",
     }
 
 

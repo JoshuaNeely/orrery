@@ -78,9 +78,9 @@ def test_moving_an_app_between_vehicles_moves_it_between_fleet_firmware(tmp_path
 
 
 def test_core_shipped_apps_are_outside_the_cut() -> None:
-    """Core-shipped apps (cfe_assert, sch_lab) never appear in a scenario fragment."""
+    """The core-shipped app (cfe_assert) never appears in a scenario fragment."""
     shipped = {row.name for row in load_apps() if row.core_shipped}
-    assert shipped == {"cfe_assert", "sch_lab"}
+    assert shipped == {"cfe_assert"}
     for scenario in ("chief.toml", "camera_ops.toml"):
         assert not shipped & set(_names(scenario))
 
@@ -88,13 +88,13 @@ def test_core_shipped_apps_are_outside_the_cut() -> None:
 def test_the_all_parts_fallback_is_the_registry() -> None:
     """targets.cmake's all-parts fallback equals the mission-built apps in the inventory.
 
-    The core-shipped rows are exactly what the per-CPU list adds.
+    The per-CPU list adds nothing: every core-shipped row is a library.
     """
     literal = re.search(r"set\(ORRERY_SCENARIO_APPLIST\s+([^)]+)\)", TARGETS.read_text("utf-8"))
     assert literal, "targets.cmake lost its all-parts fallback"
     rows = load_apps()
     assert set(literal.group(1).split()) == {row.name for row in rows if not row.core_shipped}
-    cpu = re.search(r"SET\(cpu1_APPLIST ([^)]+)\)", TARGETS.read_text("utf-8"))
+    cpu = re.search(r"SET\(cpu1_APPLIST([^)]*)\)", TARGETS.read_text("utf-8"))
     assert cpu, "targets.cmake lost its per-CPU app list"
     assert {row.name for row in rows if row.core_shipped} - {"cfe_assert"} == set(
         cpu.group(1).split()
