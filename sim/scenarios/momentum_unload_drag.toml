@@ -1,0 +1,236 @@
+# momentum_unload_drag: momentum_unload in a 300 km orbit, where atmospheric drag on an
+# offset panel adds its torque to gravity gradient. Onboard control holds the attitude
+# inertially; the momentum_high fault-protection rule starts RTS 6 (FCS UNLOAD_START) and
+# fcs unloads the wheels through the magnetorquers. The objectives grade the wheels
+# staying under the yellow limit (0.80 of the rated speed) and FCS never tripping to SAFE.
+#
+#   uv run python -m control run momentum_unload_drag
+
+# [[events]], [[objectives]] and [fault_protection] belong to orrery; bskforge skips them.
+external_sections = ["events", "objectives", "fault_protection"]
+
+[simulation]
+name = "momentum management: unloading under drag and gravity gradient"
+duration = 6000.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+epoch = "2026-09-22 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[world.sun]
+position = [-1.501336e11, 3.251692e9, 1.410326e9]
+
+[environment]
+
+[environment.magnetic_field]
+type = "centered_dipole"
+
+# An exponential profile fitted near 300 km (density about 2.5e-11 kg/m^3, scale height
+# 50 km); Earth's preset profile is a sea-level one and gives no drag this high.
+[environment.atmosphere]
+type = "exponential"
+
+[environment.atmosphere.params]
+baseDensity = 1.0e-8
+scaleHeight = 50.0e3
+planetRadius = 6378136.6
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+
+[spacecraft.hub]
+mass = 300.0
+
+# A long, thin bus: a large inertia difference for gravity gradient to act on.
+[spacecraft.hub.inertia]
+ixx = 1400.0
+iyy = 300.0
+izz = 1200.0
+
+# 300 km circular, inclined 51.6 deg.
+[spacecraft.orbit]
+type = "elements"
+
+[spacecraft.orbit.elements]
+a = 6678.0e3
+e = 0.0
+i = 51.6
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.1, 0.2, -0.1]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft.disturbances]]
+type = "gravityGradient"
+
+# The bus is a 1 m^2 plate through the centre of mass; a 2 m^2 panel sits 1 m out on +X.
+# Drag on the panel's offset centre of pressure is the drag torque.
+[[spacecraft.disturbances]]
+type = "drag"
+model = "faceted"
+
+[[spacecraft.disturbances.facets]]
+area = 1.0
+normal_B = [0.0, 1.0, 0.0]
+location_B = [0.0, 0.0, 0.0]
+
+[[spacecraft.disturbances.facets]]
+area = 1.0
+normal_B = [0.0, -1.0, 0.0]
+location_B = [0.0, 0.0, 0.0]
+
+[[spacecraft.disturbances.facets]]
+area = 2.0
+normal_B = [0.0, 1.0, 0.0]
+location_B = [1.0, 0.0, 0.0]
+
+[[spacecraft.disturbances.facets]]
+area = 2.0
+normal_B = [0.0, -1.0, 0.0]
+location_B = [1.0, 0.0, 0.0]
+
+# --- actuators: three orthogonal wheels and three magnetorquer rods -------------
+# One wheel holds Js * max_speed = 0.01 * 300 = 3 N m s.
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 0.01
+
+[[spacecraft.effectors.wheels]]
+direction_B = [1.0, 0.0, 0.0]
+max_speed = 300.0
+max_torque = 0.2
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 1.0, 0.0]
+max_speed = 300.0
+max_torque = 0.2
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.0, 1.0]
+max_speed = 300.0
+max_torque = 0.2
+jitter_model = "none"
+
+[[spacecraft.effectors]]
+type = "mtb"
+
+[[spacecraft.effectors.bars]]
+name = "mtb_x"
+direction_B = [1.0, 0.0, 0.0]
+max_dipole = 100.0
+
+[[spacecraft.effectors.bars]]
+name = "mtb_y"
+direction_B = [0.0, 1.0, 0.0]
+max_dipole = 100.0
+
+[[spacecraft.effectors.bars]]
+name = "mtb_z"
+direction_B = [0.0, 0.0, 1.0]
+max_dipole = 100.0
+
+# --- sensors -----------------------------------------------------------------
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "starTracker"
+name = "st"
+sigma_SB = [0.0, 0.0, 0.0]
+white_noise = 1.0e-4
+
+[[spacecraft.sensors]]
+type = "magnetometer"
+name = "mag"
+noise_sigma = 1.0e-8
+
+# --- onboard pointing ------------------------------------------------------------
+
+[spacecraft.fsw]
+default_mode = "inertial_hold"
+
+[[spacecraft.fsw.modes]]
+name = "inertial_hold"
+
+[spacecraft.fsw.modes.guidance]
+type = "inertial3D"
+sigma_R0N = [0.1, 0.2, -0.1]
+
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 20.0
+p = 80.0
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- fault protection ------------------------------------------------------------
+# momentum_high fires at half of one wheel's capacity, 1.5 N m s.
+
+[fault_protection.chief.momentum_high]
+enabled = true
+
+# --- timeline --------------------------------------------------------------------
+
+[[events]]
+id = "hold"
+at = 0.0
+
+[events.action]
+kind = "note"
+text = "inertial hold under drag and gravity gradient; momentum_high unloads the wheels"
+
+# --- objectives ----------------------------------------------------------------
+
+[[objectives]]
+id = "wheels-green"
+description = "Every wheel stays under the yellow limit, 0.80 x 300 rad/s"
+kind = "limit"
+quantity = "wheel_speed_rads"
+at_most = 240.0
+required = true
+
+[[objectives]]
+id = "hold"
+description = "Onboard control holds the attitude within 1 deg throughout"
+kind = "limit"
+quantity = "pointing_error_deg"
+at_most = 1.0
+from_s = 60.0
+
+[[objectives]]
+id = "no-safe-mode"
+description = "FCS never trips to safe mode"
+kind = "safe_mode"
+at_most = 0
+required = true
