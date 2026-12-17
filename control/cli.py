@@ -241,13 +241,100 @@ def cmd_flights(client: Client, _args: argparse.Namespace) -> int:
 
 
 def cmd_contact(client: Client, args: argparse.Namespace) -> int:
-    """Set the link mode of a spacecraft of the active run on its link emulator."""
+    """Set the link mode of a spacecraft of the active run, from its next tick."""
     active = _active(client)
     if active is None:
         raise CliError("no run is active: the link mode is set on a flying run")
     body = {"vehicle": args.vehicle, "state": args.state, "note": args.note}
     done = client.call("POST", f"/api/runs/{active['id']}/contact", body)
     print(f"contact {', '.join(done['vehicles'])} -> {done['state']}")
+    return 0
+
+
+def _active_id(client: Client, verb: str) -> str:
+    active = _active(client)
+    if active is None:
+        raise CliError(f"no run is active: {verb} applies to a flying run")
+    return str(active["id"])
+
+
+def _number(text: str) -> float:
+    try:
+        return float(text)
+    except ValueError:
+        raise CliError(f"a fault value is a number: {text!r}") from None
+
+
+def _inject(client: Client, verb: str, command: dict[str, Any]) -> int:
+    reply = client.call("POST", f"/api/runs/{_active_id(client, verb)}/inject", command)
+    detail = " ".join(
+        f"{k}={v}" for k, v in reply.items() if k not in ("ok", "kind", "tick", "sim_time_s")
+    )
+    print(f"{verb} applied at tick {reply['tick']} (t={reply['sim_time_s']:.3f} s) {detail}")
+    return 0
+
+
+def cmd_inject(client: Client, args: argparse.Namespace) -> int:
+    """Inject a fault into a spacecraft component of the active run, at its next tick."""
+    command: dict[str, Any] = {
+        "kind": "fault",
+        "vehicle": args.vehicle,
+        "component": args.component,
+        "fault": args.fault,
+    }
+    if args.value:
+        values = [_number(v) for v in args.value]
+        command["value"] = values[0] if len(values) == 1 else values
+    if args.app:
+        command["app"] = args.app
+    return _inject(client, "inject", command)
+
+
+def cmd_clear(client: Client, args: argparse.Namespace) -> int:
+    """Clear one fault, or every fault, on a spacecraft component of the active run."""
+    command = {"kind": "clear", "vehicle": args.vehicle, "component": args.component}
+    if args.fault:
+        command["fault"] = args.fault
+    return _inject(client, "clear", command)
+
+
+def cmd_note(client: Client, args: argparse.Namespace) -> int:
+    """Put an instructor note on the active run's timeline."""
+    return _inject(client, "note", {"kind": "note", "text": " ".join(args.text)})
+
+
+def cmd_components(client: Client, _args: argparse.Namespace) -> int:
+    """List the active run's faultable components and the faults each takes."""
+    got = client.call("GET", f"/api/runs/{_active_id(client, 'components')}/components")
+    for vehicle, components in got["vehicles"].items():
+        print(vehicle)
+        for component in components:
+            faults = ", ".join(
+                f["fault"] + (f" <{f['unit']}>" if f["unit"] else "") for f in component["faults"]
+            )
+            print(f"  {component['name']:<10} {component['kind']:<13} {faults}")
+        apps = got["apps"].get(vehicle)
+        if apps:
+            print(f"  apps: {' '.join(apps)}")
+    return 0
+
+
+def cmd_timeline(client: Client, args: argparse.Namespace) -> int:
+    """Show a run's applied commands with their ticks, then its pending scenario events."""
+    run_id = args.run or _active_id(client, "timeline")
+    got = client.call("GET", f"/api/runs/{run_id}/timeline")
+    for event in got["events"]:
+        what = " ".join(f"{k}={v}" for k, v in event.get("args", {}).items())
+        result = " ".join(f"{k}={v}" for k, v in (event.get("result") or {}).items())
+        print(
+            f"tick {event['tick']:>6}  t={event['sim_time_s']:>9.3f} s  {event['source']:<10}"
+            f" {event['kind']:<6} {what}" + (f" -> {result}" if result else "")
+        )
+    for entry in got["scheduled"]:
+        if entry.get("fired"):
+            continue
+        when = f"at {entry['at']:g} s" if "at" in entry else f"when {entry.get('when')}"
+        print(f"{'pending':>11}  {when:<24} {entry['action']}")
     return 0
 
 
@@ -334,6 +421,25 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("pace", help=cmd_pace.__doc__)
     p.add_argument("pace", help="simulated seconds per wall second, or 'unpaced'")
     p.set_defaults(func=cmd_pace)
+    p = sub.add_parser("inject", help=cmd_inject.__doc__)
+    p.add_argument("vehicle")
+    p.add_argument("component", help="as the scenario names it: rw1, imu, battery, fsw, ...")
+    p.add_argument("fault", help="fail, friction, bias, noise, dropout, app_kill, reset, ...")
+    p.add_argument("value", nargs="*", help="the fault's size: one number, or three")
+    p.add_argument("--app", help="the cFS app for app_kill")
+    p.set_defaults(func=cmd_inject)
+    p = sub.add_parser("clear", help=cmd_clear.__doc__)
+    p.add_argument("vehicle")
+    p.add_argument("component")
+    p.add_argument("fault", nargs="?", help="one fault; every fault on the component if omitted")
+    p.set_defaults(func=cmd_clear)
+    p = sub.add_parser("note", help=cmd_note.__doc__)
+    p.add_argument("text", nargs="+")
+    p.set_defaults(func=cmd_note)
+    sub.add_parser("components", help=cmd_components.__doc__).set_defaults(func=cmd_components)
+    p = sub.add_parser("timeline", help=cmd_timeline.__doc__)
+    p.add_argument("run", nargs="?", help="a run id; the active run by default")
+    p.set_defaults(func=cmd_timeline)
     p = sub.add_parser("contact", help=cmd_contact.__doc__)
     p.add_argument("vehicle", help="a spacecraft name, or 'all'")
     p.add_argument("state", choices=LINK_MODES)

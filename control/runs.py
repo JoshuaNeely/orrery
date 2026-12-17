@@ -24,6 +24,9 @@ from typing import Any, Literal, Protocol
 from control.config import Settings
 from control.events import Channel
 from control.frames import dump_frames
+from sim.faults import Catalogue, catalogue, check_command
+from sim.run_control import EVENTS_FILE
+from sim.scenario_events import load_config
 
 log = logging.getLogger(__name__)
 
@@ -243,8 +246,12 @@ class Backend(Protocol):
         """Send a run-control command to the flying world; return its reply."""
         ...
 
-    async def contact(self, ctx: RunContext, vehicle: str, state: str, note: str) -> list[str]:
-        """Set the link mode of one spacecraft, or of ``all``; return the names set."""
+    def apps(self, ctx: RunContext) -> dict[str, list[str]]:
+        """Return each spacecraft's cFS apps from the run's plan."""
+        ...
+
+    async def timeline(self, ctx: RunContext) -> bytes:
+        """Return the flying world's applied commands, one JSON line each."""
         ...
 
     async def describe(self) -> dict[str, Any]:
@@ -268,6 +275,7 @@ class RunManager:
         self._channels: dict[str, Channel] = {}
         self._contexts: dict[str, RunContext] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._catalogues: dict[str, Catalogue] = {}
         self._lock = asyncio.Lock()
         self._load()
 
@@ -447,13 +455,82 @@ class RunManager:
         return record
 
     async def contact(self, run_id: str, vehicle: str, state: str, note: str) -> list[str]:
-        """Set a spacecraft's link mode, or every spacecraft's, on an active run."""
+        """Set a spacecraft's link mode, or every spacecraft's, on a flying run."""
+        reply = await self.inject(
+            run_id, {"kind": "link", "vehicle": vehicle, "mode": state, "note": note}
+        )
+        return list(reply.get("vehicles", []))
+
+    def components(self, run_id: str) -> Catalogue:
+        """Return every spacecraft's faultable components, from the run's scenario snapshot."""
         record = self.get(run_id)
-        names = await self.backend.contact(self.context(run_id), vehicle, state, note)
-        for name in names:
-            record.links[name] = state
+        cached = self._catalogues.get(run_id)
+        if cached is None:
+            path = self.run_dir(run_id) / f"{record.stem}.toml"
+            try:
+                config, _events = load_config(path)
+                cached = catalogue(list(config.spacecraft))
+            except (OSError, ValueError) as exc:
+                raise RunError(f"run {run_id}'s scenario does not load: {exc}") from exc
+            self._catalogues[run_id] = cached
+        return cached
+
+    def apps(self, run_id: str) -> dict[str, list[str]]:
+        """Return each spacecraft's cFS apps on an active run."""
+        ctx = self._contexts.get(run_id)
+        return self.backend.apps(ctx) if ctx is not None else {}
+
+    async def inject(self, run_id: str, command: dict[str, Any]) -> dict[str, Any]:
+        """Apply an instructor command to a flying run at its next tick; return the reply.
+
+        Faults, clears, link modes, notes and uplinks are checked against the scenario's
+        components first, so a misnamed target is refused before it reaches the world.
+        """
+        record = self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        if record.status != "flying" or ctx is None or ctx.stopping.is_set():
+            raise RunNotFlying(f"run {run_id} is {record.status}, not flying")
+        if command.get("kind") in ("pause", "resume", "pace"):
+            raise RunError(f"{command.get('kind')} has its own endpoint")
+        try:
+            checked = check_command(command, self.components(run_id))
+        except ValueError as exc:
+            raise RunError(str(exc)) from exc
+        app = checked.get("app")
+        apps = self.apps(run_id).get(str(checked.get("vehicle")), [])
+        if app is not None and apps and app not in apps:
+            raise RunError(f"{checked['vehicle']} runs no app {app!r}; it runs {', '.join(apps)}")
+        reply = await self.backend.control(ctx, checked)
+        if checked["kind"] == "link":
+            for name in reply.get("vehicles", []):
+                record.links[name] = checked["mode"]
+        what = " ".join(str(v) for k, v in checked.items() if k != "kind")
+        ctx.log("control", f"{checked['kind']} {what} applied at tick {reply.get('tick')}")
         self._publish(record, self._channels[run_id])
-        return names
+        return reply
+
+    async def timeline(self, run_id: str) -> dict[str, Any]:
+        """Return a run's applied commands with their ticks, and its scenario's scheduled events."""
+        record = self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        raw = b""
+        if ctx is not None:
+            raw = await self.backend.timeline(ctx)
+        elif record.flight_dir and (Path(record.flight_dir) / EVENTS_FILE).is_file():
+            raw = (Path(record.flight_dir) / EVENTS_FILE).read_bytes()
+        applied = []
+        for line in raw.decode("utf-8", errors="replace").splitlines():
+            with contextlib.suppress(ValueError):
+                applied.append(json.loads(line))
+        scheduled: list[dict[str, Any]] = []
+        with contextlib.suppress(OSError, ValueError):
+            _config, events = load_config(self.run_dir(run_id) / f"{record.stem}.toml")
+            fired = {e.get("event") for e in applied if e.get("source") == "scenario"}
+            scheduled = [
+                {"index": i, "fired": i in fired, **event.model_dump(exclude_none=True)}
+                for i, event in enumerate(events)
+            ]
+        return {"events": applied, "scheduled": scheduled}
 
     async def shutdown(self) -> None:
         """Stop every active run and wait for teardown (server shutdown)."""

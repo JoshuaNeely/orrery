@@ -18,8 +18,12 @@ from codegen.emit_applist import vehicle_apps
 from codegen.emit_startup import AppRow, StartupTableError, load_apps, startup_table
 from codegen.emit_store import StoreConfigError, store_rows
 from codegen.emit_store import render as render_store
+from sim.faults import catalogue
 from sim.fleet import Ports, scenario_vehicles
 from sim.parts import Part, load_registry
+from sim.scenario_events import check as check_events
+from sim.scenario_events import parse as parse_events
+from sim.scenario_events import split as split_events
 
 #: A spacecraft name the build and the flight computers accept.
 VEHICLE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -83,6 +87,7 @@ def plan_scenario(path: Path) -> RunPlan:
     ]
     if not vehicles:
         raise PlanError(f"{path.name} has no [[spacecraft]] blocks")
+    _check_events(doc, path)
     return RunPlan(
         stem=path.stem,
         vehicles=vehicles,
@@ -90,6 +95,23 @@ def plan_scenario(path: Path) -> RunPlan:
         cameras=len(doc.get("camera", [])),
         world_options=dict(WORLD_OPTIONS.get(path.stem, {})),
     )
+
+
+def _check_events(doc: dict[str, Any], path: Path) -> None:
+    """Refuse ``[[events]]`` that do not parse or that name a target the scenario lacks."""
+    _rest, raw = split_events(doc)
+    if not raw:
+        return
+    try:
+        events = parse_events(raw)
+    except ValueError as exc:
+        raise PlanError(f"{path.name} [[events]]: {exc}") from exc
+    problems = check_events(events, catalogue(doc.get("spacecraft", [])))
+    if problems:
+        raise PlanError(
+            f"{path.name} [[events]]: "
+            + "; ".join(f"event {i + 1}: {message}" for i, message in problems)
+        )
 
 
 def _vehicle(

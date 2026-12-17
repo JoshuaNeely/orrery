@@ -39,6 +39,7 @@ from control.track import (
     path_bytes,
     rows_bytes,
 )
+from sim.faults import catalogue_json
 
 _FLIGHT = re.compile(r"^[A-Za-z0-9_-]+-\d{8}T\d{6}Z$")
 STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -67,7 +68,7 @@ class EquipmentOptions(BaseModel):
 
 
 class ContactBody(BaseModel):
-    """Set a spacecraft's link mode on the link emulator; ``enforce`` follows the world."""
+    """Set a spacecraft's link mode at the next tick; ``enforce`` follows ground access."""
 
     vehicle: str = "all"
     state: Literal["enforce", "force-link", "outage", "uplink-loss", "downlink-loss"]
@@ -246,6 +247,24 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
     async def contact(run_id: str, body: ContactBody) -> dict[str, Any]:
         names = await runs.contact(run_id, body.vehicle, body.state, body.note)
         return {"vehicles": names, "state": body.state}
+
+    @app.post("/api/runs/{run_id}/inject")
+    async def inject(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Apply a fault, clear, link, note or uplink command at the run's next tick."""
+        return await runs.inject(run_id, body)
+
+    @app.get("/api/runs/{run_id}/timeline")
+    async def timeline(run_id: str) -> dict[str, Any]:
+        """Return the commands applied to the run, with ticks, and its scheduled events."""
+        return await runs.timeline(run_id)
+
+    @app.get("/api/runs/{run_id}/components")
+    def components(run_id: str) -> dict[str, Any]:
+        """Return each spacecraft's faultable components and its cFS apps."""
+        return {
+            "vehicles": catalogue_json(runs.components(run_id)),
+            "apps": runs.apps(run_id),
+        }
 
     @app.post("/api/runs/{run_id}/pause")
     async def pause_run(run_id: str) -> dict[str, Any]:

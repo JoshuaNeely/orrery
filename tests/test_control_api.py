@@ -57,6 +57,7 @@ class FakeBackend:
         self.flown: list[str] = []
         self.contacts: list[tuple[str, str, str]] = []
         self.commands: list[dict[str, Any]] = []
+        self.applied: list[dict[str, Any]] = []
         self.clock: dict[str, Any] = {"paused": False, "pace": 1.0}
 
     async def preflight(self) -> None:
@@ -85,21 +86,32 @@ class FakeBackend:
         ctx.stopping.set()
 
     async def control(self, ctx: RunContext, command: dict[str, Any]) -> dict[str, Any]:
-        """Apply a time command to a fake clock, at a tick that counts commands."""
+        """Apply a command to a fake clock and links, at a tick that counts commands."""
         self.commands.append(command)
+        tick = 10 * len(self.commands)
+        if command["kind"] == "link":
+            self.contacts.append((command["vehicle"], command["mode"], command["note"]))
+            names = ["chief", "deputy"] if command["vehicle"] == "all" else [command["vehicle"]]
+            return {"ok": True, "vehicles": names, "tick": tick, "sim_time_s": tick / 2}
         if command["kind"] == "pause":
             self.clock["paused"] = True
         elif command["kind"] == "resume":
             self.clock["paused"] = False
         elif command["kind"] == "pace":
             self.clock["pace"] = command["pace"]
-        tick = 10 * len(self.commands)
+        elif command["kind"] in ("fault", "clear", "note", "uplink"):
+            line = {"kind": command["kind"], "source": "instructor", "tick": tick}
+            self.applied.append({**line, "args": command, "sim_time_s": tick / 2})
+            return {"ok": True, "kind": command["kind"], "tick": tick, "sim_time_s": tick / 2}
         return {"ok": True, **self.clock, "tick": tick, "sim_time_s": tick / 2}
 
-    async def contact(self, ctx: RunContext, vehicle: str, state: str, note: str) -> list[str]:
-        """Record the contact change."""
-        self.contacts.append((vehicle, state, note))
-        return [vehicle]
+    def apps(self, ctx: RunContext) -> dict[str, list[str]]:
+        """Name the apps each spacecraft of pair_cam runs."""
+        return {"chief": ["bsk_link", "fcs", "gs_tcp", "sc"], "deputy": ["bsk_link", "fcs"]}
+
+    async def timeline(self, ctx: RunContext) -> bytes:
+        """Return the instructor commands applied so far, one JSON line each."""
+        return b"".join(json.dumps(line).encode() + b"\n" for line in self.applied)
 
     async def describe(self) -> dict[str, Any]:
         """Name the backend."""
@@ -251,7 +263,7 @@ def test_contact_reaches_the_backend_only_while_a_run_is_active(tmp_path: Path) 
         client.post(f"/api/runs/{run_id}/stop")
         _wait_status(client, run_id, {"stopped"})
         late = client.post(f"/api/runs/{run_id}/contact", json=body)
-        assert late.status_code == 400, late.text
+        assert late.status_code == 409, late.text
 
 
 def test_time_commands_reach_a_flying_run_and_show_in_its_record(tmp_path: Path) -> None:
@@ -279,7 +291,59 @@ def test_time_commands_reach_a_flying_run_and_show_in_its_record(tmp_path: Path)
         _wait_status(client, run_id, {"stopped"})
         late = client.post(f"/api/runs/{run_id}/pause")
         assert late.status_code == 409, late.text
-        assert len(backend.commands) == 4
+        assert len(backend.commands) == 5
+
+
+def test_an_injected_fault_reaches_the_world_checked_and_in_canonical_form(
+    tmp_path: Path,
+) -> None:
+    """A fault on a named component goes to the world; a misnamed one is refused naming the rest."""
+    backend = FakeBackend(hold=True)
+    with _app(tmp_path, backend) as client:
+        run_id = client.post("/api/runs", json=_body()).json()["id"]
+        _wait_status(client, run_id, {"flying"})
+        fault = {"kind": "fault", "vehicle": "chief", "component": "rw1", "fault": "fail"}
+        applied = client.post(f"/api/runs/{run_id}/inject", json=fault)
+        assert applied.status_code == 200, applied.text
+        assert backend.commands[-1] == fault
+        wrong = client.post(f"/api/runs/{run_id}/inject", json={**fault, "component": "rw9"})
+        assert wrong.status_code == 400, wrong.text
+        assert "rw1, rw2, rw3" in wrong.json()["detail"], wrong.text
+        kill = {"kind": "fault", "vehicle": "deputy", "component": "fsw", "fault": "app_kill"}
+        missing = client.post(f"/api/runs/{run_id}/inject", json={**kill, "app": "gs_tcp"})
+        assert missing.status_code == 400 and "runs no app" in missing.text, missing.text
+        barrier = client.post(f"/api/runs/{run_id}/inject", json={**kill, "app": "fcs"})
+        assert barrier.status_code == 400 and "barrier" in barrier.text, barrier.text
+        assert len(backend.commands) == 1, "a refused command reached the world"
+        bias = {**fault, "component": "imu", "fault": "bias", "value": [1e-4, 0, 0]}
+        assert client.post(f"/api/runs/{run_id}/inject", json=bias).status_code == 200
+        assert backend.commands[-1]["value"] == [1e-4, 0.0, 0.0]
+        client.post(f"/api/runs/{run_id}/stop")
+        _wait_status(client, run_id, {"stopped"})
+
+
+def test_the_timeline_and_components_describe_the_run(tmp_path: Path) -> None:
+    """The timeline lists applied commands and the scenario's events; components list faults."""
+    backend = FakeBackend(hold=True)
+    text = PAIR_CAM.read_text(encoding="utf-8") + (
+        '\n[[events]]\nat = 30.0\naction = { kind = "note", text = "wheel drill starts" }\n'
+    )
+    with _app(tmp_path, backend) as client:
+        run_id = client.post("/api/runs", json=_body(text=text)).json()["id"]
+        _wait_status(client, run_id, {"flying"})
+        note = {"kind": "note", "text": "brief the trainee"}
+        assert client.post(f"/api/runs/{run_id}/inject", json=note).status_code == 200
+        timeline = client.get(f"/api/runs/{run_id}/timeline").json()
+        assert [e["kind"] for e in timeline["events"]] == ["note"], timeline
+        assert timeline["scheduled"][0]["action"]["text"] == "wheel drill starts", timeline
+        assert timeline["scheduled"][0]["fired"] is False
+        parts = client.get(f"/api/runs/{run_id}/components").json()
+        chief = {c["name"]: c for c in parts["vehicles"]["chief"]}
+        assert chief["rw1"]["kind"] == "wheel" and chief["fsw"]["kind"] == "fsw", chief
+        assert [f["fault"] for f in chief["imu"]["faults"]] == ["bias", "noise", "dropout"]
+        assert parts["apps"]["chief"][0] == "bsk_link"
+        client.post(f"/api/runs/{run_id}/stop")
+        _wait_status(client, run_id, {"stopped"})
 
 
 def test_the_run_log_streams_with_escapes_removed(client: TestClient) -> None:

@@ -126,6 +126,10 @@ class FlightComputer:
         """Return the core's log endpoint."""
         return f"{self.url}/slots/{slot}/log"
 
+    async def restart(self, slot: int) -> dict[str, Any]:
+        """Power-cycle the core in ``slot`` on its workspace, keeping its store and CDS."""
+        return await _call(self.client, "POST", f"{self.url}/slots/{slot}/restart", timeout=60)
+
     async def call(self, method: str, path: str, params: dict[str, str]) -> dict[str, Any]:
         """Send a request to one of this computer's endpoints."""
         return await _call(self.client, method, f"{self.url}{path}", params=params, timeout=60)
@@ -249,11 +253,6 @@ class Link:
     async def stop(self) -> dict[str, Any]:
         """Stop every emulator."""
         return await _call(self.client, "POST", f"{self.url}/run/stop", timeout=30)
-
-    async def mode(self, vehicle: str, mode: str, note: str) -> dict[str, Any]:
-        """Set one spacecraft's instructor mode."""
-        body = {"mode": mode, "note": note}
-        return await _call(self.client, "PUT", f"{self.url}/run/mode/{vehicle}", json=body)
 
     def log_url(self, vehicle: str) -> str:
         """Return one emulator's log endpoint."""

@@ -65,6 +65,8 @@ class _Flight:
     link_started: bool = False
     render_started: bool = False
     followers: list[asyncio.Task[None]] = field(default_factory=list)
+    #: Lines of the world's events file already acted on.
+    events_seen: int = 0
 
 
 class ServicesBackend:
@@ -219,19 +221,51 @@ class ServicesBackend:
         except AgentError as exc:
             raise RunError(f"the world refused {command.get('kind')}: {exc}") from exc
 
-    async def contact(self, ctx: RunContext, vehicle: str, state: str, note: str) -> list[str]:
-        """Set the link mode of one spacecraft, or of ``all``, on its link emulator."""
+    def apps(self, ctx: RunContext) -> dict[str, list[str]]:
+        """Return each spacecraft's cFS apps for a run that has been planned."""
         flight = self._flights.get(ctx.record.id)
-        if flight is None or flight.plan is None or not flight.link_started:
-            raise RunError(f"run {ctx.record.id} is not flying")
-        by_name = {v.name: v for v in flight.plan.vehicles}
-        names = list(by_name) if vehicle == "all" else [vehicle]
-        for name in names:
-            if name not in by_name:
-                raise RunError(f"run {ctx.record.id} has no spacecraft {name!r}")
-            await self.link.mode(name, state, note)
-            ctx.log("control", f"link {name} -> {state}" + (f" ({note})" if note else ""))
-        return names
+        if flight is None or flight.plan is None:
+            return {}
+        return {v.name: list(v.apps) for v in flight.plan.vehicles}
+
+    async def timeline(self, ctx: RunContext) -> bytes:
+        """Return the flying world's applied commands, one JSON line each."""
+        flight = self._flights.get(ctx.record.id)
+        if flight is None or not flight.world_started:
+            return b""
+        try:
+            return await self.world.events()
+        except AgentError:
+            return b""
+
+    async def _act_on_events(self, ctx: RunContext, plan: RunPlan, flight: _Flight) -> None:
+        """Carry out the timeline entries control owns: a processor reset restarts the core."""
+        try:
+            raw = await self.world.events()
+        except AgentError:
+            return
+        lines = raw.decode("utf-8", errors="replace").split("\n")[:-1]
+        by_name = {v.name: v for v in plan.vehicles}
+        for line in lines[flight.events_seen :]:
+            flight.events_seen += 1
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if (event.get("result") or {}).get("route") != "fsw":
+                continue
+            vehicle = by_name.get(str((event.get("args") or {}).get("vehicle")))
+            if vehicle is None:
+                continue
+            ctx.log(
+                "control",
+                f"processor reset of {vehicle.name} ({event.get('source')} fault at tick"
+                f" {event.get('tick')}): restarting its core",
+            )
+            try:
+                await flight.computers[vehicle.name].restart(vehicle.slot)
+            except AgentError as exc:
+                ctx.log("control", f"processor reset of {vehicle.name} failed: {exc}")
 
     # ---- phases ----------------------------------------------------------------------
 
@@ -439,6 +473,7 @@ class ServicesBackend:
             if plan.cameras:
                 await self._mirror_frames(ctx)
             await self._mirror_track(ctx)
+            await self._act_on_events(ctx, plan, flight)
             ticks += 1
             if ticks % 2 == 0:
                 for v in plan.vehicles:

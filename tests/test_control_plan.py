@@ -65,3 +65,17 @@ def test_an_unflyable_scenario_is_refused_with_the_reason(
     path.write_text(text, encoding="utf-8")
     with pytest.raises(PlanError, match=why):
         plan_scenario(path)
+
+
+def test_a_lesson_plans_and_an_event_naming_a_missing_part_is_refused(tmp_path: Path) -> None:
+    """The lesson scenario plans; an event on a wheel the spacecraft lacks names the wheels."""
+    assert plan_scenario(SCENARIOS / "lesson_wheel_failure.toml").vehicles[0].name == "chief"
+    path = tmp_path / "bad_lesson.toml"
+    path.write_text(
+        (SCENARIOS / "chief.toml").read_text(encoding="utf-8")
+        + '\n[[events]]\nat = 5.0\n\n[events.action]\nkind = "fault"\n'
+        'vehicle = "chief"\ncomponent = "rw4"\nfault = "fail"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(PlanError, match="event 1: chief has no component 'rw4'; it has rw1"):
+        plan_scenario(path)

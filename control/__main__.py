@@ -4,6 +4,8 @@
     python -m control run pair_ops                fly a scenario to its end, print the result
     python -m control up pair_ops                 fly it and return once it is flying
     python -m control wait | down | status | plan | build | flights | contact | reset
+    python -m control inject chief rw1 fail       a fault at the active run's next tick
+    python -m control clear | note | components | timeline
 
 A scenario is a path, or a stem under ``sim/scenarios/``. ``ORRERY_CONTROL_URL``
 (default ``http://localhost:8400``) is where the client finds the service.
