@@ -54,9 +54,7 @@ def with_enable(text: str, vehicle: str, at_s: float = ENABLE_AT_S) -> str:
     )
 
 
-def problems(
-    flight: Flight, record: dict[str, Any], timeline: dict[str, Any] | None
-) -> list[str]:
+def problems(flight: Flight, record: dict[str, Any], timeline: dict[str, Any] | None) -> list[str]:
     """Return what the finished run and its debrief timeline fail to show; empty when clean."""
     out: list[str] = []
     if record.get("status") != "succeeded":
