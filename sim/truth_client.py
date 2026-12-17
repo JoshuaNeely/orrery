@@ -2,8 +2,8 @@
 
 Frames are ``[id][reserved][u16 BE length][payload]`` and are returned only when
 complete. This is a host-side debug view of truth; operators use COSMOS telemetry.
-Receiving nothing raises an error that names the likely cause: the gateway's
-contact frame (id 3) shows whether contact is closed, a refused connect means the
+Receiving nothing raises an error that names the likely cause: the link emulator's
+state frame (id 3) shows the link as the emulator sees it, a refused connect means the
 simulation is down, and a timeout names the silent port.
 """
 
@@ -24,7 +24,7 @@ from codegen.eds2cosmos import (
 )
 from sim.eds_link import _lib, entry
 from sim.fleet import ports, scenario_vehicles
-from sim.truth_gateway import LINK_STATE_FMT
+from sim.link_emulator import LINK_STATE_FMT, MODES
 
 _HEADER = struct.Struct(">BBH")
 
@@ -56,7 +56,7 @@ def read_frames(sock: socket.socket, want: int, timeout_s: float) -> list[Frame]
     """Read ``want`` whole frames from a stream socket.
 
     Raises TruthClientError on timeout, naming the frames collected and
-    whether a contact-state frame was seen.
+    whether a link-state frame was seen.
     """
     frames: list[Frame] = []
     link_seen: dict[str, object] | None = None
@@ -80,7 +80,7 @@ def read_frames(sock: socket.socket, want: int, timeout_s: float) -> list[Frame]
             del buf[: _HEADER.size + length]
             if packet_id == TRUTH_LINK_PACKET_ID:
                 link_seen = decode_link_state(payload)
-                continue  # contact-state frames are not truth rows
+                continue  # link-state frames are not truth rows
             frames.append(Frame(packet_id=packet_id, payload=payload))
             if packet_id == TRUTH_PACKET_ID and len(_truth(frames)) >= want:
                 break
@@ -100,11 +100,8 @@ def _silence_error(
     named = f"got {have}/{want} truth frames in {timeout_s:.0f} s;"
     if link is not None:
         named += (
-            f" the link reports force_linked={link['force_linked']} "
-            f"last_visible={link['last_visible']} (rows_seen={link['rows_seen']}, "
-            f"dropped_out_of_contact={link['frames_dropped']}) - if the link is "
-            "shut, truth opens only with contact (stack benches boot with "
-            "ORRERY_LINK_CONTACT=force-link)"
+            f" the link emulator reports mode={link['mode']} access={link['access']} "
+            f"(rows_seen={link['rows_seen']}); truth is never gated, so read the world log"
         )
     elif have == 0:
         named += (
@@ -145,15 +142,21 @@ def decode_truth(payload: bytes) -> TruthRow:
 
 
 def decode_link_state(payload: bytes) -> dict[str, object]:
-    """Decode the gateway's LinkState frame (LINK_STATE_FMT)."""
-    force, source, visible, contact_t, rows, dropped = struct.unpack(LINK_STATE_FMT, payload)
+    """Decode the link emulator's LinkState frame (LINK_STATE_FMT)."""
+    mode, access, up, down, t, rows, up_pass, up_drop, down_pass, down_drop = struct.unpack(
+        LINK_STATE_FMT, payload
+    )
     return {
-        "force_linked": bool(force),
-        "source": source,
-        "last_visible": bool(visible),
-        "result_sim_time_s": contact_t,
+        "mode": MODES[mode] if mode < len(MODES) else f"unknown {mode}",
+        "access": bool(access),
+        "uplink_open": bool(up),
+        "downlink_open": bool(down),
+        "result_sim_time_s": t,
         "rows_seen": rows,
-        "frames_dropped": dropped,
+        "uplink_passed": up_pass,
+        "uplink_dropped": up_drop,
+        "downlink_passed": down_pass,
+        "downlink_dropped": down_drop,
     }
 
 

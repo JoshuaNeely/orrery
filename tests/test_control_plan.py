@@ -13,14 +13,14 @@ SCENARIOS = Path(__file__).resolve().parent.parent / "sim" / "scenarios"
 
 
 def test_spacecraft_fly_in_block_order_on_their_slot_s_ports() -> None:
-    """Spacecraft n flies in slot n with port block n, and its core dials the world by name."""
+    """Spacecraft n flies in slot n with port block n; gs_tcp takes the radio ports."""
     plan = plan_scenario(SCENARIOS / "pair_cam.toml")
     assert [(v.name, v.slot) for v in plan.vehicles] == [("chief", 0), ("deputy", 1)]
     for v in plan.vehicles:
         assert v.ports == ports(v.slot)
         env = v.core_env("world")
-        assert env["ORRERY_TLM_PORT"] == str(ports(v.slot).downlink)
-        assert env["ORRERY_CMD_PORT"] == str(ports(v.slot).uplink)
+        assert env["ORRERY_TLM_PORT"] == str(ports(v.slot).radio_downlink)
+        assert env["ORRERY_CMD_PORT"] == str(ports(v.slot).radio_uplink)
         assert env["ORRERY_CF_PORT"] == str(ports(v.slot).cfdp)
         assert env["ORRERY_ZMQ_SENSOR_ENDPOINT"] == f"tcp://world:{ports(v.slot).sensor}"
 

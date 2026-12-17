@@ -49,7 +49,7 @@ def _plan(*names: str) -> RunPlan:
 
 
 def _backend(tmp_path: Path, firmware: FakeFirmware) -> ServicesBackend:
-    settings = Settings(tmp_path, "http://firmware", "", "", (), "", "", "", 0)
+    settings = Settings(tmp_path, "http://firmware", "", "", "", (), "", "", "", "", 0)
     services = ServicesBackend(settings)
     services.firmware = firmware  # ty: ignore[invalid-assignment]
     return services

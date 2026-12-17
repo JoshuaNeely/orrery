@@ -1,4 +1,4 @@
-"""Clients for the services control drives: firmware, flight computers, world and render."""
+"""Clients for the services control drives: firmware, flight computers, world, link, render."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -129,10 +130,10 @@ class FlightComputer:
         """Send a request to one of this computer's endpoints."""
         return await _call(self.client, method, f"{self.url}{path}", params=params, timeout=60)
 
-    async def contact(self, slot: int, state: str, note: str) -> dict[str, Any]:
-        """Set the core's contact flag."""
-        body = {"state": state, "note": note}
-        return await _call(self.client, "PUT", f"{self.url}/slots/{slot}/contact", json=body)
+    @property
+    def host(self) -> str:
+        """The computer's host name, where its cores' gs_tcp ports listen."""
+        return urlsplit(self.url).hostname or "localhost"
 
 
 class Fleet:
@@ -220,10 +221,34 @@ class World:
         """Return one camera store as a tar archive."""
         return await _call(self.client, "GET", f"{self.url}/run/stores/{name}.tar", timeout=300)
 
-    async def contact(self, vehicle: str, state: str, note: str) -> dict[str, Any]:
-        """Set a truth gateway's contact flag."""
-        body = {"state": state, "note": note}
-        return await _call(self.client, "PUT", f"{self.url}/run/contact/{vehicle}", json=body)
+
+@dataclass
+class Link:
+    """The link service: one ground link emulator per spacecraft."""
+
+    client: httpx.AsyncClient
+    url: str
+
+    async def health(self) -> dict[str, Any]:
+        """Return the service's health answer."""
+        return await _call(self.client, "GET", f"{self.url}/health", timeout=5)
+
+    async def start(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Start the run's emulators."""
+        return await _call(self.client, "PUT", f"{self.url}/run", json=body, timeout=30)
+
+    async def stop(self) -> dict[str, Any]:
+        """Stop every emulator."""
+        return await _call(self.client, "POST", f"{self.url}/run/stop", timeout=30)
+
+    async def mode(self, vehicle: str, mode: str, note: str) -> dict[str, Any]:
+        """Set one spacecraft's instructor mode."""
+        body = {"mode": mode, "note": note}
+        return await _call(self.client, "PUT", f"{self.url}/run/mode/{vehicle}", json=body)
+
+    def log_url(self, vehicle: str) -> str:
+        """Return one emulator's log endpoint."""
+        return f"{self.url}/run/{vehicle}/log"
 
 
 @dataclass

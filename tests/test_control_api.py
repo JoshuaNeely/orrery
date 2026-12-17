@@ -102,9 +102,11 @@ def _settings(tmp_path: Path) -> Settings:
         firmware_url="http://firmware.invalid:8480",
         world_url="http://world.invalid:8491",
         render_url="http://render.invalid:8492",
+        link_url="http://link.invalid:8493",
         fsw_urls=("http://fsw-0.invalid:8490",),
         world_host="world",
         render_host="render",
+        link_host="link",
         host="127.0.0.1",
         port=0,
     )
@@ -213,16 +215,25 @@ def test_a_flying_world_blocks_a_launch(tmp_path: Path) -> None:
 
 
 def test_contact_reaches_the_backend_only_while_a_run_is_active(tmp_path: Path) -> None:
-    """Contact changes go to the active run's spacecraft; a finished run refuses them."""
+    """Link modes go to the active run's spacecraft; a finished run refuses them."""
     backend = FakeBackend(hold=True)
     with _app(tmp_path, backend) as client:
         run_id = client.post("/api/runs", json=_body()).json()["id"]
         _wait_status(client, run_id, {"flying"})
         body = {"vehicle": "chief", "state": "force-link", "note": "pass"}
         assert client.post(f"/api/runs/{run_id}/contact", json=body).status_code == 200
-        assert backend.contacts == [("chief", "force-link", "pass")]
+        for mode in ("outage", "uplink-loss", "downlink-loss", "enforce"):
+            sent = client.post(f"/api/runs/{run_id}/contact", json={**body, "state": mode})
+            assert sent.status_code == 200, f"{mode}: {sent.text}"
+        assert [c[1] for c in backend.contacts] == [
+            "force-link",
+            "outage",
+            "uplink-loss",
+            "downlink-loss",
+            "enforce",
+        ]
         bad = client.post(f"/api/runs/{run_id}/contact", json={**body, "state": "open"})
-        assert bad.status_code == 422, "an unknown contact state reached the spacecraft"
+        assert bad.status_code == 422, "an unknown link mode reached the link emulator"
         client.post(f"/api/runs/{run_id}/stop")
         _wait_status(client, run_id, {"stopped"})
         late = client.post(f"/api/runs/{run_id}/contact", json=body)

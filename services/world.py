@@ -1,7 +1,7 @@
 """The world agent: run one scenario's Basilisk world and its truth gateways on request.
 
-A run gets a fresh workspace holding the scenario, the renderer record, each
-spacecraft's contact flag and the camera stores (the world's ``TMPDIR``). The world
+A run gets a fresh workspace holding the scenario, the renderer record and the
+camera stores (the world's ``TMPDIR``). The world
 ends at its duration or at its next tick after SIGTERM; the truth gateways are
 stopped with it. Logs, facts, stores and the flight track (``sim/track.py``) are served
 to the control service.
@@ -54,7 +54,6 @@ WORLD_FLAGS = {
 #: The world's stop grace: it finishes the tick it is on and writes its record.
 STOP_GRACE = 35
 TRUTH = (sys.executable, "-m", "sim.truth_gateway")
-CONTACT = ("enforce", "force-link")
 #: The most track bytes one request returns; a reader asks again from where it stopped.
 TRACK_CHUNK = 4 << 20
 
@@ -137,10 +136,6 @@ class Run:
         """The world's TMPDIR, where camera stores land."""
         return self.root / "tmp"
 
-    def contact_flag(self, vehicle: str) -> Path:
-        """Return the contact flag file the vehicle's truth gateway reads."""
-        return self.root / "contact" / vehicle / "link_contact"
-
     def describe(self) -> dict[str, Any]:
         """Return the run's state for an API response."""
         world = self.world.describe() if self.world else None
@@ -207,14 +202,14 @@ class World:
             if isinstance(render_host, str) and render_host:
                 env["ORRERY_RENDER_HOST"] = render_host
             run.argv = self._argv(run, body)
+            link_host = body.get("link_host")
+            relay = ["--link-host", link_host] if isinstance(link_host, str) and link_host else []
             for name, instance in vehicles:
-                flag = run.contact_flag(name)
-                flag.parent.mkdir(parents=True, exist_ok=True)
                 gateway = Process(
                     f"truth-{name}",
-                    [*TRUTH, "--instance", str(instance), "--name", name],
+                    [*TRUTH, "--instance", str(instance), "--name", name, *relay],
                     cwd=Path.cwd(),
-                    env={**env, "ORRERY_LINK_CONTACT_FILE": str(flag)},
+                    env=env,
                     log_path=root / f"truth-{name}.log",
                 )
                 gateway.start()
@@ -264,16 +259,6 @@ class World:
         stop_all(run.truth.values(), 5)
         return run.describe()
 
-    def set_contact(self, vehicle: str, state: str, note: str) -> dict[str, Any]:
-        """Write the vehicle's contact flag, which its truth gateway re-reads."""
-        run = self.current()
-        if state not in CONTACT:
-            raise HttpError(HTTPStatus.BAD_REQUEST, f"contact must be one of {', '.join(CONTACT)}")
-        if vehicle not in run.truth:
-            raise HttpError(HTTPStatus.NOT_FOUND, f"no spacecraft {vehicle} in this run")
-        run.contact_flag(vehicle).write_text(f"{state}\n{note}\n", encoding="utf-8")
-        return run.describe()
-
     def store_archive(self, name: str) -> bytes:
         """Return one camera store as an uncompressed tar."""
         run = self.current()
@@ -319,18 +304,6 @@ def build_server(world: World) -> Server:
     def truth_log(request: Request) -> Reply:
         return lines_reply(
             world.current().truth.get(request.params["vehicle"]), request.query.get("since")
-        )
-
-    @server.route("PUT", "/run/contact/(?P<vehicle>[a-z0-9][a-z0-9_-]*)")
-    def contact(request: Request) -> Reply:
-        body = request.json()
-        note = body.get("note", "")
-        return Reply(
-            json=world.set_contact(
-                request.params["vehicle"],
-                require(body, "state", str),
-                note if isinstance(note, str) else "",
-            )
         )
 
     @server.route("GET", "/run/track/(?P<name>[a-z0-9.]+)")

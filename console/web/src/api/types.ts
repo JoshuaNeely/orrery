@@ -198,7 +198,6 @@ export interface FlightSlot {
   state: 'idle' | 'running' | 'restarting' | 'exited'
   boots: number
   apps: string[]
-  contact: string | null
   computer: string
 }
 

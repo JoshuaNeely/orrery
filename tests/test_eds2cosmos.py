@@ -613,9 +613,15 @@ def test_seds_states_reach_the_generated_def(eds: Eds) -> None:
         for i in eds.leaf(TRUTH_LINK_CONTAINER, "BSK_LINK")
         if isinstance(i, Leaf)
     }
-    assert link["ForceLinked"].states == {0: "ENFORCE", 1: "FORCE-LINK"}
-    assert link["ContactSource"].states == {0: "DEFAULT", 1: "BOOT ENV", 2: "FLAG FILE"}
-    assert link["LastVisible"].states == {0: "OUT OF CONTACT", 1: "IN CONTACT"}
+    assert link["Mode"].states == {
+        0: "ENFORCE",
+        1: "FORCE-LINK",
+        2: "OUTAGE",
+        3: "UPLINK LOSS",
+        4: "DOWNLINK LOSS",
+    }
+    assert link["Access"].states == {0: "OUT OF CONTACT", 1: "IN CONTACT"}
+    assert link["UplinkOpen"].states == {0: "CLOSED", 1: "OPEN"}
     assert link["RowsSeen"].states == {}, "counters carry no words"
 
     contact = {
@@ -638,7 +644,7 @@ def test_seds_states_reach_the_generated_def(eds: Eds) -> None:
     )
     for line in (
         'STATE "FORCE-LINK" 1',
-        'STATE "FLAG FILE" 2',
+        'STATE "DOWNLINK LOSS" 4',
         'STATE "OUT OF CONTACT" 0',
         'STATE "IN CONTACT" 1',
     ):
@@ -647,20 +653,28 @@ def test_seds_states_reach_the_generated_def(eds: Eds) -> None:
 
 def test_link_state_writer_packs_the_eds_layout_field_for_field(eds: Eds) -> None:
     """`pack_link_state` matches the EDS LinkState layout field for field."""
-    from sim.truth_gateway import pack_link_state
+    from sim.link_emulator import MODES, pack_link_state
 
     items = [i for i in eds.leaf("BSK_LINK/LinkState", "BSK_LINK") if isinstance(i, Leaf)]
-    assert len(items) == 6
-    blob = pack_link_state(True, 2, False, 42.5, 111, 23)
-    assert len(blob) == 48
+    assert len(items) == 10
+    blob = pack_link_state("uplink-loss", True, False, True, 42.5, 111, (5, 6, 7, 8))
+    assert len(blob) == 80
     expected = {
-        "ForceLinked": 1,
-        "ContactSource": 2,
-        "LastVisible": 0,
+        "Mode": MODES.index("uplink-loss"),
+        "Access": 1,
+        "UplinkOpen": 0,
+        "DownlinkOpen": 1,
         "ResultSimTimeS": 42.5,
         "RowsSeen": 111,
-        "FramesDropped": 23,
+        "UplinkPassed": 5,
+        "UplinkDropped": 6,
+        "DownlinkPassed": 7,
+        "DownlinkDropped": 8,
     }
+    mode = next(i for i in items if i.name.endswith(".Mode"))
+    assert [mode.states[k] for k in range(len(MODES))] == [
+        m.upper().replace("-LOSS", " LOSS") for m in MODES
+    ], "the emulator's mode order is not the EDS state order"
     bit_off = 0
     for item in items:
         assert item.bits == 64, f"{item.name} is not an 8-byte scalar"
@@ -670,7 +684,7 @@ def test_link_state_writer_packs_the_eds_layout_field_for_field(eds: Eds) -> Non
         got = struct.unpack_from(fmt, blob, bit_off // 8)[0]
         assert got == expected[short], item.name
         bit_off += item.bits
-    assert bit_off == 48 * 8
+    assert bit_off == 80 * 8
 
 
 def test_truth_defs_generated_from_the_bare_containers(eds: Eds) -> None:
@@ -682,7 +696,7 @@ def test_truth_defs_generated_from_the_bare_containers(eds: Eds) -> None:
     contact_items = eds.leaf("BSK_LINK/ContactState", "BSK_LINK")
     assert len(contact_items) == 10, "ContactState is 10 scalars (80 B: result five + RF tail five)"
     link_items = eds.leaf("BSK_LINK/LinkState", "BSK_LINK")
-    assert len(link_items) == 6, "LinkState is 6 scalars (48 B, the link's own row)"
+    assert len(link_items) == 10, "LinkState is 10 scalars (80 B, the link emulator's row)"
     text = emit_cosmos_truth(
         items, target="TRUTH_CHIEF", contact_items=contact_items, link_items=link_items
     )
@@ -690,7 +704,7 @@ def test_truth_defs_generated_from_the_bare_containers(eds: Eds) -> None:
     assert "APPEND_ID_ITEM PACKET_ID 8 UINT 2" in text
     assert "APPEND_ID_ITEM PACKET_ID 8 UINT 3" in text
     assert "APPEND_ITEM PACKET_LENGTH 16 UINT" in text
-    assert text.count("APPEND_ITEM") == 3 * 2 + 22 + 10 + 6  # per packet: reserved + length
+    assert text.count("APPEND_ITEM") == 3 * 2 + 22 + 10 + 10  # per packet: reserved + length
     for item in items + contact_items + link_items:
         assert f"APPEND_ITEM {_cosmos_name(item.name)}" in text
     assert "COMMAND" not in text

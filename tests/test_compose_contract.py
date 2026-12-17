@@ -1,8 +1,8 @@
 """compose.yml service contract.
 
 compose.yml is a fixed set of long-running services: nothing in it names a scenario or a
-spacecraft, every image builds from the repository, and the flight computers publish the
-ground ports of the slots they own. COSMOS is not part of it.
+spacecraft, every image builds from the repository, and the link service publishes the
+ground ports of every slot. COSMOS is not part of it.
 """
 
 from __future__ import annotations
@@ -48,8 +48,8 @@ def _published(service: dict) -> set[int]:
 
 
 def test_the_services_are_fixed_and_name_no_scenario() -> None:
-    """compose.yml holds the six kinds of service and no spacecraft or scenario names."""
-    assert {"control", "console", "firmware", "world", "render"} <= set(SERVICES)
+    """compose.yml holds the seven kinds of service and no spacecraft or scenario names."""
+    assert {"control", "console", "firmware", "world", "link", "render"} <= set(SERVICES)
     assert FSW, "no flight computer: no spacecraft could fly"
     text = yaml.safe_dump(SERVICES)
     for word in ("chief", "deputy", "pair_ops", ".toml"):
@@ -73,18 +73,18 @@ def test_no_service_reaches_the_container_runtime() -> None:
         assert service.get("network_mode") != "host", f"{name} leaves the service network"
 
 
-def test_each_flight_computer_publishes_its_slots_ground_ports() -> None:
-    """fsw-<i> publishes its slots' downlink and uplink ports, and slot 0's cf_tcp port."""
+def test_the_link_service_publishes_every_slot_s_ground_ports() -> None:
+    """The link service publishes each slot's downlink and uplink; fsw-0 only slot 0's cf_tcp."""
+    want = set()
     for name in FSW:
         env = SERVICES[name]["environment"]
         index, slots = int(env["ORRERY_FSW_INDEX"]), int(env["ORRERY_FSW_SLOTS"])
         assert name == f"fsw-{index}", f"{name} claims index {index}"
-        want = set()
         for slot in range(index * slots, (index + 1) * slots):
             want |= {ports(slot).downlink, ports(slot).uplink}
-            if slot == 0:
-                want.add(ports(slot).cfdp)
-        assert _published(SERVICES[name]) == want, f"{name} publishes the wrong ground ports"
+        cfdp = {ports(0).cfdp} if index == 0 else set()
+        assert _published(SERVICES[name]) == cfdp, f"{name} publishes ports it must not"
+    assert _published(SERVICES["link"]) == want, "the link service publishes the wrong ports"
 
 
 def test_control_knows_every_flight_computer() -> None:

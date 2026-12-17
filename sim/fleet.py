@@ -1,9 +1,11 @@
 """Fleet addressing: port blocks and derived identity.
 
-Instance N = ``[[spacecraft]]`` block index. Ground: telemetry 5050+2N, uplink
-5051+2N, skipping 5060-5061 (slot 0's CFDP port), truth TCP 5150+2N. CFDP: 5060 for
-instance 0, 5300+N for the rest. Link: sensor 5580+20N, cmd 5581+20N, truth 5590+20N,
-echo 5591+20N. COSMOS targets: SAT_<NAME>, TRUTH_<SUFFIX>.
+Instance N = ``[[spacecraft]]`` block index. Ground (the link emulator): telemetry
+5050+2N, uplink 5051+2N, skipping 5060-5061 (slot 0's CFDP port), truth TCP 5150+2N.
+Radio (gs_tcp, reached only by the link emulator): downlink 5400+2N, uplink 5401+2N.
+CFDP: 5060 for instance 0, 5300+N for the rest. Link: sensor 5580+20N, cmd 5581+20N,
+truth 5590+20N, echo 5591+20N, link emulator state 5592+20N. COSMOS targets:
+SAT_<NAME>, TRUTH_<SUFFIX>.
 """
 
 from __future__ import annotations
@@ -21,13 +23,15 @@ CFDP_BASE = 5300
 LINK_BASE = 5580
 # Above the highest flight ground port (5115 for 32 vehicles).
 TRUTH_GROUND_BASE = 5150
+# gs_tcp's own ports on the flight computer, between the CFDP and link blocks.
+RADIO_BASE = 5400
 GROUND_STRIDE = 2
 LINK_STRIDE = 20
 
 
 @dataclass(frozen=True)
 class Ports:
-    """One vehicle's ports: ground, simulation link and truth."""
+    """One vehicle's ports: ground, radio, simulation link and truth."""
 
     downlink: int
     uplink: int
@@ -37,6 +41,9 @@ class Ports:
     echo: int
     truth_tcp: int
     cfdp: int
+    radio_downlink: int
+    radio_uplink: int
+    link_state: int
 
     @property
     def sensor_endpoint(self) -> str:
@@ -82,6 +89,9 @@ def ports(instance: int) -> Ports:
         # Separate block so a truth port never collides with a flight port.
         truth_tcp=TRUTH_GROUND_BASE + GROUND_STRIDE * instance,
         cfdp=CFDP_GROUND_PORT if instance == 0 else CFDP_BASE + instance,
+        radio_downlink=RADIO_BASE + GROUND_STRIDE * instance,
+        radio_uplink=RADIO_BASE + GROUND_STRIDE * instance + 1,
+        link_state=link + 12,
     )
 
 

@@ -174,16 +174,6 @@ def test_a_file_hash_stays_inside_the_slot(computer: FlightComputer) -> None:
             computer.sha256(slot, bad)
 
 
-def test_contact_writes_the_flag_the_core_reads(computer: FlightComputer) -> None:
-    """Contact lands in the slot's flag file; an unknown state or an empty slot is refused."""
-    with pytest.raises(HttpError):
-        computer.set_contact(computer.slots[0], "enforce", "")
-    _start(computer, 0, "chief")
-    assert computer.set_contact(computer.slots[0], "force-link", "pass")["contact"] == "force-link"
-    with pytest.raises(HttpError):
-        computer.set_contact(computer.slots[0], "open", "")
-
-
 SHM_HEADER = "       key      shmid perms                  size  cpid  lpid nattch   uid"
 
 

@@ -20,6 +20,11 @@ services:
       - .:/opt/orrery:ro
     environment:
       <<: *dev-env
+  link:
+    volumes:
+      - .:/opt/orrery:ro
+    environment:
+      <<: *dev-env
   render:
     volumes:
       - ./services:/opt/orrery/services:ro

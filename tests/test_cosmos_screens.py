@@ -88,14 +88,14 @@ def test_every_screen_row_resolves(defs_by_target: dict[str, dict[str, set[str]]
 
 def test_the_resolver_actually_refuses(defs_by_target: dict[str, dict[str, set[str]]]) -> None:
     """`unknown_row` rejects an unknown target, packet and item."""
-    good = 'LABELVALUE TRUTH_CHIEF LINK_STATE_TLM FORCE_LINKED "x"'
+    good = 'LABELVALUE TRUTH_CHIEF LINK_STATE_TLM MODE "x"'
     assert unknown_row(good, defs_by_target) is None
     assert "no defs" in str(unknown_row("LABELVALUE NOPE_TGT PKT ITEM", defs_by_target))
     assert "not a def packet" in str(
-        unknown_row("LABELVALUE TRUTH_CHIEF LINK_STAET_TLM FORCE_LINKED", defs_by_target)
+        unknown_row("LABELVALUE TRUTH_CHIEF LINK_STAET_TLM MODE", defs_by_target)
     )
     assert "carries no" in str(
-        unknown_row("LABELVALUE TRUTH_CHIEF LINK_STATE_TLM FORCES_LINKED", defs_by_target)
+        unknown_row("LABELVALUE TRUTH_CHIEF LINK_STATE_TLM MODES", defs_by_target)
     )
 
 
@@ -204,13 +204,14 @@ def test_screens_stay_the_indicator() -> None:
 def test_the_link_contact_screen_is_the_indicator(
     defs_by_target: dict[str, dict[str, set[str]]],
 ) -> None:
-    """Both truth targets have a link_contact screen showing the LINK_STATE_TLM rows."""
+    """Both truth targets have a link_contact screen showing the link emulator's rows."""
     wanted = {
-        "FORCE_LINKED",
-        "CONTACT_SOURCE",
-        "LAST_VISIBLE",
-        "ROWS_SEEN",
-        "FRAMES_DROPPED",
+        "MODE",
+        "ACCESS",
+        "UPLINK_OPEN",
+        "DOWNLINK_OPEN",
+        "UPLINK_DROPPED",
+        "DOWNLINK_DROPPED",
     }
     for target in ("TRUTH_CHIEF", "TRUTH_DEPUTY"):
         screen = TARGETS / target / "screens" / "link_contact.txt"

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import socket
+import struct
 import threading
 import time
 from collections.abc import Callable
@@ -17,7 +18,8 @@ import zmq
 from codegen.eds2cosmos import TRUTH_LINK_PACKET_ID, TRUTH_PACKET_ID
 from sim.eds_link import encode_truth_state
 from sim.fleet import Ports, ports
-from sim.lockstep import TOPIC_TRUTH
+from sim.link_emulator import TOPIC_TRUTH_LINK, pack_link_state
+from sim.lockstep import TOPIC_TRUTH, TOPIC_TRUTH_CONTACT
 from sim.truth_client import (
     TruthClientError,
     TruthRow,
@@ -26,11 +28,7 @@ from sim.truth_client import (
     read_frames,
     separation,
 )
-from sim.truth_gateway import (
-    TruthGateway,
-    build_frame,
-    pack_link_state,
-)
+from sim.truth_gateway import TruthGateway, build_frame
 
 FreePorts = Callable[[int], list[int]]
 
@@ -127,7 +125,7 @@ def test_slow_peer_is_dropped_not_desynchronized(free_ports: FreePorts) -> None:
 
 
 def test_silence_names_the_check() -> None:
-    """A reader that gets only a closed-contact state frame raises with the contact details."""
+    """A reader that gets only a link-state frame raises naming the emulator's mode."""
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.bind(("127.0.0.1", 0))
     server.listen(1)
@@ -135,14 +133,7 @@ def test_silence_names_the_check() -> None:
 
     def speak_then_silence() -> None:
         client, _ = server.accept()
-        link = pack_link_state(
-            force_linked=False,
-            source=0,
-            last_visible=False,
-            result_sim_time_s=42.0,
-            rows_seen=7,
-            frames_dropped=3,
-        )
+        link = pack_link_state("outage", False, False, False, 42.0, 7, (1, 2, 3, 4))
         client.sendall(build_frame(link, packet_id=TRUTH_LINK_PACKET_ID))
         time.sleep(3.0)
         client.close()
@@ -153,9 +144,52 @@ def test_silence_names_the_check() -> None:
     with pytest.raises(TruthClientError) as refused:
         read_frames(sock, want=1, timeout_s=1.5)
     message = str(refused.value)
-    assert "force_linked=False" in message
-    assert "last_visible=False" in message
-    assert "dropped_out_of_contact=3" in message
+    assert "mode=outage" in message
+    assert "access=False" in message
+    assert "rows_seen=7" in message
+
+
+def test_truth_flows_out_of_contact_and_the_link_state_is_relayed(free_ports: FreePorts) -> None:
+    """An out-of-contact access row gates nothing, and the emulator's state rides as id 3."""
+    link_state = free_ports(1)[0]
+    context = zmq.Context.instance()
+    link_pub = context.socket(zmq.PUB)
+    link_pub.bind(f"tcp://127.0.0.1:{link_state}")
+    gw, pub, block = _start(11, free_ports, link_state=link_state)
+    try:
+        sock = connect("127.0.0.1", block.truth_tcp, timeout_s=5.0)
+        time.sleep(0.3)
+        dark = struct.pack("<dQQddddddQ", 5.0, 5, 0, -10.0, 9000.0, 0, 0, 0, 0, 1)
+        stop = threading.Event()
+
+        def feed() -> None:
+            n = 0
+            while not stop.is_set():
+                pub.send_multipart([TOPIC_TRUTH_CONTACT, dark])
+                pub.send_multipart([TOPIC_TRUTH, _truth_payload(1.0 + n)])
+                link_pub.send_multipart(
+                    [
+                        TOPIC_TRUTH_LINK,
+                        pack_link_state("enforce", False, False, False, 5.0, n, (0, 0, 0, 0)),
+                    ]
+                )
+                n += 1
+                time.sleep(0.02)
+
+        feeder = threading.Thread(target=feed, daemon=True)
+        feeder.start()
+        try:
+            frames = read_frames(sock, want=5, timeout_s=15.0)
+        finally:
+            stop.set()
+            feeder.join(timeout=2)
+        assert len([f for f in frames if f.packet_id == TRUTH_PACKET_ID]) == 5, (
+            "truth stopped while the access row said out of contact"
+        )
+        assert gw.frames > 5
+    finally:
+        _stop(gw)
+        link_pub.close(linger=0)
 
 
 def test_separation_math_is_frame_matched() -> None:
@@ -183,14 +217,23 @@ def test_separation_math_is_frame_matched() -> None:
 # --- helpers
 
 
-def _start(instance: int, free_ports: FreePorts) -> tuple[TruthGateway, zmq.Socket, Ports]:
+def _start(
+    instance: int, free_ports: FreePorts, link_state: int = 0
+) -> tuple[TruthGateway, zmq.Socket, Ports]:
     """Start a gateway on free loopback ports; returns it, its truth PUB and its ports."""
     truth, truth_tcp = free_ports(2)
     block = dataclasses.replace(ports(instance), truth=truth, truth_tcp=truth_tcp)
+    if link_state:
+        block = dataclasses.replace(block, link_state=link_state)
     context = zmq.Context.instance()
     pub = context.socket(zmq.PUB)
     pub.bind(f"tcp://127.0.0.1:{block.truth}")
-    gw = TruthGateway(instance=instance, name=f"test{instance}", block=block)
+    gw = TruthGateway(
+        instance=instance,
+        name=f"test{instance}",
+        block=block,
+        link_host="127.0.0.1" if link_state else "",
+    )
     thread = threading.Thread(target=gw.run, daemon=True)
     thread.start()
     time.sleep(0.4)  # ZMQ slow-joiner grace

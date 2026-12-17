@@ -50,8 +50,6 @@ STORE_FILES = ("img", "manifest.txt", "manifest.part")
 CORE_ENV = re.compile(r"^ORRERY_[A-Z0-9_]+$")
 #: How many unpacked firmware builds a container keeps for reuse.
 KEEP_FIRMWARE = 8
-#: Contact states a slot's flag file may hold (gs_tcp re-reads it about once a second).
-CONTACT = ("enforce", "force-link")
 #: The PSP's shared-memory key files in a core's working directory (cfe_psp_memory.c).
 SHM_KEY_FILES = (".cdskeyfile", ".resetkeyfile", ".reservedkeyfile")
 SHM_TABLE = Path("/proc/sysvipc/shm")
@@ -172,15 +170,7 @@ class Slot:
             "boots": self.boots,
             "process": self.process.describe() if self.process else None,
             "apps": apps,
-            "contact": self.contact(),
         }
-
-    def contact(self) -> str | None:
-        """Return the contact state in the slot's flag file, or None when it has none."""
-        flag = self.root / "link_contact"
-        if not flag.is_file():
-            return None
-        return flag.read_text(encoding="utf-8").splitlines()[0].strip() or None
 
 
 class Firmware:
@@ -290,7 +280,6 @@ class FlightComputer:
                     "HOME": str(slot.root),
                     **env,
                     "ORRERY_VEHICLE": vehicle,
-                    "ORRERY_LINK_CONTACT_FILE": str(slot.root / "link_contact"),
                 },
                 log_path=slot.root / "core.log",
             )
@@ -359,16 +348,6 @@ class FlightComputer:
             self._stop(slot)
             return slot.describe()
 
-    def set_contact(self, slot: Slot, state: str, note: str) -> dict[str, Any]:
-        """Write the slot's contact flag file, which gs_tcp re-reads about once a second."""
-        if state not in CONTACT:
-            raise HttpError(HTTPStatus.BAD_REQUEST, f"contact must be one of {', '.join(CONTACT)}")
-        if slot.vehicle is None:
-            raise HttpError(HTTPStatus.CONFLICT, f"slot {slot.number} flies nothing")
-        flag = slot.root / "link_contact"
-        flag.write_text(f"{state}\n{note}\n" if note else f"{state}\n", encoding="utf-8")
-        return slot.describe()
-
 
 def build_server(computer: FlightComputer) -> Server:
     """Return the HTTP API over ``computer``."""
@@ -414,18 +393,6 @@ def build_server(computer: FlightComputer) -> Server:
     @server.route("GET", "/slots/(?P<n>\\d+)/log")
     def core_log(request: Request) -> Reply:
         return lines_reply(computer.slot(request.params["n"]).process, request.query.get("since"))
-
-    @server.route("PUT", "/slots/(?P<n>\\d+)/contact")
-    def contact(request: Request) -> Reply:
-        body = request.json()
-        note = body.get("note", "")
-        return Reply(
-            json=computer.set_contact(
-                computer.slot(request.params["n"]),
-                require(body, "state", str),
-                note if isinstance(note, str) else "",
-            )
-        )
 
     return server
 

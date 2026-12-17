@@ -21,9 +21,11 @@ class Settings:
     firmware_url: str
     world_url: str
     render_url: str
+    link_url: str
     fsw_urls: tuple[str, ...]
     world_host: str
     render_host: str
+    link_host: str
     host: str
     port: int
 
@@ -45,9 +47,11 @@ class Settings:
             firmware_url=os.environ.get("ORRERY_FIRMWARE_URL", "http://firmware:8480").rstrip("/"),
             world_url=os.environ.get("ORRERY_WORLD_URL", "http://world:8491").rstrip("/"),
             render_url=os.environ.get("ORRERY_RENDER_URL", "http://render:8492").rstrip("/"),
+            link_url=os.environ.get("ORRERY_LINK_URL", "http://link:8493").rstrip("/"),
             fsw_urls=_urls(os.environ.get("ORRERY_FSW_URLS", "http://fsw-0:8490")),
             world_host=os.environ.get("ORRERY_WORLD_HOST", "world"),
             render_host=os.environ.get("ORRERY_RENDER_HOST", "render"),
+            link_host=os.environ.get("ORRERY_LINK_HOST", "link"),
             host=os.environ.get("ORRERY_CONTROL_HOST", "0.0.0.0"),
             port=int(os.environ.get("ORRERY_CONTROL_PORT", "8400")),
         )

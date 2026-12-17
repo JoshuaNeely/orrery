@@ -49,8 +49,8 @@ class VehiclePlan:
     def core_env(self, world_host: str) -> dict[str, str]:
         """Return the environment the spacecraft's cFS core boots with."""
         return {
-            "ORRERY_TLM_PORT": str(self.ports.downlink),
-            "ORRERY_CMD_PORT": str(self.ports.uplink),
+            "ORRERY_TLM_PORT": str(self.ports.radio_downlink),
+            "ORRERY_CMD_PORT": str(self.ports.radio_uplink),
             "ORRERY_CF_PORT": str(self.ports.cfdp),
             "ORRERY_ZMQ_SENSOR_ENDPOINT": f"tcp://{world_host}:{self.ports.sensor}",
             "ORRERY_ZMQ_CMD_ENDPOINT": f"tcp://{world_host}:{self.ports.link_cmd}",

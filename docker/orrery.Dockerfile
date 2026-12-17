@@ -19,7 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN useradd --uid 10001 --create-home --shell /bin/bash orrery \
     && install -d -o orrery -g orrery /opt/orrery /var/lib/orrery/control \
         /var/lib/orrery/console /var/lib/orrery/world /var/lib/orrery/firmware \
-        /var/lib/orrery/fsw
+        /var/lib/orrery/fsw /var/lib/orrery/link
 
 # ---- the pinned cFS core and the flight-software source ---------------------------------
 FROM toolchain AS source
@@ -59,7 +59,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN useradd --uid 10001 --create-home --shell /bin/bash orrery \
     && install -d -o orrery -g orrery /opt/orrery /var/lib/orrery/control \
         /var/lib/orrery/console /var/lib/orrery/world /var/lib/orrery/firmware \
-        /var/lib/orrery/fsw
+        /var/lib/orrery/fsw /var/lib/orrery/link
 USER orrery
 WORKDIR /opt/orrery
 COPY --chown=orrery services/ services/

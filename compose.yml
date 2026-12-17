@@ -5,10 +5,11 @@
 #   docker compose up -d              start every service
 #   open http://localhost:8470        the console, or: uv run python -m control run pair_ops
 #
-# Flight computers: fsw-<i> hosts ORRERY_FSW_SLOTS spacecraft, slots i*K … i*K+K-1, and
-# publishes their ground ports (5050+2n downlink, 5051+2n uplink for slot n, skipping
-# 5060-5061, which is slot 0's CFDP port; see sim/fleet.py). To add one, copy fsw-1 with
-# the next index and port range, list it in ORRERY_FSW_URLS, and widen world's truth ports.
+# Flight computers: fsw-<i> hosts ORRERY_FSW_SLOTS spacecraft, slots i*K … i*K+K-1. The
+# link service publishes every slot's ground ports (5050+2n downlink, 5051+2n uplink for
+# slot n, skipping 5060-5061, which is slot 0's CFDP port; see sim/fleet.py) and forwards
+# them to gs_tcp on the flight computer. To add one, copy fsw-1 with the next index, list
+# it in ORRERY_FSW_URLS, and widen the link service's ground ports and world's truth ports.
 # compose.gpu.yml renders on the host GPU; compose.dev.yml runs this checkout's code.
 
 name: orrery
@@ -102,6 +103,19 @@ services:
       <<: *health
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8491/health')"]
 
+  link:
+    <<: *app
+    command: ["python", "-m", "services.link"]
+    volumes:
+      - link-data:/var/lib/orrery/link
+    ports:
+      # Ground ports COSMOS dials, one pair per slot; 5060 is fsw-0's CFDP port.
+      - "5050-5059:5050-5059"
+      - "5062-5099:5062-5099"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8493/health')"]
+
   render:
     image: orrery-render:dev
     build:
@@ -123,10 +137,8 @@ services:
     volumes:
       - fsw-0-data:/var/lib/orrery/fsw
     ports:
-      - "5050-5059:5050-5059"
       # Slot 0's cf_tcp, which COSMOS's CFDP_INT dials.
       - "5060:5060"
-      - "5062-5075:5062-5075"
 
   fsw-1:
     <<: *fsw
@@ -135,14 +147,13 @@ services:
       ORRERY_FSW_SLOTS: "12"
     volumes:
       - fsw-1-data:/var/lib/orrery/fsw
-    ports:
-      - "5076-5099:5076-5099"
 
 volumes:
   control-data:
   console-data:
   firmware-data:
   world-data:
+  link-data:
   render-data:
   fsw-0-data:
   fsw-1-data:

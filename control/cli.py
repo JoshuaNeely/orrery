@@ -13,6 +13,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+#: Link modes the link emulator accepts (``sim.link_emulator.MODES``).
+LINK_MODES = ("enforce", "force-link", "outage", "uplink-loss", "downlink-loss")
+
 REPO = Path(__file__).resolve().parents[1]
 SCENARIOS = REPO / "sim" / "scenarios"
 TERMINAL = {"succeeded", "failed", "stopped", "interrupted"}
@@ -231,10 +234,10 @@ def cmd_flights(client: Client, _args: argparse.Namespace) -> int:
 
 
 def cmd_contact(client: Client, args: argparse.Namespace) -> int:
-    """Set ground contact for a spacecraft of the active run."""
+    """Set the link mode of a spacecraft of the active run on its link emulator."""
     active = _active(client)
     if active is None:
-        raise CliError("no run is active: contact is set on a flying run")
+        raise CliError("no run is active: the link mode is set on a flying run")
     body = {"vehicle": args.vehicle, "state": args.state, "note": args.note}
     done = client.call("POST", f"/api/runs/{active['id']}/contact", body)
     print(f"contact {', '.join(done['vehicles'])} -> {done['state']}")
@@ -281,7 +284,7 @@ def _parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_build)
     p = sub.add_parser("contact", help=cmd_contact.__doc__)
     p.add_argument("vehicle", help="a spacecraft name, or 'all'")
-    p.add_argument("state", choices=["enforce", "force-link"])
+    p.add_argument("state", choices=LINK_MODES)
     p.add_argument("note", nargs="?", default="")
     p.set_defaults(func=cmd_contact)
     return ap

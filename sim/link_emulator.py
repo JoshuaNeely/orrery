@@ -1,0 +1,563 @@
+"""Ground link emulator: one spacecraft's space link between COSMOS and its gs_tcp.
+
+Listens on the vehicle's ground ports (downlink 5050+2N, uplink 5051+2N), dials gs_tcp's
+radio ports on the flight computer, and passes whole CCSDS frames only while the link is
+open. A closed direction drops frames; nothing is queued. The world's access result
+arrives once per tick on the truth channel, and the instructor mode is read from a file
+at each tick; frames between two ticks take the state of the earlier one.
+
+The link state goes out every tick on a PUB socket as ``TRUTH_LINK``, which the truth
+gateway relays to the ground as packet id 3.
+
+    python -m sim.link_emulator --instance 0 --name chief --world-host world --radio-host fsw-0
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import socket
+import struct
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import zmq
+
+from sim.fleet import Ports, ports
+
+#: Instructor modes, in ``BSK_LINK/LinkState`` ``Mode`` order.
+MODES = ("enforce", "force-link", "outage", "uplink-loss", "downlink-loss")
+TOPIC_TRUTH_CONTACT = b"TRUTH_CONTACT"
+TOPIC_TRUTH_LINK = b"TRUTH_LINK"
+#: ``BSK_LINK/ContactState``, as the world packs it.
+CONTACT_FMT = "<dQQddddddQ"
+#: ``BSK_LINK/LinkState`` field order.
+LINK_STATE_FMT = "<QQQQdQQQQQ"
+DARK_WORDS = {0: "IN CONTACT", 1: "BELOW HORIZON", 2: "BELOW MARGIN"}
+PRIMARY_HDR = 6
+GCC_TAG_MASK = 0xF0
+GCC_TAG = 0xA0
+GCC_PREFIX_BYTES = 4
+#: A ground client that falls this far behind is dropped; a partial frame would desync it.
+CLIENT_BACKLOG_MAX = 16 << 20
+RADIO_RETRY_S = 1.0
+STATS_S = 30.0
+#: Without access rows (no ground station) the mode is read and the state sent this often.
+IDLE_MODE_CHECK_S = 0.5
+
+
+def link_open(mode: str, access_seen: bool, in_contact: bool) -> tuple[bool, bool]:
+    """Return (uplink open, downlink open) for an instructor mode and the access result.
+
+    With no access row yet the channel is open, so a spacecraft without a ground station
+    keeps its link.
+    """
+    if mode == "force-link":
+        return True, True
+    if mode == "outage":
+        return False, False
+    channel = (not access_seen) or in_contact
+    return channel and mode != "uplink-loss", channel and mode != "downlink-loss"
+
+
+def read_mode(path: Path | None) -> tuple[str, str] | None:
+    """Return (mode, note) from the mode file, or None when it is absent or unreadable.
+
+    An unknown mode reads as ``enforce``.
+    """
+    if path is None:
+        return None
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    mode = lines[0].strip() if lines else ""
+    return (mode if mode in MODES else "enforce", lines[1].strip() if len(lines) > 1 else "")
+
+
+def pack_link_state(
+    mode: str,
+    access: bool,
+    uplink: bool,
+    downlink: bool,
+    result_sim_time_s: float,
+    rows_seen: int,
+    counts: tuple[int, int, int, int],
+) -> bytes:
+    """Encode ``BSK_LINK/LinkState``; ``counts`` as in :attr:`LinkEmulator.counts`."""
+    return struct.pack(
+        LINK_STATE_FMT,
+        MODES.index(mode),
+        int(access),
+        int(uplink),
+        int(downlink),
+        result_sim_time_s,
+        rows_seen,
+        *counts,
+    )
+
+
+class FrameReader:
+    """Split a byte stream into whole frames: an optional command-count prefix, then CCSDS."""
+
+    def __init__(self, prefixed: bool) -> None:
+        """``prefixed`` accepts gs_tcp's 4-byte ground command count before a frame."""
+        self.prefixed = prefixed
+        self.buffer = bytearray()
+
+    def feed(self, data: bytes) -> list[bytes]:
+        """Append ``data`` and return every frame it completes."""
+        self.buffer += data
+        frames: list[bytes] = []
+        while True:
+            start = 0
+            if self.prefixed and self.buffer and (self.buffer[0] & GCC_TAG_MASK) == GCC_TAG:
+                start = GCC_PREFIX_BYTES
+            if len(self.buffer) < start + PRIMARY_HDR:
+                return frames
+            header = self.buffer[start : start + PRIMARY_HDR]
+            total = start + ((header[4] << 8) | header[5]) + PRIMARY_HDR + 1
+            if len(self.buffer) < total:
+                return frames
+            frames.append(bytes(self.buffer[:total]))
+            del self.buffer[:total]
+
+
+@dataclass
+class Peer:
+    """One TCP connection with its read framing and unsent bytes."""
+
+    sock: socket.socket
+    reader: FrameReader
+    out: bytearray = field(default_factory=bytearray)
+
+
+@dataclass
+class Direction:
+    """Counts for one direction of the link."""
+
+    name: str
+    open: bool = True
+    passed: int = 0
+    dropped: int = 0
+    dropped_this_close: int = 0
+
+
+class LinkEmulator:
+    """One spacecraft's link: ground listeners, radio connections and the tick state."""
+
+    def __init__(
+        self,
+        name: str,
+        block: Ports,
+        world_host: str,
+        radio_host: str,
+        mode_file: Path | None,
+        bind_host: str = "0.0.0.0",
+    ) -> None:
+        """Bind the ground ports and the state PUB, and connect to the world's truth PUB."""
+        self.name = name
+        self.block = block
+        self.radio_host = radio_host
+        self.mode_file = mode_file
+        self.mode = "enforce"
+        self._mode_stamp: float | None = None
+        self.access_seen = False
+        self.in_contact = False
+        self.dark_code = 0
+        self.result_sim_time_s = 0.0
+        self.rows_seen = 0
+        self.up = Direction("uplink")
+        self.down = Direction("downlink")
+        self._stopping = False
+        self._context = zmq.Context.instance()
+        self._sub = self._context.socket(zmq.SUB)
+        self._sub.connect(f"tcp://{world_host}:{block.truth}")
+        self._sub.setsockopt(zmq.SUBSCRIBE, TOPIC_TRUTH_CONTACT)
+        self._pub = self._context.socket(zmq.PUB)
+        self._pub.bind(f"tcp://{bind_host}:{block.link_state}")
+        self._listen_down = self._listener(bind_host, block.downlink)
+        self._listen_up = self._listener(bind_host, block.uplink)
+        self.ground_down: dict[int, Peer] = {}
+        self.ground_up: dict[int, Peer] = {}
+        self.radio_down: Peer | None = None
+        self.radio_up: Peer | None = None
+        self._radio_retry_at = 0.0
+        self._radio_warned = False
+        self._stats_at = time.monotonic() + STATS_S
+        self._stats_last: tuple[int, int, int, int] = (0, 0, 0, 0)
+        self._idle_mode_at = 0.0
+        self._apply_mode()
+        self._log(
+            f"link emulator up: ground :{block.downlink}/:{block.uplink} <-> radio "
+            f"{radio_host}:{block.radio_downlink}/:{block.radio_uplink}, access from "
+            f"tcp://{world_host}:{block.truth}, mode {self.mode}"
+        )
+
+    @staticmethod
+    def _listener(host: str, port: int) -> socket.socket:
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind((host, port))
+        server.listen(8)
+        server.setblocking(False)
+        return server
+
+    def _log(self, message: str) -> None:
+        print(f"[link {self.name}] {message}", flush=True)
+
+    @property
+    def counts(self) -> tuple[int, int, int, int]:
+        """Uplink passed and dropped, downlink passed and dropped."""
+        return (self.up.passed, self.up.dropped, self.down.passed, self.down.dropped)
+
+    # ---- tick state ------------------------------------------------------------------
+
+    def _apply_mode(self) -> bool:
+        """Read the mode file if it changed; return True when the mode changed."""
+        if self.mode_file is None:
+            return False
+        try:
+            stamp = self.mode_file.stat().st_mtime_ns
+        except OSError:
+            return False
+        if stamp == self._mode_stamp:
+            return False
+        self._mode_stamp = stamp
+        read = read_mode(self.mode_file)
+        if read is None or read[0] == self.mode:
+            return False
+        mode, note = read
+        self._log(
+            f"mode {self.mode} -> {mode} at sim {self.result_sim_time_s:.1f} s"
+            + (f" ({note})" if note else "")
+        )
+        self.mode = mode
+        return True
+
+    def note_access(self, payload: bytes) -> None:
+        """Take one tick's access row, apply the mode file, and update both directions."""
+        if len(payload) != struct.calcsize(CONTACT_FMT):
+            self._log(f"refusing an access row of {len(payload)} B")
+            return
+        fields = struct.unpack(CONTACT_FMT, payload)
+        self.result_sim_time_s = float(fields[0])
+        self.dark_code = int(fields[9])
+        self.in_contact = self.dark_code == 0
+        self.access_seen = True
+        self.rows_seen += 1
+        self._apply_mode()
+        self._update()
+
+    def _update(self) -> None:
+        """Set each direction from the mode and access result, logging every change."""
+        uplink, downlink = link_open(self.mode, self.access_seen, self.in_contact)
+        for direction, now in ((self.up, uplink), (self.down, downlink)):
+            if direction.open == now:
+                continue
+            direction.open = now
+            if now:
+                self._log(
+                    f"{direction.name} OPEN at sim {self.result_sim_time_s:.1f} s "
+                    f"({self._why()}); {direction.dropped_this_close} frames dropped while closed"
+                )
+            else:
+                direction.dropped_this_close = 0
+                self._log(
+                    f"{direction.name} CLOSED at sim {self.result_sim_time_s:.1f} s ({self._why()})"
+                )
+        self._publish_state()
+
+    def _why(self) -> str:
+        access = (
+            DARK_WORDS.get(self.dark_code, "OUT OF CONTACT")
+            if self.access_seen
+            else "no access row"
+        )
+        return f"{access}, mode {self.mode}"
+
+    def _publish_state(self) -> None:
+        self._pub.send_multipart(
+            [
+                TOPIC_TRUTH_LINK,
+                pack_link_state(
+                    self.mode,
+                    self.in_contact,
+                    self.up.open,
+                    self.down.open,
+                    self.result_sim_time_s,
+                    self.rows_seen,
+                    self.counts,
+                ),
+            ]
+        )
+
+    def _drain_access(self) -> bool:
+        """Apply every queued access row; return True if any arrived."""
+        got = False
+        while True:
+            try:
+                topic, payload = self._sub.recv_multipart(zmq.NOBLOCK)
+            except zmq.Again:
+                return got
+            if topic == TOPIC_TRUTH_CONTACT:
+                got = True
+                self.note_access(payload)
+
+    # ---- frames ----------------------------------------------------------------------
+
+    def pass_frame(self, direction: Direction, frame: bytes) -> bool:
+        """Count one whole frame and return whether it passes."""
+        if direction.open:
+            direction.passed += 1
+            return True
+        direction.dropped += 1
+        direction.dropped_this_close += 1
+        if direction.dropped_this_close == 1:
+            head = frame[GCC_PREFIX_BYTES:] if (frame[0] & GCC_TAG_MASK) == GCC_TAG else frame
+            self._log(
+                f"{direction.name} closed: dropped frame msgid=0x{head[0] << 8 | head[1]:04X} "
+                f"and drops the rest until it opens ({self._why()})"
+            )
+        return False
+
+    def _accept(self, server: socket.socket, pool: dict[int, Peer], role: str) -> None:
+        try:
+            sock, addr = server.accept()
+        except OSError:
+            return
+        sock.setblocking(False)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        pool[sock.fileno()] = Peer(sock, FrameReader(prefixed=role == "uplink"))
+        self._log(f"ground {role} client connected from {addr[0]}:{addr[1]}")
+
+    def _close(self, pool: dict[int, Peer], fd: int, role: str, why: str) -> None:
+        peer = pool.pop(fd, None)
+        if peer is None:
+            return
+        self._log(f"ground {role} client closed ({why})")
+        peer.sock.close()
+
+    def _dial(self, port: int) -> Peer | None:
+        try:
+            sock = socket.create_connection((self.radio_host, port), timeout=0.5)
+        except OSError as exc:
+            if not self._radio_warned:
+                self._radio_warned = True
+                self._log(f"radio {self.radio_host}:{port} not reachable yet ({exc}); retrying")
+            return None
+        sock.setblocking(False)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        return Peer(sock, FrameReader(prefixed=False))
+
+    def _service_radio(self) -> None:
+        """Connect to gs_tcp's radio ports, retrying while the core boots."""
+        now = time.monotonic()
+        if (self.radio_down and self.radio_up) or now < self._radio_retry_at:
+            return
+        self._radio_retry_at = now + RADIO_RETRY_S
+        if self.radio_down is None:
+            self.radio_down = self._dial(self.block.radio_downlink)
+        if self.radio_up is None:
+            self.radio_up = self._dial(self.block.radio_uplink)
+        if self.radio_down and self.radio_up:
+            self._radio_warned = False
+            self._log(
+                f"radio connected: {self.radio_host}:{self.block.radio_downlink}/"
+                f":{self.block.radio_uplink}"
+            )
+
+    def _drop_radio(self, why: str) -> None:
+        for peer in (self.radio_down, self.radio_up):
+            if peer is not None:
+                peer.sock.close()
+        self.radio_down = self.radio_up = None
+        self._log(f"radio connection lost ({why}); reconnecting")
+
+    def _read_radio(self) -> None:
+        """Read telemetry from gs_tcp and pass each whole frame the downlink allows."""
+        peer = self.radio_down
+        if peer is None:
+            return
+        while True:
+            try:
+                data = peer.sock.recv(65536)
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError as exc:
+                self._drop_radio(str(exc))
+                return
+            if not data:
+                self._drop_radio("gs_tcp closed the downlink")
+                return
+            for frame in peer.reader.feed(data):
+                if self.pass_frame(self.down, frame):
+                    for client in self.ground_down.values():
+                        client.out += frame
+
+    def _read_ground_up(self, fd: int) -> None:
+        """Read commands from one ground client and pass each whole frame the uplink allows."""
+        peer = self.ground_up[fd]
+        try:
+            data = peer.sock.recv(65536)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as exc:
+            self._close(self.ground_up, fd, "uplink", str(exc))
+            return
+        if not data:
+            self._close(self.ground_up, fd, "uplink", "peer closed")
+            return
+        for frame in peer.reader.feed(data):
+            if not self.pass_frame(self.up, frame):
+                continue
+            if self.radio_up is None:
+                self._log("uplink frame passed but gs_tcp is not connected: lost")
+                continue
+            self.radio_up.out += frame
+
+    def _read_ground_down(self, fd: int) -> None:
+        """Discard bytes a ground client writes on the downlink port."""
+        peer = self.ground_down[fd]
+        try:
+            data = peer.sock.recv(4096)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as exc:
+            self._close(self.ground_down, fd, "downlink", str(exc))
+            return
+        if not data:
+            self._close(self.ground_down, fd, "downlink", "peer closed")
+
+    def _flush(self) -> None:
+        """Write pending bytes to every peer without blocking."""
+        for pool, role in ((self.ground_down, "downlink"), (self.ground_up, "uplink")):
+            for fd, peer in list(pool.items()):
+                if not self._send(peer):
+                    self._close(pool, fd, role, "write failed")
+                elif len(peer.out) > CLIENT_BACKLOG_MAX:
+                    self._close(pool, fd, role, f"{len(peer.out)} B behind")
+        if self.radio_up is not None and not self._send(self.radio_up):
+            self._drop_radio("uplink write failed")
+
+    @staticmethod
+    def _send(peer: Peer) -> bool:
+        while peer.out:
+            try:
+                sent = peer.sock.send(peer.out)
+            except (BlockingIOError, InterruptedError):
+                return True
+            except OSError:
+                return False
+            del peer.out[:sent]
+        return True
+
+    # ---- loop ------------------------------------------------------------------------
+
+    def request_stop(self) -> None:
+        """Stop the loop, as SIGTERM does; used by tests."""
+        self._stopping = True
+
+    def step(self, timeout_ms: int = 20) -> None:
+        """One pass: access rows first, then every socket that is ready."""
+        poller = zmq.Poller()
+        poller.register(self._sub, zmq.POLLIN)
+        sockets: dict[int, tuple[str, int]] = {
+            self._listen_down.fileno(): ("accept-down", 0),
+            self._listen_up.fileno(): ("accept-up", 0),
+        }
+        for fd in self.ground_up:
+            sockets[fd] = ("ground-up", fd)
+        for fd in self.ground_down:
+            sockets[fd] = ("ground-down", fd)
+        if self.radio_down is not None:
+            sockets[self.radio_down.sock.fileno()] = ("radio-down", 0)
+        for fd in sockets:
+            poller.register(fd, zmq.POLLIN)
+        ready = dict(poller.poll(timeout_ms))
+        if not self._drain_access() and not self.access_seen:
+            now = time.monotonic()
+            if now >= self._idle_mode_at:
+                self._idle_mode_at = now + IDLE_MODE_CHECK_S
+                self._apply_mode()
+                self._update()
+        self._service_radio()
+        for fd, (kind, key) in sockets.items():
+            if fd not in ready:
+                continue
+            if kind == "accept-down":
+                self._accept(self._listen_down, self.ground_down, "downlink")
+            elif kind == "accept-up":
+                self._accept(self._listen_up, self.ground_up, "uplink")
+            elif kind == "ground-up" and key in self.ground_up:
+                self._read_ground_up(key)
+            elif kind == "ground-down" and key in self.ground_down:
+                self._read_ground_down(key)
+            elif kind == "radio-down":
+                self._read_radio()
+        self._flush()
+        if time.monotonic() >= self._stats_at:
+            self._stats_at = time.monotonic() + STATS_S
+            if self.counts != self._stats_last:
+                self._stats_last = self.counts
+                up_pass, up_drop, down_pass, down_drop = self.counts
+                self._log(
+                    f"uplink passed={up_pass} dropped={up_drop}, downlink passed={down_pass} "
+                    f"dropped={down_drop} (sim {self.result_sim_time_s:.1f} s, mode {self.mode})"
+                )
+
+    def run(self) -> None:
+        """Pump until SIGTERM or ``request_stop``."""
+        while not self._stopping:
+            self.step()
+        self.close()
+
+    def close(self) -> None:
+        """Release every socket."""
+        up_pass, up_drop, down_pass, down_drop = self.counts
+        self._log(
+            f"link emulator down: uplink passed={up_pass} dropped={up_drop}, "
+            f"downlink passed={down_pass} dropped={down_drop}"
+        )
+        for pool in (self.ground_down, self.ground_up):
+            for peer in pool.values():
+                peer.sock.close()
+            pool.clear()
+        for peer in (self.radio_down, self.radio_up):
+            if peer is not None:
+                peer.sock.close()
+        self._listen_down.close()
+        self._listen_up.close()
+        self._sub.close(linger=0)
+        self._pub.close(linger=0)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run one spacecraft's link; the link service starts one per spacecraft."""
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--instance", type=int, default=0, help="fleet port block")
+    ap.add_argument("--name", default="", help="spacecraft name for log lines")
+    ap.add_argument("--world-host", default="127.0.0.1", help="host of the world's truth PUB")
+    ap.add_argument("--radio-host", default="127.0.0.1", help="flight computer running gs_tcp")
+    ap.add_argument("--mode-file", type=Path, default=None, help="instructor mode file")
+    args = ap.parse_args(argv)
+
+    emulator = LinkEmulator(
+        args.name or f"instance{args.instance}",
+        ports(args.instance),
+        args.world_host,
+        args.radio_host,
+        args.mode_file,
+    )
+    signal.signal(signal.SIGTERM, lambda *_: emulator.request_stop())
+    signal.signal(signal.SIGINT, lambda *_: emulator.request_stop())
+    emulator.run()
+    return 0
+
+
+if __name__ == "__main__":
+    os.environ.setdefault("PYTHONUNBUFFERED", "1")
+    sys.exit(main())

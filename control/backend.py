@@ -1,7 +1,7 @@
 """Fly runs on the orrery services over HTTP: plan, firmware, boot, fly, collect, reset.
 
 Control never starts or stops a container. It asks the firmware service for each
-spacecraft's build, starts processes in the long-running world, render and
+spacecraft's build, starts processes in the long-running world, link, render and
 flight-computer services, watches them, and collects the flight record. Every
 service returns to idle when a run ends, however it ends.
 """
@@ -23,7 +23,16 @@ from typing import Any
 
 import httpx
 
-from control.agents import AgentError, Firmware, Fleet, FlightComputer, Render, World, follow_lines
+from control.agents import (
+    AgentError,
+    Firmware,
+    Fleet,
+    FlightComputer,
+    Link,
+    Render,
+    World,
+    follow_lines,
+)
 from control.config import Settings
 from control.plan import PlanError, RunPlan, VehiclePlan, plan_scenario
 from control.runs import BuildState, Outcome, RunBusy, RunContext, RunError, SlotMissing
@@ -52,6 +61,7 @@ class _Flight:
     stamps: dict[str, str] = field(default_factory=dict)
     computers: dict[str, FlightComputer] = field(default_factory=dict)
     world_started: bool = False
+    link_started: bool = False
     render_started: bool = False
     followers: list[asyncio.Task[None]] = field(default_factory=list)
 
@@ -69,6 +79,7 @@ class ServicesBackend:
         self.fleet = Fleet(self.client, settings.fsw_urls)
         self.world = World(self.client, settings.world_url)
         self.render = Render(self.client, settings.render_url)
+        self.link = Link(self.client, settings.link_url)
         self._flights: dict[str, _Flight] = {}
 
     # ---- readiness -------------------------------------------------------------------
@@ -99,6 +110,7 @@ class ServicesBackend:
             await asyncio.gather(
                 probe("firmware", self.firmware.health),
                 probe("world", self.world.health),
+                probe("link", self.link.health),
                 probe("render", self.render.health),
             )
         )
@@ -122,6 +134,9 @@ class ServicesBackend:
         with contextlib.suppress(AgentError):
             await self.world.stop()
             notes.append("world stopped")
+        with contextlib.suppress(AgentError):
+            await self.link.stop()
+            notes.append("links stopped")
         for computer in await self.fleet.discover():
             for slot in range(computer.first, computer.last + 1):
                 with contextlib.suppress(AgentError):
@@ -194,18 +209,17 @@ class ServicesBackend:
         return await computer.call(method, f"/slots/{slot}{rest}", params)
 
     async def contact(self, ctx: RunContext, vehicle: str, state: str, note: str) -> list[str]:
-        """Set the contact flag of one spacecraft, or of ``all``, in its core and truth gateway."""
+        """Set the link mode of one spacecraft, or of ``all``, on its link emulator."""
         flight = self._flights.get(ctx.record.id)
-        if flight is None or flight.plan is None or not flight.world_started:
+        if flight is None or flight.plan is None or not flight.link_started:
             raise RunError(f"run {ctx.record.id} is not flying")
         by_name = {v.name: v for v in flight.plan.vehicles}
         names = list(by_name) if vehicle == "all" else [vehicle]
         for name in names:
             if name not in by_name:
                 raise RunError(f"run {ctx.record.id} has no spacecraft {name!r}")
-            await flight.computers[name].contact(by_name[name].slot, state, note)
-            await self.world.contact(name, state, note)
-            ctx.log("control", f"contact {name} -> {state}" + (f" ({note})" if note else ""))
+            await self.link.mode(name, state, note)
+            ctx.log("control", f"link {name} -> {state}" + (f" ({note})" if note else ""))
         return names
 
     # ---- phases ----------------------------------------------------------------------
@@ -324,6 +338,23 @@ class ServicesBackend:
             self._follow(ctx, flight, self.render.log_url(), "render")
             ctx.log("control", f"renderer up ({renderer.get('version', '?')})")
         self._check_stop(ctx)
+        await self.link.start(
+            {
+                "stem": plan.stem,
+                "world_host": self.settings.world_host,
+                "vehicles": [
+                    {
+                        "name": v.name,
+                        "instance": v.slot,
+                        "radio_host": flight.computers[v.name].host,
+                    }
+                    for v in plan.vehicles
+                ],
+            }
+        )
+        flight.link_started = True
+        for v in plan.vehicles:
+            self._follow(ctx, flight, self.link.log_url(v.name), f"link-{v.name}")
         options = ctx.record.options
         await self.world.start(
             {
@@ -334,6 +365,7 @@ class ServicesBackend:
                 "pace": options.pace,
                 "renderer": renderer,
                 "render_host": self.settings.render_host if plan.cameras else "",
+                "link_host": self.settings.link_host,
                 **plan.world_options,
                 **options.equipment,
             }
@@ -358,7 +390,9 @@ class ServicesBackend:
 
     async def _await_boot(self, ctx: RunContext, v: VehiclePlan, flight: _Flight) -> None:
         computer = flight.computers[v.name]
-        ports = re.compile(rf"gs_tcp downlink :{v.ports.downlink} uplink :{v.ports.uplink}")
+        ports = re.compile(
+            rf"gs_tcp downlink :{v.ports.radio_downlink} uplink :{v.ports.radio_uplink}"
+        )
         loop = asyncio.get_running_loop()
         deadline = loop.time() + BOOT_TIMEOUT
         while True:
@@ -377,7 +411,7 @@ class ServicesBackend:
             if loop.time() > deadline:
                 raise Failed(
                     f"{v.name} did not report its scenario startup table and ports"
-                    f" :{v.ports.downlink}/:{v.ports.uplink} within {BOOT_TIMEOUT} s"
+                    f" :{v.ports.radio_downlink}/:{v.ports.radio_uplink} within {BOOT_TIMEOUT} s"
                 )
             await asyncio.sleep(0.5)
 
@@ -521,6 +555,9 @@ class ServicesBackend:
                 if computer is not None:
                     with contextlib.suppress(AgentError):
                         await computer.stop(v.slot)
+        if flight.link_started:
+            with contextlib.suppress(AgentError):
+                await self.link.stop()
         if flight.render_started:
             with contextlib.suppress(AgentError):
                 await self._mirror_frames(ctx)

@@ -67,10 +67,10 @@ class EquipmentOptions(BaseModel):
 
 
 class ContactBody(BaseModel):
-    """Set a spacecraft's ground contact: ``enforce`` gates it, ``force-link`` bypasses."""
+    """Set a spacecraft's link mode on the link emulator; ``enforce`` follows the world."""
 
     vehicle: str = "all"
-    state: Literal["enforce", "force-link"]
+    state: Literal["enforce", "force-link", "outage", "uplink-loss", "downlink-loss"]
     note: str = ""
 
 
