@@ -2,9 +2,14 @@
  * bsk_link sockets and reader task: the SUB feed from the sim, its topic dispatch, and the
  * egress PUSH socket. The reader holds BSK_LinkDataMutex around app data, never across a wait. */
 
+/* dl_iterate_phdr and RTLD_NODELETE are GNU extensions. */
+#define _GNU_SOURCE
+
 #include "bsk_link_internal.h"
 
+#include <dlfcn.h>
 #include <errno.h>
+#include <link.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zmq.h>
@@ -302,6 +307,70 @@ const char *BSK_Link_CmdEndpoint(void)
     return BSK_LinkCmdEndpoint;
 }
 
+/** dl_iterate_phdr callback: mark the loaded libzmq as never unloaded. */
+static int BSK_Link_PinZmqObject(struct dl_phdr_info *Info, size_t Size, void *Pinned)
+{
+    (void)Size;
+    if (Info->dlpi_name != NULL && strstr(Info->dlpi_name, "/libzmq.so") != NULL)
+    {
+        *(bool *)Pinned = dlopen(Info->dlpi_name, RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE) != NULL;
+        return 1;
+    }
+    return 0;
+}
+
+/**
+ * Keep libzmq mapped after bsk_link.so unloads. A SIGTERM shutdown unloads app modules
+ * without running the app's exit path, and ZMQ's I/O threads would then run unmapped code. */
+static void BSK_Link_PinZmq(void)
+{
+    bool Pinned = false;
+    (void)dl_iterate_phdr(BSK_Link_PinZmqObject, &Pinned);
+    if (!Pinned)
+    {
+        CFE_ES_WriteToSysLog("BSK_LINK: libzmq not pinned; a shutdown may fault in a ZMQ thread\n");
+    }
+}
+
+/** Create the ZMQ context and pin libzmq for the life of the process. */
+static void *BSK_Link_NewZmqContext(void)
+{
+    void *Context = zmq_ctx_new();
+    if (Context != NULL)
+    {
+        BSK_Link_PinZmq();
+    }
+    return Context;
+}
+
+/**
+ * Close both sockets and end the ZMQ context; call only after the reader has stopped. */
+void BSK_Link_CloseZmq(void)
+{
+    int Linger = 0;
+    if (BSK_LinkReaderActive)
+    {
+        return;
+    }
+    if (BSK_LinkZmqSocket != NULL)
+    {
+        zmq_setsockopt(BSK_LinkZmqSocket, ZMQ_LINGER, &Linger, sizeof(Linger));
+        zmq_close(BSK_LinkZmqSocket);
+        BSK_LinkZmqSocket = NULL;
+    }
+    if (BSK_LinkZmqPushSocket != NULL)
+    {
+        zmq_setsockopt(BSK_LinkZmqPushSocket, ZMQ_LINGER, &Linger, sizeof(Linger));
+        zmq_close(BSK_LinkZmqPushSocket);
+        BSK_LinkZmqPushSocket = NULL;
+    }
+    if (BSK_LinkZmqContext != NULL)
+    {
+        zmq_ctx_term(BSK_LinkZmqContext);
+        BSK_LinkZmqContext = NULL;
+    }
+}
+
 /**
  * Open and connect the egress PUSH socket. */
 int32 BSK_Link_OpenEgress(void)
@@ -309,7 +378,7 @@ int32 BSK_Link_OpenEgress(void)
     /* PUSH connects eagerly; the HWM bounds the queue if the sim never comes up. */
     if (BSK_LinkZmqContext == NULL)
     {
-        BSK_LinkZmqContext = zmq_ctx_new();
+        BSK_LinkZmqContext = BSK_Link_NewZmqContext();
     }
     if (BSK_LinkZmqContext == NULL)
     {
@@ -347,7 +416,7 @@ static void BSK_Link_ZmqTryConnect(void)
 
     if (BSK_LinkZmqContext == NULL)
     {
-        BSK_LinkZmqContext = zmq_ctx_new();
+        BSK_LinkZmqContext = BSK_Link_NewZmqContext();
         if (BSK_LinkZmqContext == NULL)
         {
             CFE_EVS_SendEvent(BSK_LINK_ZMQ_ERR_EID, CFE_EVS_EventType_ERROR, "zmq_ctx_new failed");

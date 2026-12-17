@@ -64,6 +64,7 @@ const char *BSK_Link_CmdEndpoint(void);
 int32       BSK_Link_OpenEgress(void);
 int32       BSK_Link_StartReader(void);
 void        BSK_Link_StopReader(void);
+void        BSK_Link_CloseZmq(void);
 bool        BSK_Link_EgressFrame(const void *Payload, size_t Size, const char *TopicText);
 /** \} */
 

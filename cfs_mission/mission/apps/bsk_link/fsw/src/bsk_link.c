@@ -242,8 +242,9 @@ void BSK_LINK_AppMain(void)
         }
     }
 
-    /* Stop the reader before reading its counters. */
+    /* Stop the reader before reading its counters and closing its socket. */
     BSK_Link_StopReader();
+    BSK_Link_CloseZmq();
 
     CFE_ES_WriteToSysLog("BSK_LINK exit: recv=%lu frames=%lu bad=%lu other_topic=%lu torque=%lu/%lu/%lu acks=%lu/%lu/%lu cam=%lu/%lu/%lu burn=%lu/%lu/%lu control mode=%lu/%lu/%lu store=%llu files/%llu B drops=%lu\n",
                          (unsigned long)BSK_LinkAppData.MsgRecvCount,
