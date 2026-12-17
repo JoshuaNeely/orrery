@@ -13,7 +13,11 @@ from control.plan import plan_scenario
 from sim.fsw_tables import (
     DUMP_DESCRIPTION,
     GAINS,
+    HEATER_SLOTS,
     LIMITS,
+    SETPOINTS,
+    SHED,
+    SWITCH_SLOTS,
     TABLES,
     TableError,
     build_image,
@@ -150,13 +154,36 @@ def test_the_validator_bounds_match_fcs_tbl_h() -> None:
     assert int(sizes["FCS_LimitsTbl_t"]) == LIMITS.size
 
 
+def test_the_eps_and_thermal_bounds_match_their_headers() -> None:
+    """eps_tbl.h and thermal_tbl.h hold the spec's bounds and sizes."""
+    apps = FCS.parent
+    eps = (apps / "eps" / "fsw" / "inc" / "eps_tbl.h").read_text(encoding="utf-8")
+    thermal = (apps / "thermal" / "fsw" / "inc" / "thermal_tbl.h").read_text(encoding="utf-8")
+    defines = {
+        k: float(v)
+        for k, v in re.findall(r"#define ((?:EPS|THERMAL)_TBL_\w+)\s+(-?[\d.]+)", eps + thermal)
+    }
+    fields = {f"{s.name}.{f.name}": f for s in (SHED, SETPOINTS) for f in s.fields}
+    assert defines["EPS_TBL_SWITCHES"] == SWITCH_SLOTS == fields["EPS.Shed.ShedPriority"].high
+    assert defines["EPS_TBL_ARM_TIMEOUT_MAX_S"] == fields["EPS.Shed.ArmTimeoutS"].high
+    assert defines["EPS_TBL_PERSIST_MIN"] == fields["EPS.Shed.ShedPersistFrames"].low
+    assert defines["EPS_TBL_PERSIST_MAX"] == fields["EPS.Shed.ShedPersistFrames"].high
+    assert defines["THERMAL_TBL_HEATERS"] == HEATER_SLOTS
+    assert defines["THERMAL_TBL_TEMP_MIN_C"] == fields["THERMAL.Setpoints.LowC"].low
+    assert defines["THERMAL_TBL_TEMP_MAX_C"] == fields["THERMAL.Setpoints.HighC"].high
+    assert defines["THERMAL_TBL_GAUGE_MAX"] == fields["THERMAL.Setpoints.GaugeId"].high
+    sizes = dict(re.findall(r"sizeof\((\w+Tbl_t)\) == (\d+)", eps + thermal))
+    assert int(sizes["EPS_ShedTbl_t"]) == SHED.size
+    assert int(sizes["THERMAL_SetpointsTbl_t"]) == SETPOINTS.size
+
+
 def test_the_table_sources_use_only_generated_macros() -> None:
     """Every ORRERY_ macro the table sources read is one the generator defines."""
     header = default_header()
     for spec in TABLES.values():
         for field in spec.fields:
             assert f"#define {macro(spec.name, field.name)} " in header
-    for source in (FCS / "fsw" / "tables").glob("*.c"):
+    for source in FCS.parent.glob("*/fsw/tables/*.c"):
         for used in re.findall(r"\bORRERY_\w+", source.read_text(encoding="utf-8")):
             assert f"#define {used} " in header, f"{source.name} reads {used}, never generated"
 

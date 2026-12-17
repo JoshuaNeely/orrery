@@ -3,7 +3,8 @@
 #
 #   when          "baseline": runs on every vehicle; "declared": runs only when a
 #                 mounted part lists this app in its fsw_apps; "fault_protection": runs
-#                 when the scenario has [fault_protection.<vehicle>]
+#                 when the scenario has [fault_protection.<vehicle>]; "pdu": runs when
+#                 it has [pdu.<vehicle>]; "heaters": when that PDU switches a heater
 #   eds_packages  EDS packages the app owns; scopes each vehicle's ground dictionary
 #   requires      apps that must also run on the same bus
 #   shipped_with  "core": built into every image regardless of scenario
@@ -62,6 +63,31 @@ priority = 66
 stack = 65536
 when = "baseline"
 eds_packages = ["OBC"]
+
+# --- power and thermal ---------------------------------------------------------
+# eps owns the PDU switches and load shedding; thermal runs the heater thermostats
+# and asks eps to switch them.
+
+[[app]]
+name = "eps"
+class = "CFE_APP"
+entry = "EPS_AppMain"
+short = "EPS"
+priority = 62
+stack = 65536
+when = "pdu"
+eds_packages = ["EPS"]
+
+[[app]]
+name = "thermal"
+class = "CFE_APP"
+entry = "THERMAL_AppMain"
+short = "THERMAL"
+priority = 67
+stack = 65536
+when = "heaters"
+eds_packages = ["THERMAL"]
+requires = ["eps"]
 
 # --- camera and the file-transfer bridge it requires --------------------------
 # cam requires cf and cf_tcp to serve file requests; a missing one fails at boot.

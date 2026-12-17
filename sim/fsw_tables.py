@@ -18,10 +18,12 @@ import math
 import struct
 import sys
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
+
+from sim.pdu import PduError, gauge_ids, vehicle_pdu
 
 Value = float | int
 Values = dict[str, Value | list[Value]]
@@ -100,6 +102,8 @@ class TableSpec:
     file: str  # the default image's onboard path
     description: str
     fields: tuple[Field, ...]
+    #: Rules across fields the flight validator also holds; returns the refusals.
+    check: Callable[[Mapping[str, Any]], list[str]] | None = None
 
     @property
     def size(self) -> int:
@@ -133,6 +137,8 @@ class TableSpec:
                     found.append(f"{label}: {why}")
         unknown = sorted(set(values) - {f.name for f in self.fields})
         found.extend(f"{key}: not a field of {self.name}" for key in unknown)
+        if not found and self.check is not None:
+            found.extend(self.check(values))
         return found
 
     def pack(self, values: Mapping[str, Any]) -> bytes:
@@ -213,7 +219,72 @@ MOMENTUM = TableSpec(
     ),
 )
 
-TABLES: dict[str, TableSpec] = {spec.name: spec for spec in (GAINS, LIMITS, MOMENTUM)}
+#: Switch slots in EPS.Shed (``BSK_LINK_MAX_SWITCHES``) and heater slots in THERMAL.Setpoints.
+SWITCH_SLOTS = 8
+HEATER_SLOTS = 4
+
+
+def _shed_rules(values: Mapping[str, Any]) -> list[str]:
+    found = []
+    for slot in range(SWITCH_SLOTS):
+        below = float(values["ShedBelowSoc"][slot])
+        above = float(values["RestoreAboveSoc"][slot])
+        if values["ShedPriority"][slot] and below <= 0.0:
+            found.append(f"ShedBelowSoc[{slot}]: a shed priority needs a threshold above 0")
+        if above and above <= below:
+            found.append(f"RestoreAboveSoc[{slot}]: {above:g} must exceed ShedBelowSoc {below:g}")
+    return found
+
+
+def _setpoint_rules(values: Mapping[str, Any]) -> list[str]:
+    found = []
+    for slot in range(HEATER_SLOTS):
+        if not values["Switch"][slot]:
+            continue
+        low, high = float(values["LowC"][slot]), float(values["HighC"][slot])
+        if low >= high:
+            found.append(f"LowC[{slot}]: {low:g} must be below HighC {high:g}")
+        if not values["GaugeId"][slot]:
+            found.append(f"GaugeId[{slot}]: a heater needs the gauge its thermostat reads")
+    return found
+
+
+SHED = TableSpec(
+    name="EPS.Shed",
+    eds_type="EPS/ShedTable",
+    file="/cf/eps_shed.tbl",
+    description="EPS load shedding",
+    fields=(
+        Field("ArmTimeoutS", "f64", 10.0, 0.0, 600.0, "s"),
+        Field("ShedBelowSoc", "f64", (0.0,) * SWITCH_SLOTS, 0.0, 1.0, "-", SWITCH_SLOTS, True),
+        Field("RestoreAboveSoc", "f64", (0.0,) * SWITCH_SLOTS, 0.0, 1.0, "-", SWITCH_SLOTS, True),
+        Field("ShedEnable", "u32", 1, 0, 1, "0 or 1", low_included=True),
+        Field("ShedPersistFrames", "u32", 3, 1, 3600, "frames", low_included=True),
+        Field(
+            "ShedPriority", "u32", (0,) * SWITCH_SLOTS, 0, SWITCH_SLOTS, "order", SWITCH_SLOTS, True
+        ),
+    ),
+    check=_shed_rules,
+)
+
+SETPOINTS = TableSpec(
+    name="THERMAL.Setpoints",
+    eds_type="THERMAL/SetpointsTable",
+    file="/cf/thermal_sp.tbl",
+    description="THERMAL heater thermostats",
+    fields=(
+        Field("LowC", "f64", (0.0,) * HEATER_SLOTS, -100.0, 150.0, "deg C", HEATER_SLOTS, True),
+        Field("HighC", "f64", (0.0,) * HEATER_SLOTS, -100.0, 150.0, "deg C", HEATER_SLOTS, True),
+        Field("Switch", "u32", (0,) * HEATER_SLOTS, 0, SWITCH_SLOTS, "slot", HEATER_SLOTS, True),
+        Field("GaugeId", "u32", (0,) * HEATER_SLOTS, 0, 255, "gauge", HEATER_SLOTS, True),
+        Field("Control", "u32", (0,) * HEATER_SLOTS, 0, 1, "0 or 1", HEATER_SLOTS, True),
+    ),
+    check=_setpoint_rules,
+)
+
+TABLES: dict[str, TableSpec] = {
+    spec.name: spec for spec in (GAINS, LIMITS, MOMENTUM, SHED, SETPOINTS)
+}
 
 
 def spec_for(name: str) -> TableSpec:
@@ -230,7 +301,8 @@ def scenario_defaults(scenario: Path, vehicle: str) -> dict[str, Values]:
     The wheel trip point is a fraction of the slowest wheel's rated speed; a spacecraft
     with no wheels keeps the spec default. The B-dot gain saturates the weakest rod at
     ``BDOT_SATURATION_FIELD_RATE``, and unloading stops within ``UNLOAD_STOP_FRACTION`` of
-    one wheel's capacity. Every other value is the spec default.
+    one wheel's capacity. EPS.Shed and THERMAL.Setpoints come from ``[pdu.<vehicle>]``.
+    Every other value is the spec default.
     """
     doc = tomllib.loads(scenario.read_text(encoding="utf-8"))
     craft = next(
@@ -269,11 +341,39 @@ def scenario_defaults(scenario: Path, vehicle: str) -> dict[str, Values]:
         rated = min(speeds) if speeds else 5500.0
         stop = UNLOAD_STOP_FRACTION * inertia * rated
         values[MOMENTUM.name]["UnloadStopNms"] = float(f"{stop:.3g}")
+    _pdu_defaults(doc, craft, vehicle, values)
     for name, table in values.items():
         problems = TABLES[name].problems(table)
         if problems:
             raise TableError(f"{vehicle} {name}: " + "; ".join(problems))
     return values
+
+
+def _pdu_defaults(
+    doc: Mapping[str, Any], craft: Mapping[str, Any], vehicle: str, values: dict[str, Values]
+) -> None:
+    try:
+        pdu = vehicle_pdu(doc, vehicle)
+    except PduError as exc:
+        raise TableError(str(exc)) from exc
+    if pdu is None:
+        return
+    shed = values[SHED.name]
+    shed["ArmTimeoutS"] = pdu.arm_timeout_s
+    shed["ShedEnable"] = int(pdu.shed_enable)
+    pad = SWITCH_SLOTS - len(pdu.switch)
+    shed["ShedPriority"] = [s.shed_priority for s in pdu.switch] + [0] * pad
+    shed["ShedBelowSoc"] = [s.shed_below for s in pdu.switch] + [0.0] * pad
+    shed["RestoreAboveSoc"] = [s.restore_above for s in pdu.switch] + [0.0] * pad
+    gauges = gauge_ids(craft)
+    heaters = pdu.heaters
+    pad = HEATER_SLOTS - len(heaters)
+    setpoints = values[SETPOINTS.name]
+    setpoints["Switch"] = [pdu.index(h.name) + 1 for h in heaters] + [0] * pad
+    setpoints["GaugeId"] = [gauges.get(str(h.gauge), 0) for h in heaters] + [0] * pad
+    setpoints["LowC"] = [float(h.low_c or 0.0) for h in heaters] + [0.0] * pad
+    setpoints["HighC"] = [float(h.high_c or 0.0) for h in heaters] + [0.0] * pad
+    setpoints["Control"] = [1] * len(heaters) + [0] * pad
 
 
 def table_file(name: str, data: bytes, description: str, *, seconds: int = 0) -> bytes:

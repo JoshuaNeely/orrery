@@ -5,9 +5,10 @@ table sources (``fsw/tables/*.c``) include it and the build turns them into the
 default images. It also holds the spacecraft's pointing-mode catalogue, which fcs
 checks SET_POINTING against, the mode SAFE selects, the fault-protection LC tables
 and SC RTSs (``sim/fault_protection.py``), the magnetorquer, wheel and magnetometer
-geometry fcs's detumble and unloading use, and the tick_sch schedule rows for the apps the
-spacecraft runs (``registry/schedule.toml``). With no scenario the header holds the
-spec defaults, no modes, no fault protection, no torquers, and a schedule for every app.
+geometry fcs's detumble and unloading use, the PDU switch names eps and thermal report, and
+the tick_sch schedule rows for the apps the spacecraft runs (``registry/schedule.toml``).
+With no scenario the header holds the spec defaults, no modes, no fault protection, no
+torquers, no switches, and a schedule for every app.
 
     python -m codegen.emit_tables [--scenario S --vehicle V] [--out PATH]
 """
@@ -31,6 +32,7 @@ from codegen.emit_startup import StartupTableError, load_apps, select_apps
 from sim import fault_protection as fp
 from sim.fsw_tables import TABLES, TableError, Values, scenario_defaults
 from sim.parts import load_registry, max_torquers, max_wheels
+from sim.pdu import MAX_HEATERS, MAX_SWITCHES, Pdu, PduError, vehicle_pdu
 from sim.pointing_modes import SLOTS, PointingError, PointingMode, catalogue
 from sim.scenario_events import load_config
 
@@ -233,6 +235,30 @@ def render_geometry(craft: Any = None) -> list[str]:  # noqa: ANN401 - bskforge 
     ]
 
 
+def render_pdu(pdu: Pdu | None) -> list[str]:
+    """The PDU switch names, the essential and heater masks and the flight computer's switch."""
+    switches = pdu.switch if pdu is not None else []
+    heaters = pdu.heaters if pdu is not None else []
+    essential = sum(1 << slot for slot, s in enumerate(switches) if s.essential)
+    heater_mask = sum(1 << slot for slot, s in enumerate(switches) if s.kind == "heater")
+    computer = next((slot + 1 for slot, s in enumerate(switches) if s.kind == "housekeeping"), 0)
+    names = [f'"{s.name}"' for s in switches] + ['""'] * (MAX_SWITCHES - len(switches))
+    heater_names = [f'"{s.name}"' for s in heaters] + ['""'] * (MAX_HEATERS - len(heaters))
+    return [
+        "/* PDU: switch names in slot order, the switches that ride through the undervoltage",
+        " * cutoff and need an arm to open, the heaters, and the flight computer's switch",
+        " * (1-based, 0 for none), which never opens. */",
+        f"#define ORRERY_EPS_SWITCH_COUNT {len(switches)}u",
+        f"#define ORRERY_EPS_SWITCH_NAMES {{{', '.join(names)}}}",
+        f"#define ORRERY_EPS_ESSENTIAL_MASK 0x{essential:02X}u",
+        f"#define ORRERY_EPS_HEATER_MASK 0x{heater_mask:02X}u",
+        f"#define ORRERY_EPS_COMPUTER_SWITCH {computer}u",
+        f"#define ORRERY_THERMAL_HEATER_COUNT {len(heaters)}u",
+        f"#define ORRERY_THERMAL_HEATER_NAMES {{{', '.join(heater_names)}}}",
+        "",
+    ]
+
+
 def render_fault_protection(rules: Sequence[fp.Rule] | None, safe_mode: int) -> list[str]:
     """The SAFE mode id, LC watchpoint and actionpoint rows, and the SC RTS images."""
     rules = rules or []
@@ -305,8 +331,9 @@ def render(
     safe_mode: int = 0,
     schedule: Sequence[ScheduleEntry] = (),
     craft: Any = None,  # noqa: ANN401 - bskforge SpacecraftSection
+    pdu: Pdu | None = None,
 ) -> str:
-    """The header text for ``values`` (per table), modes, geometry, fault protection, schedule."""
+    """The header for ``values`` (per table), modes, geometry, PDU, protection and schedule."""
     lines = [
         f"/* {_GENERATED}",
         " *",
@@ -324,6 +351,7 @@ def render(
         lines.append("")
     lines += render_modes(modes)
     lines += render_geometry(craft)
+    lines += render_pdu(pdu)
     lines += render_fault_protection(rules, safe_mode)
     lines += render_schedule(schedule)
     lines.append("#endif /* ORRERY_TABLES_H */")
@@ -338,7 +366,9 @@ def vehicle_header(scenario: Path, vehicle: str) -> str:
         modes = catalogue(config, vehicle)
         rules = fp.scenario_rules(scenario, vehicle)
         apps = [row.name for row in select_apps(load_apps(), load_registry(), scenario, vehicle)]
+        pdu = vehicle_pdu(tomllib.loads(scenario.read_text(encoding="utf-8")), vehicle)
     except (
+        PduError,
         ConfigError,
         ValidationError,
         PointingError,
@@ -356,6 +386,7 @@ def vehicle_header(scenario: Path, vehicle: str) -> str:
         safe,
         vehicle_schedule(apps),
         craft,
+        pdu,
     )
 
 

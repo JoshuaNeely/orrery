@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    orrery THERMAL app: heater thermostats. For each heater of THERMAL.Setpoints it reads the
+    zone's gauge from BSK_LINK_THERMAL_STATE_TLM and asks eps to close the heater switch below
+    LowC and open it above HighC. A heater under MANUAL control is left to the ground's
+    EPS_SWITCH commands.
+-->
+<PackageFile xmlns="http://www.ccsds.org/schema/sois/seds">
+  <Package name="THERMAL" shortDescription="Orrery heater thermostats">
+    <DataTypeSet>
+
+      <ContainerDataType name="CommandBase" baseType="CFE_HDR/CommandHeader">
+      </ContainerDataType>
+
+      <ContainerDataType name="NoopCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="0" />
+        </ConstraintSet>
+      </ContainerDataType>
+
+      <ContainerDataType name="ResetCountersCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="1" />
+        </ConstraintSet>
+      </ContainerDataType>
+
+      <ContainerDataType name="SendHkCmd" baseType="CFE_HDR/CommandHeader">
+      </ContainerDataType>
+
+      <ContainerDataType name="SetControlCmd" baseType="CFE_HDR/CommandHeader">
+      </ContainerDataType>
+
+      <ContainerDataType name="SetControlPayload" shortDescription="one heater's control">
+        <EntryList>
+          <Entry name="Heater" type="BASE_TYPES/uint8" shortDescription="heater slot, 1-based, in the scenario's heater order" />
+          <Entry name="Control" type="BASE_TYPES/uint8" shortDescription="MANUAL leaves the heater to the ground; AUTO runs its thermostat">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="MANUAL" value="0" />
+                  <Enumeration label="AUTO" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Pad" type="BASE_TYPES/uint8" arraySize="6" shortDescription="explicit alignment filler" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="SetControlPkt" baseType="SetControlCmd">
+        <EntryList>
+          <Entry name="Payload" type="SetControlPayload" />
+        </EntryList>
+      </ContainerDataType>
+
+      <!-- THERMAL.Setpoints: per heater slot, the PDU switch, the gauge and the band. -->
+      <ContainerDataType name="SetpointsTable" shortDescription="THERMAL.Setpoints thermostat table">
+        <EntryList>
+          <Entry name="LowC" type="BSK_LINK/float64" arraySize="4" shortDescription="close the heater below this temperature [deg C]" />
+          <Entry name="HighC" type="BSK_LINK/float64" arraySize="4" shortDescription="open the heater above this temperature [deg C]" />
+          <Entry name="Switch" type="BASE_TYPES/uint32" arraySize="4" shortDescription="PDU switch slot of the heater, 1-based; 0 = unused" />
+          <Entry name="GaugeId" type="BASE_TYPES/uint32" arraySize="4" shortDescription="gauge the thermostat reads (ThermalState GaugeId)" />
+          <Entry name="Control" type="BASE_TYPES/uint32" arraySize="4" shortDescription="1 = AUTO at boot, 0 = MANUAL" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="HkTlm_Payload" shortDescription="THERMAL housekeeping">
+        <EntryList>
+          <Entry name="CommandCounter" type="BASE_TYPES/uint8" shortDescription="valid commands received" />
+          <Entry name="CommandErrorCounter" type="BASE_TYPES/uint8" shortDescription="invalid commands received" />
+          <Entry name="HeaterCount" type="BASE_TYPES/uint8" shortDescription="heaters in THERMAL.Setpoints" />
+          <Entry name="Spare" type="BASE_TYPES/uint8" shortDescription="alignment" />
+          <Entry name="Heater1State" type="BASE_TYPES/uint8" shortDescription="heater 1: the heater switch as the PDU reports it">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Heater2State" type="BASE_TYPES/uint8" shortDescription="heater 2: the heater switch as the PDU reports it">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Heater3State" type="BASE_TYPES/uint8" shortDescription="heater 3: the heater switch as the PDU reports it">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Heater4State" type="BASE_TYPES/uint8" shortDescription="heater 4: the heater switch as the PDU reports it">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Heater1Control" type="BASE_TYPES/uint8" shortDescription="heater 1: who drives the heater">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="MANUAL" value="0" />
+                  <Enumeration label="AUTO" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Heater2Control" type="BASE_TYPES/uint8" shortDescription="heater 2: who drives the heater">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="MANUAL" value="0" />
+                  <Enumeration label="AUTO" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Heater3Control" type="BASE_TYPES/uint8" shortDescription="heater 3: who drives the heater">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="MANUAL" value="0" />
+                  <Enumeration label="AUTO" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Heater4Control" type="BASE_TYPES/uint8" shortDescription="heater 4: who drives the heater">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="MANUAL" value="0" />
+                  <Enumeration label="AUTO" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Spare2" type="BASE_TYPES/uint32" shortDescription="alignment" />
+          <Entry name="GaugeFrames" type="BASE_TYPES/uint32" shortDescription="gauge readings received" />
+          <Entry name="RequestsSent" type="BASE_TYPES/uint32" shortDescription="switch requests sent to eps" />
+          <Entry name="SetpointsCrc" type="BASE_TYPES/uint32" shortDescription="CRC of the THERMAL.Setpoints table in force" />
+          <Entry name="SetpointsUpdates" type="BASE_TYPES/uint32" shortDescription="THERMAL.Setpoints tables put in force since boot" />
+          <Entry name="ZoneTempC" type="BSK_LINK/float64" arraySize="4" shortDescription="last gauge reading per heater zone [deg C]" />
+          <Entry name="LowC" type="BSK_LINK/float64" arraySize="4" shortDescription="thermostat low setpoint in force [deg C]" />
+          <Entry name="HighC" type="BSK_LINK/float64" arraySize="4" shortDescription="thermostat high setpoint in force [deg C]" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="HkTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="HkTlm_Payload" />
+        </EntryList>
+      </ContainerDataType>
+
+    </DataTypeSet>
+
+    <ComponentSet>
+      <Component name="Application">
+        <RequiredInterfaceSet>
+          <Interface name="CMD" shortDescription="Software bus telecommand interface" type="CFE_SB/Telecommand">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelecommandDataType" type="CommandBase" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="SEND_HK" shortDescription="Send housekeeping command interface" type="CFE_SB/Telecommand">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelecommandDataType" type="SendHkCmd" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="SET_CONTROL" shortDescription="Put one heater under its thermostat or the ground" type="CFE_SB/Telecommand">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelecommandDataType" type="SetControlPkt" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="HK_TLM" shortDescription="THERMAL housekeeping telemetry interface" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="HkTlm" />
+            </GenericTypeMapSet>
+          </Interface>
+        </RequiredInterfaceSet>
+        <Implementation>
+          <VariableSet>
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="CmdTopicId" initialValue="${CFE_MISSION/THERMAL_CMD_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SendHkTopicId" initialValue="${CFE_MISSION/THERMAL_SEND_HK_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetControlTopicId" initialValue="${CFE_MISSION/THERMAL_SET_CONTROL_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="HkTlmTopicId" initialValue="${CFE_MISSION/THERMAL_HK_TLM_TOPICID}" />
+          </VariableSet>
+          <ParameterMapSet>
+            <ParameterMap interface="CMD" parameter="TopicId" variableRef="CmdTopicId" />
+            <ParameterMap interface="SEND_HK" parameter="TopicId" variableRef="SendHkTopicId" />
+            <ParameterMap interface="SET_CONTROL" parameter="TopicId" variableRef="SetControlTopicId" />
+            <ParameterMap interface="HK_TLM" parameter="TopicId" variableRef="HkTlmTopicId" />
+          </ParameterMapSet>
+        </Implementation>
+      </Component>
+    </ComponentSet>
+  </Package>
+</PackageFile>

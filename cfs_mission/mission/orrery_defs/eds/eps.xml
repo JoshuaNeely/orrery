@@ -1,0 +1,312 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    orrery EPS app: owns the simulated power distribution unit (PDU). It switches loads on
+    ground command, runs onboard load shedding from the EPS.Shed table, honours the thermal
+    app's heater requests, and reports the bus from BSK_LINK_PDU_STATE_TLM.
+
+    Opening an essential switch takes two commands: EPS_SWITCH Action ARM, then Action OFF
+    within EPS.Shed ArmTimeoutS. The flight computer's own switch never opens.
+-->
+<PackageFile xmlns="http://www.ccsds.org/schema/sois/seds">
+  <Package name="EPS" shortDescription="Orrery electrical power system">
+    <DataTypeSet>
+
+      <ContainerDataType name="CommandBase" baseType="CFE_HDR/CommandHeader">
+      </ContainerDataType>
+
+      <ContainerDataType name="NoopCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="0" />
+        </ConstraintSet>
+      </ContainerDataType>
+
+      <ContainerDataType name="ResetCountersCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="1" />
+        </ConstraintSet>
+      </ContainerDataType>
+
+      <!-- Onboard load shedding on or off; the EPS.Shed table sets it at boot. -->
+      <ContainerDataType name="ShedEnableCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="2" />
+        </ConstraintSet>
+      </ContainerDataType>
+
+      <ContainerDataType name="ShedDisableCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="3" />
+        </ConstraintSet>
+      </ContainerDataType>
+
+      <ContainerDataType name="SendHkCmd" baseType="CFE_HDR/CommandHeader">
+      </ContainerDataType>
+
+      <!-- Argument-bearing commands get their own MsgId: the function-code pattern drops argument
+           fields in codegen. -->
+      <ContainerDataType name="SwitchCmd" baseType="CFE_HDR/CommandHeader">
+      </ContainerDataType>
+
+      <ContainerDataType name="SwitchPayload" shortDescription="one switch and what to do with it">
+        <EntryList>
+          <Entry name="Switch" type="BASE_TYPES/uint8" shortDescription="switch slot, 1-based, in the scenario's [pdu] order" />
+          <Entry name="Action" type="BASE_TYPES/uint8" shortDescription="OFF opens, ON closes, ARM arms an essential switch for OFF">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                  <Enumeration label="ARM" value="2" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Pad" type="BASE_TYPES/uint8" arraySize="6" shortDescription="explicit alignment filler" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="SwitchPkt" baseType="SwitchCmd">
+        <EntryList>
+          <Entry name="Payload" type="SwitchPayload" />
+        </EntryList>
+      </ContainerDataType>
+
+      <!-- An onboard app (thermal) asks eps to move a switch; eps refuses to close one it holds
+           shed or the undervoltage cutoff holds open. -->
+      <ContainerDataType name="SwitchReqCmd" baseType="CFE_HDR/CommandHeader">
+      </ContainerDataType>
+
+      <ContainerDataType name="SwitchReqPayload" shortDescription="an onboard switch request">
+        <EntryList>
+          <Entry name="Switch" type="BASE_TYPES/uint8" shortDescription="switch slot, 1-based" />
+          <Entry name="State" type="BASE_TYPES/uint8" shortDescription="position asked for">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Requester" type="BASE_TYPES/uint8" shortDescription="4 = thermostat" />
+          <Entry name="Pad" type="BASE_TYPES/uint8" arraySize="5" shortDescription="explicit alignment filler" />
+          <Entry name="Frame" type="BASE_TYPES/uint64" shortDescription="sensor frame the request was decided on; eps stamps the PDU command with it" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="SwitchReqPkt" baseType="SwitchReqCmd">
+        <EntryList>
+          <Entry name="Payload" type="SwitchReqPayload" />
+        </EntryList>
+      </ContainerDataType>
+
+      <!-- EPS.Shed: load-shedding priorities and thresholds per switch slot. -->
+      <ContainerDataType name="ShedTable" shortDescription="EPS.Shed load-shedding table">
+        <EntryList>
+          <Entry name="ArmTimeoutS" type="BSK_LINK/float64" shortDescription="seconds an ARM stays valid for opening an essential switch" />
+          <Entry name="ShedBelowSoc" type="BSK_LINK/float64" arraySize="8" shortDescription="shed a switch below this state of charge [0-1]" />
+          <Entry name="RestoreAboveSoc" type="BSK_LINK/float64" arraySize="8" shortDescription="close a shed switch above this state of charge; 0 leaves it to the ground" />
+          <Entry name="ShedEnable" type="BASE_TYPES/uint32" shortDescription="1 = onboard load shedding on at boot" />
+          <Entry name="ShedPersistFrames" type="BASE_TYPES/uint32" shortDescription="frames the charge stays below a threshold before the switch is shed" />
+          <Entry name="ShedPriority" type="BASE_TYPES/uint32" arraySize="8" shortDescription="shed order, 1 first; 0 never" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="HkTlm_Payload" shortDescription="EPS housekeeping">
+        <EntryList>
+          <Entry name="CommandCounter" type="BASE_TYPES/uint8" shortDescription="valid commands received" />
+          <Entry name="CommandErrorCounter" type="BASE_TYPES/uint8" shortDescription="invalid or refused commands" />
+          <Entry name="ShedEnable" type="BASE_TYPES/uint8" shortDescription="onboard load shedding">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="DISABLED" value="0" />
+                  <Enumeration label="ENABLED" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Undervoltage" type="BASE_TYPES/uint8" shortDescription="the PDU's undervoltage cutoff">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="NORMAL" value="0" />
+                  <Enumeration label="CUTOFF" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="SwitchCount" type="BASE_TYPES/uint8" shortDescription="fitted switches" />
+          <Entry name="ArmedSwitch" type="BASE_TYPES/uint8" shortDescription="essential switch armed for OFF, 0 = none" />
+          <Entry name="Spare" type="BASE_TYPES/uint8" arraySize="2" shortDescription="alignment" />
+          <Entry name="Switch1State" type="BASE_TYPES/uint8" shortDescription="switch slot 1: OFF, ON, SHED (held off by load shedding) or TRIPPED (opened by the undervoltage cutoff)">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                  <Enumeration label="SHED" value="2" />
+                  <Enumeration label="TRIPPED" value="3" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Switch2State" type="BASE_TYPES/uint8" shortDescription="switch slot 2: OFF, ON, SHED (held off by load shedding) or TRIPPED (opened by the undervoltage cutoff)">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                  <Enumeration label="SHED" value="2" />
+                  <Enumeration label="TRIPPED" value="3" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Switch3State" type="BASE_TYPES/uint8" shortDescription="switch slot 3: OFF, ON, SHED (held off by load shedding) or TRIPPED (opened by the undervoltage cutoff)">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                  <Enumeration label="SHED" value="2" />
+                  <Enumeration label="TRIPPED" value="3" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Switch4State" type="BASE_TYPES/uint8" shortDescription="switch slot 4: OFF, ON, SHED (held off by load shedding) or TRIPPED (opened by the undervoltage cutoff)">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                  <Enumeration label="SHED" value="2" />
+                  <Enumeration label="TRIPPED" value="3" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Switch5State" type="BASE_TYPES/uint8" shortDescription="switch slot 5: OFF, ON, SHED (held off by load shedding) or TRIPPED (opened by the undervoltage cutoff)">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                  <Enumeration label="SHED" value="2" />
+                  <Enumeration label="TRIPPED" value="3" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Switch6State" type="BASE_TYPES/uint8" shortDescription="switch slot 6: OFF, ON, SHED (held off by load shedding) or TRIPPED (opened by the undervoltage cutoff)">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                  <Enumeration label="SHED" value="2" />
+                  <Enumeration label="TRIPPED" value="3" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Switch7State" type="BASE_TYPES/uint8" shortDescription="switch slot 7: OFF, ON, SHED (held off by load shedding) or TRIPPED (opened by the undervoltage cutoff)">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                  <Enumeration label="SHED" value="2" />
+                  <Enumeration label="TRIPPED" value="3" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Switch8State" type="BASE_TYPES/uint8" shortDescription="switch slot 8: OFF, ON, SHED (held off by load shedding) or TRIPPED (opened by the undervoltage cutoff)">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                  <Enumeration label="SHED" value="2" />
+                  <Enumeration label="TRIPPED" value="3" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="ShedEvents" type="BASE_TYPES/uint32" shortDescription="switches eps shed" />
+          <Entry name="RestoreEvents" type="BASE_TYPES/uint32" shortDescription="shed switches eps closed again" />
+          <Entry name="CutoffTrips" type="BASE_TYPES/uint32" shortDescription="undervoltage cutoffs the PDU reported" />
+          <Entry name="PduFrames" type="BASE_TYPES/uint32" shortDescription="PDU state frames received" />
+          <Entry name="SwitchCommands" type="BASE_TYPES/uint32" shortDescription="switch commands sent to the PDU" />
+          <Entry name="RequestsHonoured" type="BASE_TYPES/uint32" shortDescription="onboard switch requests sent on" />
+          <Entry name="RequestsRefused" type="BASE_TYPES/uint32" shortDescription="onboard switch requests refused" />
+          <Entry name="ShedCrc" type="BASE_TYPES/uint32" shortDescription="CRC of the EPS.Shed table in force" />
+          <Entry name="ShedUpdates" type="BASE_TYPES/uint32" shortDescription="EPS.Shed tables put in force since boot" />
+          <Entry name="PduRefused" type="BASE_TYPES/uint32" shortDescription="switch commands the PDU refused" />
+          <Entry name="BusVoltageV" type="BSK_LINK/float64" shortDescription="bus voltage [V]" />
+          <Entry name="SocPercent" type="BSK_LINK/float64" shortDescription="battery state of charge [%]" />
+          <Entry name="NetPowerW" type="BSK_LINK/float64" shortDescription="battery net power [W]; positive = charging" />
+          <Entry name="SwitchCurrentA" type="BSK_LINK/float64" arraySize="8" shortDescription="current through each switch [A]" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="HkTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="HkTlm_Payload" />
+        </EntryList>
+      </ContainerDataType>
+
+    </DataTypeSet>
+
+    <ComponentSet>
+      <Component name="Application">
+        <RequiredInterfaceSet>
+          <Interface name="CMD" shortDescription="Software bus telecommand interface" type="CFE_SB/Telecommand">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelecommandDataType" type="CommandBase" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="SEND_HK" shortDescription="Send housekeeping command interface" type="CFE_SB/Telecommand">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelecommandDataType" type="SendHkCmd" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="SWITCH" shortDescription="Open, close or arm one PDU switch" type="CFE_SB/Telecommand">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelecommandDataType" type="SwitchPkt" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="SWITCH_REQ" shortDescription="Onboard switch request (thermal)" type="CFE_SB/Telecommand">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelecommandDataType" type="SwitchReqPkt" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="HK_TLM" shortDescription="EPS housekeeping telemetry interface" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="HkTlm" />
+            </GenericTypeMapSet>
+          </Interface>
+        </RequiredInterfaceSet>
+        <Implementation>
+          <VariableSet>
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="CmdTopicId" initialValue="${CFE_MISSION/EPS_CMD_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SendHkTopicId" initialValue="${CFE_MISSION/EPS_SEND_HK_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SwitchTopicId" initialValue="${CFE_MISSION/EPS_SWITCH_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SwitchReqTopicId" initialValue="${CFE_MISSION/EPS_SWITCH_REQ_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="HkTlmTopicId" initialValue="${CFE_MISSION/EPS_HK_TLM_TOPICID}" />
+          </VariableSet>
+          <ParameterMapSet>
+            <ParameterMap interface="CMD" parameter="TopicId" variableRef="CmdTopicId" />
+            <ParameterMap interface="SEND_HK" parameter="TopicId" variableRef="SendHkTopicId" />
+            <ParameterMap interface="SWITCH" parameter="TopicId" variableRef="SwitchTopicId" />
+            <ParameterMap interface="SWITCH_REQ" parameter="TopicId" variableRef="SwitchReqTopicId" />
+            <ParameterMap interface="HK_TLM" parameter="TopicId" variableRef="HkTlmTopicId" />
+          </ParameterMapSet>
+        </Implementation>
+      </Component>
+    </ComponentSet>
+  </Package>
+</PackageFile>

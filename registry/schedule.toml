@@ -68,6 +68,20 @@ period = 4.0
 offset = 2.0
 
 [[entry]]
+message = "EPS_SEND_HK"
+mid = "EPS_SEND_HK_MID"
+app = "eps"
+period = 1.0
+offset = 0.0
+
+[[entry]]
+message = "THERMAL_SEND_HK"
+mid = "THERMAL_SEND_HK_MID"
+app = "thermal"
+period = 4.0
+offset = 3.0
+
+[[entry]]
 message = "OBC_SEND_HK"
 mid = "OBC_HK_SEND_HK_MID"
 app = "obc_hk"

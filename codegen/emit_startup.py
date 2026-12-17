@@ -30,6 +30,7 @@ from typing import Any
 from sim.fault_protection import declared as fault_protection_declared
 from sim.fleet import scenario_vehicles
 from sim.parts import REPO, Part, load_registry, vehicle_mounted_types
+from sim.pdu import PduError, vehicle_pdu
 
 APPS_REGISTRY = REPO / "registry" / "apps.toml"
 
@@ -39,7 +40,7 @@ _ES_CLASSES = ("CFE_APP", "CFE_TASK", "CFE_LIB", "CFE_DRIVER")
 
 
 #: The registry's ``when`` values.
-WHEN = ("baseline", "declared", "fault_protection")
+WHEN = ("baseline", "declared", "fault_protection", "pdu", "heaters")
 
 
 class StartupTableError(ValueError):
@@ -173,10 +174,19 @@ def select_apps(
             raise StartupTableError(f"{scenario.name}: no [[spacecraft]] named {vehicle!r}")
         woken = declared_apps(parts, mounted)
         protected = fault_protection_declared(doc, vehicle)
+        try:
+            pdu = vehicle_pdu(doc, vehicle)
+        except PduError as exc:
+            raise StartupTableError(str(exc)) from exc
+        conditions = {
+            "fault_protection": protected,
+            "pdu": pdu is not None,
+            "heaters": pdu is not None and bool(pdu.heaters),
+        }
         selected = [
             row
             for row in apps
-            if row.baseline or row.name in woken or (row.when == "fault_protection" and protected)
+            if row.baseline or row.name in woken or conditions.get(row.when, False)
         ]
     names = {row.name for row in selected}
     for row in selected:

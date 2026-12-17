@@ -25,9 +25,11 @@ def test_every_app_has_an_events_header() -> None:
         "bsk_link",
         "cam",
         "cf_tcp",
+        "eps",
         "fcs",
         "gs_tcp",
         "obc_hk",
+        "thermal",
         "tick_sch",
     }
 

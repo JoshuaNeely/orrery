@@ -113,7 +113,8 @@ def test_the_camera_authority_wakes_with_the_camera(
 ) -> None:
     """The cam app starts only when the scenario declares a camera for the vehicle.
 
-    Otherwise the table equals the all-parts table without cam and lc (no fault protection).
+    Otherwise the table equals the all-parts table without cam, lc (no fault protection),
+    eps and thermal (no PDU).
     """
     apps, parts = load_apps(), load_registry()
     table = _tokens(startup_table(apps, parts, SCENARIOS / scenario, vehicle))
@@ -123,7 +124,7 @@ def test_the_camera_authority_wakes_with_the_camera(
     union = [
         record
         for record in _tokens(startup_table(apps, parts, None, None))
-        if record[1] not in ("cam", "lc")
+        if record[1] not in ("cam", "lc", "eps", "thermal")
     ]
     without_cam = [record for record in table if record[1] != "cam"]
     assert without_cam == union
