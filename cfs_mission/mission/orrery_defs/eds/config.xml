@@ -383,7 +383,8 @@
     <Define name="TIME_CFG_DEFAULT_UTC" value="false" />
 
 
-    <Define name="TIME_CFG_FAKE_TONE" value="true">
+    <!-- orrery: no tone; TIME latches the simulation clock (orrery_defs/inc/orrery_sim_clock.h). -->
+    <Define name="TIME_CFG_FAKE_TONE" value="false">
       <LongDescription>
       \cfetimecfg Default Time Format
 
@@ -452,7 +453,8 @@
     <Define name="TIME_MAX_ELAPSED" value="200000" />
 
 
-    <Define name="TIME_DEF_MET_SECS" value="1000">
+    <!-- orrery: MET and STCF start at 0, so MET equals simulation time from the first frame. -->
+    <Define name="TIME_DEF_MET_SECS" value="0">
       <LongDescription>
       \cfetimecfg Default Time Values
 
@@ -482,7 +484,7 @@
     </Define>
     <Define name="TIME_DEF_MET_SUBS" value="0" />
 
-    <Define name="TIME_DEF_STCF_SECS" value="1000000" />
+    <Define name="TIME_DEF_STCF_SECS" value="0" />
     <Define name="TIME_DEF_STCF_SUBS" value="0" />
 
     <Define name="TIME_DEF_LEAPS" value="37" />

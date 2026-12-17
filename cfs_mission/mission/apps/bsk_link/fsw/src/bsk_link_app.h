@@ -92,6 +92,9 @@
 /* Largest TIME SET offset from the last frame's sim time accepted without a warning. */
 #define BSK_LINK_TIME_SET_TOL_S 0.5
 
+/* Largest MET error against the frame's sim time that FOLLOW leaves uncorrected [s]. */
+#define BSK_LINK_TIME_SYNC_TOL_S 0.001
+
 /** Emit one EVS event per N decoded sensor frames (plus the first) */
 #define BSK_LINK_SENSOR_EVENT_EVERY 100
 
@@ -186,7 +189,7 @@ typedef struct
     uint64 RefusedCam;
     uint64 RefusedCapture;
     BskCamStorageTlm_t CamStorageTlm; /* the store index as published on the bus */
-    uint32 TimeSyncCount;      /* clock commands sent: STCF+MET follow the sim     */
+    uint32 TimeSyncCount;      /* STCF+MET corrections sent in FOLLOW              */
     uint32 SeqWakeCount;       /* sequencer wakes sent: one per sensor frame      */
     uint32 SeqWakeFail;        /* wakes the bus refused (first one is an EVS)     */
     uint32 WorldFrameCounts[BSK_LINK_FRAME_ROWS];      /* per registry row      */
@@ -216,9 +219,10 @@ typedef struct
     double OmegaBnB[BSK_LINK_OMEGA_AXES];
     uint64 LastFrame;
 
-    /* Time authority: FOLLOW (boot default) sets MET from each frame and refuses TIME SET;
-     * FREEZE gives the clock to the ground and accepts TIME SET forward-only. */
+    /* Time authority: FOLLOW (boot default) keeps MET on each frame's sim time and refuses
+     * TIME SET; FREEZE gives MET to the ground and accepts TIME SET forward-only. */
     bool   TimeFollowFrame;
+    bool   TimeFollowing; /* MET agreed with the frame at the last check */
     uint32 TimeSetCount;        /* accepted sets (any mode)                  */
     uint32 TimeSetRefusedCount; /* refused sets: mode, direction, or schema   */
 

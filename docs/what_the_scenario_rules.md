@@ -79,15 +79,15 @@ or an app whose `requires` are not met.
 
 ## Clocks for scheduled commands
 
-Three clocks disagree:
+Three clocks:
 
-- **World frame**: the simulation tick count. The world runs unpaced, often
+- **World frame**: the simulation tick count.
+- **Spacecraft MET**: the sim time of the newest frame. It does not move
+  between frames or while a run is paused.
+- **Wall time**: what a ground script waits on. The world runs unpaced, often
   many times faster than real time.
-- **Spacecraft MET**: wall-clock time since the flight software booted.
-- **Wall time**: what a ground script waits on.
 
-No offset converts between them. The `Set MET` line the flight software prints
-at boot is not a usable timebase.
+World frames and MET convert exactly; wall time converts to neither.
 
 Schedule on world frames, which the ground and the ATS share. Uploading and
 activating an ATS table takes a variable number of frames, so stamp entries a

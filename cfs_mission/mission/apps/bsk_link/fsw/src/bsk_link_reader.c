@@ -214,11 +214,8 @@ static void BSK_Link_DrainOneFrame(void)
 
         BSK_LinkAppData.SensorMsgCount++;
 
-        /* Set the clock before publishing so every consumer sees this frame's time (FOLLOW mode only). */
-        if (BSK_LinkAppData.TimeFollowFrame)
-        {
-            BSK_Link_SyncMissionTime();
-        }
+        /* Set the clock before publishing so every consumer sees this frame's time. */
+        BSK_Link_SyncMissionTime();
 
         /* Publish the decoded frame; fcs and the downlink consume it. */
         BSK_Link_PublishSensorFrame();

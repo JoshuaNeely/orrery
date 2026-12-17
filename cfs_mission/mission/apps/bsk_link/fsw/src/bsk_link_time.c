@@ -1,6 +1,7 @@
 /*
- * bsk_link mission time: MET follows the frame's sim time (FOLLOW) or the ground (FREEZE),
- * and the stored-command sequencer wakes once per frame. */
+ * bsk_link mission time: the onboard clock is the frame's sim time; MET follows it from
+ * the frame (FOLLOW) or from a ground-set value (FREEZE). The stored-command sequencer
+ * wakes once per frame. */
 
 #include "bsk_link_internal.h"
 
@@ -9,6 +10,7 @@
 #include "bsk_link_events.h"
 #include "cfe_time_msg.h" /* TIME command structs and FCs for clock sync */
 #include "orrery_msgids.h"
+#include "orrery_sim_clock.h"
 
 /**
  * Zero a command of Size bytes and set its MID; false means the header could not be built,
@@ -23,24 +25,48 @@ static bool BSK_Link_InitCommand(void *Cmd, size_t Size, CFE_SB_MsgId_Atom_t Mid
  */
 
 /**
- * Set the mission clock from the frame's sim time: MET follows the simulation. */
+ * Advance the onboard clock to the frame's sim time; in FOLLOW, also correct MET and STCF
+ * when they disagree with it (a processor reset, or a return from FREEZE).
+ * cFE TIME latches this clock, so MET holds still until the next frame. */
 void BSK_Link_SyncMissionTime(void)
 {
     CFE_TIME_SetMETCmd_t  MetCmd;
     CFE_TIME_SetSTCFCmd_t StcfCmd;
+    CFE_TIME_SysTime_t    Met;
+    CFE_TIME_SysTime_t    Stcf;
     double                Frac;
+    double                Off;
 
-    if (!BSK_Link_InitCommand(&StcfCmd, sizeof(StcfCmd), ORRERY_TIME_CMD_MID))
+    ORRERY_SimClock_Set(BSK_LinkAppData.LastSimTimeS);
+    if (!BSK_LinkAppData.TimeFollowFrame)
+    {
+        return;
+    }
+
+    Met  = CFE_TIME_GetMET();
+    Stcf = CFE_TIME_GetSTCF();
+    Off  = (double)Met.Seconds + (double)Met.Subseconds / 4294967296.0 - BSK_LinkAppData.LastSimTimeS;
+    if (Off < BSK_LINK_TIME_SYNC_TOL_S && Off > -BSK_LINK_TIME_SYNC_TOL_S && Stcf.Seconds == 0 &&
+        Stcf.Subseconds == 0)
+    {
+        if (!BSK_LinkAppData.TimeFollowing)
+        {
+            BSK_LinkAppData.TimeFollowing = true;
+            CFE_EVS_SendEvent(BSK_LINK_TIME_INF_EID, CFE_EVS_EventType_INFORMATION,
+                              "mission clock slaved to the simulation clock: MET %.3f s, STCF 0",
+                              BSK_LinkAppData.LastSimTimeS);
+        }
+        return;
+    }
+    BSK_LinkAppData.TimeFollowing = false;
+
+    /* STCF 0 makes spacecraft time equal MET (epoch = sim start); set it before MET. */
+    if (!BSK_Link_InitCommand(&StcfCmd, sizeof(StcfCmd), ORRERY_TIME_CMD_MID) ||
+        !BSK_Link_InitCommand(&MetCmd, sizeof(MetCmd), ORRERY_TIME_CMD_MID))
     {
         return;
     }
     CFE_MSG_SetFcnCode(CFE_MSG_PTR(StcfCmd.CommandHeader), CFE_TIME_SET_STCF_CC);
-    /* Zero STCF so spacecraft time equals MET (epoch = sim start); set it before MET. */
-
-    if (!BSK_Link_InitCommand(&MetCmd, sizeof(MetCmd), ORRERY_TIME_CMD_MID))
-    {
-        return;
-    }
     CFE_MSG_SetFcnCode(CFE_MSG_PTR(MetCmd.CommandHeader), CFE_TIME_SET_MET_CC);
 
     MetCmd.Payload.Seconds = (uint32)BSK_LinkAppData.LastSimTimeS;
@@ -51,19 +77,10 @@ void BSK_Link_SyncMissionTime(void)
     }
     MetCmd.Payload.MicroSeconds = (uint32)(Frac * 1000000.0);
 
-    if (CFE_SB_TransmitMsg(CFE_MSG_PTR(StcfCmd.CommandHeader), true) != CFE_SUCCESS)
-    {
-        return; /* count only complete syncs */
-    }
-    if (CFE_SB_TransmitMsg(CFE_MSG_PTR(MetCmd.CommandHeader), true) == CFE_SUCCESS)
+    if (CFE_SB_TransmitMsg(CFE_MSG_PTR(StcfCmd.CommandHeader), true) == CFE_SUCCESS &&
+        CFE_SB_TransmitMsg(CFE_MSG_PTR(MetCmd.CommandHeader), true) == CFE_SUCCESS)
     {
         BSK_LinkAppData.TimeSyncCount++;
-        if (BSK_LinkAppData.TimeSyncCount == 1)
-        {
-            CFE_EVS_SendEvent(BSK_LINK_TIME_INF_EID, CFE_EVS_EventType_INFORMATION,
-                              "mission clock slaved to link timecode: MET %u s, STCF pinned 0",
-                              (unsigned int)MetCmd.Payload.Seconds);
-        }
     }
 }
 

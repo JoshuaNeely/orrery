@@ -119,11 +119,14 @@ late. `ApplyFrame = 0`, or the unstamped length, keeps on-arrival behaviour.
 5. **Simulation control would be a separate channel.** Ground edits to the
    simulation (fault injection, what-if runs) are not built; if added they get
    their own ports, interface and audit trail, never a write to the truth port.
-6. **The spacecraft clock follows the simulation.** Each sensor frame sets MET
-   from its timecode before waking any app (`bsk_link`). A ground `TIME SET` is
-   refused while the frame owns the clock (FOLLOW). `TIME SYNC FREEZE` hands the
-   clock to the ground; sets are then forward-only and each result is an EVS
-   event. `OBC_HK`'s `MISSION_CLOCK_S` shows which clock is in use.
+6. **The spacecraft clock is the simulation clock.** cFE TIME latches the sim
+   time of the newest frame in place of the host clock (`bsk_link` sets it
+   before waking any app), so MET does not move between frames or while a run
+   is paused. In FOLLOW, `bsk_link` corrects MET and STCF when they disagree
+   with the frame, and a ground `TIME SET` is refused. `TIME SYNC FREEZE` hands
+   MET to the ground; sets are then forward-only, each result is an EVS event,
+   and MET still advances only with frames. `OBC_HK`'s `MISSION_CLOCK_S` shows
+   which clock is in use.
 
 ## The automated check
 
