@@ -67,7 +67,7 @@ def rpc(token: str, method: str, *params: object, **keyword_params: object) -> o
     return reply["result"]
 
 
-def wait_interface(token: str, timeout: float = 120.0, name: str = "GS_TCP_INT") -> list:
+def wait_interface(token: str, timeout: float = 120.0, name: str = "SAT_CHIEF_INT") -> list:
     """Poll until the named interface is connected and streaming packets.
 
     get_all_interface_info returns rows:
@@ -93,7 +93,7 @@ def main() -> int:
     """Run the acceptance flow; returns process exit code."""
     token = login()
     iface = wait_interface(token)
-    print(f"GS_TCP_INT {iface[1]}: rx_bytes={iface[6]} tx_bytes={iface[8]}")
+    print(f"SAT_CHIEF_INT {iface[1]}: rx_bytes={iface[6]} tx_bytes={iface[8]}")
 
     targets = cast("list[str]", rpc(token, "get_target_names"))
     assert "SAT_CHIEF" in targets, "SAT_CHIEF target not installed"

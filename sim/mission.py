@@ -341,7 +341,7 @@ class Mission:
         entity, or a transaction id reused after an FSW restart).
         """
         try:
-            from sim.cf_put import _cfdp_get
+            from sim.cf_put import PREFIX, _cfdp_get
             from sim.cosmos_api import login
         except ImportError as exc:
             return {"ground": f"station api unavailable ({exc})"}
@@ -352,7 +352,7 @@ class Mission:
         found: dict[str, object] | None = None
         for _ in range(tries):
             try:
-                rows = _cfdp_get(token, "/cfdp/transactions")
+                rows = _cfdp_get(token, f"{PREFIX}/transactions")
             except Exception as exc:
                 return {"ground": f"engine not asked ({exc})"}
             if not isinstance(rows, list):
@@ -377,17 +377,18 @@ class Mission:
     def ensure_link(self) -> None:
         """Connect the ground CFDP interface if needed and print its state."""
         try:
+            from sim.cf_put import INTERFACE
             from sim.cosmos_api import login, rpc
         except ImportError as exc:
             print(f"  link: cannot reach the station api ({exc}); file features will fail")
             return
         tok = login()
         rows = cast("list[list]", rpc(tok, "get_all_interface_info"))
-        state = next((r[1] for r in rows if r[0] == "CFDP_INT"), "ABSENT")
+        state = next((r[1] for r in rows if r[0] == INTERFACE), "ABSENT")
         if state != "CONNECTED":
-            rpc(tok, "connect_interface", "CFDP_INT")
+            rpc(tok, "connect_interface", INTERFACE)
             state = "CONNECTED (asked)"
-        print(f"  transfer interface CFDP_INT: {state}")
+        print(f"  transfer interface {INTERFACE}: {state}")
 
     # --- reporting
     # ---------------------------------------------------------------
@@ -599,19 +600,20 @@ def f_file_downlink(m: Mission) -> None:
 def f_comms_recovery(m: Mission) -> None:
     """Disconnect and reconnect the ground CFDP link, then check a file request succeeds."""
     try:
+        from sim.cf_put import INTERFACE
         from sim.cosmos_api import login, rpc
     except ImportError as exc:  # pragma: no cover
         m.record("comms recovery", False, f"cannot reach the station api: {exc}", "")
         return
     tok = login()
-    rpc(tok, "disconnect_interface", "CFDP_INT")
+    rpc(tok, "disconnect_interface", INTERFACE)
     time.sleep(5)
     m.request("/cf/manifest.txt", f"{m.prefix}cut.txt")  # expected not to land
-    rpc(tok, "connect_interface", "CFDP_INT")
+    rpc(tok, "connect_interface", INTERFACE)
     back = False
     for _ in range(30):
         rows = cast("list[list]", rpc(tok, "get_all_interface_info"))
-        if any(r[0] == "CFDP_INT" and r[1] == "CONNECTED" for r in rows):
+        if any(r[0] == INTERFACE and r[1] == "CONNECTED" for r in rows):
             back = True
             break
         time.sleep(2)

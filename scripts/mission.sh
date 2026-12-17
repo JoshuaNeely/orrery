@@ -90,7 +90,7 @@ fi
 
 # The default CFDP transaction-id width wraps after 256 transfers (scripts/cfdp_seq_width.sh).
 bash "$REPO/scripts/cfdp_seq_width.sh" --check || {
-    echo "the station's transaction-id field is too narrow for a run: bash scripts/cfdp_seq_width.sh"
+    echo "a ground CFDP engine has narrow transaction ids: bash scripts/cosmos_stack.sh"
     exit 1
 }
 

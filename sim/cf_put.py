@@ -1,4 +1,7 @@
-"""Ground-side CFDP PUT: upload a file to the spacecraft's /cf via COSMOS CFDP_INT.
+"""Ground-side CFDP PUT: upload a file to a spacecraft's /cf via its COSMOS CFDP engine.
+
+The vehicle is ``ORRERY_CF_VEHICLE`` (default ``chief``); its engine is ``CFDP_<NAME>``
+on the interface ``CFDP_<NAME>_INT`` (``sim.fleet.cfdp_route``).
 
 Checks the destination against the flight filesystem limits before sending, and
 requires a clean Transaction-Finished plus a matching byte count.
@@ -22,13 +25,19 @@ from pathlib import Path
 
 from codegen.eds_model import Constants
 from sim.cosmos_api import BASE, SCOPE, login, rpc
+from sim.fleet import Vehicle, cfdp_route, sat_target, truth_target
 
-#: The spacecraft's CFDP entity id, as the mission MIB names it (``station-cfdp``).
-ENTITY = int(os.environ.get("ORRERY_CF_ENTITY", "25"))
+#: The vehicle whose CF a PUT reaches.
+VEHICLE = os.environ.get("ORRERY_CF_VEHICLE", "chief")
+ROUTE = cfdp_route(Vehicle(VEHICLE, 0, sat_target(VEHICLE), truth_target(sat_target(VEHICLE))))
+#: The spacecraft's CFDP entity id.
+ENTITY = ROUTE.entity
 #: The COSMOS CFDP interface that connects to the flight ``cf_tcp``.
-INTERFACE = "CFDP_INT"
-#: Staging location for PUT sources: the engine's ``root_path`` (set by
-#: scripts/cosmos_stack.sh), the only prefix Script Runner's bucket user can write.
+INTERFACE = ROUTE.interface
+#: The engine's route under the COSMOS API (``/cfdp-chief``).
+PREFIX = ROUTE.prefix
+#: Staging location for PUT sources: the engines' ``root_path`` (sim.cosmos_ground
+#: CFDP_ROOT), the only prefix Script Runner's bucket user can write.
 BUCKET = os.environ.get("ORRERY_BUCKET_CONTAINER", "cosmos-openc3-buckets-1")
 BUCKET_DIR = os.environ.get("ORRERY_BUCKET_DIR", "/data/config/DEFAULT/targets_modified/CFDP/tmp")
 RUNTIME = os.environ.get("ORRERY_RUNTIME", "docker")
@@ -139,7 +148,7 @@ def check_stage_key(name: str) -> str:
 def _cfdp_reply(raw: bytes) -> object:
     """Decode a CFDP microservice body as JSON, falling back to plain text.
 
-    ``/cfdp/subscribe`` and ``POST /cfdp/put`` return bare ids that are not JSON.
+    ``subscribe`` and ``POST put`` return bare ids that are not JSON.
     """
     text = raw.decode().strip()
     if not text:
@@ -174,7 +183,7 @@ def _cfdp_post(token: str, path: str, body: dict[str, object]) -> object:
 
 
 def interface_state(token: str) -> str:
-    """``CFDP_INT``'s state, read from ``get_all_interface_info``."""
+    """The CFDP interface's state, read from ``get_all_interface_info``."""
     info = rpc(token, "get_all_interface_info")
     rows = info if isinstance(info, list) else []
     for row in rows:
@@ -184,7 +193,7 @@ def interface_state(token: str) -> str:
 
 
 def dial(token: str, timeout: float = 60.0) -> str:
-    """Connect ``CFDP_INT`` if needed and return its state as COSMOS reports it.
+    """Connect the CFDP interface if needed and return its state as COSMOS reports it.
 
     Disconnects first, since an interface stuck in ATTEMPTING ignores a plain connect.
     """
@@ -246,7 +255,7 @@ def unstage(name: str) -> None:
 
 def cursor(token: str) -> str:
     """The current indication stream id, to pass as ``continuation``."""
-    return str(_cfdp_get(token, "/cfdp/subscribe"))
+    return str(_cfdp_get(token, f"{PREFIX}/subscribe"))
 
 
 def page_records(reply: object) -> list[dict[str, object]]:
@@ -276,7 +285,7 @@ def poll_indications(token: str, since: str) -> tuple[list[dict[str, object]], s
     The server ignores unknown parameters, so a misspelled ``continuation`` silently
     returns the stream from the start.
     """
-    reply = _cfdp_get(token, "/cfdp/indications", continuation=since, limit=1000)
+    reply = _cfdp_get(token, f"{PREFIX}/indications", continuation=since, limit=1000)
     return page_records(reply), page_continuation(reply, since)
 
 
@@ -297,7 +306,7 @@ def indications(token: str, since: str, limit: int = 50) -> list[dict[str, objec
 
 def transaction_log(token: str) -> list[dict[str, object]]:
     """The engine's transaction records, including finished ones (``active=false``)."""
-    return page_records(_cfdp_get(token, "/cfdp/transactions", active="false"))
+    return page_records(_cfdp_get(token, f"{PREFIX}/transactions", active="false"))
 
 
 def transaction_row(token: str, txn: str) -> dict[str, object] | None:
@@ -407,7 +416,7 @@ def put(
         txn = str(
             _cfdp_post(
                 token,
-                "/cfdp/put",
+                f"{PREFIX}/put",
                 {
                     "destination_entity_id": ENTITY,
                     "source_file_name": name,

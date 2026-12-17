@@ -1,12 +1,12 @@
 """hohmann_ats.py — stored Hohmann transfer acceptance, run from COSMOS Script Runner.
 
 Same mission as sim/hohmann_ats.py, driven entirely through COSMOS: the plan and
-ATS image are computed here, uploaded by CFDP, loaded and started over GS_TCP_INT,
-and checked from telemetry (TRUTH_CHIEF + SAT_CHIEF). After START_ATS no further
+ATS image are computed here, uploaded by CFDP, loaded and started over SAT_HOHMANN_INT,
+and checked from telemetry (TRUTH_HOHMANN + SAT_HOHMANN). After START_ATS no further
 commands are sent.
 
 Preconditions: the hohmann scenario running unpaced (python -m control up hohmann
---unpaced --until-stopped) and COSMOS with GS_TCP_INT and CFDP_INT connected.
+--unpaced --until-stopped) and COSMOS with SAT_HOHMANN_INT and CFDP_HOHMANN_INT connected.
 The mission is ~3,320 sim seconds, about 30 wall minutes.
 
 HOHMANN_SOURCE=truth (default) checks against the truth stream; =bus checks
@@ -53,7 +53,7 @@ APOAPSIS_AXIS = (0.0, -1.0, 0.0)
 # CFE_TBL_VALIDATE, CFE_TBL_ACTIVATE, SC_START_ATS.
 ATS_FILE = "sc_ats_hohmann.tbl"  # 18 chars; the onboard limit is 19
 ATS_NAME = "SC.ATS_TBL1"
-CF_ENTITY = 25  # chief's CF entity id
+CF_ENTITY = 25  # every CF is entity 25; the engine picks the vehicle
 
 
 def say(msg: str) -> None:
@@ -148,7 +148,7 @@ TRUTH_FIELDS = (
 
 def tv() -> dict[str, float]:
     """Return one consistent truth snapshot {field: value} from a single get_tlm_values call."""
-    rows = get_tlm_values([f"TRUTH_CHIEF__TRUTH_STATE_TLM__{f}__CONVERTED" for f in TRUTH_FIELDS])
+    rows = get_tlm_values([f"TRUTH_HOHMANN__TRUTH_STATE_TLM__{f}__CONVERTED" for f in TRUTH_FIELDS])
     return {f: value for f, (value, _t) in zip(TRUTH_FIELDS, rows, strict=True)}
 
 
@@ -176,7 +176,10 @@ BUS_FIELDS: tuple[tuple[str, str, str], ...] = (
 
 def bf() -> dict[str, float]:
     """Return one telemetry snapshot keyed like the truth frame, from a single call."""
-    rows = get_tlm_values([f"SAT_CHIEF__{pkt}__{item}__CONVERTED" for _k, pkt, item in BUS_FIELDS])
+    names: list[str | None] = [
+        f"SAT_HOHMANN__{pkt}__{item}__CONVERTED" for _k, pkt, item in BUS_FIELDS
+    ]
+    rows = get_tlm_values(names)
     out = {k: value for (k, _p, _i), (value, _t) in zip(BUS_FIELDS, rows, strict=True)}
     missing = [k for k, value in out.items() if value is None]
     if missing:
@@ -191,8 +194,8 @@ def frame() -> dict[str, float]:
 
 
 def hk(packet: str, field: str) -> float:
-    """Return one SAT_CHIEF housekeeping item."""
-    return tlm(f"SAT_CHIEF {packet} {field}")
+    """Return one SAT_HOHMANN housekeeping item."""
+    return tlm(f"SAT_HOHMANN {packet} {field}")
 
 
 def tbl_hk() -> dict[str, float | str]:
@@ -209,7 +212,7 @@ def tbl_hk() -> dict[str, float | str]:
         "FAILED_VAL_COUNTER",
         "COMMAND_ERROR_COUNTER",
     )
-    names: list[str | None] = [f"SAT_CHIEF__CFE_TBL_HK_TLM__{f}__CONVERTED" for f in fields]
+    names: list[str | None] = [f"SAT_HOHMANN__CFE_TBL_HK_TLM__{f}__CONVERTED" for f in fields]
     return {f: v for f, (v, _t) in zip(fields, get_tlm_values(names), strict=True)}
 
 
@@ -258,7 +261,7 @@ assert len(image) == 16116, f"image is {len(image)} B, the ATS contract says 161
 # config bucket (plugin.txt root_path), which Script Runner may write.
 Bucket.get_client().put_object("config", f"DEFAULT/targets_modified/CFDP/tmp/{ATS_FILE}", image)
 say(f"staged config:DEFAULT/targets_modified/CFDP/tmp/{ATS_FILE} ({len(image)} B)")
-connect_interface("CFDP_INT")  # idempotent
+connect_interface("CFDP_HOHMANN_INT")  # idempotent
 txn, indication = cfdp_put(
     destination_entity_id=CF_ENTITY,
     # Bare file name: resolved against the staging root; a path uploads an empty file.
@@ -266,6 +269,9 @@ txn, indication = cfdp_put(
     destination_file_name=f"/cf/{ATS_FILE}",
     transmission_mode="ACKNOWLEDGED",
     timeout=180,
+    microservice_name="CFDP_HOHMANN",
+    prefix="/cfdp-hohmann",
+    port=2910,
 )
 fin = indication or {}
 flat = {k: v for k, v in (fin.get("indication") or fin).items()} if isinstance(fin, dict) else {}
@@ -275,13 +281,13 @@ assert flat.get("file_status") in ("FILESTORE_SUCCESS", None), (
 )
 
 # 2. Load, validate and activate the ATS table.
-connect_interface("GS_TCP_INT")  # idempotent
+connect_interface("SAT_HOHMANN_INT")  # idempotent
 tbl0 = tbl_hk()
 for attempt in range(3):
     base_v = float(tbl0["VALIDATION_COUNTER"])
-    r = cmd("SAT_CHIEF", "CFE_TBL_LOAD", {"LOAD_FILENAME": f"/cf/{ATS_FILE}"})
+    r = cmd("SAT_HOHMANN", "CFE_TBL_LOAD", {"LOAD_FILENAME": f"/cf/{ATS_FILE}"})
     wait(3)
-    cmd("SAT_CHIEF", "CFE_TBL_VALIDATE", {"ACTIVE_TABLE_FLAG": 0, "TABLE_NAME": ATS_NAME})
+    cmd("SAT_HOHMANN", "CFE_TBL_VALIDATE", {"ACTIVE_TABLE_FLAG": 0, "TABLE_NAME": ATS_NAME})
     # Read the result from CFE_TBL HK: VALIDATION_COUNTER, LAST_VAL_TABLE_NAME, LAST_VAL_STATUS.
     due, result = time.monotonic() + 30, None
     while time.monotonic() < due:
@@ -300,17 +306,17 @@ for attempt in range(3):
         "aborting the refused buffer, reloading"
     )
     # A refused validation leaves the load pending; abort it before reloading.
-    cmd("SAT_CHIEF", "CFE_TBL_ABORT_LOAD", {"TABLE_NAME": ATS_NAME})
+    cmd("SAT_HOHMANN", "CFE_TBL_ABORT_LOAD", {"TABLE_NAME": ATS_NAME})
 else:
     raise RuntimeError(f"SC never validated the ATS image (tbl hk={tbl0})")
-cmd("SAT_CHIEF", "CFE_TBL_ACTIVATE", {"TABLE_NAME": ATS_NAME})
+cmd("SAT_HOHMANN", "CFE_TBL_ACTIVATE", {"TABLE_NAME": ATS_NAME})
 wait(2)
 if tbl_hk()["COMMAND_ERROR_COUNTER"] != tbl0["COMMAND_ERROR_COUNTER"]:
     raise RuntimeError("CFE_TBL error counter moved during the ceremony")
 say(f"ceremony: loaded, validated ({ATS_NAME} status=0), activated")
 
 # 3. Start the ATS; no further commands are sent.
-cmd("SAT_CHIEF", "SC_START_ATS", {"ATS_NUM": 1})
+cmd("SAT_HOHMANN", "SC_START_ATS", {"ATS_NUM": 1})
 started = time.monotonic()
 while time.monotonic() - started < 90:
     if hk("SC_HK_TLM", "CURR_ATS_ID") == 1:
