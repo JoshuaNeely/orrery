@@ -23,7 +23,12 @@ from sim.eds_link import (
     encode_torque_command,
     entry,
 )
-from sim.link_emulator import TOPIC_TRUTH_LINK
+from sim.link_emulator import (
+    TOPIC_LINK_ORDER,
+    TOPIC_TRUTH_LINK,
+    pack_link_state,
+    read_link_order,
+)
 from sim.lockstep import (
     TOPIC_ACK,
     TOPIC_CMD,
@@ -522,3 +527,77 @@ def test_a_pause_longer_than_the_ack_timeout_does_not_stall(tmp_path: Path) -> N
         acker.close()
         control.close()
         driver.close()
+
+
+def _due_state(due_s: float) -> bytes:
+    return pack_link_state(
+        "enforce", True, True, True, 0.0, 0, (0, 0, 0, 0), flight=(1.5, 1, 0, due_s)
+    )
+
+
+def _link_bench(tmp_path: Path) -> tuple[LockstepDriver, LockstepChannel, zmq.Socket, zmq.Socket]:
+    """A non-lockstep driver at sim 5 s whose channel reads link states from ``pub``."""
+    channel = LockstepChannel(
+        name="sc",
+        gyro=lambda: np.zeros(3),
+        apply_torque=lambda torque: None,
+        truth_provider=lambda: b"",
+        kp=np.zeros(3),
+    )
+    driver, sockets = _driver(tmp_path, [channel], lockstep=False)
+    driver.time_origin_s = 5.0
+    pub = zmq.Context.instance().socket(zmq.PUB)
+    pub.bind(f"ipc://{tmp_path}/link")
+    sockets[0]["link"] = connect_link_state(f"ipc://{tmp_path}/link")
+    orders = zmq.Context.instance().socket(zmq.SUB)
+    orders.setsockopt(zmq.SUBSCRIBE, TOPIC_LINK_ORDER)
+    orders.connect(f"ipc://{tmp_path}/truth0")
+    time.sleep(0.3)  # both subscriptions reach their PUBs
+    return driver, channel, pub, orders
+
+
+def test_an_uplink_due_by_a_tick_is_released_and_landed_before_its_sensor_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The driver orders the release ahead of the tick, waits for it, then gives gs_tcp time."""
+    import sim.lockstep as lockstep
+
+    monkeypatch.setattr(lockstep, "UPLINK_LAND_S", 0.3)
+    driver, channel, pub, orders = _link_bench(tmp_path)
+    pub.send_multipart([TOPIC_TRUTH_LINK, _due_state(4.5)])
+    time.sleep(0.2)
+    released: list[float] = []
+
+    def emulator() -> None:
+        if orders.poll(3000):
+            order = read_link_order(orders.recv_multipart()[1])
+            assert order is not None
+            released.append(order.sim_time_s)
+            pub.send_multipart([TOPIC_TRUTH_LINK, _due_state(0.0)])
+
+    thread = threading.Thread(target=emulator)
+    thread.start()
+    started = time.monotonic()
+    driver.control_tick()
+    took = time.monotonic() - started
+    thread.join()
+    assert released == [5.0], f"release orders seen: {released}"
+    assert took >= 0.3, f"the tick ran {took:.2f} s after the release, before the landing time"
+    assert channel.uplink_due_s is None
+    for sock in (pub, orders):
+        sock.close(linger=0)
+    driver.close()
+
+
+def test_an_uplink_due_later_waits_for_its_tick(tmp_path: Path) -> None:
+    """A frame due after this tick's time is not released and costs the tick no wait."""
+    driver, channel, pub, orders = _link_bench(tmp_path)
+    pub.send_multipart([TOPIC_TRUTH_LINK, _due_state(7.25)])
+    time.sleep(0.2)
+    started = time.monotonic()
+    driver.control_tick()
+    assert time.monotonic() - started < 0.5
+    assert channel.uplink_due_s == 7.25
+    for sock in (pub, orders):
+        sock.close(linger=0)
+    driver.close()

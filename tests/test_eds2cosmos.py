@@ -647,11 +647,19 @@ def test_link_state_writer_packs_the_eds_layout_field_for_field(eds: Eds) -> Non
     from sim.link_emulator import MODES, pack_link_state
 
     items = [i for i in eds.leaf("BSK_LINK/LinkState", "BSK_LINK") if isinstance(i, Leaf)]
-    assert len(items) == 14
+    assert len(items) == 18
     blob = pack_link_state(
-        "uplink-loss", True, False, True, 42.5, 111, (5, 6, 7, 8), (9600.0, 300, 2, 0.75)
+        "uplink-loss",
+        True,
+        False,
+        True,
+        42.5,
+        111,
+        (5, 6, 7, 8),
+        (9600.0, 300, 2, 0.75),
+        (1.25, 3, 40, 44.0),
     )
-    assert len(blob) == 112
+    assert len(blob) == 144
     expected = {
         "Mode": MODES.index("uplink-loss"),
         "Access": 1,
@@ -667,6 +675,10 @@ def test_link_state_writer_packs_the_eds_layout_field_for_field(eds: Eds) -> Non
         "TxQueuedBytes": 300,
         "RateDropped": 2,
         "DownlinkUtilisation": 0.75,
+        "DelayS": 1.25,
+        "UplinkInFlight": 3,
+        "DownlinkInFlight": 40,
+        "UplinkDueS": 44.0,
     }
     mode = next(i for i in items if i.name.endswith(".Mode"))
     assert [mode.states[k] for k in range(len(MODES))] == [
@@ -677,12 +689,18 @@ def test_link_state_writer_packs_the_eds_layout_field_for_field(eds: Eds) -> Non
         assert item.bits == 64, f"{item.name} is not an 8-byte scalar"
         assert bit_off % 8 == 0
         short = item.name.rsplit(".", 1)[-1]
-        floats = ("ResultSimTimeS", "DownlinkRateBps", "DownlinkUtilisation")
+        floats = (
+            "ResultSimTimeS",
+            "DownlinkRateBps",
+            "DownlinkUtilisation",
+            "DelayS",
+            "UplinkDueS",
+        )
         fmt = "<d" if short in floats else "<Q"
         got = struct.unpack_from(fmt, blob, bit_off // 8)[0]
         assert got == expected[short], item.name
         bit_off += item.bits
-    assert bit_off == 112 * 8
+    assert bit_off == 144 * 8
 
 
 def test_truth_defs_generated_from_the_bare_containers(eds: Eds) -> None:
@@ -692,9 +710,11 @@ def test_truth_defs_generated_from_the_bare_containers(eds: Eds) -> None:
     items = eds.leaf("BSK_LINK/TruthState", "BSK_LINK")
     assert len(items) == 22, "TruthState is 22 float64s (176 B: 14 orbit + burn + fuel)"
     contact_items = eds.leaf("BSK_LINK/ContactState", "BSK_LINK")
-    assert len(contact_items) == 11, "ContactState is 11 scalars (88 B: result, RF tail, rate)"
+    assert len(contact_items) == 12, (
+        "ContactState is 12 scalars (96 B: result, RF tail, rate, light time)"
+    )
     link_items = eds.leaf("BSK_LINK/LinkState", "BSK_LINK")
-    assert len(link_items) == 14, "LinkState is 14 scalars (112 B, the link emulator's row)"
+    assert len(link_items) == 18, "LinkState is 18 scalars (144 B, the link emulator's row)"
     text = emit_cosmos_truth(
         items, target="TRUTH_CHIEF", contact_items=contact_items, link_items=link_items
     )
@@ -702,7 +722,7 @@ def test_truth_defs_generated_from_the_bare_containers(eds: Eds) -> None:
     assert "APPEND_ID_ITEM PACKET_ID 8 UINT 2" in text
     assert "APPEND_ID_ITEM PACKET_ID 8 UINT 3" in text
     assert "APPEND_ITEM PACKET_LENGTH 16 UINT" in text
-    assert text.count("APPEND_ITEM") == 3 * 2 + 22 + 11 + 14  # per packet: reserved + length
+    assert text.count("APPEND_ITEM") == 3 * 2 + 22 + 12 + 18  # per packet: reserved + length
     for item in items + contact_items + link_items:
         assert f"APPEND_ITEM {_cosmos_name(item.name)}" in text
     assert "COMMAND" not in text

@@ -192,7 +192,11 @@ def onboard_entries(vehicle: str, lines: list[str], origin_s: float) -> list[dic
 
 
 def link_entries(vehicle: str, lines: list[str], origin_s: float) -> list[dict[str, Any]]:
-    """Return the timeline entries a link log holds: each direction opening and closing."""
+    """Return the timeline entries a link log holds.
+
+    Each direction opening and closing, files delivered, rate changes and drops, delay
+    overrides, and each command's send and arrival.
+    """
     out: list[dict[str, Any]] = []
     for line in lines:
         text = line.split("] ", 1)[-1]
@@ -218,6 +222,13 @@ def link_entries(vehicle: str, lines: list[str], origin_s: float) -> list[dict[s
         elif text.startswith("transmitter buffer full"):
             title = "rate cap: telemetry dropped"
             out.append(_entry(t, vehicle, "link", "warning", title, "link", detail=text))
+        elif text.startswith("uplink command ") and (" sent at " in text or " arrived at " in text):
+            words = text.split()
+            title = f"command {words[2]} {words[3]}"
+            out.append(_entry(t, vehicle, "link", "info", title, "link", detail=text))
+        elif text.startswith("delay "):
+            title = text.split(" at sim ", 1)[0]
+            out.append(_entry(t, vehicle, "link", "info", title, "link", detail=text))
     return out
 
 

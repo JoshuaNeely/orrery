@@ -491,6 +491,7 @@ def test_the_sample_recorder_writes_rows_the_grader_reads(tmp_path: Path) -> Non
         zone_temperatures=lambda: {"panel": 12.5},
         payload=None,
         downlink_load=None,
+        link_flight=None,
         wheel_momentum_b=lambda: np.array([0.3, 0.0, -0.4]),
         module_sample=lambda: None,
         has_torquers=True,

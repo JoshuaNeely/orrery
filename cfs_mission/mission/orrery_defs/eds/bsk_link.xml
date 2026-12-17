@@ -248,6 +248,7 @@
             </States>
           </Entry>
           <Entry name="DownlinkRateBps" type="float64" shortDescription="downlink data rate the link's rate steps give at this margin [bit/s]; 0 = the link declares no rate steps" />
+          <Entry name="LightTimeS" type="float64" shortDescription="one-way light time over the slant range to the best station [s]" />
         </EntryList>
       </ContainerDataType>
 
@@ -291,6 +292,10 @@
           <Entry name="TxQueuedBytes" type="uint64" shortDescription="bytes waiting in the transmitter buffer for the downlink rate" />
           <Entry name="RateDropped" type="uint64" shortDescription="telemetry frames dropped because the transmitter buffer was full" />
           <Entry name="DownlinkUtilisation" type="float64" shortDescription="fraction of the downlink rate used over the last second of sim time" />
+          <Entry name="DelayS" type="float64" shortDescription="one-way propagation delay in force [s]: the light time, or the instructor's override" />
+          <Entry name="UplinkInFlight" type="uint64" shortDescription="command frames and CFDP PDUs on their way to the spacecraft" />
+          <Entry name="DownlinkInFlight" type="uint64" shortDescription="telemetry frames and CFDP PDUs on their way to the ground" />
+          <Entry name="UplinkDueS" type="float64" shortDescription="sim time the next uplink frame in flight arrives [s]; 0 = none in flight" />
         </EntryList>
       </ContainerDataType>
 

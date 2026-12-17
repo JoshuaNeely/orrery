@@ -265,7 +265,7 @@ def _registry_sizes() -> dict[str, int]:
 
 
 #: Truth-stream containers with no registry row, by payload bytes.
-TRUTH_CONTAINER_BYTES = {"BSK_LINK/ContactState": 88}
+TRUTH_CONTAINER_BYTES = {"BSK_LINK/ContactState": 96}
 
 
 def encode_container(type_name: str, values: dict[str, float | int | tuple[float, ...]]) -> bytes:
@@ -375,6 +375,7 @@ class ContactState:
     fspl_db: float
     dark_code: int
     downlink_rate_bps: float
+    light_time_s: float
 
 
 def decode_contact_state(payload: bytes) -> ContactState:
@@ -393,6 +394,7 @@ def decode_contact_state(payload: bytes) -> ContactState:
         fspl_db=obj["FsplDb"](),
         dark_code=obj["DarkCode"](),
         downlink_rate_bps=obj["DownlinkRateBps"](),
+        light_time_s=obj["LightTimeS"](),
     )
 
 

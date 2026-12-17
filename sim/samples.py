@@ -13,6 +13,8 @@
                                      "failed_partition": null},
                          "downlink": {"rate_bps": 64000.0, "utilisation": 0.4,
                                       "rate_dropped": 0, "queued_bytes": 0},
+                         "link": {"delay_s": 1.282, "uplink_in_flight": 1,
+                                  "downlink_in_flight": 12},
                          "momentum": {"wheels_nms": 0.84, "unloading": true},
                          "modules": {"nav_att": {"omega_BN_B": [0.01, 0.0, -0.02]}}}}
 
@@ -29,8 +31,9 @@ error to its reference, null without ``[[spacecraft.fsw.modes]]``.
 points at that target within ``max_error_deg``, and the storage fill, null without
 ``[payload.<vehicle>]``. ``downlink`` is the link emulator's rate cap in force, the share
 of it used over the last second and the telemetry frames it dropped, null before the
-emulator reports. ``momentum`` holds the norm of the total wheel momentum in the body frame
-[N m s] and whether the magnetorquers apply an fcs dipole outside DETUMBLE (fcs unloading
+emulator reports; ``link`` its one-way delay in force [s] and the frames in flight each
+way, null before it reports. ``momentum`` holds the norm of the total wheel momentum in the
+body frame [N m s] and whether the magnetorquers apply an fcs dipole outside DETUMBLE (fcs unloading
 the wheels), null without wheels. ``modules`` holds each ``[[telemetry.<vehicle>]]`` set's
 fields as the module wrote them, a number or a flat list, null without sets.
 """
@@ -78,6 +81,7 @@ def body_sample(body: ForgeBody, fcs_mode: int | None) -> dict[str, Any]:
         "zones_c": {name: round(t, 3) for name, t in body.zone_temperatures().items()},
         "payload": payload_sample(body, pointing_error),
         "downlink": body.downlink_load,
+        "link": body.link_flight,
         "momentum": momentum_sample(body, fcs_mode),
         "modules": body.module_sample(),
     }
@@ -154,6 +158,35 @@ class SampleRecorder:
             row[body.name] = body_sample(body, mode)
         with self.path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row, separators=(",", ":")) + "\n")
+
+
+def last_sample(path: Path, tail_bytes: int = 1 << 16) -> dict[str, Any] | None:
+    """Return the newest tick line of a samples file, or None before the first tick."""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - tail_bytes))
+            lines = handle.read().splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        return row if isinstance(row, dict) and "t" in row else None
+    return None
+
+
+def link_delays(row: dict[str, Any] | None) -> dict[str, float]:
+    """Return each spacecraft's one-way link delay from a tick line."""
+    out: dict[str, float] = {}
+    for name, sample in (row or {}).items():
+        link = sample.get("link") if isinstance(sample, dict) else None
+        if isinstance(link, dict) and isinstance(link.get("delay_s"), int | float):
+            out[name] = float(link["delay_s"])
+    return out
 
 
 def read_samples(path: Path) -> tuple[dict[str, Any], Iterator[dict[str, Any]]]:

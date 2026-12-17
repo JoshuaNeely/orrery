@@ -27,9 +27,12 @@ from sim.link_emulator import (
     TX_BUFFER_BYTES,
     CfdpReader,
     FrameReader,
+    InFlight,
     LinkEmulator,
+    LinkOrder,
     downlink_rate,
     link_open,
+    one_way_delay,
     pack_link_order,
     pack_link_state,
     read_link_order,
@@ -45,9 +48,21 @@ def _tlm(msgid: int, body: bytes) -> bytes:
     return msgid.to_bytes(2, "big") + b"\xc0\x00" + (len(body) - 1).to_bytes(2, "big") + body
 
 
-def _access(t: float, dark_code: int, rate_bps: float = 0.0) -> bytes:
+def _access(t: float, dark_code: int, rate_bps: float = 0.0, light_time_s: float = 0.0) -> bytes:
     return struct.pack(
-        CONTACT_FMT, t, int(t), int(dark_code != 1), 30.0, 900.0, 0, 0, 0, 0, dark_code, rate_bps
+        CONTACT_FMT,
+        t,
+        int(t),
+        int(dark_code != 1),
+        30.0,
+        900.0,
+        0,
+        0,
+        0,
+        0,
+        dark_code,
+        rate_bps,
+        light_time_s,
     )
 
 
@@ -70,16 +85,46 @@ def test_each_mode_opens_the_directions_it_names() -> None:
 
 
 def test_a_link_order_round_trips_and_refuses_a_bad_length() -> None:
-    """The world's order carries the mode, the pause and the resyncs; unknown modes enforce."""
-    assert read_link_order(pack_link_order("outage", True)) == ("outage", True, 0, 0.0)
-    assert read_link_order(pack_link_order("enforce", False, 3, 42.5)) == (
-        "enforce",
-        False,
-        3,
-        42.5,
-    )
-    assert read_link_order(struct.pack("<QQQd", 99, 0, 0, 0.0)) == ("enforce", False, 0, 0.0)
+    """The order carries mode, pause, resyncs, time and delay override; unknown modes enforce."""
+    order = LinkOrder("outage", True, 3, 42.5, 0.0, 2.5)
+    assert read_link_order(pack_link_order(order)) == order
+    assert read_link_order(pack_link_order(LinkOrder())) == LinkOrder()
+    unknown = struct.pack("<QQQddd", 99, 0, 0, 0.0, 1.0, -1.0)
+    assert read_link_order(unknown) == LinkOrder()
     assert read_link_order(b"\x00" * 3) is None
+
+
+def test_the_delay_is_the_fixed_override_else_the_scaled_light_time() -> None:
+    """A fixed delay wins at any range; a scale multiplies the light time, 0 turns it off."""
+    assert one_way_delay(1.28) == 1.28
+    assert one_way_delay(1.28, 2.0) == 2.56
+    assert one_way_delay(1.28, 0.0) == 0.0
+    assert one_way_delay(1.28, 2.0, 5.0) == 5.0
+    assert one_way_delay(0.003, 1.0, 0.0) == 0.0
+
+
+def test_frames_in_flight_arrive_in_order_on_the_tick_that_reaches_them() -> None:
+    """Each frame waits its delay; a shorter delay never overtakes the frame ahead of it."""
+    flight = InFlight()
+    first = flight.push(10.0, 2.5, b"a", "command", 1)
+    second = flight.push(11.0, 0.5, b"b", "command", 2)
+    third = flight.push(11.0, 3.0, b"c", "command", 3)
+    assert (first.arrival_s, second.arrival_s, third.arrival_s) == (12.5, 12.5, 14.0)
+    assert flight.next_due_s == 12.5
+    assert flight.due(12.0) == []
+    assert [f.count for f in flight.due(13.0)] == [1, 2]
+    assert flight.next_due_s == 14.0 and len(flight) == 1
+    assert [f.count for f in flight.due(14.0)] == [3]
+    assert flight.next_due_s == 0.0 and len(flight) == 0
+
+
+def test_arrivals_never_run_backwards_when_the_delay_shrinks() -> None:
+    """Arrival times are monotonic per direction, whatever the delay does between sends."""
+    flight = InFlight()
+    delays = [5.0, 1.0, 0.0, 3.0, 0.2, 0.0]
+    arrivals = [flight.push(float(t), d, b"x", "tlm").arrival_s for t, d in enumerate(delays)]
+    assert arrivals == sorted(arrivals), arrivals
+    assert arrivals[1] == arrivals[2] == 5.0
 
 
 def test_frames_split_whole_with_and_without_a_command_count() -> None:
@@ -116,11 +161,19 @@ def test_cfdp_segments_split_whole_and_refuse_a_bad_length() -> None:
 
 
 def test_link_state_packs_the_eds_layout() -> None:
-    """LinkState is fourteen 8-byte fields, mode first, in MODES order, the meter last."""
+    """LinkState is eighteen 8-byte fields, mode first, in MODES order, the flight last."""
     payload = pack_link_state(
-        "downlink-loss", True, True, False, 12.5, 9, (1, 2, 3, 4), (9600.0, 512, 7, 0.5)
+        "downlink-loss",
+        True,
+        True,
+        False,
+        12.5,
+        9,
+        (1, 2, 3, 4),
+        (9600.0, 512, 7, 0.5),
+        (1.25, 2, 40, 14.0),
     )
-    assert len(payload) == struct.calcsize(LINK_STATE_FMT) == 112
+    assert len(payload) == struct.calcsize(LINK_STATE_FMT) == 144
     assert struct.unpack(LINK_STATE_FMT, payload) == (
         4,
         1,
@@ -136,6 +189,10 @@ def test_link_state_packs_the_eds_layout() -> None:
         512,
         7,
         0.5,
+        1.25,
+        2,
+        40,
+        14.0,
     )
 
 
@@ -173,6 +230,9 @@ class _Bench:
         self.radio_up = socket.create_server(("127.0.0.1", radio_up))
         self.radio_cfdp = socket.create_server(("127.0.0.1", radio_cfdp))
         self.mode = "enforce"
+        self.light_time_s = 0.0
+        self.delay_scale = 1.0
+        self.delay_fixed_s = -1.0
         self.emulator = LinkEmulator(
             "chief", block, "127.0.0.1", "127.0.0.1", bind_host="127.0.0.1", resync_msgid=RESYNC
         )
@@ -203,10 +263,10 @@ class _Bench:
         """Publish one tick's link order and access row, as the world does, and wait for both."""
         self.t += 1.0
         before = self.emulator.rows_seen
+        self.world.send_multipart([TOPIC_LINK_ORDER, self._order()])
         self.world.send_multipart(
-            [TOPIC_LINK_ORDER, pack_link_order(self.mode, False, self.resyncs, self.t)]
+            [TOPIC_TRUTH_CONTACT, _access(self.t, dark_code, light_time_s=self.light_time_s)]
         )
-        self.world.send_multipart([TOPIC_TRUTH_CONTACT, _access(self.t, dark_code)])
         deadline = time.monotonic() + 5
         while self.emulator.rows_seen == before and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -216,14 +276,19 @@ class _Bench:
         """Publish one in-contact tick ``step_s`` later whose access row caps the downlink."""
         self.t += step_s
         before = self.emulator.rows_seen
+        self.world.send_multipart([TOPIC_LINK_ORDER, self._order()])
         self.world.send_multipart(
-            [TOPIC_LINK_ORDER, pack_link_order(self.mode, False, self.resyncs, self.t)]
+            [TOPIC_TRUTH_CONTACT, _access(self.t, 0, rate_bps, self.light_time_s)]
         )
-        self.world.send_multipart([TOPIC_TRUTH_CONTACT, _access(self.t, 0, rate_bps)])
         deadline = time.monotonic() + 5
         while self.emulator.rows_seen == before and time.monotonic() < deadline:
             time.sleep(0.01)
         assert self.emulator.rows_seen > before, "the emulator never read the access row"
+
+    def _order(self, held: bool = False) -> bytes:
+        return pack_link_order(
+            LinkOrder(self.mode, held, self.resyncs, self.t, self.delay_scale, self.delay_fixed_s)
+        )
 
     def set_mode(self, mode: str) -> None:
         """Choose the mode the next tick's order carries."""
@@ -231,9 +296,7 @@ class _Bench:
 
     def hold(self, held: bool) -> None:
         """Send the order a pause or resume sends between ticks, and wait for it to apply."""
-        self.world.send_multipart(
-            [TOPIC_LINK_ORDER, pack_link_order(self.mode, held, self.resyncs, self.t)]
-        )
+        self.world.send_multipart([TOPIC_LINK_ORDER, self._order(held)])
         deadline = time.monotonic() + 5
         while self.emulator.held != held and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -537,3 +600,94 @@ def test_frames_waiting_when_the_downlink_closes_are_dropped(bench: _Bench) -> N
     bench.tick(1)
     assert bench.emulator.meter[1] == 0
     assert bench.emulator.counts[3] == 5
+
+
+def test_a_command_arrives_on_the_first_tick_that_reaches_its_light_time(bench: _Bench) -> None:
+    """At 1.5 s one-way, a command sent after the tick at t=1 lands on the tick at t=3."""
+    bench.light_time_s = 1.5
+    bench.tick(0)
+    command = build_cmd(0x1882, 0)
+    assert bench.uplink(command) == b"", "the command crossed before its light time"
+    assert bench.emulator.flight[1:] == (1, 0, 2.5)
+    bench.tick(0)
+    assert _read(bench.gs_up) == b"", "the command landed on the tick at t=2"
+    bench.tick(0)
+    assert _read(bench.gs_up) == gcc_link.stamp(1) + command
+    assert bench.emulator.flight == (1.5, 0, 0, 0.0)
+
+
+def test_telemetry_reaches_the_ground_one_light_time_after_it_leaves(bench: _Bench) -> None:
+    """Downlink frames wait in flight; already in flight when the link closes, they arrive."""
+    bench.light_time_s = 2.0
+    bench.tick(0)
+    packet = _tlm(0x0801, b"t" * 32)
+    assert bench.downlink(packet) == b""
+    bench.tick(1)
+    assert _read(bench.ground_down) == b""
+    bench.tick(1)
+    assert _read(bench.ground_down) == packet, "a frame in flight was lost when the link closed"
+
+
+def test_a_pause_freezes_frames_in_flight(bench: _Bench) -> None:
+    """No sim time passes while paused, so nothing in flight arrives until ticks resume."""
+    bench.light_time_s = 1.0
+    bench.tick(0)
+    command = build_cmd(0x1882, 0)
+    assert bench.uplink(command) == b""
+    bench.hold(True)
+    time.sleep(0.3)
+    assert _read(bench.gs_up) == b"", "a frame in flight arrived during the pause"
+    bench.hold(False)
+    assert _read(bench.gs_up) == b""
+    bench.tick(0)
+    assert _read(bench.gs_up) == gcc_link.stamp(1) + command
+
+
+def test_several_commands_in_flight_keep_their_order_and_counts(bench: _Bench) -> None:
+    """Commands sent while others fly arrive in sequence under consecutive counts."""
+    bench.light_time_s = 3.0
+    bench.tick(0)
+    first, second = build_cmd(0x1882, 0), build_cmd(0x1882, 1)
+    assert bench.uplink(first) == b""
+    bench.light_time_s = 0.5
+    bench.tick(0)
+    assert bench.uplink(second) == b"", "the later command overtook the first"
+    assert bench.emulator.flight[1] == 2
+    bench.tick(0)
+    assert _read(bench.gs_up) == b""
+    bench.tick(0)
+    assert _read(bench.gs_up) == gcc_link.stamp(1) + first + gcc_link.stamp(2) + second
+
+
+def test_the_instructor_override_replaces_the_light_time(bench: _Bench) -> None:
+    """A fixed delay holds a LEO command 2 s; a scale of 0 passes it at once."""
+    bench.light_time_s = 0.003
+    bench.delay_fixed_s = 2.0
+    bench.tick(0)
+    assert bench.emulator.delay_s == 2.0
+    command = build_cmd(0x1882, 0)
+    assert bench.uplink(command) == b""
+    bench.tick(0)
+    assert _read(bench.gs_up) == b""
+    bench.tick(0)
+    assert _read(bench.gs_up) == gcc_link.stamp(1) + command
+    bench.delay_fixed_s = -1.0
+    bench.delay_scale = 0.0
+    bench.tick(0)
+    assert bench.emulator.delay_s == 0.0
+    assert bench.uplink(command) == gcc_link.stamp(2) + command
+
+
+def test_a_link_state_names_the_delay_and_the_next_uplink_arrival(bench: _Bench) -> None:
+    """The world reads the delay and the next uplink arrival from the published state."""
+    bench.light_time_s = 1.25
+    bench.tick(0)
+    bench.ground_up.sendall(build_cmd(0x1882, 0))
+    deadline = time.monotonic() + 5
+    fields: tuple = ()
+    while time.monotonic() < deadline:
+        if bench.state.poll(200):
+            fields = struct.unpack(LINK_STATE_FMT, bench.state.recv_multipart()[1])
+            if fields[15] == 1:
+                break
+    assert fields[14:] == (1.25, 1, 0, 2.25), fields

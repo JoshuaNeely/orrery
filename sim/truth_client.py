@@ -158,6 +158,10 @@ def decode_link_state(payload: bytes) -> dict[str, object]:
         queued,
         rate_dropped,
         utilisation,
+        delay,
+        up_in_flight,
+        down_in_flight,
+        up_due,
     ) = struct.unpack(LINK_STATE_FMT, payload)
     return {
         "mode": MODES[mode] if mode < len(MODES) else f"unknown {mode}",
@@ -174,6 +178,10 @@ def decode_link_state(payload: bytes) -> dict[str, object]:
         "tx_queued_bytes": queued,
         "rate_dropped": rate_dropped,
         "downlink_utilisation": utilisation,
+        "delay_s": delay,
+        "uplink_in_flight": up_in_flight,
+        "downlink_in_flight": down_in_flight,
+        "uplink_due_s": up_due,
     }
 
 

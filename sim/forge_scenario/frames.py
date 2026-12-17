@@ -12,6 +12,7 @@ from bskforge.schema.comm import site_antenna_tag
 
 from sim.eds_link import encode_container
 from sim.forge_scenario.common import ForgeError, VehicleBase
+from sim.light_time import LIGHT_SPEED_M_S
 from sim.link_emulator import LINK_STATE_FMT, MODES, downlink_rate
 from sim.parts import max_wheels
 
@@ -68,6 +69,7 @@ class FrameMixin(VehicleBase):
         self._transponder_locks = 0
         self._link_mode = "enforce"
         self._downlink_load: dict[str, float] | None = None
+        self._link_flight: dict[str, float] | None = None
         for station, _ in self._contact_pairs:
             budget = ctx.link_budgets.get((station, self.name))
             if budget is None:
@@ -369,7 +371,8 @@ class FrameMixin(VehicleBase):
         highest-elevation station, with 0 for unmeasured RF (never NaN, so fields compare
         equal). DarkCode: 0 in contact, 1 below horizon, 2 below the declared CNR floor or every
         rate step, 3 with the transponder switch open. DownlinkRateBps is the rate step in
-        force, 0 when the link declares none.
+        force, 0 when the link declares none. LightTimeS is the slant range over the speed
+        of light.
         """
         results = [(station, msg.read()) for station, msg in self._contact_pairs]
         best_station, best = max(results, key=lambda pair: float(pair[1].elevation))
@@ -407,6 +410,7 @@ class FrameMixin(VehicleBase):
             "FsplDb": fspl_db,
             "DarkCode": dark_code,
             "DownlinkRateBps": rate_bps,
+            "LightTimeS": float(best.slantRange) / LIGHT_SPEED_M_S,
         }
 
     def contact_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
@@ -422,6 +426,11 @@ class FrameMixin(VehicleBase):
         """The link emulator's downlink rate, utilisation and rate drops; None before any."""
         return self._downlink_load
 
+    @property
+    def link_flight(self) -> dict[str, float] | None:
+        """The link emulator's one-way delay and frames in flight; None before any report."""
+        return self._link_flight
+
     def apply_link_state(self, payload: bytes, sim_time_s: float, frame: int) -> None:
         """Take the instructor mode from a link emulator ``LinkState`` for this tick on."""
         if len(payload) != struct.calcsize(LINK_STATE_FMT):
@@ -432,6 +441,11 @@ class FrameMixin(VehicleBase):
             "queued_bytes": float(fields[11]),
             "rate_dropped": float(fields[12]),
             "utilisation": round(float(fields[13]), 4),
+        }
+        self._link_flight = {
+            "delay_s": round(float(fields[14]), 6),
+            "uplink_in_flight": int(fields[15]),
+            "downlink_in_flight": int(fields[16]),
         }
         index = fields[0]
         mode = MODES[index] if index < len(MODES) else "enforce"

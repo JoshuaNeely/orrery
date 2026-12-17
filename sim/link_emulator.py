@@ -14,10 +14,16 @@ command count (``sim/gcc_link.py``), whichever client sent it, and sends ``GS_TC
 under the next count when the world orders a resync. Each Finished PDU that passes is
 logged with its transaction and file, and the station keeps every file it receives
 (``sim/cfdp_archive.py``). The world's access result arrives once per tick on the truth
-channel, after the world's link order: the instructor's link mode and whether the run is
-paused. Frames between two ticks take the state of the earlier one. While the run is
-paused, ground bytes wait unread in their sockets and pass in order on resume, so a held
-spacecraft executes nothing.
+channel, after the world's link order: the instructor's link mode, whether the run is
+paused and the instructor's delay override. Frames between two ticks take the state of the
+earlier one. While the run is paused, ground bytes wait unread in their sockets and pass in
+order on resume, so a held spacecraft executes nothing.
+
+Every frame and PDU that passes is in flight for the one-way delay: the access row's light
+time, or the instructor's fixed delay or scale. It is stamped to arrive at the sender's sim
+time plus the delay, never before the frame ahead of it in its direction, and is released
+on the first tick whose sim time reaches that; frames already in flight arrive whatever the
+link does meanwhile. The downlink order is open check, transmitter buffer, then flight.
 
 The link state goes out every tick on a PUB socket as ``TRUTH_LINK``, which the truth
 gateway relays to the ground as packet id 3.
@@ -52,12 +58,16 @@ TOPIC_TRUTH_LINK = b"TRUTH_LINK"
 #: The world's order to a link emulator, every tick and on pause and resume.
 TOPIC_LINK_ORDER = b"LINK_ORDER"
 #: ``LINK_ORDER``: mode index in ``MODES``, 1 while the run is paused, resyncs ordered so far,
-#: and the world's sim time.
-LINK_ORDER_FMT = "<QQQd"
+#: the world's sim time, the delay scale and the fixed delay [s] (negative: none).
+LINK_ORDER_FMT = "<QQQddd"
 #: ``BSK_LINK/ContactState``, as the world packs it.
-CONTACT_FMT = "<dQQddddddQd"
+CONTACT_FMT = "<dQQddddddQdd"
 #: ``BSK_LINK/LinkState`` field order.
-LINK_STATE_FMT = "<QQQQdQQQQQdQQd"
+LINK_STATE_FMT = "<QQQQdQQQQQdQQddQQd"
+#: A frame arrives on a tick whose sim time is within this of its arrival time [s].
+ARRIVAL_SLACK_S = 1e-9
+#: The logged one-way delay is refreshed when it moves this far [s].
+DELAY_LOG_STEP_S = 0.01
 #: The spacecraft transmitter's buffer for frames waiting on the downlink rate [B].
 TX_BUFFER_BYTES = 32 << 10
 #: Unspent downlink rate carries over for at most this long [s].
@@ -71,7 +81,8 @@ GCC_PREFIX_BYTES = 4
 CFDP_LEN_BYTES = 4
 #: cf_tcp's largest segment body: the 4-byte stream id and a 1024-byte PDU.
 CFDP_SEGMENT_MAX = 4 + 1024
-#: Ground CFDP bytes are not read while this many wait for cf_tcp, so TCP paces an upload.
+#: Ground CFDP bytes are not read while this many are in flight or wait for cf_tcp, so TCP paces
+#: an upload.
 CFDP_RADIO_BACKLOG = 64 << 10
 #: A ground client that falls this far behind is dropped; a partial frame would desync it.
 CLIENT_BACKLOG_MAX = 16 << 20
@@ -124,18 +135,99 @@ def link_open(mode: str, access_seen: bool, in_contact: bool) -> tuple[bool, boo
     return channel and mode != "uplink-loss", channel and mode != "downlink-loss"
 
 
-def pack_link_order(mode: str, held: bool, resyncs: int = 0, sim_time_s: float = 0.0) -> bytes:
+@dataclass(frozen=True)
+class LinkOrder:
+    """The world's order to one link emulator."""
+
+    mode: str = "enforce"
+    held: bool = False
+    resyncs: int = 0
+    sim_time_s: float = 0.0
+    delay_scale: float = 1.0
+    #: Negative: the delay follows the light time times ``delay_scale``.
+    delay_fixed_s: float = -1.0
+
+
+def pack_link_order(order: LinkOrder) -> bytes:
     """Encode the world's ``LINK_ORDER`` for one spacecraft."""
-    return struct.pack(LINK_ORDER_FMT, MODES.index(mode), int(held), resyncs, sim_time_s)
+    return struct.pack(
+        LINK_ORDER_FMT,
+        MODES.index(order.mode),
+        int(order.held),
+        order.resyncs,
+        order.sim_time_s,
+        order.delay_scale,
+        order.delay_fixed_s,
+    )
 
 
-def read_link_order(payload: bytes) -> tuple[str, bool, int, float] | None:
-    """Return (mode, held, resyncs, sim time) from a ``LINK_ORDER``, or None when malformed."""
+def read_link_order(payload: bytes) -> LinkOrder | None:
+    """Decode a ``LINK_ORDER``; None when malformed. An unknown mode reads as enforce."""
     if len(payload) != struct.calcsize(LINK_ORDER_FMT):
         return None
-    index, held, resyncs, sim_time_s = struct.unpack(LINK_ORDER_FMT, payload)
+    index, held, resyncs, sim_time_s, scale, fixed = struct.unpack(LINK_ORDER_FMT, payload)
     mode = MODES[index] if index < len(MODES) else "enforce"
-    return (mode, bool(held), int(resyncs), float(sim_time_s))
+    return LinkOrder(mode, bool(held), int(resyncs), float(sim_time_s), float(scale), float(fixed))
+
+
+def one_way_delay(light_time_s: float, scale: float = 1.0, fixed_s: float = -1.0) -> float:
+    """Return the delay in force: ``fixed_s`` when it is set, else the scaled light time."""
+    if fixed_s >= 0.0:
+        return fixed_s
+    return max(0.0, light_time_s * scale)
+
+
+def delay_text(scale: float, fixed_s: float) -> str:
+    """Describe an instructor delay override for log lines."""
+    if fixed_s >= 0.0:
+        return f"fixed {fixed_s:.3f} s"
+    return "light time" if scale == 1.0 else f"light time x {scale:g}"
+
+
+@dataclass
+class Flight:
+    """One frame or PDU between sender and receiver."""
+
+    arrival_s: float
+    sent_s: float
+    payload: bytes
+    kind: str
+    #: The ground command count of an uplink command, else 0.
+    count: int = 0
+
+
+@dataclass
+class InFlight:
+    """One direction's frames in flight, released in order by sim time."""
+
+    queue: deque[Flight] = field(default_factory=deque)
+    last_arrival_s: float = float("-inf")
+
+    def push(
+        self, now_s: float, delay_s: float, payload: bytes, kind: str, count: int = 0
+    ) -> Flight:
+        """Stamp a frame leaving at ``now_s``; it never arrives before the one ahead of it."""
+        arrival = max(now_s + delay_s, self.last_arrival_s)
+        self.last_arrival_s = arrival
+        flight = Flight(arrival, now_s, payload, kind, count)
+        self.queue.append(flight)
+        return flight
+
+    def due(self, now_s: float) -> list[Flight]:
+        """Remove and return every frame that has arrived by ``now_s``, oldest first."""
+        out: list[Flight] = []
+        while self.queue and self.queue[0].arrival_s <= now_s + ARRIVAL_SLACK_S:
+            out.append(self.queue.popleft())
+        return out
+
+    @property
+    def next_due_s(self) -> float:
+        """The sim time the next frame arrives, 0 when none is in flight."""
+        return self.queue[0].arrival_s if self.queue else 0.0
+
+    def __len__(self) -> int:
+        """Frames in flight."""
+        return len(self.queue)
 
 
 def resync_msgid() -> int:
@@ -156,8 +248,9 @@ def pack_link_state(
     rows_seen: int,
     counts: tuple[int, int, int, int],
     meter: tuple[float, int, int, float] = (0.0, 0, 0, 0.0),
+    flight: tuple[float, int, int, float] = (0.0, 0, 0, 0.0),
 ) -> bytes:
-    """Encode ``BSK_LINK/LinkState``; ``counts`` and ``meter`` as on :class:`LinkEmulator`."""
+    """Encode ``BSK_LINK/LinkState``; ``counts``, ``meter`` and ``flight`` as on the emulator."""
     return struct.pack(
         LINK_STATE_FMT,
         MODES.index(mode),
@@ -168,6 +261,7 @@ def pack_link_state(
         rows_seen,
         *counts,
         *meter,
+        *flight,
     )
 
 
@@ -287,6 +381,14 @@ class LinkEmulator:
         self.utilisation = 0.0
         self._full_warned = False
         self.archive = Archive(archive)
+        # Propagation: the access row's light time, the instructor's override, and the
+        # frames in flight each way.
+        self.light_time_s = 0.0
+        self.delay_scale = 1.0
+        self.delay_fixed_s = -1.0
+        self._delay_logged_s: float | None = None
+        self.up_flight = InFlight()
+        self.down_flight = InFlight()
         # The ground command count of the last frame this station numbered.
         self.gcc = 0
         self.resyncs = 0
@@ -344,6 +446,26 @@ class LinkEmulator:
         """Downlink rate in force, bytes queued, frames dropped for rate, and utilisation."""
         return (self.rate_bps, self.tx_bytes, self.rate_dropped, self.utilisation)
 
+    @property
+    def up_flight_cfdp_bytes(self) -> int:
+        """CFDP bytes on their way to the spacecraft."""
+        return sum(len(f.payload) for f in self.up_flight.queue if f.kind == "cfdp")
+
+    @property
+    def delay_s(self) -> float:
+        """The one-way delay in force [s]."""
+        return one_way_delay(self.light_time_s, self.delay_scale, self.delay_fixed_s)
+
+    @property
+    def flight(self) -> tuple[float, int, int, float]:
+        """Delay in force, frames in flight up and down, and the next uplink arrival (0: none)."""
+        return (
+            self.delay_s,
+            len(self.up_flight),
+            len(self.down_flight),
+            self.up_flight.next_due_s,
+        )
+
     # ---- tick state ------------------------------------------------------------------
 
     def note_order(self, payload: bytes) -> None:
@@ -352,8 +474,16 @@ class LinkEmulator:
         if order is None:
             self._log(f"refusing a link order of {len(payload)} B")
             return
-        mode, held, resyncs, sim_time_s = order
-        self.result_sim_time_s = sim_time_s
+        mode, held, resyncs = order.mode, order.held, order.resyncs
+        self.result_sim_time_s = order.sim_time_s
+        if (order.delay_scale, order.delay_fixed_s) != (self.delay_scale, self.delay_fixed_s):
+            self.delay_scale, self.delay_fixed_s = order.delay_scale, order.delay_fixed_s
+            self._log(
+                f"delay {delay_text(self.delay_scale, self.delay_fixed_s)} at sim "
+                f"{self.result_sim_time_s:.1f} s: one-way {self.delay_s:.3f} s"
+            )
+            self._delay_logged_s = self.delay_s
+        self._release()
         if mode != self.mode:
             self._log(f"mode {self.mode} -> {mode} after sim {self.result_sim_time_s:.1f} s")
             self.mode = mode
@@ -376,6 +506,9 @@ class LinkEmulator:
             return
         fields = struct.unpack(CONTACT_FMT, payload)
         self.result_sim_time_s = float(fields[0])
+        self.light_time_s = float(fields[11])
+        self._note_delay()
+        self._release()
         self.dark_code = int(fields[9])
         self.in_contact = self.dark_code == 0
         self.access_seen = True
@@ -390,6 +523,58 @@ class LinkEmulator:
             )
             self.rate_bps = rate
         self._drain_tx()
+
+    def _note_delay(self) -> None:
+        """Log the one-way delay when it first applies and whenever it moves noticeably."""
+        delay = self.delay_s
+        last = self._delay_logged_s
+        if last is not None and abs(delay - last) < DELAY_LOG_STEP_S:
+            return
+        self._delay_logged_s = delay
+        source = delay_text(self.delay_scale, self.delay_fixed_s)
+        self._log(
+            f"one-way delay {delay:.3f} s at sim {self.result_sim_time_s:.1f} s "
+            f"(light time {self.light_time_s:.3f} s, {source})"
+        )
+
+    def _release(self) -> None:
+        """Hand every frame whose arrival the latest tick reached to its receiver."""
+        now = self.result_sim_time_s
+        for flight in self.up_flight.due(now):
+            self._arrive_up(flight)
+        for flight in self.down_flight.due(now):
+            self._arrive_down(flight)
+
+    def _arrive_up(self, flight: Flight) -> None:
+        """Hand one uplink frame or PDU to the flight computer."""
+        if flight.kind == "cfdp":
+            if self.radio_cfdp is None:
+                if not self._cfdp_lost_warned:
+                    self._cfdp_lost_warned = True
+                    self._log("CFDP PDU arrived but cf_tcp is not connected: lost")
+                return
+            self.radio_cfdp.out += flight.payload
+            self._note_finished(flight.payload, "to the ground")
+            return
+        if self.radio_up is None:
+            self._log(f"uplink command {flight.count} arrived but gs_tcp is not connected: lost")
+            return
+        self.radio_up.out += flight.payload
+        self._log(
+            f"uplink command {flight.count} arrived at sim {self.result_sim_time_s:.3f} s "
+            f"(sent at sim {flight.sent_s:.3f} s, due {flight.arrival_s:.3f} s)"
+        )
+
+    def _arrive_down(self, flight: Flight) -> None:
+        """Hand one downlink frame or PDU to the ground."""
+        if flight.kind == "cfdp":
+            if self.ground_cfdp is not None:
+                self.ground_cfdp.out += flight.payload
+                self.archive.outbound(flight.payload)
+                self._note_finished(flight.payload, "to the spacecraft")
+            return
+        for client in self.ground_down.values():
+            client.out += flight.payload
 
     @staticmethod
     def _rate_text(rate: float) -> str:
@@ -451,17 +636,13 @@ class LinkEmulator:
         self._full_warned = False
 
     def _deliver(self, frame: bytes, cfdp: bool) -> None:
-        """Hand one downlink frame to the ground."""
+        """Send one downlink frame on its way to the ground."""
         self.bits_sent += len(frame) * 8
         self._window_bits += len(frame) * 8
-        if cfdp:
-            if self.ground_cfdp is not None:
-                self.ground_cfdp.out += frame
-                self.archive.outbound(frame)
-                self._note_finished(frame, "to the spacecraft")
-            return
-        for client in self.ground_down.values():
-            client.out += frame
+        self.down_flight.push(
+            self.result_sim_time_s, self.delay_s, frame, "cfdp" if cfdp else "tlm"
+        )
+        self._release()
 
     def _flush_tx(self) -> None:
         """Drop every frame still waiting when the downlink closes."""
@@ -517,6 +698,7 @@ class LinkEmulator:
                     self.rows_seen,
                     self.counts,
                     self.meter,
+                    self.flight,
                 ),
             ]
         )
@@ -545,10 +727,15 @@ class LinkEmulator:
         stamped = gcc_link.stamp(self.gcc) + frame
         if not self.pass_frame(self.up, stamped):
             return self.gcc
-        if self.radio_up is None:
-            self._log(f"uplink count {self.gcc} passed but gs_tcp is not connected: lost")
-        else:
-            self.radio_up.out += stamped
+        flight = self.up_flight.push(
+            self.result_sim_time_s, self.delay_s, stamped, "command", self.gcc
+        )
+        self._log(
+            f"uplink command {self.gcc} sent at sim {flight.sent_s:.3f} s, "
+            f"due {flight.arrival_s:.3f} s (one-way {self.delay_s:.3f} s)"
+        )
+        self._release()
+        self._publish_state()
         return self.gcc
 
     def resync(self) -> None:
@@ -784,16 +971,14 @@ class LinkEmulator:
         except ValueError as exc:
             self._close_ground_cfdp(str(exc))
             return
+        sent = False
         for segment in segments:
-            if not self.pass_frame(self.up, segment, cfdp=True):
-                continue
-            if self.radio_cfdp is None:
-                if not self._cfdp_lost_warned:
-                    self._cfdp_lost_warned = True
-                    self._log("CFDP PDU passed but cf_tcp is not connected: lost")
-                continue
-            self.radio_cfdp.out += segment
-            self._note_finished(segment, "to the ground")
+            if self.pass_frame(self.up, segment, cfdp=True):
+                self.up_flight.push(self.result_sim_time_s, self.delay_s, segment, "cfdp")
+                sent = True
+        if sent:
+            self._release()
+            self._publish_state()
 
     def _note_finished(self, segment: bytes, where: str) -> None:
         """Log a passed Finished PDU: the receiver's verdict on one file transfer."""
@@ -880,7 +1065,7 @@ class LinkEmulator:
             if (
                 self.ground_cfdp is not None
                 and not self.held
-                and len(self.radio_cfdp.out) < CFDP_RADIO_BACKLOG
+                and len(self.radio_cfdp.out) + self.up_flight_cfdp_bytes < CFDP_RADIO_BACKLOG
             ):
                 sockets[self.ground_cfdp.sock.fileno()] = ("ground-cfdp", 0)
         for fd in sockets:
@@ -918,7 +1103,9 @@ class LinkEmulator:
                     f"uplink passed={up_pass} dropped={up_drop}, downlink passed={down_pass} "
                     f"dropped={down_drop} rate-dropped={self.rate_dropped} "
                     f"queued={self.tx_bytes} B at {self._rate_text(self.rate_bps)} "
-                    f"utilisation {self.utilisation:.0%}, command count {self.gcc} "
+                    f"utilisation {self.utilisation:.0%}, command count {self.gcc}, "
+                    f"one-way {self.delay_s:.3f} s with {len(self.up_flight)} up and "
+                    f"{len(self.down_flight)} down in flight "
                     f"(sim {self.result_sim_time_s:.1f} s, mode {self.mode})"
                 )
 

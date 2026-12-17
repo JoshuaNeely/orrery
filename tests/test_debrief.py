@@ -106,6 +106,23 @@ def test_rate_changes_and_buffer_drops_reach_the_timeline() -> None:
     ], got
 
 
+def test_each_command_shows_when_it_was_sent_and_when_it_arrived() -> None:
+    """The link log's send and arrival lines and delay overrides become timeline entries."""
+    lines = [
+        "[link chief] uplink command 4 sent at sim 20.000 s, due 21.282 s (one-way 1.282 s)",
+        "[link chief] uplink command 4 arrived at sim 22.000 s "
+        "(sent at sim 20.000 s, due 21.282 s)",
+        "[link chief] delay fixed 5.000 s at sim 150.0 s: one-way 5.000 s",
+        "[link chief] one-way delay 1.282 s at sim 1.0 s (light time 1.282 s, light time)",
+    ]
+    got = [(e["t"], e["title"]) for e in link_entries("chief", lines, 0)]
+    assert got == [
+        (20.0, "command 4 sent"),
+        (22.0, "command 4 arrived"),
+        (150.0, "delay fixed 5.000 s"),
+    ], got
+
+
 def test_each_played_back_file_lands_at_its_first_recorded_packet() -> None:
     """Played-back rows give one entry per file, timed by the onboard clock."""
     rows = [

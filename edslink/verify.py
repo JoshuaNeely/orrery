@@ -66,9 +66,9 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "TicksThrottled": 2.0,
         },
     ),
-    # Ground contact state on the truth stream; 88 B. Every field is 8 bytes.
+    # Ground contact state on the truth stream; 96 B. Every field is 8 bytes.
     "ContactState": (
-        "<dQQdd" + "ddddQd",
+        "<dQQdd" + "ddddQdd",
         {
             "SimTimeS": 612.5,
             "Frame": 612,
@@ -81,6 +81,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "FsplDb": 188.25,
             "DarkCode": 0,
             "DownlinkRateBps": 64000.0,
+            "LightTimeS": 1.28125,
         },
     ),
     # Transponder state; 48 B, matching orrery_bus_msg.h. Every field is 8 bytes.
@@ -95,9 +96,9 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "LockCount": 3,
         },
     ),
-    # Link emulator state on the truth stream; 112 B. Every field is 8 bytes.
+    # Link emulator state on the truth stream; 144 B. Every field is 8 bytes.
     "LinkState": (
-        "<QQQQdQQQQQdQQd",
+        "<QQQQdQQQQQdQQddQQd",
         {
             "Mode": 3,
             "Access": 1,
@@ -113,6 +114,10 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "TxQueuedBytes": 2048,
             "RateDropped": 7,
             "DownlinkUtilisation": 0.75,
+            "DelayS": 1.25,
+            "UplinkInFlight": 2,
+            "DownlinkInFlight": 40,
+            "UplinkDueS": 614.0,
         },
     ),
     # Power state; 56 B, matching orrery_bus_msg.h. Loads are negative per Basilisk's convention.
