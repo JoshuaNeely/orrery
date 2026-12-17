@@ -57,11 +57,14 @@ for pair in $targets; do
     esac
 done
 
-# Generated equipment screens, checked against the defs above; the last scenario
-# naming a vehicle wins. Hand-written screens are untouched.
+# Generated equipment screens, limits and procedures, checked against the defs
+# above; the last scenario naming a vehicle wins. Hand-written screens are untouched.
 for path in "${SCENARIOS[@]}"; do
     echo "--- screens for $path ---"
     uv run python -m codegen.emit_screens --scenario "$path"
+    echo "--- limits and procedures for $path ---"
+    uv run python -m codegen.emit_limits --scenario "$path"
+    uv run python -m codegen.emit_procedures --scenario "$path"
 done
 
 echo "regen complete: $targets"

@@ -1,0 +1,304 @@
+"""The plugin's Script Runner procedures, run against a fake COSMOS script API.
+
+Each test runs a generated SAT_CHIEF or SAT_DEPUTY procedure file as Script Runner
+would, with `openc3.script`, the bucket and the CFDP client replaced by fakes that
+answer from a telemetry table and record every command.
+"""
+
+from __future__ import annotations
+
+import json
+import operator
+import re
+import runpy
+import sys
+import types
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from codegen import emit_procedures
+from sim.fsw_tables import LIMITS, table_file
+
+REPO = Path(__file__).resolve().parents[1]
+TARGETS = REPO / "cosmos_plugin" / "targets"
+OPS = {"==": operator.eq, "!=": operator.ne, ">": operator.gt, "<": operator.lt}
+CHECK = re.compile(r"^(\S+) (\S+) (\S+) (==|!=|>|<) (.+)$")
+
+
+class CheckFailed(AssertionError):
+    """A wait_check whose condition never held."""
+
+
+class FakeCosmos:
+    """Telemetry by "PACKET ITEM", the commands sent, and a hook that plays the vehicle."""
+
+    def __init__(self, target: str, tlm: dict[str, Any]) -> None:
+        """Start with the given current values."""
+        self.target = target
+        self.values = dict(tlm)
+        self.sent: list[tuple[str, dict]] = []
+        self.on_cmd: Callable[[str, dict], None] = lambda _name, _params: None
+        self.uploads: dict[str, bytes] = {}
+
+    def tlm(self, ref: str) -> Any:  # noqa: ANN401 - telemetry is any type
+        """Return one value; ``ref`` is "TARGET PACKET ITEM"."""
+        target, packet, item = ref.split()
+        assert target == self.target, f"{target} read by a {self.target} procedure"
+        return self.values[f"{packet} {item}"]
+
+    def cmd(self, target: str, packet: str, params: dict | None = None) -> None:
+        """Record a command and let the vehicle react."""
+        assert target == self.target, f"{target} commanded by a {self.target} procedure"
+        self.sent.append((packet, dict(params or {})))
+        self.on_cmd(packet, dict(params or {}))
+
+    def wait_check(self, expr: str, _timeout: float = 0.0, *_args: object) -> bool:
+        """Evaluate "TARGET PACKET ITEM OP VALUE" once against the table."""
+        m = CHECK.match(expr)
+        assert m, f"unparsed check {expr!r}"
+        target, packet, item, op, raw = m.groups()
+        want: Any = raw.strip("'") if raw.startswith("'") else float(raw)
+        got = self.tlm(f"{target} {packet} {item}")
+        if not OPS[op](got, want):
+            raise CheckFailed(f"{expr}: value {got!r}")
+        return True
+
+    def module(self) -> types.ModuleType:
+        """The fake `openc3.script` module."""
+        mod = types.ModuleType("openc3.script")
+        mod.__dict__.update(
+            cmd=self.cmd,
+            tlm=self.tlm,
+            wait_check=self.wait_check,
+            wait=lambda *_a, **_k: None,
+            wait_packet=lambda *_a, **_k: True,
+            connect_interface=lambda *_a, **_k: None,
+            get_out_of_limits=lambda: [[self.target, "FCS_HK_TLM", "MODE", "RED"]],
+            get_limits=lambda _t, _p, _i: {"DEFAULT": [-596.6, -502.4, 502.4, 596.6]},
+        )
+        return mod
+
+
+def run(fake: FakeCosmos, name: str, monkeypatch: pytest.MonkeyPatch, cfdp: bool = True) -> None:
+    """Run one generated procedure with the fakes in place of COSMOS."""
+    bucket = types.ModuleType("openc3.utilities.bucket")
+
+    class Client:
+        def put_object(self, _bucket: str, key: str, data: bytes) -> None:
+            fake.uploads[key.rsplit("/", 1)[1]] = data
+
+    bucket.__dict__["Bucket"] = types.SimpleNamespace(get_client=Client)
+    monkeypatch.setitem(sys.modules, "openc3.script", fake.module())
+    monkeypatch.setitem(sys.modules, "openc3.utilities.bucket", bucket)
+    if cfdp:
+        client = types.ModuleType("cfdp")
+        client.__dict__["cfdp_put"] = lambda **_k: (1, {"file_status": "FILESTORE_SUCCESS"})
+        monkeypatch.setitem(sys.modules, "cfdp", client)
+    else:
+        monkeypatch.setitem(sys.modules, "cfdp", None)
+    runpy.run_path(str(TARGETS / fake.target / "procedures" / name))
+
+
+def fcs(**values: Any) -> dict[str, Any]:  # noqa: ANN401 - telemetry is any type
+    """FCS housekeeping with quiet defaults, overridden by ``values``."""
+    base = {
+        "MODE": "ENABLED",
+        "BURN_STATE": "IDLE",
+        "COMMAND_ERROR_COUNTER": 0,
+        "WHEEL_LIMIT": 596.6,
+        "WHEEL_SPEEDS_0": 10.0,
+        "WHEEL_SPEEDS_1": -20.0,
+        "WHEEL_SPEEDS_2": 5.0,
+        "LIMITS_UPDATES": 1,
+        "LIMITS_CRC": 0x1234,
+        "GAINS_UPDATES": 1,
+        "GAINS_CRC": 0x99,
+    }
+    base.update(values)
+    return {f"FCS_HK_TLM {k}": v for k, v in base.items()}
+
+
+def test_procedures_are_their_own_golden() -> None:
+    """Each committed procedure equals the generator output for the regen scenario, undated."""
+    expected = emit_procedures.render_scenario(REPO / "sim" / "scenarios" / "pair_ops.toml")
+    templates = sorted(p.name for p in emit_procedures.TEMPLATES.glob("*.py"))
+    for target in ("SAT_CHIEF", "SAT_DEPUTY"):
+        shipped = sorted(p.name for p in (TARGETS / target / "procedures").glob("*.py"))
+        assert shipped == templates, f"{target}: procedures out of step with the templates"
+    for path, text in expected.items():
+        assert path.read_text(encoding="utf-8") == text, f"{path.relative_to(REPO)} is stale"
+        assert not re.search(r"\b20\d{2}-\d{2}-\d{2}[T ]\d{2}:\d{2}", text), f"{path} is dated"
+
+
+def test_every_target_has_every_procedure_naming_itself() -> None:
+    """Each flight target ships every template, compiled, naming its own target."""
+    templates = sorted(p.name for p in emit_procedures.TEMPLATES.glob("*.py"))
+    for target in ("SAT_CHIEF", "SAT_DEPUTY"):
+        for name in templates:
+            text = (TARGETS / target / "procedures" / name).read_text(encoding="utf-8")
+            compile(text, name, "exec")
+            assert f'TARGET = "{target}"\n' in text, f"{target}/{name} names another target"
+
+
+def test_safe_mode_entry_stops_the_burn_then_disables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Entry sends BurnStopCmd while burning, then DisableCmd, and checks both took."""
+    fake = FakeCosmos("SAT_CHIEF", fcs(BURN_STATE="BURNING"))
+
+    def vehicle(packet: str, params: dict) -> None:
+        if params.get("FUNCCODE") == "BurnStopCmd":
+            fake.values["FCS_HK_TLM BURN_STATE"] = "IDLE"
+        if params.get("FUNCCODE") == "DisableCmd":
+            fake.values["FCS_HK_TLM MODE"] = "DISABLED"
+
+    fake.on_cmd = vehicle
+    run(fake, "safe_mode_entry.py", monkeypatch)
+    assert fake.sent == [
+        ("FCS_CMD", {"FUNCCODE": "BurnStopCmd"}),
+        ("FCS_CMD", {"FUNCCODE": "DisableCmd"}),
+    ]
+
+
+def test_recovery_refuses_while_a_wheel_is_at_the_trip_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recovery sends no ENABLE while a wheel is at WHEEL_LIMIT, and says how to clear it."""
+    fake = FakeCosmos("SAT_CHIEF", fcs(MODE="SAFE", WHEEL_LIMIT=100.0, WHEEL_SPEEDS_2=-100.5))
+    with pytest.raises(RuntimeError, match="fcs_table_load"):
+        run(fake, "safe_mode_recovery.py", monkeypatch)
+    assert fake.sent == []
+
+
+def test_recovery_enables_once_the_wheels_are_below_the_trip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recovery sends EnableCmd and passes when the mode reads ENABLED."""
+    fake = FakeCosmos("SAT_DEPUTY", fcs(MODE="SAFE"))
+    fake.on_cmd = lambda _p, _a: fake.values.update({"FCS_HK_TLM MODE": "ENABLED"})
+    run(fake, "safe_mode_recovery.py", monkeypatch)
+    assert fake.sent == [("FCS_CMD", {"FUNCCODE": "EnableCmd"})]
+
+
+def test_wheel_check_fails_on_a_red_wheel(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A wheel past its red limit fails the check; green wheels pass it."""
+    run(FakeCosmos("SAT_CHIEF", fcs()), "wheel_check.py", monkeypatch)
+    with pytest.raises(RuntimeError, match="red limit"):
+        run(FakeCosmos("SAT_CHIEF", fcs(WHEEL_SPEEDS_1=-600.0)), "wheel_check.py", monkeypatch)
+
+
+def test_contact_pass_resyncs_before_the_noop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The checklist resyncs the command count, then proves a NOOP lands."""
+    values = {
+        **fcs(),
+        "BSK_LINK_TRANSPONDER_STATE_TLM RECEIVER_STATE": "LOCKED",
+        "BSK_LINK_TRANSPONDER_STATE_TLM CNR_EST_DB": 16.2,
+        "GS_TCP_VCC_TLM RESYNCS": 0,
+        "GS_TCP_VCC_TLM REJECTED_TAGGED": 3,
+        "GS_TCP_VCC_TLM VCC": 7,
+        "OBC_HK_TLM COMMAND_COUNTER": 4,
+    }
+    fake = FakeCosmos("SAT_CHIEF", values)
+
+    def vehicle(packet: str, _params: dict) -> None:
+        if packet == "GS_TCP_RESYNC":
+            fake.values["GS_TCP_VCC_TLM RESYNCS"] = 1
+        if packet == "OBC_CMD":
+            fake.values["OBC_HK_TLM COMMAND_COUNTER"] = 5
+
+    fake.on_cmd = vehicle
+    run(fake, "contact_pass.py", monkeypatch)
+    assert [p for p, _ in fake.sent] == ["GS_TCP_RESYNC", "OBC_CMD"]
+
+
+def test_contact_pass_skips_the_lock_check_without_a_transponder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no transponder telemetry the checklist goes on to the resync and the NOOP."""
+    values = {
+        **fcs(),
+        "BSK_LINK_TRANSPONDER_STATE_TLM RECEIVER_STATE": None,
+        "GS_TCP_VCC_TLM RESYNCS": 2,
+        "GS_TCP_VCC_TLM REJECTED_TAGGED": 0,
+        "GS_TCP_VCC_TLM VCC": 1,
+        "OBC_HK_TLM COMMAND_COUNTER": 0,
+    }
+    fake = FakeCosmos("SAT_CHIEF", values)
+
+    def vehicle(packet: str, _params: dict) -> None:
+        if packet == "GS_TCP_RESYNC":
+            fake.values["GS_TCP_VCC_TLM RESYNCS"] = 3
+        if packet == "OBC_CMD":
+            fake.values["OBC_HK_TLM COMMAND_COUNTER"] = 1
+
+    fake.on_cmd = vehicle
+    run(fake, "contact_pass.py", monkeypatch)
+    assert [p for p, _ in fake.sent] == ["GS_TCP_RESYNC", "OBC_CMD"]
+
+
+def _tbl_values() -> dict[str, Any]:
+    return {
+        **fcs(),
+        "CFE_TBL_HK_TLM VALIDATION_COUNTER": 2,
+        "CFE_TBL_HK_TLM LAST_VAL_STATUS": 0,
+    }
+
+
+def test_table_load_uploads_the_image_the_ground_tools_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The procedure's image equals sim.fsw_tables', and it loads, validates, then activates."""
+    fake = FakeCosmos("SAT_CHIEF", _tbl_values())
+
+    def vehicle(packet: str, _params: dict) -> None:
+        if packet == "CFE_TBL_VALIDATE":
+            fake.values["CFE_TBL_HK_TLM VALIDATION_COUNTER"] = 3
+        if packet == "CFE_TBL_ACTIVATE":
+            fake.values["FCS_HK_TLM LIMITS_UPDATES"] = 2
+
+    fake.on_cmd = vehicle
+    monkeypatch.setenv("FCS_TABLE", "FCS.Limits")
+    monkeypatch.setenv("FCS_TABLE_VALUES", json.dumps({"WheelLimit": 400.0}))
+    run(fake, "fcs_table_load.py", monkeypatch)
+    values = {**LIMITS.defaults(), "WheelLimit": 400.0}
+    want = table_file("FCS.Limits", LIMITS.pack(values), "ground load")
+    assert fake.uploads == {"fcs_limits_up.tbl": want}
+    assert [p for p, _ in fake.sent] == ["CFE_TBL_LOAD", "CFE_TBL_VALIDATE", "CFE_TBL_ACTIVATE"]
+    assert fake.sent[0][1] == {"LOAD_FILENAME": "/cf/fcs_limits_up.tbl"}
+
+
+def test_a_refused_table_is_aborted_not_activated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A validation failure aborts the load and fails the procedure."""
+    fake = FakeCosmos("SAT_CHIEF", _tbl_values())
+
+    def vehicle(packet: str, _params: dict) -> None:
+        if packet == "CFE_TBL_VALIDATE":
+            fake.values["CFE_TBL_HK_TLM VALIDATION_COUNTER"] = 3
+            fake.values["CFE_TBL_HK_TLM LAST_VAL_STATUS"] = -1
+
+    fake.on_cmd = vehicle
+    monkeypatch.setenv("FCS_TABLE_VALUES", json.dumps({"WheelLimit": -1.0}))
+    with pytest.raises(RuntimeError, match="refused by the validator"):
+        run(fake, "fcs_table_load.py", monkeypatch)
+    assert [p for p, _ in fake.sent] == ["CFE_TBL_LOAD", "CFE_TBL_VALIDATE", "CFE_TBL_ABORT_LOAD"]
+
+
+def test_a_target_without_a_cfdp_route_refuses_the_upload(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only slot 0 has a COSMOS CFDP route; the deputy's procedure says so and sends nothing."""
+    fake = FakeCosmos("SAT_DEPUTY", _tbl_values())
+    with pytest.raises(RuntimeError, match="no CFDP route"):
+        run(fake, "fcs_table_load.py", monkeypatch)
+    assert fake.sent == [] and fake.uploads == {}
+
+
+def test_table_defaults_are_the_vehicles_build_defaults() -> None:
+    """The generated defaults equal the defaults the vehicle's firmware is built with."""
+    from sim.fsw_tables import scenario_defaults
+
+    scenario = REPO / "sim" / "scenarios" / "pair_ops.toml"
+    block = emit_procedures.generated_block(scenario, "chief", 0)
+    namespace: dict[str, Any] = {}
+    exec(block, namespace)
+    for name, table in namespace["TABLES"].items():
+        assert table["defaults"] == scenario_defaults(scenario, "chief")[name]

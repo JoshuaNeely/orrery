@@ -1,0 +1,56 @@
+"""Wheel speed check: each wheel against its COSMOS limits and the FCS trip point.
+
+Reads FCS_HK_TLM WHEEL_SPEEDS_n, the generated limits on them and WHEEL_LIMIT,
+prints the margin of each wheel, and names what can be done when one is past
+yellow. The vehicle has no momentum dumping yet: the options are to stop adding
+momentum (safe_mode_entry) or to move the trip point up to the rated red limit
+(fcs_table_load). Fails when a wheel is red, so a caller can stop on it.
+"""
+
+from openc3.script import get_limits, tlm  # ty: ignore[missing-module-member]
+
+TARGET = "SAT_CHIEF"
+WHEELS = 3
+
+
+def say(msg: str) -> None:
+    """Print one line to the Script Runner log."""
+    print(f"[{TARGET}] {msg}", flush=True)
+
+
+def main() -> None:
+    """Report every wheel's margin and the guidance for the worst one."""
+    trip = float(tlm(f"{TARGET} FCS_HK_TLM WHEEL_LIMIT"))
+    say(f"FCS mode {tlm(f'{TARGET} FCS_HK_TLM MODE')}, trip point {trip:.1f} rad/s")
+    worst = "GREEN"
+    for i in range(WHEELS):
+        item = f"WHEEL_SPEEDS_{i}"
+        speed = float(tlm(f"{TARGET} FCS_HK_TLM {item}"))
+        red_low, yellow_low, yellow_high, red_high = get_limits(TARGET, "FCS_HK_TLM", item)[
+            "DEFAULT"
+        ][:4]
+        if speed <= red_low or speed >= red_high:
+            state = "RED"
+        elif speed <= yellow_low or speed >= yellow_high:
+            state = "YELLOW"
+        else:
+            state = "GREEN"
+        if state == "RED" or (state == "YELLOW" and worst == "GREEN"):
+            worst = state
+        share = 100.0 * abs(speed) / trip
+        say(
+            f"wheel {i}: {speed:+8.1f} rad/s  {state:6}  {share:5.1f}% of trip, "
+            f"yellow at {yellow_high:.1f}, red at {red_high:.1f}"
+        )
+    if worst == "GREEN":
+        say("all wheels green: no action")
+        return
+    say("guidance: momentum is building on a wheel past yellow.")
+    say("  1. stop adding momentum: run safe_mode_entry (control DISABLED, no torque)")
+    say("  2. if FCS is SAFE and the wheel is below red, raise FCS.Limits WheelLimit")
+    say("     with fcs_table_load, then run safe_mode_recovery")
+    if worst == "RED":
+        raise RuntimeError("a wheel is at or past its red limit")
+
+
+main()

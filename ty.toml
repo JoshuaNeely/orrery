@@ -4,4 +4,4 @@ python = ".venv"
 extra-paths = ["stubs"]
 
 [src]
-exclude = ["cfs_mission"]
+exclude = ["cfs_mission", "cosmos_plugin/targets/*/procedures"]
