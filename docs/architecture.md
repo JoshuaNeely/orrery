@@ -122,6 +122,32 @@ FCS reports `slew complete` inside `SlewDoneDeg` and `SlewDoneRateDps`, and
 `pointing not converging` after `SlewTimeoutS` outside them. `FCS_HK_TLM`
 carries `POINTING_MODE`, `POINTING_STATE` and the accepted and refused counts.
 
+### Fault protection
+
+FCS keeps only the checks that must act on the frame that shows the fault: the
+wheel trip at `WheelLimit` (no torque on that frame) and the stall watchdog,
+which counts housekeeping beats without a sensor frame. Every other check is an
+LC rule. A scenario's `[fault_protection.<vehicle>]` table turns the rules in
+`registry/fault_protection.toml` on for that vehicle and may override a rule's
+`threshold`, `persistence` or `enabled`; the defaults are wheel overspeed,
+pointing not converging, sensor stale, and command loss (off). Such a vehicle
+also runs NASA LC: its watchpoint and actionpoint tables and SC's four RTSs are
+generated into `orrery_tables.h` and covered by the provenance stamp.
+
+Each frame FCS publishes `FCS_MON_TLM` and asks LC to sample every actionpoint
+against it. A failing actionpoint starts RTS 3 (RTS 4 for command loss), which
+sends `FCS_CMD SafeCmd`. RTS 1 (power-on) and RTS 2 (processor reset) enable
+RTS 3 and 4 and set LC active. SAFE stops FCS torque; on a vehicle with a
+`sun_safe` mode and onboard control it also hands the wheels to the controller
+in `sun_safe`, and FCS's startup event says which of the two SAFE does. The
+ground ends SAFE with `FCS_SET_POINTING` (SAFE becomes DISABLED and onboard
+control keeps the wheels) or, without a safe mode, `EnableCmd`; a fired
+actionpoint is PASSIVE until the ground re-arms it.
+
+`python -m sim.fault_protection show --scenario S --vehicle V` lists a vehicle's
+actionpoints; `build ... --set RULE.KEY=VALUE` writes LC table images for a
+ground load (`LC.LC_WDT`, `LC.LC_ADT`) through the cFE table steps above.
+
 ## Networking
 
 Services find each other by name (`world`, `link`, `render`, `fsw-0`, …). The world binds
@@ -237,7 +263,10 @@ rule with a `scale` follows the scenario where physics sets the limit: wheel
 speeds are fractions of the slowest wheel's `max_speed` (red is where FCS trips to
 SAFE) and fuel is a fraction of the loaded `fuel_mass`; a vehicle that declares
 neither takes the rule's `default`. Error and refusal counters go yellow at their
-first count.
+first count. On a vehicle with fault protection, LC housekeeping gains an
+`AP<n>_<RULE>_STATE` and `_RESULT` item per rule, coloured by the registry's
+`[actionpoint]` table; no timer requests LC housekeeping, so send `LC_SEND_HK`
+to refresh it.
 
 `scripts/regen_defs.sh [scenario ...]` writes the colours into the STATE lines
 of `<target>_tlm_def.txt` and the bounds into `<target>_tlm_limits.txt` beside it,
@@ -252,7 +281,10 @@ AOS: resyncs the ground command count, proves a NOOP, lists out-of-limits items)
 `fcs_table_load` (builds, uploads, loads, validates and activates an FCS table;
 `FCS_TABLE` and `FCS_TABLE_VALUES` in the script environment pick the table and
 fields) and `set_pointing` (sends a mode by name; `POINTING_MODE`,
-`POINTING_PARAMS` and `POINTING_WAIT_S` in the environment). `python -m sim.run_procedure SAT_CHIEF contact_pass` runs one without
+`POINTING_PARAMS` and `POINTING_WAIT_S` in the environment). `safe_mode_entry`
+sends `SafeCmd`; `safe_mode_recovery` ends SAFE and re-arms every fired
+actionpoint whose condition has cleared. `lc_control` shows, enables or disables
+actionpoints (`LC_ACTION`, `LC_RULE`) or resets LC's counters. `python -m sim.run_procedure SAT_CHIEF contact_pass` runs one without
 the browser.
 
 ## Kubernetes
