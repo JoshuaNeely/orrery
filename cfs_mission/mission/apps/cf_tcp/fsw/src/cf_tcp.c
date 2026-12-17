@@ -235,8 +235,8 @@ static void CF_TCP_DrainFrames(CF_TCP_Client_t *Client, bool Eof)
                     if (Client->RxThrottle == 1 || Client->RxThrottle % 50 == 1)
                     {
                         CFE_EVS_SendEvent(CF_TCP_PACE_INF_EID, CFE_EVS_EventType_INFORMATION,
-                                          "cfdp socket paced: %u segments to CF this frame, the "
-                                          "rest waits on the socket (paced frame %lu)",
+                                          "cfdp socket paced: %u segments to CF this wakeup, the "
+                                          "rest waits on the socket (paced wakeup %lu)",
                                           (unsigned)CF_TCP_INJECT_BUDGET,
                                           (unsigned long)Client->RxThrottle);
                     }
@@ -282,7 +282,7 @@ static void CF_TCP_ServiceRx(CF_TCP_Client_t *Client)
         }
         if (Client->RxThrottled)
         {
-            return; /* budget spent until the next frame */
+            return; /* budget spent until CF's next wakeup */
         }
         if (Eof)
         {
@@ -397,13 +397,13 @@ static int32 CF_TCP_AppInit(void)
         return Status;
     }
 
-    /* Each sensor frame renews the uplink budget, so CF sees segments only as fast as it wakes. */
-    Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(BSK_LINK_SENSOR_FRAME_TLM_MID), CF_TCP_AppData.Pipe);
+    /* Each CF wakeup renews the uplink budget, so CF sees segments only as fast as it reads them. */
+    Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(ORRERY_CF_WAKE_UP_MID), CF_TCP_AppData.Pipe);
     if (Status != CFE_SUCCESS)
     {
         CFE_EVS_SendEvent(CF_TCP_INIT_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "subscribe sensor frame (0x%04X) failed, status=%08X",
-                          (unsigned int)BSK_LINK_SENSOR_FRAME_TLM_MID, (unsigned int)Status);
+                          "subscribe CF wakeup (0x%04X) failed, status=%08X",
+                          (unsigned int)ORRERY_CF_WAKE_UP_MID, (unsigned int)Status);
         return Status;
     }
 
@@ -449,7 +449,7 @@ void CF_TCP_AppMain(void)
 
                 CFE_MSG_GetMsgId(&BufPtr->Msg, &MsgId);
                 CFE_MSG_GetSize(&BufPtr->Msg, &MsgSize);
-                if (CFE_SB_MsgIdToValue(MsgId) == BSK_LINK_SENSOR_FRAME_TLM_MID)
+                if (CFE_SB_MsgIdToValue(MsgId) == ORRERY_CF_WAKE_UP_MID)
                 {
                     CF_TCP_AppData.Client[0].RxInjected  = 0;
                     CF_TCP_AppData.Client[0].RxThrottled = false;

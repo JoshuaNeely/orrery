@@ -9,7 +9,6 @@
 #define CF_TCP_APP_H
 
 #include "cfe.h"
-#include "orrery_tables.h"
 
 /* One ground connection at a time; a second client is refused. */
 #define CF_TCP_MAX_CLIENTS      1
@@ -17,13 +16,13 @@
 /* SB receive timeout (ms), so the socket is serviced while the bus is idle. */
 #define CF_TCP_SB_TIMEOUT       100
 
-/* Inbound segments injected per sensor frame: CF reads this many from its channel
- * pipe on the frame's wakeup (orrery_tables.h), so an upload burst cannot overflow
- * the pipe; held segments wait in the socket buffer under TCP flow control. */
-#define CF_TCP_INJECT_BUDGET    ORRERY_CF_MAX_RX_PER_WAKEUP
+/* Inbound segments injected per CF wakeup: CF reads 5 PDUs from its 16-deep channel
+ * pipe per wakeup, so an upload burst cannot overflow the pipe; held segments wait in
+ * the socket buffer under TCP flow control. */
+#define CF_TCP_INJECT_BUDGET    4
 
-/* Pipe depth, and the per-MsgId limit on CF's channel 0 output: about two wakeups'
- * PDUs, leaving room for the sensor frames that renew the uplink budget. */
+/* Pipe depth, and the per-MsgId limit on CF's channel 0 output, leaving room for the
+ * CF wakeups that renew the uplink budget. */
 #define CF_TCP_PIPE_DEPTH       50
 #define CF_TCP_TX_LIMIT         46
 
@@ -44,9 +43,9 @@ typedef struct
     uint32   RxPdus;         /* well-framed segments handed to the bus        */
     uint32   RxDropCount;    /* malformed or oversized segments refused       */
     uint64   RxPartial;      /* bytes buffered mid-segment (framing record)  */
-    uint32   RxThrottle;     /* frames that held segments back: pipe pacing   */
-    uint32   RxInjected;     /* segments handed to the bus since this frame   */
-    bool     RxThrottled;    /* this frame's pipe budget is spent             */
+    uint32   RxThrottle;     /* wakeups that held segments back: pipe pacing  */
+    uint32   RxInjected;     /* segments handed to the bus since CF's wakeup  */
+    bool     RxThrottled;    /* this wakeup's pipe budget is spent            */
     uint8    Rx[CF_TCP_LEN_BYTES + CF_TCP_ID_BYTES + CF_TCP_PDU_MAX];
     uint32   RxLen;          /* bytes currently held in Rx                    */
     uint32   RxWant;         /* total bytes the open segment needs            */

@@ -6,12 +6,15 @@
 #     mid       the C macro of its MsgId (cfe_msgids.h or orrery_msgids.h)
 #     app       the app it addresses: "core" for cFE services, otherwise a
 #               registry/apps.toml name; a vehicle without that app gets no row
-#     period    simulation seconds between sends; 0 sends on every frame
-#     offset    simulation seconds of the first send
+#     period    seconds between sends; 0 sends on every frame
+#     offset    seconds of the first send
+#     clock     "sim" (default) or "host"
 #
-# tick_sch sends a row on the first frame at or past offset + k * period, at
-# most once per frame, so a period shorter than the frame step sends every
-# frame. Camera housekeeping is polled from the ground.
+# A sim row goes on the first sensor frame at or past offset + k * period in
+# simulation time, at most once per frame, so a period shorter than the frame
+# step sends every frame and a paused world sends nothing. A host row follows
+# the host clock from boot, at least 0.01 s apart: it serves a peer that keeps
+# wall time. Camera housekeeping is polled from the ground.
 
 schema_version = 1
 
@@ -71,14 +74,15 @@ app = "obc_hk"
 period = 1.0
 offset = 0.0
 
-# CF counts its timers in wakeups: emit_tables sets its ticks per second to the
-# frame rate.
+# CF's ACK, NAK and inactivity timers count wakeups at 10 per second (CF's
+# ticks_per_second) against the ground CFDP engine, which keeps wall time.
 [[entry]]
 message = "CF_WAKE_UP"
 mid = "ORRERY_CF_WAKE_UP_MID"
 app = "cf"
-period = 0.0
+period = 0.1
 offset = 0.0
+clock = "host"
 
 [[entry]]
 message = "CF_SEND_HK"

@@ -1,11 +1,12 @@
 /*
- * tick_sch: sends the TICK_SCH.Schedule messages that are due on each major frame (see
- * tick_sch_app.h). Due times are simulation milliseconds from the frame, so the schedule
- * replays identically at any pace and holds still while the world is paused.
+ * tick_sch: sends the TICK_SCH.Schedule messages that are due (see tick_sch_app.h).
+ * Simulation-clock rows take their time from the major frame, so they replay identically
+ * at any pace and hold still while the world is paused.
  */
 #include "tick_sch_app.h"
 
 #include <string.h>
+#include <time.h>
 
 #include "tick_sch_events.h"
 #include "tick_sch_version.h"
@@ -15,7 +16,8 @@ TICK_SCH_AppData_t TICK_SCH_AppData;
 /* --------------------------------------------------------------------------
  */
 
-/** Refuse a schedule row with a MsgId the bus cannot route or a period or offset past a day. */
+/** Refuse a row with a MsgId the bus cannot route, an unknown clock, or a period or offset
+ * past a day; a host-clock row needs a period of at least TICK_SCH_HOST_MIN_PERIOD_MS. */
 static int32 TICK_SCH_ValidateTable(void *TblPtr)
 {
     const TICK_SCH_ScheduleTbl_t *Tbl = (const TICK_SCH_ScheduleTbl_t *)TblPtr;
@@ -43,16 +45,37 @@ static int32 TICK_SCH_ValidateTable(void *TblPtr)
                               (unsigned long)TICK_SCH_MAX_PERIOD_MS);
             return CFE_STATUS_VALIDATION_FAILURE;
         }
+        if (Entry->Clock != TICK_SCH_CLOCK_SIM &&
+            (Entry->Clock != TICK_SCH_CLOCK_HOST || Entry->PeriodMs < TICK_SCH_HOST_MIN_PERIOD_MS))
+        {
+            CFE_EVS_SendEvent(TICK_SCH_TBL_REJECT_EID, CFE_EVS_EventType_ERROR,
+                              "schedule refused: row %lu clock %lu with period %lu ms (host rows need %u ms)",
+                              (unsigned long)Row, (unsigned long)Entry->Clock, (unsigned long)Entry->PeriodMs,
+                              (unsigned int)TICK_SCH_HOST_MIN_PERIOD_MS);
+            return CFE_STATUS_VALIDATION_FAILURE;
+        }
     }
     return CFE_SUCCESS;
 }
 
-/** Forget what each row last sent; the next frame sends every row that is due. */
+/** Host monotonic time [ms]. */
+static uint64 TICK_SCH_HostMs(void)
+{
+    struct timespec Now;
+
+    clock_gettime(CLOCK_MONOTONIC, &Now);
+    return (uint64)Now.tv_sec * 1000u + (uint64)Now.tv_nsec / 1000000u;
+}
+
+/** Forget what each simulation-clock row last sent; the next frame sends every row that is due. */
 static void TICK_SCH_Restart(void)
 {
     for (uint32 Row = 0; Row < TICK_SCH_MAX_ENTRIES; ++Row)
     {
-        TICK_SCH_AppData.LastSlot[Row] = -1;
+        if (TICK_SCH_AppData.Schedule.Entries[Row].Clock == TICK_SCH_CLOCK_SIM)
+        {
+            TICK_SCH_AppData.LastSlot[Row] = -1;
+        }
     }
     TICK_SCH_AppData.Started = false;
 }
@@ -63,6 +86,7 @@ static void TICK_SCH_Install(const TICK_SCH_ScheduleTbl_t *Tbl)
     uint8 Active = 0;
 
     memcpy(&TICK_SCH_AppData.Schedule, Tbl, sizeof(TICK_SCH_AppData.Schedule));
+    TICK_SCH_AppData.HasHostRows = false;
     memset(TICK_SCH_AppData.Messages, 0, sizeof(TICK_SCH_AppData.Messages));
     memset(TICK_SCH_AppData.SendErrorReported, 0, sizeof(TICK_SCH_AppData.SendErrorReported));
     for (uint32 Row = 0; Row < TICK_SCH_MAX_ENTRIES; ++Row)
@@ -76,8 +100,14 @@ static void TICK_SCH_Install(const TICK_SCH_ScheduleTbl_t *Tbl)
         CFE_MSG_Init(CFE_MSG_PTR(TICK_SCH_AppData.Messages[Row]), CFE_SB_ValueToMsgId(Entry->MsgId),
                      sizeof(TICK_SCH_AppData.Messages[Row]));
         CFE_MSG_SetFcnCode(CFE_MSG_PTR(TICK_SCH_AppData.Messages[Row]), 0);
+        TICK_SCH_AppData.HasHostRows |= Entry->Clock == TICK_SCH_CLOCK_HOST;
         Active++;
     }
+    for (uint32 Row = 0; Row < TICK_SCH_MAX_ENTRIES; ++Row)
+    {
+        TICK_SCH_AppData.LastSlot[Row] = -1;
+    }
+    TICK_SCH_AppData.HostEpochMs                 = TICK_SCH_HostMs();
     TICK_SCH_AppData.HkTlm.Payload.ActiveEntries = Active;
     TICK_SCH_Restart();
 }
@@ -110,35 +140,16 @@ static void TICK_SCH_ManageTable(bool Boot)
 /* --------------------------------------------------------------------------
  */
 
-/** Run one major frame: send every row that is due at this frame's sim time. */
-static void TICK_SCH_MajorFrame(const BskSensorFrame_Payload_t *Frame)
+/** Send every row on \p Clock that is due at \p NowMs. */
+static void TICK_SCH_SendDue(uint32 Clock, uint64 NowMs)
 {
-    uint64 NowMs;
-
-    if (!(Frame->SimTimeS >= 0.0 && Frame->SimTimeS < (double)UINT32_MAX))
-    {
-        return;
-    }
-    NowMs = (uint64)(Frame->SimTimeS * 1000.0 + 0.5);
-
-    TICK_SCH_ManageTable(false);
-    if (TICK_SCH_AppData.Started && NowMs < TICK_SCH_AppData.LastSimTimeMs)
-    {
-        TICK_SCH_Restart();
-        TICK_SCH_AppData.HkTlm.Payload.Restarts++;
-        CFE_EVS_SendEvent(TICK_SCH_RESTART_INF_EID, CFE_EVS_EventType_INFORMATION,
-                          "sim time stepped back to %.3f s: schedule restarted", Frame->SimTimeS);
-    }
-    TICK_SCH_AppData.Started       = true;
-    TICK_SCH_AppData.LastSimTimeMs = NowMs;
-
     for (uint32 Row = 0; Row < TICK_SCH_MAX_ENTRIES; ++Row)
     {
         const TICK_SCH_Entry_t *Entry = &TICK_SCH_AppData.Schedule.Entries[Row];
         int64                   Slot;
         CFE_Status_t            Status;
 
-        if (Entry->MsgId == 0 || NowMs < Entry->OffsetMs)
+        if (Entry->MsgId == 0 || Entry->Clock != Clock || NowMs < Entry->OffsetMs)
         {
             continue;
         }
@@ -169,6 +180,31 @@ static void TICK_SCH_MajorFrame(const BskSensorFrame_Payload_t *Frame)
             }
         }
     }
+}
+
+/** Run one major frame: send every row that is due at this frame's sim time. */
+static void TICK_SCH_MajorFrame(const BskSensorFrame_Payload_t *Frame)
+{
+    uint64 NowMs;
+
+    if (!(Frame->SimTimeS >= 0.0 && Frame->SimTimeS < (double)UINT32_MAX))
+    {
+        return;
+    }
+    NowMs = (uint64)(Frame->SimTimeS * 1000.0 + 0.5);
+
+    TICK_SCH_ManageTable(false);
+    if (TICK_SCH_AppData.Started && NowMs < TICK_SCH_AppData.LastSimTimeMs)
+    {
+        TICK_SCH_Restart();
+        TICK_SCH_AppData.HkTlm.Payload.Restarts++;
+        CFE_EVS_SendEvent(TICK_SCH_RESTART_INF_EID, CFE_EVS_EventType_INFORMATION,
+                          "sim time stepped back to %.3f s: schedule restarted", Frame->SimTimeS);
+    }
+    TICK_SCH_AppData.Started       = true;
+    TICK_SCH_AppData.LastSimTimeMs = NowMs;
+
+    TICK_SCH_SendDue(TICK_SCH_CLOCK_SIM, NowMs);
 
     TICK_SCH_AppData.HkTlm.Payload.MajorFrames++;
     TICK_SCH_AppData.HkTlm.Payload.LastSimTimeS = Frame->SimTimeS;
@@ -287,7 +323,7 @@ static int32 TICK_SCH_AppInit(void)
     TICK_SCH_ManageTable(true);
 
     CFE_EVS_SendEvent(TICK_SCH_INIT_INF_EID, CFE_EVS_EventType_INFORMATION,
-                      "tick_sch %d.%d.%d initialized: %u messages, sent on sensor frames in sim time",
+                      "tick_sch %d.%d.%d initialized: %u messages, sim-clock rows sent on sensor frames",
                       TICK_SCH_APP_VERSION, TICK_SCH_APP_REV_MAJOR, TICK_SCH_APP_REV_MINOR,
                       (unsigned int)TICK_SCH_AppData.HkTlm.Payload.ActiveEntries);
     return CFE_SUCCESS;
@@ -309,7 +345,17 @@ void TICK_SCH_AppMain(void)
         CFE_SB_MsgId_t MsgId = CFE_SB_INVALID_MSG_ID;
         size_t         Size  = 0;
 
-        Status = CFE_SB_ReceiveBuffer(&BufPtr, TICK_SCH_AppData.Pipe, CFE_SB_PEND_FOREVER);
+        Status = CFE_SB_ReceiveBuffer(&BufPtr, TICK_SCH_AppData.Pipe,
+                                      TICK_SCH_AppData.HasHostRows ? (int32)TICK_SCH_HOST_MIN_PERIOD_MS
+                                                                   : CFE_SB_PEND_FOREVER);
+        if (TICK_SCH_AppData.HasHostRows)
+        {
+            TICK_SCH_SendDue(TICK_SCH_CLOCK_HOST, TICK_SCH_HostMs() - TICK_SCH_AppData.HostEpochMs);
+        }
+        if (Status == CFE_SB_TIME_OUT)
+        {
+            continue;
+        }
         if (Status != CFE_SUCCESS)
         {
             CFE_ES_WriteToSysLog("TICK_SCH exit: pipe read failed (%ld)\n", (long)Status);

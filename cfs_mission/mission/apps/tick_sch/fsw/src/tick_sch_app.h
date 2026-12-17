@@ -1,7 +1,7 @@
 /*
  * tick_sch: the onboard scheduler. Each sensor frame bsk_link publishes is one major frame;
- * on it tick_sch sends every TICK_SCH.Schedule message that is due in simulation time.
- * Nothing here reads the host clock, so a paused world sends nothing.
+ * on it tick_sch sends every simulation-clock row of TICK_SCH.Schedule that is due, so a
+ * paused world sends none of them. Host-clock rows are polled between messages.
  *
  * Commands: TICK_SCH_CMD (FC 0 NOOP, FC 1 RESET_COUNTERS), TICK_SCH_SEND_HK.
  */
@@ -53,6 +53,9 @@ typedef struct
 
     uint64 LastSimTimeMs;
     bool   Started; /* a major frame has run since boot, a restart or a new table */
+
+    uint64 HostEpochMs; /* host monotonic time the schedule went into force */
+    bool   HasHostRows;
 
     TICK_SCH_HkTlm_t HkTlm;
 } TICK_SCH_AppData_t;

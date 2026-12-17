@@ -91,15 +91,17 @@ World frames and MET convert exactly; wall time converts to neither.
 
 Periodic onboard work follows MET. `tick_sch` sends each request in
 `registry/schedule.toml` when a sensor frame's sim time reaches its slot;
-`bsk_link` sends SC's wakeup and `fcs` LC's actionpoint sample on every frame;
-CF ticks once per frame, so its ACK, NAK and inactivity timers count sim
-seconds. A paused world sends no frames, so housekeeping, FCS's sensor-stall
-watchdog, LC persistence, SC sequences and CF timers all stop with it.
+`bsk_link` sends SC's wakeup and `fcs` LC's actionpoint sample on every frame.
+A paused world sends no frames, so housekeeping, FCS's sensor-stall watchdog,
+LC persistence and SC sequences all stop with it.
 
-Host time drives socket polling and software-bus receive timeouts in
+CF's wakeup is the one host-clock row: CF's ACK, NAK and inactivity timers
+count wakeups against the ground CFDP engine, which keeps wall time, so a file
+transfer runs at wall pace whether the world is paused, paced or unpaced.
+Host time also drives socket polling and software-bus receive timeouts in
 `bsk_link`, `gs_tcp` and `cf_tcp`, ES's background task, EVS's flood squelch
 (an app's event burst budget refills per host second) and the TCP connections
-themselves. None of them moves MET or sends a scheduled request.
+themselves. None of them moves MET.
 
 Schedule on world frames, which the ground and the ATS share. Uploading and
 activating an ATS table takes a variable number of frames, so stamp entries a
