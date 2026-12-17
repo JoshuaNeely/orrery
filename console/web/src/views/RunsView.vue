@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { api } from '@/api/client'
 import type { FlightRecord } from '@/api/types'
 import { formatDuration, formatTime, secondsBetween, statusLabel, statusTone } from '@/components/run/status'
+import { gradeLabel, gradeTone } from '@/components/run/grade'
 import { isActive, useRunsStore } from '@/stores/runs'
 import { useToasts } from '@/stores/toasts'
 
@@ -74,7 +75,10 @@ function flightStem(name: string): string {
               <span v-if="r.cameras.length" class="badge badge-teal"><Camera />{{ r.cameras.length }}</span>
             </td>
             <td class="small">
-              <span v-if="r.flight?.verdict" :class="r.flight.verdict === 'ok' ? 'ok' : 'bad'">{{ r.flight.verdict }}</span>
+              <span v-if="r.flight?.run_status" :class="r.flight.run_status === 'ok' ? 'ok' : 'bad'">{{ r.flight.run_status }}</span>
+              <span v-if="gradeLabel(r.flight?.grade)" class="badge" :class="gradeTone(r.flight?.grade?.passed)">
+                grade {{ gradeLabel(r.flight?.grade) }}
+              </span>
               <span v-else-if="r.error" class="bad">{{ r.error }}</span>
             </td>
           </tr>
@@ -93,7 +97,8 @@ function flightStem(name: string): string {
           <tr>
             <th>Scenario</th>
             <th>Finished</th>
-            <th>Verdict</th>
+            <th>Run status</th>
+            <th>Grade</th>
             <th>Stored frames</th>
           </tr>
         </thead>
@@ -102,8 +107,14 @@ function flightStem(name: string): string {
             <td class="mono strong">{{ flightStem(f.name) }}</td>
             <td class="muted">{{ flightTime(f.name) }}</td>
             <td>
-              <span v-if="f.flight?.verdict" class="badge" :class="f.flight.verdict === 'ok' ? 'badge-success' : 'badge-danger'">
-                {{ f.flight.verdict }}
+              <span v-if="f.flight?.run_status" class="badge" :class="f.flight.run_status === 'ok' ? 'badge-success' : 'badge-danger'">
+                {{ f.flight.run_status }}
+              </span>
+              <span v-else class="faint">—</span>
+            </td>
+            <td>
+              <span v-if="gradeLabel(f.flight?.grade)" class="badge" :class="gradeTone(f.flight?.grade?.passed)">
+                {{ gradeLabel(f.flight?.grade) }}
               </span>
               <span v-else class="faint">—</span>
             </td>

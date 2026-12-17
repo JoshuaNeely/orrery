@@ -1,6 +1,7 @@
 import type {
   EditOp,
   FirmwarePlan,
+  FlightGrade,
   FlightRecord,
   FrameIndex,
   InstructorCommand,
@@ -178,6 +179,7 @@ export const api = {
     request<FrameIndex>('GET', `/api/flights/${enc(name)}/frames${lastQuery(last)}`),
   flightFrameUrl: (name: string, frame: string) => `/api/flights/${enc(name)}/frames/${frame}`,
   flightLog: (name: string) => request<{ text: string }>('GET', `/api/flights/${enc(name)}/log`),
+  flightGrade: (name: string) => request<FlightGrade>('GET', `/api/flights/${enc(name)}/grade`),
 
   system: () => request<SystemFacts>('GET', '/api/system'),
   reset: () => request<{ exit_code: number; output: string }>('POST', '/api/system/reset'),

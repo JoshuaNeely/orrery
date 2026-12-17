@@ -6,6 +6,7 @@ import { api } from '@/api/client'
 import type { FlightRecord, Frame, FrameIndex, LogLine } from '@/api/types'
 import CameraGrid, { type CameraTile } from '@/components/run/CameraGrid.vue'
 import FrameViewer from '@/components/run/FrameViewer.vue'
+import GradePanel from '@/components/run/GradePanel.vue'
 import LogView from '@/components/run/LogView.vue'
 
 const props = defineProps<{ name: string }>()
@@ -63,7 +64,7 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
           <p>
             Flight record kept by the control service.
             <template v-if="record?.flight">
-              Verdict <strong>{{ record.flight.verdict }}</strong>, {{ record.flight.declared_duration || '?' }} s declared.
+              Run status <strong>{{ record.flight.run_status }}</strong>, {{ record.flight.declared_duration || '?' }} s declared.
             </template>
             Frames here are the onboard store, every frame the camera recorded.
           </p>
@@ -75,6 +76,7 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
     <div v-else-if="!index" class="empty"><LoaderCircle class="spin" />Loading…</div>
     <div v-else class="columns">
       <section>
+        <GradePanel :flight="name" />
         <div class="panel-title">Cameras</div>
         <CameraGrid v-if="tiles.length" :cameras="tiles" :url-for="urlFor" @open="openCamera" />
         <p v-else class="faint">This flight recorded no frames.</p>

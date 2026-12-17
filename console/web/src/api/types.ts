@@ -175,8 +175,43 @@ export interface RunTimeline {
   scheduled: ScheduledEvent[]
 }
 
+/** One objective's result in a flight's grade. */
+export interface ObjectiveResult {
+  id: string
+  description: string
+  kind: string
+  vehicle: string
+  required: boolean
+  weight: number
+  status: 'met' | 'missed' | 'no data'
+  measured: number | null
+  unit: string
+  target: string
+  /** Simulated seconds from the start of the run when the result was decided. */
+  decided_s: number | null
+  evidence: string[]
+}
+
+/** The counts a run or flight list shows; `passed` is null for a scenario with no objectives. */
+export interface GradeSummary {
+  met: number
+  total: number
+  score: number | null
+  passed: boolean | null
+}
+
+/** A flight graded against its scenario's `[[objectives]]`. */
+export interface FlightGrade extends GradeSummary {
+  objectives: ObjectiveResult[]
+  error?: string
+  source?: 'stored' | 'graded'
+  matches_stored?: boolean | null
+}
+
 export interface FlightSummary {
-  verdict?: string
+  /** How the run ended (`ok`, `failed`, `stalled`); not a grade. */
+  run_status?: string
+  grade?: GradeSummary
   healthy?: boolean | null
   exit_code?: number | null
   finished_utc?: string

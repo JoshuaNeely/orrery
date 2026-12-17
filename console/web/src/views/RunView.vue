@@ -12,6 +12,8 @@ import PhaseStepper from '@/components/run/PhaseStepper.vue'
 import LinkModes from '@/components/run/LinkModes.vue'
 import EventTimeline from '@/components/run/EventTimeline.vue'
 import InstructorPanel from '@/components/run/InstructorPanel.vue'
+import GradePanel from '@/components/run/GradePanel.vue'
+import { flightName } from '@/components/run/grade'
 import {
   currentPace,
   estimateSimSeconds,
@@ -150,6 +152,7 @@ watch(
 )
 
 const active = computed(() => (run.value ? isActive(run.value.status) : false))
+const flight = computed(() => flightName(run.value?.flight_dir))
 
 /** The launch-time firmware plan, or one built from live build states for runs started without one. */
 const firmware = computed<FirmwarePlan | null>(() => {
@@ -329,8 +332,8 @@ async function showSnapshot(): Promise<void> {
         <EventTimeline v-if="run.phases.flying || timeline.events.length" :timeline="timeline" />
         <p v-if="run.error" class="run-error"><CircleAlert />{{ run.error }}</p>
         <div v-if="!active" class="result">
-          <span v-if="run.flight?.verdict" class="badge" :class="run.flight.verdict === 'ok' ? 'badge-success' : 'badge-danger'">
-            verdict {{ run.flight.verdict }}
+          <span v-if="run.flight?.run_status" class="badge" :class="run.flight.run_status === 'ok' ? 'badge-success' : 'badge-danger'">
+            run status {{ run.flight.run_status }}
           </span>
           <span v-if="run.flight?.healthy !== undefined && run.flight?.healthy !== null" class="badge" :class="run.flight.healthy ? 'badge-success' : 'badge-warning'">
             lockstep {{ run.flight.healthy ? 'healthy' : 'unhealthy' }}
@@ -338,6 +341,7 @@ async function showSnapshot(): Promise<void> {
           <span v-if="run.exit_code !== null" class="badge mono">exit {{ run.exit_code }}</span>
           <span v-if="run.flight_dir" class="faint mono dir" :title="run.flight_dir"><FolderOpen />{{ run.flight_dir }}</span>
         </div>
+        <GradePanel v-if="!active && flight" :flight="flight" />
       </section>
 
       <div class="columns">
