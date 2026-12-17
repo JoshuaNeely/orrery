@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from codegen import emit_limits
 from codegen.eds2cosmos import (
     TRUTH_CONTACT_CONTAINER,
     TRUTH_CONTAINER,
@@ -24,7 +25,10 @@ from codegen.eds_model import Eds, Packet
 REPO = Path(__file__).resolve().parent.parent
 CFS = REPO / "cfs_mission" / "cFS"
 MISSION_DEFS = REPO / "cfs_mission" / "mission" / "orrery_defs" / "eds"
-TARGETS = REPO / "cosmos_plugin" / "targets"
+PLUGIN = REPO / "cosmos_plugin"
+TARGETS = PLUGIN / "targets"
+#: The scenario scripts/regen_defs.sh generates the shipped plugin from.
+REGEN_SCENARIO = REPO / "sim" / "scenarios" / "pair_ops.toml"
 C_TABLE = REPO / "cfs_mission/mission/apps/gs_tcp/fsw/src/rs_mid_table.h"
 INC = REPO / "cfs_mission/mission/orrery_defs/inc"
 
@@ -61,9 +65,19 @@ def test_flight_defs_are_their_own_golden(eds: Eds, packets: list[Packet]) -> No
         assert sorted(on_disk) == [
             f"{target.lower()}_cmd_def.txt",
             f"{target.lower()}_tlm_def.txt",
+            f"{target.lower()}_tlm_limits.txt",
         ], f"{target}: unexpected files in cmd_tlm"
         assert on_disk[f"{target.lower()}_cmd_def.txt"] == cmd_text
         assert on_disk[f"{target.lower()}_tlm_def.txt"] == tlm_text
+
+
+def test_limits_are_their_own_golden() -> None:
+    """Each committed limits file equals the generator output for the regen scenario."""
+    expected = emit_limits.render_scenario(REGEN_SCENARIO)
+    for target in FLIGHT_TARGETS:
+        assert emit_limits.limits_file(PLUGIN, target) in expected, f"{target}: no limits emitted"
+    for path, text in expected.items():
+        assert path.read_text(encoding="utf-8") == text, f"{path.relative_to(REPO)} is stale"
 
 
 def test_truth_defs_are_their_own_golden(eds: Eds) -> None:

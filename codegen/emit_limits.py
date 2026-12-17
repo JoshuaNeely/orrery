@@ -1,0 +1,226 @@
+"""Generate each vehicle's COSMOS limits from registry/limits.toml and its scenario.
+
+Writes `cmd_tlm/<target>_tlm_limits.txt` beside the target's generated defs. The
+name sorts after `<target>_tlm_def.txt`, which COSMOS must load first. A limit
+names only items that exist in those defs. State colours are not written here:
+`codegen/eds2cosmos` emits them on the STATE lines (`state_colors`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import sys
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from codegen.emit_screens import PLUGIN, REPO, DefItems, read_tlm_packets
+from sim.fleet import sat_target
+
+REGISTRY = REPO / "registry" / "limits.toml"
+COLORS = ("GREEN", "YELLOW", "RED")
+SCALES = ("wheel_max_speed", "fuel_mass")
+
+#: (packet, item) -> {state name: colour}
+StateColors = Mapping[tuple[str, str], Mapping[str, str]]
+Bounds = tuple[float, float, float, float]
+
+
+class LimitsError(ValueError):
+    """Raised for a malformed registry row or a limit naming missing telemetry."""
+
+
+@dataclass(frozen=True)
+class LimitRule:
+    """One `[[limit]]` row: items of one packet and where their bounds come from."""
+
+    packet: str
+    items: tuple[str, ...]
+    default: Bounds
+    scale: str | None = None
+    fraction: Bounds | None = None
+
+
+@dataclass(frozen=True)
+class Limit:
+    """One item's resolved bounds and the source they came from."""
+
+    packet: str
+    item: str
+    bounds: Bounds
+    source: str
+
+
+def _bounds(raw: object, where: str) -> Bounds:
+    if not isinstance(raw, list) or len(raw) != 4:
+        raise LimitsError(
+            f"{where}: needs four numbers [red_low, yellow_low, yellow_high, red_high]"
+        )
+    values = tuple(float(v) for v in raw)
+    if list(values) != sorted(values):
+        raise LimitsError(f"{where}: bounds must not decrease, got {list(values)}")
+    return values[0], values[1], values[2], values[3]
+
+
+def load_registry(path: Path = REGISTRY) -> tuple[StateColors, list[LimitRule]]:
+    """Return the registry's state colours and limit rules; raises LimitsError."""
+    doc = tomllib.loads(path.read_text(encoding="utf-8"))
+    colors: dict[tuple[str, str], dict[str, str]] = {}
+    for row in doc.get("state", []):
+        key = (str(row["packet"]), str(row["item"]))
+        table = {str(k): str(v).upper() for k, v in dict(row["colors"]).items()}
+        bad = sorted(c for c in table.values() if c not in COLORS)
+        if bad:
+            raise LimitsError(f"{key}: colours must be one of {COLORS}, got {bad}")
+        if key in colors:
+            raise LimitsError(f"{key}: two [[state]] rows")
+        colors[key] = table
+    rules: list[LimitRule] = []
+    for row in doc.get("limit", []):
+        where = f"{row.get('packet')} {row.get('items')}"
+        scale = row.get("scale")
+        if scale is not None and scale not in SCALES:
+            raise LimitsError(f"{where}: scale must be one of {SCALES}, got {scale!r}")
+        if (scale is None) != ("fraction" not in row):
+            raise LimitsError(f"{where}: scale and fraction go together")
+        rules.append(
+            LimitRule(
+                packet=str(row["packet"]),
+                items=tuple(str(i) for i in row["items"]),
+                default=_bounds(row["default"], where),
+                scale=scale,
+                fraction=_bounds(row["fraction"], where) if scale else None,
+            )
+        )
+    return colors, rules
+
+
+@functools.cache
+def state_colors() -> StateColors:
+    """The registry's state colours, for codegen/eds2cosmos."""
+    return load_registry()[0]
+
+
+def scenario_scales(craft: Mapping[str, Any]) -> dict[str, float]:
+    """The physical scales one `[[spacecraft]]` block declares, by scale name."""
+    scales: dict[str, float] = {}
+    speeds: list[float] = []
+    fuel = 0.0
+    tanks = 0
+    for effector in craft.get("effectors", []):
+        if not isinstance(effector, Mapping):
+            continue
+        if effector.get("type") == "reactionWheels":
+            speeds += [
+                float(w["max_speed"]) for w in effector.get("wheels", []) if "max_speed" in w
+            ]
+        tank = effector.get("fuel_tank")
+        if isinstance(tank, Mapping) and "fuel_mass" in tank:
+            fuel += float(tank["fuel_mass"])
+            tanks += 1
+    if speeds:
+        scales["wheel_max_speed"] = min(speeds)
+    if tanks:
+        scales["fuel_mass"] = fuel
+    return scales
+
+
+def resolve(rules: list[LimitRule], scales: Mapping[str, float]) -> list[Limit]:
+    """Each rule's items with bounds: scaled where the vehicle declares the scale."""
+    out: list[Limit] = []
+    for rule in rules:
+        if rule.scale and rule.fraction and rule.scale in scales:
+            value = scales[rule.scale]
+            bounds = tuple(round(f * value, 3) for f in rule.fraction)
+            source = f"{rule.scale} {value:g}"
+        else:
+            bounds, source = rule.default, "registry default"
+        for item in rule.items:
+            out.append(
+                Limit(rule.packet, item, (bounds[0], bounds[1], bounds[2], bounds[3]), source)
+            )
+    return out
+
+
+def _num(value: float) -> str:
+    """A bound as COSMOS reads it: integers bare, never an exponent."""
+    return str(int(value)) if value.is_integer() else repr(value)
+
+
+def limits_text(
+    target: str, vehicle: str, scenario: Path, limits: list[Limit], defs: dict[str, DefItems]
+) -> str:
+    """Render one target's limits file; raises LimitsError on a missing packet or item."""
+    for limit in limits:
+        packet = defs.get(limit.packet)
+        if packet is None or limit.item not in packet.items:
+            raise LimitsError(
+                f"{vehicle}: limit on {limit.packet} {limit.item}, absent from {target}'s defs"
+            )
+    lines = [
+        "# GENERATED by codegen/emit_limits.py - do not edit: regen_defs.sh rewrites this.",
+        f"# {vehicle}: registry/limits.toml with the scales of {scenario.as_posix()}.",
+        "# Loads after the tlm defs; a `bounds:` comment names where the values came from.",
+    ]
+    current, source = None, None
+    for limit in sorted(limits, key=lambda x: (x.packet, x.item)):
+        if limit.packet != current:
+            current, source = limit.packet, None
+            lines += ["", f"SELECT_TELEMETRY {target} {limit.packet}"]
+        if limit.source != source:
+            source = limit.source
+            lines.append(f"  # bounds: {source}")
+        rl, yl, yh, rh = (_num(v) for v in limit.bounds)
+        lines.append(f"  SELECT_ITEM {limit.item}")
+        lines.append(f"    LIMITS DEFAULT 1 ENABLED {rl} {yl} {yh} {rh}")
+    return "\n".join(lines) + "\n"
+
+
+def limits_file(plugin: Path, target: str) -> Path:
+    """Where a target's generated limits live."""
+    return plugin / "targets" / target / "cmd_tlm" / f"{target.lower()}_tlm_limits.txt"
+
+
+def render_scenario(
+    scenario: Path, plugin: Path = PLUGIN, registry: Path = REGISTRY
+) -> dict[Path, str]:
+    """Return {limits file: text} for every spacecraft of a scenario."""
+    doc = tomllib.loads(scenario.read_text(encoding="utf-8"))
+    _colors, rules = load_registry(registry)
+    full = scenario.resolve()
+    shown = full.relative_to(REPO) if full.is_relative_to(REPO) else scenario
+    out: dict[Path, str] = {}
+    for craft in doc.get("spacecraft", []):
+        vehicle = str(craft.get("name"))
+        target = sat_target(vehicle)
+        defs_dir = plugin / "targets" / target / "cmd_tlm"
+        if not defs_dir.is_dir():
+            raise LimitsError(f"{vehicle}: no generated defs at {defs_dir}; run regen_defs.sh")
+        limits = resolve(rules, scenario_scales(craft))
+        text = limits_text(target, vehicle, shown, limits, read_tlm_packets(defs_dir))
+        out[limits_file(plugin, target)] = text
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry: write the scenario's limits files beside its generated defs."""
+    ap = argparse.ArgumentParser(prog="emit_limits", description=__doc__.splitlines()[0])
+    ap.add_argument("--scenario", type=Path, required=True)
+    ap.add_argument("--plugin", type=Path, default=PLUGIN)
+    args = ap.parse_args(argv)
+    try:
+        files = render_scenario(args.scenario, plugin=args.plugin)
+    except (LimitsError, FileNotFoundError) as exc:
+        print(f"emit_limits: {exc}", file=sys.stderr)
+        return 1
+    for path, text in files.items():
+        path.write_text(text, encoding="utf-8")
+        print(f"wrote {path.relative_to(REPO) if path.is_relative_to(REPO) else path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

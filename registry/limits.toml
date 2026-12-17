@@ -1,0 +1,167 @@
+# orrery COSMOS limits: yellow and red bounds for SAT_<NAME> telemetry, read by
+# codegen/emit_limits.py. The generated files live beside each target's defs;
+# docs/architecture.md "Limits" says how to change them.
+#
+#   [[state]]   colours for an enumerated item; every state of the item is named.
+#               codegen/eds2cosmos writes them as STATE ... GREEN/YELLOW/RED.
+#   [[limit]]   numeric bounds [red_low, yellow_low, yellow_high, red_high] for
+#               each listed item, written as LIMITS DEFAULT lines per vehicle.
+#               COSMOS shows green only strictly between the yellow bounds, and
+#               red at or beyond a red bound: a counter is yellow from 1 with
+#               yellow_high = 0.5.
+#     default   the bounds when the scenario gives no physical scale
+#     scale     a scenario quantity the bounds follow: "wheel_max_speed" (the
+#               slowest declared wheel [rad/s]) or "fuel_mass" (fuel loaded in
+#               the vehicle's tanks [kg])
+#     fraction  bounds as fractions of `scale`, used when the vehicle declares it
+
+schema_version = 1
+
+# --- states ------------------------------------------------------------------
+
+[[state]]
+packet = "FCS_HK_TLM"
+item = "MODE"
+colors = { DISABLED = "YELLOW", ENABLED = "GREEN", SAFE = "RED" }
+
+[[state]]
+packet = "OBC_HK_TLM"
+item = "FCS_MODE"
+colors = { DISABLED = "YELLOW", ENABLED = "GREEN", SAFE = "RED" }
+
+[[state]]
+packet = "OBC_HK_TLM"
+item = "EQUIPMENT_STATUS"
+colors = { NO_MANIFEST = "YELLOW", MATCHED = "GREEN", SILENT = "YELLOW", DENIED = "RED", STALE = "YELLOW" }
+
+[[state]]
+packet = "BSK_LINK_TRANSPONDER_STATE_TLM"
+item = "CARRIER_LOCK"
+colors = { "NO LOCK" = "YELLOW", LOCKED = "GREEN" }
+
+[[state]]
+packet = "BSK_LINK_TRANSPONDER_STATE_TLM"
+item = "RECEIVER_STATE"
+colors = { "NO SIGNAL" = "YELLOW", ACQUIRING = "YELLOW", LOCKED = "GREEN" }
+
+# --- wheels --------------------------------------------------------------------
+# Red is the FCS trip point (sim.fsw_tables.WHEEL_LIMIT_FRACTION of the slowest
+# wheel); yellow leaves the operator room to act before the trip.
+
+[[limit]]
+packet = "FCS_HK_TLM"
+items = ["WHEEL_SPEEDS_0", "WHEEL_SPEEDS_1", "WHEEL_SPEEDS_2"]
+scale = "wheel_max_speed"
+fraction = [-0.95, -0.80, 0.80, 0.95]
+default = [-596.6, -502.4, 502.4, 596.6]
+
+[[limit]]
+packet = "OBC_HK_TLM"
+items = ["WHEEL_SPEEDS_0", "WHEEL_SPEEDS_1", "WHEEL_SPEEDS_2"]
+scale = "wheel_max_speed"
+fraction = [-0.95, -0.80, 0.80, 0.95]
+default = [-596.6, -502.4, 502.4, 596.6]
+
+[[limit]]
+packet = "BSK_LINK_ONBOARD_STATE_TLM"
+items = ["WHEEL_SPEEDS_0", "WHEEL_SPEEDS_1", "WHEEL_SPEEDS_2"]
+scale = "wheel_max_speed"
+fraction = [-0.95, -0.80, 0.80, 0.95]
+default = [-596.6, -502.4, 502.4, 596.6]
+
+# --- power, propellant and temperature ------------------------------------------
+
+[[limit]]
+packet = "BSK_LINK_POWER_STATE_TLM"
+items = ["BATTERY_LEVEL_FRAC"]
+default = [0.15, 0.30, 1.001, 1.01]
+
+[[limit]]
+packet = "BSK_LINK_FUEL_STATE_TLM"
+items = ["FUEL_REMAINING_KG"]
+scale = "fuel_mass"
+fraction = [0.05, 0.20, 1.001, 1.01]
+default = [0.1, 0.5, 1000.0, 1001.0]
+
+# A starved tick is a burn the tank could not feed.
+[[limit]]
+packet = "BSK_LINK_FUEL_STATE_TLM"
+items = ["TICKS_STARVED"]
+default = [-1.0, -1.0, 0.5, 0.5]
+
+[[limit]]
+packet = "BSK_LINK_FUEL_STATE_TLM"
+items = ["TICKS_THROTTLED"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+[[limit]]
+packet = "BSK_LINK_THERMAL_STATE_TLM"
+items = ["TEMP_C"]
+default = [-30.0, -10.0, 45.0, 60.0]
+
+# --- data freshness ----------------------------------------------------------------
+# Ages in world ticks; red is past the FCS.Limits OnboardMaxAge default.
+
+[[limit]]
+packet = "OBC_HK_TLM"
+items = ["AGE_SENSOR_TICKS", "AGE_ONBOARD_TICKS"]
+default = [-1.0, -1.0, 2.5, 5.5]
+
+# --- error and refusal counters: any count is yellow ----------------------------
+
+[[limit]]
+packet = "FCS_HK_TLM"
+items = [
+    "COMMAND_ERROR_COUNTER",
+    "SENSOR_FRAMES_BAD_LEN",
+    "BURN_COMMANDS_REFUSED",
+    "TABLE_REJECTS",
+]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+[[limit]]
+packet = "OBC_HK_TLM"
+items = ["COMMAND_ERROR_COUNTER"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+# A command dropped out of contact leaves the counts apart: the next one is
+# refused until contact_pass resyncs.
+[[limit]]
+packet = "GS_TCP_VCC_TLM"
+items = ["REJECTED_TAGGED", "REJECTED_BARE", "GCC_LOST"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+[[limit]]
+packet = "BSK_LINK_AUTHORITY_STATE_TLM"
+items = ["WHEELS_REFUSED", "NOZZLES_REFUSED", "REFUSED_NO_EFFECTOR"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+[[limit]]
+packet = "CFE_TBL_HK_TLM"
+items = ["COMMAND_ERROR_COUNTER", "FAILED_VAL_COUNTER"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+[[limit]]
+packet = "CFE_ES_HK_TLM"
+items = ["COMMAND_ERROR_COUNTER"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+[[limit]]
+packet = "CFE_EVS_HK_TLM"
+items = ["COMMAND_ERROR_COUNTER"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+[[limit]]
+packet = "CFE_SB_HK_TLM"
+items = ["COMMAND_ERROR_COUNTER"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+[[limit]]
+packet = "CFE_TIME_HK_TLM"
+items = ["COMMAND_ERROR_COUNTER"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+[[limit]]
+packet = "SC_HK_TLM"
+items = ["CMD_ERR_CTR", "ATS_CMD_ERR_CTR", "RTS_CMD_ERR_CTR"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
