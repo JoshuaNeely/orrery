@@ -5,7 +5,9 @@
     {"format": "orrery-samples", "version": 1, "time_origin_s": 0.0, "spacecraft": ["chief"]}
     {"t": 1.0, "chief": {"omega": [...], "sigma": [...], "battery": 0.6, "fuel_kg": null,
                          "wheel_rads": 12.5, "wheels_rads": [12.5, -3.1, 0.4], "fcs_mode": 1,
-                         "pointing_mode": "sun_safe", "pointing_error_deg": 3.2}}
+                         "pointing_mode": "sun_safe", "pointing_error_deg": 3.2,
+                         "pdu": {"undervoltage": false, "trips": 0, "on": ["obc", "payload"]},
+                         "zones_c": {"battery": 4.1}}}
 
 ``t`` is on the clock ``events.jsonl`` uses. ``omega`` (rad/s, body) and ``sigma`` (MRP) are
 truth; ``battery`` is the state of charge as a fraction, ``wheel_rads`` the fastest wheel
@@ -14,6 +16,8 @@ and ``wheels_rads`` each wheel's signed speed; a quantity the spacecraft lacks i
 1 enabled, 2 safe), null without lockstep.
 ``pointing_mode`` and ``pointing_error_deg`` are the active pointing mode and the attitude
 error to its reference, null without ``[[spacecraft.fsw.modes]]``.
+``pdu`` holds the undervoltage cutoff, its trip count and the closed switches, null without
+``[pdu.<vehicle>]``; ``zones_c`` each body-mounted thermal node's true temperature [deg C].
 """
 
 from __future__ import annotations
@@ -53,6 +57,19 @@ def body_sample(body: ForgeBody, fcs_mode: int | None) -> dict[str, Any]:
         "fcs_mode": fcs_mode,
         "pointing_mode": body.pointing_mode,
         "pointing_error_deg": pointing_error,
+        "pdu": pdu_sample(body),
+        "zones_c": {name: round(t, 3) for name, t in body.zone_temperatures().items()},
+    }
+
+
+def pdu_sample(body: ForgeBody) -> dict[str, Any] | None:
+    """The PDU's cutoff, trip count and closed switches, or None without a PDU."""
+    if not body.has_pdu:
+        return None
+    return {
+        "undervoltage": body.undervoltage,
+        "trips": body.pdu_stats["trips"],
+        "on": [name for name, on in body.switch_states().items() if on],
     }
 
 

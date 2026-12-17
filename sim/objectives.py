@@ -38,6 +38,7 @@ Quantity = Literal[
     "battery_percent",
     "wheel_speed_rads",
     "fuel_used_kg",
+    "zone_temp_c",
 ]
 UNITS: dict[str, str] = {
     "attitude_error_deg": "deg",
@@ -46,6 +47,7 @@ UNITS: dict[str, str] = {
     "battery_percent": "%",
     "wheel_speed_rads": "rad/s",
     "fuel_used_kg": "kg",
+    "zone_temp_c": "deg C",
 }
 
 
@@ -93,11 +95,23 @@ class _Windowed(_Objective):
         return self
 
 
-class LimitObjective(_Windowed):
+class _Zoned(BaseModel):
+    """A ``zone_temp_c`` objective names the thermal node it reads."""
+
+    @model_validator(mode="after")
+    def _zone_with_temperature(self) -> _Zoned:
+        quantity, zone = getattr(self, "quantity", None), getattr(self, "zone", None)
+        if (quantity == "zone_temp_c") != (zone is not None):
+            raise ValueError("`zone` goes with quantity zone_temp_c, and only with it")
+        return self
+
+
+class LimitObjective(_Windowed, _Zoned):
     """A quantity stays within a bound for the whole window: ``kind = "limit"``.
 
     Attributes:
         quantity: What is bounded.
+        zone: Thermal node of a ``zone_temp_c`` quantity.
         at_most: Upper bound, in the quantity's unit.
         at_least: Lower bound, in the quantity's unit.
         target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.
@@ -106,6 +120,7 @@ class LimitObjective(_Windowed):
 
     kind: Literal["limit"] = "limit"
     quantity: Quantity
+    zone: str | None = None
     at_most: float | None = None
     at_least: float | None = None
     target_sigma_BN: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -118,11 +133,12 @@ class LimitObjective(_Windowed):
         return self
 
 
-class HoldObjective(_Windowed):
+class HoldObjective(_Windowed, _Zoned):
     """A quantity stays under a threshold for long enough: ``kind = "hold"``.
 
     Attributes:
         quantity: What is held.
+        zone: Thermal node of a ``zone_temp_c`` quantity.
         below: Threshold, in the quantity's unit.
         for_s: Simulated seconds it must stay below.
         accumulate: ``continuous`` needs one unbroken stretch; ``cumulative`` adds them up.
@@ -132,6 +148,7 @@ class HoldObjective(_Windowed):
 
     kind: Literal["hold"] = "hold"
     quantity: Quantity
+    zone: str | None = None
     below: float
     for_s: float = Field(gt=0)
     accumulate: Literal["continuous", "cumulative"] = "continuous"
@@ -139,11 +156,12 @@ class HoldObjective(_Windowed):
     in_mode: str | None = None
 
 
-class RecoverObjective(_Objective):
+class RecoverObjective(_Objective, _Zoned):
     """A quantity is back under a threshold soon enough after an event: ``kind = "recover"``.
 
     Attributes:
         quantity: What must recover.
+        zone: Thermal node of a ``zone_temp_c`` quantity.
         below: Threshold, in the quantity's unit.
         within_s: Simulated seconds allowed after the event fires.
         after_event: The ``[[events]]`` id the clock starts from.
@@ -153,6 +171,7 @@ class RecoverObjective(_Objective):
 
     kind: Literal["recover"] = "recover"
     quantity: Quantity
+    zone: str | None = None
     below: float
     within_s: float = Field(gt=0)
     after_event: str = Field(pattern=ID_PATTERN)
@@ -193,13 +212,59 @@ class DownlinkObjective(_Objective):
     at_least: int = Field(ge=1)
 
 
+class BrownoutObjective(_Objective):
+    """The PDU's undervoltage cutoff trips no more often than allowed: ``kind = "brownout"``.
+
+    Attributes:
+        at_most: Most cutoffs allowed.
+    """
+
+    kind: Literal["brownout"] = "brownout"
+    at_most: int = Field(ge=0)
+
+
+class LoadShedObjective(_Objective):
+    """EPS sheds loads a counted number of times: ``kind = "load_shed"``.
+
+    Attributes:
+        at_least: Fewest load sheds expected.
+        at_most: Most load sheds allowed.
+    """
+
+    kind: Literal["load_shed"] = "load_shed"
+    at_least: int | None = Field(default=None, ge=0)
+    at_most: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _one_bound(self) -> LoadShedObjective:
+        if (self.at_most is None) == (self.at_least is None):
+            raise ValueError("a load_shed objective names exactly one of `at_most` or `at_least`")
+        return self
+
+
+class DutyObjective(_Windowed):
+    """A PDU switch is closed for enough of the window: ``kind = "duty"``.
+
+    Attributes:
+        switch: The ``[pdu.<vehicle>]`` switch name.
+        at_least_percent: Smallest share of the window the switch is on [%].
+    """
+
+    kind: Literal["duty"] = "duty"
+    switch: str = Field(min_length=1)
+    at_least_percent: float = Field(ge=0.0, le=100.0)
+
+
 Objective = Annotated[
     LimitObjective
     | HoldObjective
     | RecoverObjective
     | SafeModeObjective
     | CommandsObjective
-    | DownlinkObjective,
+    | DownlinkObjective
+    | BrownoutObjective
+    | LoadShedObjective
+    | DutyObjective,
     Field(discriminator="kind"),
 ]
 

@@ -396,6 +396,8 @@ def test_the_sample_recorder_writes_rows_the_grader_reads(tmp_path: Path) -> Non
         has_sim_guidance=True,
         tracking_error=lambda: (2.5, 0.1, True),
         pointing_mode="nadir",
+        has_pdu=False,
+        zone_temperatures=lambda: {"panel": 12.5},
     )
     path = tmp_path / "samples.jsonl"
     recorder = SampleRecorder(path, [body], lambda: [1], 100.0)  # ty: ignore[invalid-argument-type]
@@ -408,6 +410,7 @@ def test_the_sample_recorder_writes_rows_the_grader_reads(tmp_path: Path) -> Non
     assert row["chief"]["wheels_rads"] == [1.0, -3.0, 2.0]
     assert row["chief"]["battery"] == 0.5 and row["chief"]["fuel_kg"] is None
     assert row["chief"]["pointing_mode"] == "nadir" and row["chief"]["pointing_error_deg"] == 2.5
+    assert row["chief"]["pdu"] is None and row["chief"]["zones_c"] == {"panel": 12.5}
 
 
 def _fin(condition: int, delivery: int = 0) -> bytes:

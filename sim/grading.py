@@ -26,10 +26,13 @@ from typing import Any
 from sim.flight_report import LINK_DIR, ONBOARD_DIR
 from sim.objectives import (
     UNITS,
+    BrownoutObjective,
     CommandsObjective,
     DownlinkObjective,
+    DutyObjective,
     HoldObjective,
     LimitObjective,
+    LoadShedObjective,
     Objective,
     RecoverObjective,
     SafeModeObjective,
@@ -47,6 +50,8 @@ EVIDENCE_KEEP = 6
 #: Onboard events that mean the command counter refused an uplinked command.
 _REJECT = re.compile(r"/GS_TCP \d+: (CMD REJECTED|uplink frame carried no ground command count)")
 _SAFE = re.compile(r"/FCS \d+: .*ENABLED->SAFE")
+#: The EPS event of one load shed (eps_events.h EPS_SHED_INF_EID).
+_SHED = re.compile(r"/EPS 11: (LOAD SHED: .*)$")
 _EVS_TIME = re.compile(r"EVS Port\d+ \d{4}-(\d{3})-(\d\d):(\d\d):(\d\d(?:\.\d+)?) ")
 _DELIVERED = re.compile(
     r"CFDP file delivered to the ground: transaction (\d+:\d+) \(sim ([0-9.]+) s\)"
@@ -116,13 +121,17 @@ def _series(
     quantity: str,
     target: tuple[float, float, float],
     in_mode: str | None = None,
+    zone: str | None = None,
 ) -> list[float | None]:
     """Return one quantity at every sample, None where the spacecraft lacks it.
 
     With ``in_mode``, a sample taken in another pointing mode is None too.
     """
     rows = evidence.samples.get(vehicle, [])
-    values = _quantity(rows, quantity, target)
+    if quantity == "zone_temp_c":
+        values = [(r.get("zones_c") or {}).get(zone) for r in rows]
+    else:
+        values = _quantity(rows, quantity, target)
     if in_mode is None:
         return values
     return [
@@ -193,7 +202,7 @@ def _result(
 
 
 def _window(
-    objective: LimitObjective | HoldObjective, evidence: Evidence
+    objective: LimitObjective | HoldObjective | DutyObjective, evidence: Evidence
 ) -> tuple[float, float] | str:
     """Return the objective's (start, end) from the start of the run, or why it has none."""
     end = evidence.end_s
@@ -241,7 +250,12 @@ def _limit(objective: LimitObjective, vehicle: str, evidence: Evidence) -> dict[
         return _result(objective, vehicle, "no data", unit=unit, target=target, evidence=[window])
     start, stop = window
     values = _series(
-        evidence, vehicle, objective.quantity, objective.target_sigma_BN, objective.in_mode
+        evidence,
+        vehicle,
+        objective.quantity,
+        objective.target_sigma_BN,
+        objective.in_mode,
+        objective.zone,
     )
     seen = _in_window(evidence, values, start, stop)
     if not seen:
@@ -280,7 +294,12 @@ def _hold(objective: HoldObjective, vehicle: str, evidence: Evidence) -> dict[st
         return _result(objective, vehicle, "no data", unit="s", target=target, evidence=[window])
     start, stop = window
     values = _series(
-        evidence, vehicle, objective.quantity, objective.target_sigma_BN, objective.in_mode
+        evidence,
+        vehicle,
+        objective.quantity,
+        objective.target_sigma_BN,
+        objective.in_mode,
+        objective.zone,
     )
     seen = _in_window(evidence, values, start, stop)
     if not seen:
@@ -336,7 +355,12 @@ def _recover(objective: RecoverObjective, vehicle: str, evidence: Evidence) -> d
         )
         return _result(objective, vehicle, "no data", unit="s", target=target, evidence=[why])
     values = _series(
-        evidence, vehicle, objective.quantity, objective.target_sigma_BN, objective.in_mode
+        evidence,
+        vehicle,
+        objective.quantity,
+        objective.target_sigma_BN,
+        objective.in_mode,
+        objective.zone,
     )
     after = _in_window(evidence, values, fired, evidence.end_s)
     if not after:
@@ -484,6 +508,91 @@ def _downlink(objective: DownlinkObjective, vehicle: str, evidence: Evidence) ->
     )
 
 
+def _brownout(objective: BrownoutObjective, vehicle: str, evidence: Evidence) -> dict[str, Any]:
+    rows = evidence.samples.get(vehicle, [])
+    if not any(r.get("pdu") for r in rows):
+        why = f"{vehicle}'s samples carry no PDU (the scenario declares no [pdu.{vehicle}])"
+        return _result(
+            objective, vehicle, "no data", target=f"<= {objective.at_most}", evidence=[why]
+        )
+    hits: list[tuple[float | None, str]] = []
+    previous = False
+    for t, row in zip(evidence.times, rows, strict=True):
+        cutoff = bool((row.get("pdu") or {}).get("undervoltage"))
+        if cutoff and not previous:
+            hits.append((t, "undervoltage cutoff: battery empty, non-essential loads opened"))
+        previous = cutoff
+    return _bounded_count(
+        objective, vehicle, evidence, at_most=objective.at_most, hits=hits, noun="brownouts"
+    )
+
+
+def _load_shed(objective: LoadShedObjective, vehicle: str, evidence: Evidence) -> dict[str, Any]:
+    lines = evidence.onboard.get(vehicle)
+    bound = objective.at_most if objective.at_most is not None else objective.at_least
+    target = f"{'<=' if objective.at_most is not None else '>='} {bound}"
+    if not lines:
+        why = f"the record has no onboard log for {vehicle}"
+        return _result(objective, vehicle, "no data", target=target, evidence=[why])
+    hits: list[tuple[float | None, str]] = [
+        (_onboard_time(line, evidence.time_origin_s), match.group(1))
+        for line in lines
+        if (match := _SHED.search(line)) is not None
+    ]
+    if objective.at_most is not None:
+        return _bounded_count(
+            objective, vehicle, evidence, at_most=objective.at_most, hits=hits, noun="load sheds"
+        )
+    assert objective.at_least is not None
+    met = len(hits) >= objective.at_least
+    reached = hits[objective.at_least - 1][0] if met and objective.at_least else evidence.end_s
+    return _result(
+        objective,
+        vehicle,
+        "met" if met else "missed",
+        measured=float(len(hits)),
+        target=target,
+        decided_s=reached,
+        evidence=[f"{len(hits)} load sheds"]
+        + [f"t={_fmt(t)} s: {text}" if t is not None else text for t, text in hits],
+    )
+
+
+def _duty(objective: DutyObjective, vehicle: str, evidence: Evidence) -> dict[str, Any]:
+    target = f">= {_fmt(objective.at_least_percent)} % on"
+    window = _window(objective, evidence)
+    if isinstance(window, str):
+        return _result(objective, vehicle, "no data", unit="%", target=target, evidence=[window])
+    start, stop = window
+    rows = evidence.samples.get(vehicle, [])
+    states = [
+        None if not r.get("pdu") else float(objective.switch in r["pdu"].get("on", []))
+        for r in rows
+    ]
+    seen = _in_window(evidence, states, start, stop)
+    if not seen:
+        why = f"{vehicle} has no PDU samples between {_fmt(start)} and {_fmt(stop)} s"
+        return _result(objective, vehicle, "no data", unit="%", target=target, evidence=[why])
+    duty = 100.0 * sum(v for _t, v in seen) / len(seen)
+    first_off = next((t for t, v in seen if v == 0.0), None)
+    lines = [
+        f"{objective.switch} on for {_fmt(duty)} % of {len(seen)} samples "
+        f"over {_fmt(start)}..{_fmt(stop)} s"
+    ]
+    if first_off is not None:
+        lines.append(f"first seen off at t={_fmt(first_off)} s")
+    return _result(
+        objective,
+        vehicle,
+        "met" if duty >= objective.at_least_percent - 1e-9 else "missed",
+        measured=duty,
+        unit="%",
+        target=target,
+        decided_s=stop,
+        evidence=lines,
+    )
+
+
 _JUDGES: dict[type, Callable[[Any, str, Evidence], dict[str, Any]]] = {
     LimitObjective: _limit,
     HoldObjective: _hold,
@@ -491,6 +600,9 @@ _JUDGES: dict[type, Callable[[Any, str, Evidence], dict[str, Any]]] = {
     SafeModeObjective: _safe_mode,
     CommandsObjective: _commands,
     DownlinkObjective: _downlink,
+    BrownoutObjective: _brownout,
+    LoadShedObjective: _load_shed,
+    DutyObjective: _duty,
 }
 
 

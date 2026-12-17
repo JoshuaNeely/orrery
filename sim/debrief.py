@@ -3,7 +3,8 @@
 Built only from the record, like the grade: ``events.jsonl`` (scenario and instructor
 commands, faults, link modes, pause and pace, notes), each spacecraft's onboard event log
 (FCS modes, safe entries, LC actionpoints, RTS, slews, tables, command rejects), its link log
-(link open and closed, files delivered), the grade, and limit crossings derived from
+(link open and closed, files delivered), EPS load sheds and the undervoltage cutoff, heater
+switching, the grade, and limit crossings derived from
 ``samples.jsonl`` against ``registry/limits.toml``. Times are simulated seconds from the
 start of the run; add ``time_origin_s`` for the track's clock.
 
@@ -27,6 +28,7 @@ from codegen.emit_limits import load_registry, resolve, scenario_scales
 from sim.fault_protection import AP_EVENT_BASE
 from sim.grading import _onboard_time, grade_flight, load_evidence, scenario_of
 from sim.objectives import load
+from sim.pdu import PduError, vehicle_pdu
 from sim.truth_checks import _angle_gap_rad, _mrp_to_quat
 
 #: Most points per plotted series; longer series are thinned evenly.
@@ -105,6 +107,19 @@ ONBOARD: dict[tuple[str, int], Rule] = {
     ("GS_TCP", 19): Rule("reject", "warning", _message("ground command rejected: ")),
     ("GS_TCP", 20): Rule("command", "info", _message()),
     ("CFE_TBL", 37): Rule("table", "info", _message()),
+    ("EPS", 9): Rule("power", "info", _message("EPS ")),
+    ("EPS", 10): Rule("reject", "warning", _message("EPS ")),
+    ("EPS", 11): Rule("power", "warning", _message()),
+    ("EPS", 12): Rule("power", "info", _message("EPS ")),
+    ("EPS", 13): Rule("power", "critical", _message()),
+    ("EPS", 14): Rule("power", "info", _message("EPS ")),
+    ("EPS", 16): Rule("power", "warning", _message("EPS ")),
+    ("EPS", 17): Rule("power", "info", _message("EPS ")),
+    ("EPS", 7): Rule("table", "warning", _message("table refused: ")),
+    ("EPS", 8): Rule("table", "info", _message("EPS ")),
+    ("THERMAL", 9): Rule("thermal", "info", _message("THERMAL ")),
+    ("THERMAL", 10): Rule("thermal", "info", _message("THERMAL ")),
+    ("THERMAL", 7): Rule("table", "warning", _message("table refused: ")),
 }
 
 
@@ -290,8 +305,12 @@ def vehicle_limits(scenario: Mapping[str, Any], vehicle: str) -> dict[str, dict[
         (s for s in scenario.get("spacecraft", []) if s.get("name") == vehicle),
         {},
     )
+    try:
+        pdu = vehicle_pdu(scenario, vehicle)
+    except PduError:
+        pdu = None
     _colors, rules = load_registry()
-    resolved = {(lim.packet, lim.item): lim for lim in resolve(rules, scenario_scales(craft))}
+    resolved = {(lim.packet, lim.item): lim for lim in resolve(rules, scenario_scales(craft, pdu))}
     out: dict[str, dict[str, Any]] = {}
     for field, packet, item, label, unit in LIMITED:
         limit = resolved.get((packet, item))
