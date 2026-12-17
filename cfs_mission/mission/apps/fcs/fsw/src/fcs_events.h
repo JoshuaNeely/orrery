@@ -33,5 +33,11 @@
 #define FCS_TBL_REJECT_ERR_EID     35 /* table image refused: names the field and value */
 #define FCS_TBL_UPDATE_INF_EID     36 /* table contents in force, with its CRC */
 #define FCS_TBL_MANAGE_ERR_EID     37 /* table address unavailable: last good copy kept */
+#define FCS_POINTING_STAGED_INF_EID 38 /* SET_POINTING accepted: sent on the next frame */
+#define FCS_POINTING_REJ_ERR_EID    39 /* SET_POINTING refused: mode, count or value */
+#define FCS_POINTING_APPLY_INF_EID  40 /* the simulation put the requested mode in force */
+#define FCS_POINTING_SIM_ERR_EID    41 /* the simulation refused the request, or it never left */
+#define FCS_SLEW_DONE_INF_EID       42 /* attitude and rate error within FCS.Limits */
+#define FCS_SLEW_SLOW_ERR_EID       43 /* off the reference past FCS.Limits SlewTimeoutS */
 
 #endif /* FCS_EVENTS_H */

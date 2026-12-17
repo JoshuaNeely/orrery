@@ -274,6 +274,35 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
         "<dQQQ",
         {"SimTimeS": 12.5, "Frame": 41, "ControlMode": 2, "Owner": 1},
     ),
+    # Pointing-mode request: mode 2 with a three-slot MRP.
+    "PointingCommand": (
+        "<dQQQQ6d",
+        {
+            "SimTimeS": 200.0,
+            "Frame": 200,
+            "Seq": 3,
+            "ModeId": 2,
+            "ParamCount": 3,
+            "Params": (0.1, -0.05, 0.2, 0.0, 0.0, 0.0),
+        },
+    ),
+    # Active mode and tracking error; LastResult 2 is a refusal.
+    "GuidanceState": (
+        "<dQQdddQQQQQ",
+        {
+            "SimTimeS": 230.0,
+            "Frame": 230,
+            "ActiveMode": 3,
+            "TimeInModeS": 30.0,
+            "AttErrorDeg": 12.5,
+            "RateErrorDps": 0.25,
+            "ReferenceValid": 1,
+            "Saturated": 0,
+            "Engaged": 1,
+            "LastSeq": 4,
+            "LastResult": 2,
+        },
+    ),
 }
 
 

@@ -475,7 +475,7 @@ def test_topicids_header_mirrors_xml() -> None:
             f"topic {name}: XML {value} != C header {c_topics.get(name)}"
         )
     # Update this count when adding a topic.
-    assert len(xml_topics) == len(c_topics) == 40
+    assert len(xml_topics) == len(c_topics) == 43
     assert not [n for n in c_topics if n.startswith("SPS")]
 
 

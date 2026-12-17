@@ -31,6 +31,7 @@ FLOWN_ORDER = [
     "hinge",
     "downlink",
     "authority",
+    "guidance",
 ]
 
 

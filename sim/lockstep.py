@@ -26,10 +26,12 @@ from sim.eds_link import (
     BurnCommand,
     CamConfig,
     ControlModeCommand,
+    PointingCommand,
     StepAck,
     decode_burn_command,
     decode_cam_config,
     decode_mode_command,
+    decode_pointing_command,
     decode_step_ack,
     decode_torque_command,
     encode_sensor_frame,
@@ -44,12 +46,13 @@ from sim.run_control import Refused, RunControl
 TOPIC_SENSOR = b"SENSOR"
 TOPIC_ACK = b"ACK"
 TOPIC_CMD = b"CMD"
-# CAM, BURN and MODE arrive on the cmd socket and are applied on report without
+# CAM, BURN, MODE and POINT arrive on the cmd socket and are applied on report without
 # releasing the barrier. BURN applies for one tick only, so a lost frame shortens
-# a burn instead of extending it; MODE is never re-sent.
+# a burn instead of extending it; MODE and POINT are never re-sent.
 TOPIC_CAM = b"CAM"
 TOPIC_BURN = b"BURN"
 TOPIC_CONTROL_MODE = b"MODE"
+TOPIC_POINTING = b"POINT"
 TOPIC_TRUTH = b"TRUTH"
 # Ground-station access truth, on the truth socket; the gateway maps TRUTH=1, TRUTH_CONTACT=2.
 TOPIC_TRUTH_CONTACT = b"TRUTH_CONTACT"
@@ -213,6 +216,7 @@ class LockstepChannel:
     cam_sink: Callable[[CamConfig], None] | None = None
     burn_sink: Callable[[BurnCommand], None] | None = None
     mode_sink: Callable[[ControlModeCommand], str] | None = None
+    pointing_sink: Callable[[PointingCommand], str] | None = None
     # Takes the newest link emulator state received before a tick, at the start of that tick.
     link_state_sink: Callable[[bytes], None] | None = None
     sockets: dict[str, zmq.Socket] = field(default_factory=dict)
@@ -224,6 +228,7 @@ class LockstepChannel:
     cam_configs: int = 0  # camera configs received
     burn_frames: int = 0  # burn frames received
     mode_frames: int = 0  # control-mode frames received
+    pointing_frames: int = 0  # pointing-mode frames received
     fcs_mode: int | None = None  # FCS mode in the last step ack for the current frame
     rate_history: list[tuple[float, float]] = field(default_factory=list)
     torque_history: list[tuple[float, np.ndarray]] = field(default_factory=list)
@@ -267,6 +272,7 @@ class LockstepDriver:
         cam_sink: Callable[[CamConfig], None] | None = None,
         burn_sink: Callable[[BurnCommand], None] | None = None,
         mode_sink: Callable[[ControlModeCommand], str] | None = None,
+        pointing_sink: Callable[[PointingCommand], str] | None = None,
         link_state_sink: Callable[[bytes], None] | None = None,
         truth_contact_provider: Callable[[], bytes] | None = None,
         time_origin_s: float = 0.0,
@@ -304,6 +310,7 @@ class LockstepDriver:
                     cam_sink=cam_sink,
                     burn_sink=burn_sink,
                     mode_sink=mode_sink,
+                    pointing_sink=pointing_sink,
                     link_state_sink=link_state_sink,
                     truth_contact_provider=truth_contact_provider,
                 )
@@ -628,6 +635,12 @@ class LockstepDriver:
                     ch.mode_frames += 1
                     if ch.mode_sink is not None:
                         ch.mode_sink(handover)
+                    continue
+                if topic == TOPIC_POINTING:
+                    request = decode_pointing_command(body)
+                    ch.pointing_frames += 1
+                    if ch.pointing_sink is not None:
+                        ch.pointing_sink(request)
                     continue
                 if topic == TOPIC_CMD:
                     cmd = decode_torque_command(body)

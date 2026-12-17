@@ -374,3 +374,25 @@ consumer = "bsk_link"
 subscribers = []
 # No [part.declared]: tests/test_authority.py checks asks - honoured = refused per
 # effector. Owner fields: 0 means the effector is not mounted.
+
+[[part]]
+name = "guidance"
+display = "pointing guidance (active mode, attitude and rate error to the reference)"
+implemented = true
+# No bskforge_type: present when the vehicle declares [[spacecraft.fsw.modes]].
+zmq_topic = "GUIDANCESTATE"
+stream_slot = 14
+presence = "sim_guidance"
+provider = "guidance_state"
+eds_container = "BSK_LINK/GuidanceState"
+container_bytes = 88                   # ActiveMode is 1-based in the scenario's mode order
+topic_offset = 227
+topic_name = "BSK_LINK_GUIDANCE_STATE_TLM_TOPICID"
+mid_name = "BSK_LINK_GUIDANCE_STATE_TLM"
+evs_info = "BSK_LINK_GUIDANCE_STATE_INF_EID"
+evs_info_id = 46
+evs_label = "pointing guidance"
+consumer = "bsk_link"
+subscribers = ["fcs"]
+# No [part.declared]: the tracking error is flight-software state computed in the
+# simulation. tests/test_guidance_state.py checks it against the reference frame.

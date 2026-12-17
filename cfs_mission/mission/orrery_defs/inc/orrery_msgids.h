@@ -36,6 +36,9 @@
 /** \brief fcs control mode handover: who commands one effector (ground only) */
 #define FCS_SET_CONTROL_MODE_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_SET_CONTROL_MODE_TOPICID)
 
+/** \brief fcs pointing mode: the reference the onboard controller follows (ground only) */
+#define FCS_SET_POINTING_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_SET_POINTING_TOPICID)
+
 /** \brief file downlink request with payload (ground only) */
 #define FCS_CFDP_DOWN_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_CFDP_DOWN_TOPICID)
 
@@ -84,6 +87,10 @@
 /** \brief one control mode handover (fcs -> bsk_link -> sim), applied once */
 #define BSK_LINK_CONTROL_MODE_COMMAND_TLM_MID \
     (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_CONTROL_MODE_COMMAND_TLM_TOPICID)
+
+/** \brief one pointing-mode request (fcs -> bsk_link -> sim), applied once */
+#define BSK_LINK_POINTING_COMMAND_TLM_MID \
+    (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_POINTING_COMMAND_TLM_TOPICID)
 #define BSK_LINK_TIME_SET_MID  (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_BSK_LINK_TIME_SET_TOPICID)
 #define BSK_LINK_TIME_SYNC_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_BSK_LINK_TIME_SYNC_TOPICID)
 

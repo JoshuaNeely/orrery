@@ -50,4 +50,7 @@
 /** \brief effector authority (who commands each effector, requests vs granted) (part "authority") */
 #define BSK_LINK_AUTHORITY_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_AUTHORITY_STATE_TLM_TOPICID)
 
+/** \brief pointing guidance (active mode, attitude and rate error to the reference) (part "guidance") */
+#define BSK_LINK_GUIDANCE_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_GUIDANCE_STATE_TLM_TOPICID)
+
 #endif /* ORRERY_PART_MSGIDS_H */

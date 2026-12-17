@@ -9,6 +9,9 @@ FCS_LimitsTbl_t FCS_Limits = {
     .OnboardMaxAge    = ORRERY_FCS_LIMITS_ONBOARD_MAX_AGE,
     .BurnMaxForceN    = ORRERY_FCS_LIMITS_BURN_MAX_FORCE_N,
     .BurnMaxDurationS = ORRERY_FCS_LIMITS_BURN_MAX_DURATION_S,
+    .SlewDoneDeg      = ORRERY_FCS_LIMITS_SLEW_DONE_DEG,
+    .SlewDoneRateDps  = ORRERY_FCS_LIMITS_SLEW_DONE_RATE_DPS,
+    .SlewTimeoutS     = ORRERY_FCS_LIMITS_SLEW_TIMEOUT_S,
 };
 
 CFE_TBL_FILEDEF(FCS_Limits, FCS.Limits, FCS supervisor limits, fcs_limits.tbl)

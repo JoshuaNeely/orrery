@@ -40,9 +40,11 @@ from sim.track import (
 from sim.viz_record import apply_recording
 
 #: The bskforge FSW sections a scenario may run in Basilisk; any other belongs to cFS.
-#: Except ``estimator``, each one commands an effector, which ``ForgeBody`` then
-#: leaves to that algorithm instead of the cFS command.
-SIM_FSW_SECTIONS = frozenset({"estimator", "guidance", "control", "allocation", "translation"})
+#: Except ``estimator``, ``modes`` and ``default_mode``, each one commands an effector,
+#: which ``ForgeBody`` then leaves to that algorithm instead of the cFS command.
+SIM_FSW_SECTIONS = frozenset(
+    {"estimator", "guidance", "modes", "default_mode", "control", "allocation", "translation"}
+)
 
 
 def _hill_error_m(station: Truth, other: Truth, hold_H: Iterable[float]) -> float:
@@ -247,6 +249,7 @@ class _ForgeWorld:
             ),
             "cam_sink": body.apply_cam_config if body.has_sim_cam else None,
             "burn_sink": body.apply_burn if body.has_thrusters else None,
+            "pointing_sink": body.apply_pointing if body.has_sim_guidance else None,
             "equipment_provider": equipment_provider(
                 body,
                 self._clock,

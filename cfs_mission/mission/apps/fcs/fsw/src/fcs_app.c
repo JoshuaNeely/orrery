@@ -87,6 +87,19 @@ static int32 FCS_ValidateLimits(void *TblPtr)
         return FCS_TblReject("Limits", "BurnMaxDurationS", Tbl->BurnMaxDurationS, false, 0.0,
                              FCS_TBL_BURN_DURATION_MAX_S);
     }
+    if (!FCS_InRange(Tbl->SlewDoneDeg, 0.0, FCS_TBL_SLEW_DONE_MAX_DEG))
+    {
+        return FCS_TblReject("Limits", "SlewDoneDeg", Tbl->SlewDoneDeg, false, 0.0, FCS_TBL_SLEW_DONE_MAX_DEG);
+    }
+    if (!FCS_InRange(Tbl->SlewDoneRateDps, 0.0, FCS_TBL_SLEW_RATE_MAX_DPS))
+    {
+        return FCS_TblReject("Limits", "SlewDoneRateDps", Tbl->SlewDoneRateDps, false, 0.0,
+                             FCS_TBL_SLEW_RATE_MAX_DPS);
+    }
+    if (!FCS_InRange(Tbl->SlewTimeoutS, 0.0, FCS_TBL_SLEW_TIMEOUT_MAX_S))
+    {
+        return FCS_TblReject("Limits", "SlewTimeoutS", Tbl->SlewTimeoutS, false, 0.0, FCS_TBL_SLEW_TIMEOUT_MAX_S);
+    }
     return CFE_SUCCESS;
 }
 
@@ -488,6 +501,7 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
             /* A staged handover refers to the old run's frame numbers: drop it. */
             FCS_AppData.PendingControlModeValid = 0;
         }
+        FCS_PointingRestart();
     }
     FCS_AppData.LastFrameNumber = Sensor->Frame;
 
@@ -533,6 +547,9 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
         FCS_AppData.PendingControlModeValid = 0;
         FCS_EgressControlModeFrame(Sensor, ControlModeAtApply, OwnerAtApply);
     }
+
+    /* A staged pointing request rides this frame, in any mode: it sets the reference, not the effectors. */
+    FCS_EgressPointing(Sensor);
 
     /* A table committed since the last frame is in force from this one. */
     FCS_ManageTables(Sensor->Frame, false);
@@ -969,6 +986,8 @@ static int32 FCS_AppInit(void)
         {FCS_CMD_MID, "commands"},
         {FCS_SET_AUTHORITY_MID, "authority rule"},
         {FCS_SET_CONTROL_MODE_MID, "control-mode handover"},
+        {FCS_SET_POINTING_MID, "pointing mode"},
+        {BSK_LINK_GUIDANCE_STATE_TLM_MID, "guidance state"},
         {FCS_CFDP_DOWN_MID, "file downlink request"},
         {FCS_BURN_MID, "burn quota request"},
         {FCS_SEND_HK_MID, "housekeeping request"},
@@ -1093,6 +1112,21 @@ void FCS_AppMain(void)
 
                 case FCS_SET_CONTROL_MODE_MID:
                     FCS_HandleSetControlMode(BufPtr);
+                    break;
+
+                case FCS_SET_POINTING_MID:
+                    FCS_HandleSetPointing(BufPtr);
+                    break;
+
+                case BSK_LINK_GUIDANCE_STATE_TLM_MID:
+                    if (Size == sizeof(BskGuidanceStateTlm_t))
+                    {
+                        FCS_IngestGuidance(&((const BskGuidanceStateTlm_t *)BufPtr)->Payload);
+                    }
+                    else
+                    {
+                        FCS_AppData.GuidanceBadLen++;
+                    }
                     break;
 
                 case FCS_CFDP_DOWN_MID:

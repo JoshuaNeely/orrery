@@ -165,3 +165,15 @@ default = [-1.0, -1.0, 0.5, 1.0e12]
 packet = "SC_HK_TLM"
 items = ["CMD_ERR_CTR", "ATS_CMD_ERR_CTR", "RTS_CMD_ERR_CTR"]
 default = [-1.0, -1.0, 0.5, 1.0e12]
+
+# Attitude error to the active pointing mode's reference: yellow past FCS.Limits
+# SlewDoneDeg's spec default, red when the reference is lost by more than a quarter turn.
+[[limit]]
+packet = "BSK_LINK_GUIDANCE_STATE_TLM"
+items = ["ATT_ERROR_DEG"]
+default = [-1.0, -1.0, 0.5, 90.0]
+
+[[state]]
+packet = "FCS_HK_TLM"
+item = "POINTING_STATE"
+colors = { IDLE = "GREEN", STAGED = "GREEN", SLEWING = "YELLOW", CONVERGED = "GREEN", NOT_CONVERGING = "RED" }

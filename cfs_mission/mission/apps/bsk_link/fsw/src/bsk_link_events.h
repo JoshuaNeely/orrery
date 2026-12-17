@@ -48,5 +48,7 @@
 #define BSK_LINK_AUTHORITY_STATE_INF_EID  43 /* basilisk effector authority table   */
 #define BSK_LINK_SUN_ASPECT_INF_EID      33 /* basilisk sun aspect                  */
 #define BSK_LINK_SIM_FAULT_EID           45 /* instructor fault deleted an app      */
+#define BSK_LINK_GUIDANCE_STATE_INF_EID  46 /* basilisk pointing mode and error     */
+#define BSK_LINK_POINTING_INF_EID        47 /* pointing request forwarded           */
 
 #endif /* BSK_LINK_EVENTS_H */

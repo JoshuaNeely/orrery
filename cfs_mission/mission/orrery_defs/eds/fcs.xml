@@ -65,6 +65,9 @@
           <Entry name="OnboardMaxAge" type="BASE_TYPES/uint32" shortDescription="sensor frames an onboard snapshot stays usable" />
           <Entry name="BurnMaxForceN" type="BSK_LINK/float64" shortDescription="largest BURN force accepted [N]" />
           <Entry name="BurnMaxDurationS" type="BSK_LINK/float64" shortDescription="longest BURN duration accepted [s]" />
+          <Entry name="SlewDoneDeg" type="BSK_LINK/float64" shortDescription="attitude error under which a slew is complete [deg]" />
+          <Entry name="SlewDoneRateDps" type="BSK_LINK/float64" shortDescription="rate error under which a slew is complete [deg/s]" />
+          <Entry name="SlewTimeoutS" type="BSK_LINK/float64" shortDescription="time off the reference before NOT_CONVERGING [s]" />
         </EntryList>
       </ContainerDataType>
 
@@ -120,6 +123,28 @@
       <ContainerDataType name="SetControlModePkt" baseType="SetControlModeCmd">
         <EntryList>
           <Entry name="Payload" type="SetControlModePayload" />
+        </EntryList>
+      </ContainerDataType>
+
+      <!-- Choose the pointing mode, the reference the onboard controller follows. ModeId and the Params
+           layout come from the vehicle's scenario (sim/pointing_modes.py, generated per vehicle into
+           orrery_tables.h); fcs checks both and sends the request on the next frame. ParamCount 0 keeps
+           the mode's current parameters. Who drives the wheels is SET_CONTROL_MODE's concern. -->
+      <ContainerDataType name="SetPointingCmd" baseType="CFE_HDR/CommandHeader">
+      </ContainerDataType>
+
+      <ContainerDataType name="SetPointingPayload" shortDescription="one pointing mode and its parameter values">
+        <EntryList>
+          <Entry name="ModeId" type="BASE_TYPES/uint8" shortDescription="mode id, 1-based in scenario order" />
+          <Entry name="ParamCount" type="BASE_TYPES/uint8" shortDescription="Params values set: 0, or every slot the mode has" />
+          <Entry name="Pad" type="BASE_TYPES/uint8" arraySize="6" shortDescription="explicit alignment filler" />
+          <Entry name="Params" type="BSK_LINK/Params6" shortDescription="parameter values in the mode's slot order" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="SetPointingPkt" baseType="SetPointingCmd">
+        <EntryList>
+          <Entry name="Payload" type="SetPointingPayload" />
         </EntryList>
       </ContainerDataType>
 
@@ -229,7 +254,23 @@
           <Entry name="GainsUpdates" type="BASE_TYPES/uint32" shortDescription="FCS.Gains tables put in force since boot, the default load included" />
           <Entry name="LimitsUpdates" type="BASE_TYPES/uint32" shortDescription="FCS.Limits tables put in force since boot, the default load included" />
           <Entry name="TableRejects" type="BASE_TYPES/uint32" shortDescription="table images the validators refused" />
-          <Entry name="TablePad" type="BASE_TYPES/uint8" arraySize="4" shortDescription="explicit alignment filler" />
+          <Entry name="PointingMode" type="BASE_TYPES/uint8" shortDescription="mode id the simulation reports active (0 = none)" />
+          <Entry name="PointingState" type="BASE_TYPES/uint8" shortDescription="slew supervision against FCS.Limits">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="IDLE" value="0" />
+                  <Enumeration label="STAGED" value="1" />
+                  <Enumeration label="SLEWING" value="2" />
+                  <Enumeration label="CONVERGED" value="3" />
+                  <Enumeration label="NOT_CONVERGING" value="4" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="PointingPad" type="BASE_TYPES/uint8" arraySize="2" shortDescription="explicit alignment filler" />
+          <Entry name="PointingAccepted" type="BASE_TYPES/uint32" shortDescription="SET_POINTING requests the simulation applied" />
+          <Entry name="PointingRefused" type="BASE_TYPES/uint32" shortDescription="SET_POINTING requests fcs or the simulation refused" />
         </EntryList>
       </ContainerDataType>
 
@@ -274,6 +315,11 @@
               <GenericTypeMap name="TelecommandDataType" type="SetControlModePkt" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="SET_POINTING" shortDescription="Choose the pointing mode and its parameters" type="CFE_SB/Telecommand">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelecommandDataType" type="SetPointingPkt" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="CFDP_DOWN" shortDescription="Request one file to CFDP downlink" type="CFE_SB/Telecommand">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelecommandDataType" type="CfdpDownPkt" />
@@ -296,6 +342,7 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SendHkTopicId" initialValue="${CFE_MISSION/FCS_SEND_HK_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetAuthorityTopicId" initialValue="${CFE_MISSION/FCS_SET_AUTHORITY_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetControlModeTopicId" initialValue="${CFE_MISSION/FCS_SET_CONTROL_MODE_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetPointingTopicId" initialValue="${CFE_MISSION/FCS_SET_POINTING_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CfdpDownTopicId" initialValue="${CFE_MISSION/FCS_CFDP_DOWN_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="BurnTopicId" initialValue="${CFE_MISSION/FCS_BURN_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="HkTlmTopicId" initialValue="${CFE_MISSION/FCS_HK_TLM_TOPICID}" />
@@ -305,6 +352,7 @@
             <ParameterMap interface="SEND_HK" parameter="TopicId" variableRef="SendHkTopicId" />
             <ParameterMap interface="SET_AUTHORITY" parameter="TopicId" variableRef="SetAuthorityTopicId" />
             <ParameterMap interface="SET_CONTROL_MODE" parameter="TopicId" variableRef="SetControlModeTopicId" />
+            <ParameterMap interface="SET_POINTING" parameter="TopicId" variableRef="SetPointingTopicId" />
             <ParameterMap interface="CFDP_DOWN" parameter="TopicId" variableRef="CfdpDownTopicId" />
             <ParameterMap interface="BURN" parameter="TopicId" variableRef="BurnTopicId" />
             <ParameterMap interface="HK_TLM" parameter="TopicId" variableRef="HkTlmTopicId" />

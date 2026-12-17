@@ -16,11 +16,12 @@ from sim.forge_scenario.effectors import AUTHORITY_ONBOARD, EffectorMixin
 from sim.forge_scenario.equipment import EQUIPMENT_HASH, EQUIPMENT_ROWS
 from sim.forge_scenario.faults import FaultMixin
 from sim.forge_scenario.frames import FrameMixin
+from sim.forge_scenario.guidance import GuidanceMixin
 from sim.lockstep import Truth
 from sim.parts import declared_id_masks, declared_mask, declared_types_mask, mount_rule_violations
 
 
-class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, FrameMixin):
+class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, GuidanceMixin, FrameMixin):
     """One bskforge-built vehicle: commands in, sensor frames and truth out.
 
     A fleet builds one per ``[[spacecraft]]`` block in a shared Basilisk simulation.
@@ -76,6 +77,7 @@ class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, FrameMixin):
             else float(ctx.config.simulation.dt.fsw)
         )
         self._wire_effectors(ctx, sc_cfg)
+        self._wire_guidance(ctx, sc_cfg)
         self._wire_telemetry(ctx, sc_cfg)
 
         # A declared IMU is the rate source (Basilisk's noise model and seed); without one,
@@ -189,8 +191,8 @@ class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, FrameMixin):
     def declared_equipment(self, override: dict[str, bool] | None = None) -> int:
         """Return this vehicle's installed-equipment bitmask.
 
-        A row is set when the scenario declares any bskforge type it covers; transponder and
-        authority, which have no bskforge type, are set when the vehicle has them.
+        A row is set when the scenario declares any bskforge type it covers; transponder,
+        authority and guidance, which have no bskforge type, are set when the vehicle has them.
         ``override`` forces rows on or off for acceptance tests.
         """
         claims = [
@@ -198,6 +200,7 @@ class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, FrameMixin):
             for name, present in (
                 ("transponder", self.has_sim_transponder),
                 ("authority", self.has_authority_table),
+                ("guidance", self.has_sim_guidance),
             )
             if present
         ]

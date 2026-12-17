@@ -267,7 +267,11 @@ typedef struct
     uint32 GainsUpdates;
     uint32 LimitsUpdates;
     uint32 TableRejects;          /* table images the validators refused */
-    uint8  TablePad[4];           /* explicit EDS pad to an 8-byte end   */
+    uint8  PointingMode;          /* mode id the simulation reports, 0 none */
+    uint8  PointingState;         /* FCS_POINTING_* slew supervision      */
+    uint8  PointingPad[2];        /* explicit EDS pad                     */
+    uint32 PointingAccepted;      /* requests the simulation applied      */
+    uint32 PointingRefused;       /* requests fcs or the simulation refused */
 } __attribute__((packed)) FcsHkTlm_Payload_t;
 
 typedef struct
@@ -375,6 +379,45 @@ typedef struct
     BskControlModeCmd_Payload_t       Payload;
 } BskControlModeCmdTlm_t;
 
+/* BSK_LINK/PointingCommand: one pointing-mode request, applied once at the tick boundary it rides. */
+typedef struct
+{
+    double SimTimeS;   /* sim time the request rode [s]              */
+    uint64 Frame;      /* sim frame the request rode                 */
+    uint64 Seq;        /* fcs request number, echoed by GuidanceState */
+    uint64 ModeId;     /* 1-based in scenario order                  */
+    uint64 ParamCount; /* 0, or every slot the mode has              */
+    double Params[6];  /* values in the mode's slot order            */
+} __attribute__((packed)) BskPointingCmd_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TelemetryHeader;
+    BskPointingCmd_Payload_t  Payload;
+} BskPointingCmdTlm_t;
+
+/* BSK_LINK/GuidanceState: the active mode and Basilisk's tracking error, one row per tick. */
+typedef struct
+{
+    double SimTimeS;       /* sim time [s]                                    */
+    uint64 Frame;          /* sim frame counter                               */
+    uint64 ActiveMode;     /* mode id the controller follows                  */
+    double TimeInModeS;    /* since the mode was entered [s]                  */
+    double AttErrorDeg;    /* attitude error angle [deg]                      */
+    double RateErrorDps;   /* rate error norm [deg/s]                         */
+    uint64 ReferenceValid; /* 1 when the guidance output is written and finite */
+    uint64 Saturated;      /* 1 when a wheel is at its torque or speed limit  */
+    uint64 Engaged;        /* 1 when the onboard controller drives the wheels */
+    uint64 LastSeq;        /* last request the simulation handled             */
+    uint64 LastResult;     /* 0 none, 1 applied, 2 refused                    */
+} __attribute__((packed)) BskGuidanceState_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t  TelemetryHeader;
+    BskGuidanceState_Payload_t Payload;
+} BskGuidanceStateTlm_t;
+
 /* Time-sync ground commands (bsk_link). In FOLLOW each sensor frame sets MET and TIME SET is refused;
  * in FREEZE the frame leaves the clock alone and TIME SET is accepted, forward only. */
 typedef struct
@@ -450,6 +493,21 @@ typedef struct
     CFE_MSG_CommandHeader_t CommandHeader;
     FcsSetControlMode_Payload_t     Payload;
 } FcsSetControlModeCmd_t;
+
+/* FCS/SetPointingPayload: one pointing mode and its parameters in the mode's slot order. */
+typedef struct
+{
+    uint8  ModeId;     /* 1-based in scenario order               */
+    uint8  ParamCount; /* 0 keeps the mode's current parameters   */
+    uint8  Pad[6];     /* explicit filler, the EDS declares it too */
+    double Params[6];  /* values in the mode's slot order          */
+} __attribute__((packed)) FcsSetPointing_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_CommandHeader_t  CommandHeader;
+    FcsSetPointing_Payload_t Payload;
+} FcsSetPointingCmd_t;
 
 /* BSK_LINK/CamStorage: onboard image store status, owned by bsk_link, which writes /cf/img.
  * The capacity fields come from the scenario's [[store]] row (codegen/emit_store).
@@ -611,7 +669,7 @@ _Static_assert(sizeof(BskTorqueCmd_Payload_t) == 40, "TorqueCommand payload drif
 _Static_assert(sizeof(BskStepAck_Payload_t) == 24, "StepAck payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskEquipmentState_Payload_t) == 52, "EquipmentState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(FcsSetAuthority_Payload_t) == 16, "SetAuthority payload drift vs fcs.xml");
-_Static_assert(sizeof(FcsHkTlm_Payload_t) == 208, "FCS HK payload drift vs fcs.xml");
+_Static_assert(sizeof(FcsHkTlm_Payload_t) == 216, "FCS HK payload drift vs fcs.xml");
 _Static_assert(sizeof(ObcHk_Payload_t) == 143, "OBC HK payload drift vs obc.xml");
 _Static_assert(sizeof(CamSetConfig_Payload_t) == 16, "SetConfig payload drift vs cam.xml");
 _Static_assert(sizeof(CamHkTlm_Payload_t) == 48, "CAM HK payload drift vs cam.xml");
@@ -620,6 +678,9 @@ _Static_assert(sizeof(BskBurnCmd_Payload_t) == 56, "BurnCommand payload drift vs
 _Static_assert(sizeof(FcsBurn_Payload_t) == 40, "Burn payload drift vs fcs.xml");
 _Static_assert(sizeof(FcsSetControlMode_Payload_t) == 16, "SetControlMode payload drift vs fcs.xml");
 _Static_assert(sizeof(BskControlModeCmd_Payload_t) == 32, "ControlModeCommand payload drift vs bsk_link.xml");
+_Static_assert(sizeof(FcsSetPointing_Payload_t) == 56, "SetPointing payload drift vs fcs.xml");
+_Static_assert(sizeof(BskPointingCmd_Payload_t) == 88, "PointingCommand payload drift vs bsk_link.xml");
+_Static_assert(sizeof(BskGuidanceState_Payload_t) == 88, "GuidanceState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskCamStorage_Payload_t) == 96, "CamStorage payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskCamState_Payload_t) == 64, "CamState payload drift vs bsk_link.xml row");
 _Static_assert(sizeof(BskImageChunkHeader_t) == 24, "IMG chunk header drift vs sim framing");

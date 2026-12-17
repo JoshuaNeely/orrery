@@ -2,7 +2,9 @@
 
 The header defines one macro per table field (``ORRERY_FCS_GAINS_KP``); the apps'
 table sources (``fsw/tables/*.c``) include it and the build turns them into the
-default images. With no scenario the header holds the spec defaults.
+default images. It also holds the spacecraft's pointing-mode catalogue, which fcs
+checks SET_POINTING against. With no scenario the header holds the spec defaults
+and no modes.
 
     python -m codegen.emit_tables [--scenario S --vehicle V] [--out PATH]
 """
@@ -12,11 +14,16 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
+from bskforge import ConfigError
+from pydantic import ValidationError
+
 from sim.fsw_tables import TABLES, TableError, Values, scenario_defaults
+from sim.pointing_modes import SLOTS, PointingError, PointingMode, catalogue
+from sim.scenario_events import load_config
 
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "cfs_mission" / "mission" / "orrery_defs" / "inc" / "orrery_tables.h"
@@ -37,8 +44,36 @@ def _literal(value: object, ctype: str) -> str:
     return f"{int(number)}u" if ctype == "u32" else repr(float(number))
 
 
-def render(values: Mapping[str, Values], source: str) -> str:
-    """The header text for ``values`` (per table), naming where they came from."""
+def _mode_row(mode: PointingMode) -> str:
+    pad = SLOTS - len(mode.slots)
+    low = [repr(float(s.low)) for s in mode.slots] + ["0.0"] * pad
+    high = [repr(float(s.high)) for s in mode.slots] + ["0.0"] * pad
+    whole = [f"{int(s.whole)}u" for s in mode.slots] + ["0u"] * pad
+    return (
+        f'    {{"{mode.name}", {len(mode.slots)}u, {{{", ".join(low)}}}, '
+        f"{{{', '.join(high)}}}, {{{', '.join(whole)}}}}}"
+    )
+
+
+def render_modes(modes: Sequence[PointingMode]) -> list[str]:
+    """The pointing-mode catalogue macros; a vehicle without modes gets a placeholder row."""
+    rows = [_mode_row(mode) for mode in modes] or [
+        '    {"none", 0u, {0.0}, {0.0}, {0u}}',
+    ]
+    lines = [
+        "/* Pointing modes: id = position + 1; per slot the accepted range, and 1u for a",
+        " * spacecraft number. */",
+        f"#define ORRERY_FCS_POINTING_MODE_COUNT {len(modes)}u",
+        "#define ORRERY_FCS_POINTING_MODES \\",
+        "    { \\",
+    ]
+    lines += [f"{row}, \\" for row in rows]
+    lines += ["    }", ""]
+    return lines
+
+
+def render(values: Mapping[str, Values], source: str, modes: Sequence[PointingMode] = ()) -> str:
+    """The header text for ``values`` (per table) and ``modes``, naming where they came from."""
     lines = [
         f"/* {_GENERATED}",
         " *",
@@ -54,13 +89,20 @@ def render(values: Mapping[str, Values], source: str) -> str:
             literal = _literal(values[name][field.name], field.ctype)
             lines.append(f"#define {macro(name, field.name)} {literal}")
         lines.append("")
+    lines += render_modes(modes)
     lines.append("#endif /* ORRERY_TABLES_H */")
     return "\n".join(lines) + "\n"
 
 
 def vehicle_header(scenario: Path, vehicle: str) -> str:
     """The header for one spacecraft of a scenario; raises TableError on a refused value."""
-    return render(scenario_defaults(scenario, vehicle), f"{vehicle} in {scenario.name}")
+    values = scenario_defaults(scenario, vehicle)
+    try:
+        config, _ = load_config(scenario)
+        modes = catalogue(config, vehicle)
+    except (ConfigError, ValidationError, PointingError) as exc:
+        raise TableError(f"{scenario.name} {vehicle}: {exc}") from exc
+    return render(values, f"{vehicle} in {scenario.name}", modes)
 
 
 def default_header() -> str:

@@ -38,6 +38,12 @@
         </DimensionList>
       </ArrayDataType>
 
+      <ArrayDataType dataTypeRef="float64" name="Params6" shortDescription="pointing-mode parameter values, laid out per mode">
+        <DimensionList>
+          <Dimension size="6" />
+        </DimensionList>
+      </ArrayDataType>
+
       <ArrayDataType dataTypeRef="uint8" name="Bytes7" shortDescription="explicit filler: the wire is sequential">
         <DimensionList>
           <Dimension size="7" />
@@ -538,6 +544,71 @@
           <Entry name="Payload" type="DownlinkState" />
         </EntryList>
       </ContainerDataType>
+      <!-- cFS -> Basilisk: one pointing-mode request, sent on the frame after fcs accepts it and applied
+           once at that tick boundary. ModeId and the Params layout come from the scenario's modes
+           (sim/pointing_modes.py); ParamCount 0 keeps the mode's current parameters. -->
+      <ContainerDataType name="PointingCommand" shortDescription="One pointing-mode request: the reference the controller follows">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time the request rode [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame the request rode" />
+          <Entry name="Seq" type="uint64" shortDescription="fcs request number, echoed in GuidanceState LastSeq" />
+          <Entry name="ModeId" type="uint64" shortDescription="mode id, 1-based in scenario order" />
+          <Entry name="ParamCount" type="uint64" shortDescription="Params values set: 0, or every slot the mode has" />
+          <Entry name="Params" type="Params6" shortDescription="parameter values in the mode's slot order" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="PointingCommandTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="PointingCommand" />
+        </EntryList>
+      </ContainerDataType>
+
+      <!-- The active pointing mode and how well the controller follows it, from Basilisk's tracking
+           error. fcs decides convergence from it against FCS.Limits. -->
+      <ContainerDataType name="GuidanceState" shortDescription="Active pointing mode, attitude and rate error, reference and actuator health">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
+          <Entry name="ActiveMode" type="uint64" shortDescription="mode id the controller follows, 1-based in scenario order" />
+          <Entry name="TimeInModeS" type="float64" shortDescription="time since the mode was entered [s]" />
+          <Entry name="AttErrorDeg" type="float64" shortDescription="attitude error angle to the reference [deg]" />
+          <Entry name="RateErrorDps" type="float64" shortDescription="body rate error norm to the reference [deg/s]" />
+          <Entry name="ReferenceValid" type="uint64" shortDescription="1 when the active guidance output is written and finite">
+            <States>
+              <State name="INVALID" value="0" />
+              <State name="VALID" value="1" />
+            </States>
+          </Entry>
+          <Entry name="Saturated" type="uint64" shortDescription="1 when a wheel is at its torque or speed limit">
+            <States>
+              <State name="CLEAR" value="0" />
+              <State name="SATURATED" value="1" />
+            </States>
+          </Entry>
+          <Entry name="Engaged" type="uint64" shortDescription="1 when the onboard controller commands the wheels">
+            <States>
+              <State name="GROUND" value="0" />
+              <State name="ONBOARD" value="1" />
+            </States>
+          </Entry>
+          <Entry name="LastSeq" type="uint64" shortDescription="Seq of the last pointing request the simulation handled" />
+          <Entry name="LastResult" type="uint64" shortDescription="what the simulation did with request LastSeq">
+            <States>
+              <State name="NONE" value="0" />
+              <State name="APPLIED" value="1" />
+              <State name="REFUSED" value="2" />
+            </States>
+          </Entry>
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="GuidanceStateTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="GuidanceState" />
+        </EntryList>
+      </ContainerDataType>
+
       <!-- Who commands each effector, with handover counts. There are two commandable effectors, so they
            are named fields; one the vehicle does not have reports UNMOUNTED (0). A command for a missing
            effector or an unknown control mode counts in RefusedNoEffector. -->
@@ -800,6 +871,16 @@
               <GenericTypeMap name="TelemetryDataType" type="ControlModeCommandTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="POINTING_COMMAND_TLM" shortDescription="Software bus pointing-mode request from fcs for basilisk (never blocks the tick)" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="PointingCommandTlm" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="GUIDANCE_STATE_TLM" shortDescription="Software bus ingested pointing mode and tracking error" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="GuidanceStateTlm" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="EQUIPMENT_STATE_TLM" shortDescription="Software bus equipment report from bsk_link for obc_hk (never ground)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="EquipmentStateTlm" />
@@ -838,6 +919,8 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CamStorageTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CAM_STORAGE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="BurnCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_BURN_COMMAND_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="ControlModeCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CONTROL_MODE_COMMAND_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="PointingCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_POINTING_COMMAND_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="GuidanceStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_GUIDANCE_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="EquipmentStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_EQUIPMENT_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSetTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SET_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSyncTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SYNC_TOPICID}" />
@@ -863,6 +946,8 @@
             <ParameterMap interface="CAM_STORAGE_TLM" parameter="TopicId" variableRef="CamStorageTlmTopicId" />
             <ParameterMap interface="BURN_COMMAND_TLM" parameter="TopicId" variableRef="BurnCommandTlmTopicId" />
             <ParameterMap interface="CONTROL_MODE_COMMAND_TLM" parameter="TopicId" variableRef="ControlModeCommandTlmTopicId" />
+            <ParameterMap interface="POINTING_COMMAND_TLM" parameter="TopicId" variableRef="PointingCommandTlmTopicId" />
+            <ParameterMap interface="GUIDANCE_STATE_TLM" parameter="TopicId" variableRef="GuidanceStateTlmTopicId" />
             <ParameterMap interface="EQUIPMENT_STATE_TLM" parameter="TopicId" variableRef="EquipmentStateTlmTopicId" />
             <ParameterMap interface="TIME_SET" parameter="TopicId" variableRef="TimeSetTopicId" />
             <ParameterMap interface="TIME_SYNC" parameter="TopicId" variableRef="TimeSyncTopicId" />

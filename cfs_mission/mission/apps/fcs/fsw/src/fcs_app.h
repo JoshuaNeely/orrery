@@ -4,6 +4,8 @@
  * acks every processed frame with BSK_LINK_STEP_ACK_TLM for the lockstep driver.
  * The loop starts DISABLED; ground enables it over the uplink (see fcs.xml).
  * Gains and limits come from the FCS.Gains and FCS.Limits tables (fcs_tbl.h).
+ * SET_POINTING chooses the reference the onboard controller follows; fcs checks
+ * it against the vehicle's mode catalogue and supervises the slew (fcs_pointing.c).
  */
 
 #ifndef FCS_APP_H
@@ -14,8 +16,8 @@
 #include "orrery_msgids.h"
 #include "fcs_tbl.h"
 
-/** Command/data pipe depth (1 Hz sensor frames + a handful of commands). */
-#define FCS_PIPE_DEPTH 8
+/** Command/data pipe depth (per-tick sensor, onboard and guidance frames + a handful of commands). */
+#define FCS_PIPE_DEPTH 16
 
 /** SB receive timeout in ms. */
 #define FCS_SB_TIMEOUT 500
@@ -46,6 +48,30 @@ typedef enum
 #define FCS_CONTROL_MODE_STATION_KEEPING 2 /* force on the thrusters */
 #define FCS_OWNER_ONBOARD       1
 #define FCS_OWNER_GROUND    2
+
+/* Pointing supervision states; values match the fcs.xml PointingState enumeration. */
+#define FCS_POINTING_IDLE           0 /* no onboard controller on the wheels, or no modes */
+#define FCS_POINTING_STAGED         1 /* a request waits for the simulation's answer      */
+#define FCS_POINTING_SLEWING        2 /* off the reference, inside SlewTimeoutS           */
+#define FCS_POINTING_CONVERGED      3 /* within SlewDoneDeg and SlewDoneRateDps           */
+#define FCS_POINTING_NOT_CONVERGING 4 /* off the reference past SlewTimeoutS              */
+
+/* GuidanceState LastResult values (bsk_link.xml). */
+#define FCS_POINTING_RESULT_APPLIED 1
+#define FCS_POINTING_RESULT_REFUSED 2
+
+/** Params slots in SET_POINTING and the pointing frame. */
+#define FCS_POINTING_SLOTS 6
+
+/** One mode of the vehicle's catalogue (orrery_tables.h): accepted range per parameter slot. */
+typedef struct
+{
+    const char *Name;
+    uint8       Slots;                     /* parameter values the mode takes   */
+    double      Low[FCS_POINTING_SLOTS];
+    double      High[FCS_POINTING_SLOTS];
+    uint8       Whole[FCS_POINTING_SLOTS]; /* 1: the slot holds a vehicle number */
+} FCS_PointingMode_t;
 
 typedef struct
 {
@@ -111,11 +137,27 @@ typedef struct
     uint32 BurnFramesForwarded; /* cumulative this boot         */
     double BurnImpulseReported;  /* force x nominal tick, summed */
 
+    /* Pointing: a staged request leaves on the next sensor frame; GuidanceState answers it. */
+    uint8  PointingStaged;
+    uint8  PointingStagedMode;
+    uint8  PointingStagedCount;
+    double PointingStagedParams[FCS_POINTING_SLOTS];
+    uint64 PointingSeq;     /* requests sent this boot                     */
+    uint64 PointingSentSeq; /* request awaiting the simulation, 0 for none */
+    double PointingOffSinceS; /* sim time the attitude left the reference  */
+    uint32 GuidanceFramesReceived;
+    uint32 GuidanceBadLen;
+
     FcsHkTlm_t HkTlm;
 } FCS_AppData_t;
 
 extern FCS_AppData_t FCS_AppData;
 
 void FCS_AppMain(void);
+
+void FCS_HandleSetPointing(const CFE_SB_Buffer_t *BufPtr);
+void FCS_EgressPointing(const BskSensorFrame_Payload_t *Sensor);
+void FCS_IngestGuidance(const BskGuidanceState_Payload_t *State);
+void FCS_PointingRestart(void);
 
 #endif /* FCS_APP_H */

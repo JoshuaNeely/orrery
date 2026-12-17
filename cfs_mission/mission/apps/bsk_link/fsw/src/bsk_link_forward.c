@@ -184,6 +184,46 @@ void BSK_Link_ForwardControlMode(const CFE_SB_Buffer_t *BufPtr)
  */
 
 /**
+ * Forward one pointing-mode request to the sim; it is applied once and never re-sent. */
+void BSK_Link_ForwardPointing(const CFE_SB_Buffer_t *BufPtr)
+{
+    const CFE_MSG_Message_t  *Msg    = &BufPtr->Msg;
+    size_t                    MsgLen = 0;
+    BskPointingCmd_Payload_t  Body;
+
+    BSK_LinkAppData.PointingRecvCount++;
+
+    CFE_MSG_GetSize(Msg, &MsgLen);
+    if (MsgLen != sizeof(BskPointingCmdTlm_t))
+    {
+        BSK_LinkAppData.PointingDropCount++;
+        return;
+    }
+    memcpy(&Body, (const uint8 *)Msg + sizeof(CFE_MSG_TelemetryHeader_t), sizeof(Body));
+
+    if (BSK_Link_EgressFrame(&Body, sizeof(Body), BSK_LINK_POINTING_TOPIC))
+    {
+        BSK_LinkAppData.PointingFwdCount++;
+        CFE_EVS_SendEvent(BSK_LINK_POINTING_INF_EID, CFE_EVS_EventType_INFORMATION,
+                          "pointing request forwarded t=%.1fs seq=%llu mode=%llu params=%llu frame=%llu",
+                          Body.SimTimeS, (unsigned long long)Body.Seq, (unsigned long long)Body.ModeId,
+                          (unsigned long long)Body.ParamCount, (unsigned long long)Body.Frame);
+    }
+    else
+    {
+        if (BSK_LinkAppData.PointingDropCount == 0)
+        {
+            CFE_EVS_SendEvent(BSK_LINK_EGRESS_ERR_EID, CFE_EVS_EventType_ERROR,
+                              "pointing request dropped: no egress capacity (%s)", BSK_Link_CmdEndpoint());
+        }
+        BSK_LinkAppData.PointingDropCount++;
+    }
+}
+
+/* --------------------------------------------------------------------------
+ */
+
+/**
  * Forward one per-tick burn frame to the sim; each frame applies one tick of thrust. */
 void BSK_Link_ForwardBurn(const CFE_SB_Buffer_t *BufPtr)
 {

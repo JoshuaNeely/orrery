@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +17,8 @@ REPO = Path(__file__).resolve().parents[1]
 # Same variable edslink/build.sh writes to, so the binding matches this interpreter.
 DIST = Path(os.environ.get("EDSLINK_DIST") or REPO / "edslink" / "dist")
 DB_NAME = "orrery"
+#: ``Params`` slots of ``BSK_LINK/PointingCommand``.
+POINTING_SLOTS = 6
 
 __all__ = [
     "BurnCommand",
@@ -28,6 +30,7 @@ __all__ = [
     "NavState",
     "OnboardState",
     "OpNavState",
+    "PointingCommand",
     "PowerState",
     "StepAck",
     "ThermalState",
@@ -43,6 +46,7 @@ __all__ = [
     "decode_nav_state",
     "decode_onboard_state",
     "decode_opnav_state",
+    "decode_pointing_command",
     "decode_power_state",
     "decode_step_ack",
     "decode_thermal_state",
@@ -52,6 +56,7 @@ __all__ = [
     "encode_container",
     "encode_equipment_manifest",
     "encode_mode_command",
+    "encode_pointing_command",
     "encode_sensor_frame",
     "encode_truth_state",
     "entry",
@@ -707,6 +712,53 @@ def encode_mode_command(sim_time_s: float, frame: int, mode: int, owner: int) ->
     obj["Frame"] = frame
     obj["ControlMode"] = mode
     obj["Owner"] = owner
+    return lib.PackedObject(obj)
+
+
+@dataclass(frozen=True)
+class PointingCommand:
+    """A decoded ``BSK_LINK/PointingCommand`` frame: one pointing-mode request.
+
+    ``mode_id`` is 1-based in the scenario's mode order; ``params`` holds the first
+    ``param_count`` slot values (none keeps the mode's current parameters).
+    """
+
+    sim_time_s: float
+    frame: int
+    seq: int
+    mode_id: int
+    params: tuple[float, ...]
+
+
+def decode_pointing_command(payload: bytes) -> PointingCommand:
+    """Decode the body of a ``BSK_LINK/PointingCommand`` frame."""
+    lib = _lib()
+    obj = entry("BSK_LINK/PointingCommand")(lib.PackedObject(payload))
+    count = int(obj["ParamCount"]())
+    if count > POINTING_SLOTS:
+        raise ValueError(f"PointingCommand ParamCount {count} exceeds {POINTING_SLOTS} slots")
+    return PointingCommand(
+        sim_time_s=float(obj["SimTimeS"]()),
+        frame=int(obj["Frame"]()),
+        seq=int(obj["Seq"]()),
+        mode_id=int(obj["ModeId"]()),
+        params=tuple(float(obj["Params"][i]()) for i in range(count)),
+    )
+
+
+def encode_pointing_command(
+    sim_time_s: float, frame: int, seq: int, mode_id: int, params: Sequence[float] = ()
+) -> Any:  # noqa: ANN401 - stub-less C extension
+    """Build a packed ``BSK_LINK/PointingCommand`` for tests; bsk_link sends the real ones."""
+    lib = _lib()
+    obj = entry("BSK_LINK/PointingCommand")()
+    obj["SimTimeS"] = sim_time_s
+    obj["Frame"] = frame
+    obj["Seq"] = seq
+    obj["ModeId"] = mode_id
+    obj["ParamCount"] = len(params)
+    for index, value in enumerate(params):
+        obj["Params"][index] = float(value)
     return lib.PackedObject(obj)
 
 

@@ -48,4 +48,7 @@
 /* part: authority - effector authority (who commands each effector, requests vs granted) */
 #define CFE_MISSION_BSK_LINK_AUTHORITY_STATE_TLM_TOPICID 226
 
+/* part: guidance - pointing guidance (active mode, attitude and rate error to the reference) */
+#define CFE_MISSION_BSK_LINK_GUIDANCE_STATE_TLM_TOPICID 227
+
 #endif /* ORRERY_PART_TOPICIDS_H */

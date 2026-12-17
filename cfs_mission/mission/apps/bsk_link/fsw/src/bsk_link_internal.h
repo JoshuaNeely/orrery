@@ -44,6 +44,7 @@ void BSK_Link_ForwardTorque(const CFE_SB_Buffer_t *BufPtr);
 void BSK_Link_ForwardStepAck(const CFE_SB_Buffer_t *BufPtr);
 void BSK_Link_ForwardCamConfig(const CFE_SB_Buffer_t *BufPtr);
 void BSK_Link_ForwardControlMode(const CFE_SB_Buffer_t *BufPtr);
+void BSK_Link_ForwardPointing(const CFE_SB_Buffer_t *BufPtr);
 void BSK_Link_ForwardBurn(const CFE_SB_Buffer_t *BufPtr);
 /** \} */
 

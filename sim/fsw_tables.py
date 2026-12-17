@@ -177,6 +177,9 @@ LIMITS = TableSpec(
         Field("OnboardMaxAge", "u32", 5, 0, 60, "frames", low_included=True),
         Field("BurnMaxForceN", "f64", 100.0, 0.0, 10000.0, "N"),
         Field("BurnMaxDurationS", "f64", 900.0, 0.0, 86400.0, "s"),
+        Field("SlewDoneDeg", "f64", 0.5, 0.0, 180.0, "deg"),
+        Field("SlewDoneRateDps", "f64", 0.05, 0.0, 10.0, "deg/s"),
+        Field("SlewTimeoutS", "f64", 300.0, 0.0, 86400.0, "s"),
     ),
 )
 
