@@ -373,6 +373,16 @@ export interface DebriefSeries {
   momentum_nms?: (number | null)[]
   /** `[start, end]` of each run of samples with fcs unloading the wheels. */
   unload_spans?: [number, number][]
+  /** Each `[[telemetry.<vehicle>]]` set's items; null without sets. */
+  modules?: Record<string, ModuleSeries> | null
+}
+
+/** One telemetry set from a module output: `field` or `field[i]` -> value per time. */
+export interface ModuleSeries {
+  /** `module.message` the set reads. */
+  module: string
+  items: Record<string, (number | null)[]>
+  units: Record<string, string>
 }
 
 export interface DebriefLimit {

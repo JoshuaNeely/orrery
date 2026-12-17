@@ -84,5 +84,18 @@ export function plotPanels(series: DebriefSeries, limits: Record<string, Debrief
       limits: limitLines(limits.battery, 100),
     })
   }
+  for (const [name, set] of Object.entries(series.modules ?? {})) {
+    const items = Object.entries(set.items).filter(([, values]) => sampled(values))
+    if (!items.length) continue
+    const units = [...new Set(items.map(([item]) => set.units[item]).filter(Boolean))]
+    const fields = [...new Set(items.map(([item]) => item.replace(/\[\d+\]$/, '')))]
+    const lines = fields.flatMap((field) => limitLines(limits[`module:${name}.${field}`]))
+    out.push({
+      key: `module:${name}`,
+      title: units.length ? `${name} (${units.join(', ')})` : name,
+      lines: items.map(([item, values]) => ({ name: item, data: pairs(t, values) })),
+      limits: lines.filter((l, i) => lines.findIndex((m) => m.value === l.value) === i),
+    })
+  }
   return out
 }

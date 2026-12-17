@@ -104,6 +104,24 @@ describe('debrief helpers', () => {
     expect(momentum.bands).toEqual([{ from: 0.5, to: 2, label: 'unloading' }])
   })
 
+  it('plots each module telemetry set with its units and the limits of its fields', () => {
+    const modules = {
+      nav_att: {
+        module: 'nav.attOutMsg',
+        items: { 'omega_BN_B[0]': [0.05, 0.01, 0.0], 'omega_BN_B[1]': [0.02, 0.0, 0.0], 'sigma_BN[0]': [null, null, null] },
+        units: { 'omega_BN_B[0]': 'rad/s', 'omega_BN_B[1]': 'rad/s', 'sigma_BN[0]': '' },
+      },
+    }
+    const limits = {
+      'module:nav_att.omega_BN_B': { bounds: [-0.05, -0.02, 0.02, 0.05] as [number, number, number, number], label: 'n', unit: 'rad/s', source: '' },
+    }
+    const panel = plotPanels({ ...SERIES, modules }, limits).find((p) => p.key === 'module:nav_att')
+    expect(panel?.title).toBe('nav_att (rad/s)')
+    expect(panel?.lines.map((l) => l.name)).toEqual(['omega_BN_B[0]', 'omega_BN_B[1]'])
+    expect(panel?.lines[0].data[1]).toEqual([1, 0.01])
+    expect(panel?.limits.map((l) => l.value).sort((a, b) => a - b)).toEqual([-0.05, -0.02, 0.02, 0.05])
+  })
+
   it('leaves the momentum panel out of a record without momentum samples', () => {
     expect(plotPanels(SERIES, {}).some((p) => p.key === 'momentum')).toBe(false)
   })
