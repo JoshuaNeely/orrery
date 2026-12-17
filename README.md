@@ -75,7 +75,12 @@ the firmware image's toolchain.
 ## Features
 
 Every feature below is covered by `bash scripts/verify.sh`: offline tests, the
-build, and an end-to-end mission (`scripts/mission.sh`, about five minutes).
+build, a live smoke flight (`scripts/smoke.sh`: chief, pair_ops and a graded
+lesson, unpaced, about two minutes) and an end-to-end mission
+(`scripts/mission.sh`, about five minutes). GitHub Actions
+(`.github/workflows/offline.yml`) runs only the offline tier and the console's
+web checks; the live tiers need the Docker services, so run them on a
+workstation with `scripts/verify.sh --only smoke` or the full sequence.
 
 - **Fleets from one file.** Each `[[spacecraft]]` block gets its own flight
   slot, firmware, ports and COSMOS targets. A run until stopped ends at a tick
@@ -164,6 +169,18 @@ on the run and flight pages. The grade is separate from the run status, which
 says only how the run ended. Grading reads only the record, so
 `python -m control grade --regrade` or `python -m sim.grading <record dir>`
 gives the same grade again.
+
+**Debrief.** One timeline per flight, built from the record alone: commands,
+faults, link modes, pauses and notes from `events.jsonl`; FCS mode changes,
+safe-mode entries, LC actionpoints, RTS starts, slews, table loads and command
+rejects from the onboard event log; the link opening and closing; each
+objective where it was decided; and limit crossings of the sampled wheel
+speed, battery and fuel against `registry/limits.toml`.
+`GET /api/flights/<name>/timeline` returns it with the plotted series, and
+`python -m sim.debrief <record dir>` prints it. In the console, the Debrief
+button on a flight record opens it beside the Visualize globe: filter it by
+spacecraft, category and severity, select an entry or click a plot to move the
+globe and plots to that moment, and play back to follow the current entry.
 
 **Downlink traffic.** `[[downlinks]]` queues data on a station link and drains
 it only while the station is in view. `BSK_LINK/DownlinkState` reports the
@@ -274,7 +291,7 @@ type.
 | `control/` | the control service and its terminal client (`python -m control`) |
 | `services/` | the agents inside the firmware, flight-computer, world, link and render services |
 | `console/` | the web console (FastAPI backend, Vue app in `console/web`) |
-| `scripts/` | `cosmos_stack.sh`, `mission.sh` (end-to-end check), `verify.sh` (all checks) |
+| `scripts/` | `cosmos_stack.sh`, `smoke.sh` (live smoke flight), `mission.sh` (end-to-end check), `verify.sh` (all checks) |
 | `docs/` | [architecture](docs/architecture.md), [your first mission](docs/your_first_mission.md), [adding a scenario](docs/adding_a_scenario.md), [adding a sensor](docs/adding_a_sensor.md), [adding a spacecraft](docs/adding_a_spacecraft.md), [what the scenario decides](docs/what_the_scenario_rules.md), [data provenance](docs/data_provenance.md), and `ICD.xlsx` (generated interface control document) |
 | `tests/` | offline tests: units, wire formats, codegen idempotence, trajectory baselines |
 | `docker/` | image recipes, built by `docker compose build` |

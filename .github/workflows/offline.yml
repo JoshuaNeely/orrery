@@ -1,0 +1,67 @@
+# The offline tier of scripts/verify.sh, plus the console's web checks.
+# The build and live tiers need the Docker services (firmware, world, fsw, COSMOS) and run
+# on a workstation: scripts/verify.sh, or scripts/smoke.sh for the live smoke flight.
+# Set the repository variable BSKFORGE_REF to test against a bskforge branch or tag in
+# place of the one uv.lock pins.
+name: offline
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: bskforge override
+        if: vars.BSKFORGE_REF != ''
+        uses: actions/checkout@v4
+        with:
+          repository: stephen-ritter/bskforge
+          ref: ${{ vars.BSKFORGE_REF }}
+          path: bskforge
+      - name: Install
+        run: uv sync --locked
+      - name: Run tool
+        id: tool
+        # The override lives outside the checkout, so lint and type checks never read it.
+        run: |
+          if [ -d bskforge ]; then
+            mv bskforge "$RUNNER_TEMP/bskforge"
+            echo "run=uv run --with-editable $RUNNER_TEMP/bskforge" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=uv run" >> "$GITHUB_OUTPUT"
+          fi
+      - name: pytest
+        run: ${{ steps.tool.outputs.run }} pytest -q
+      - name: ruff
+        run: uv run ruff check .
+      - name: format
+        run: uv run ruff format --check .
+      - name: types
+        run: ${{ steps.tool.outputs.run }} ty check .
+
+  console-web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: console/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: console/web/package-lock.json
+      - run: npm ci
+      - name: typecheck
+        run: npm run typecheck
+      - name: vitest
+        run: npm test
+      - name: build
+        run: npm run build
