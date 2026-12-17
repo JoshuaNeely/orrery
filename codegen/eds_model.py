@@ -240,32 +240,45 @@ class Eds:
 
     # ---- loading -------------------------------------------------------- #
 
-    # Upstream EDS typos corrected in memory at load time. A repair whose target
-    # is absent produces a warning; delete the entry then.
-    VENDOR_REPAIRS: ClassVar[dict[str, tuple[str, str]]] = {
+    # Upstream EDS errors corrected in memory at load time, each as (broken, fixed) text.
+    # A repair whose target is absent produces a warning; delete the entry then.
+    VENDOR_REPAIRS: ClassVar[dict[str, tuple[tuple[str, str], ...]]] = {
         "apps/cf/eds/cf.xml": (
-            "${CFE_MISSION/CF_EOT_TLM_TOPICID)}",
-            "${CFE_MISSION/CF_EOT_TLM_TOPICID}",
+            ("${CFE_MISSION/CF_EOT_TLM_TOPICID)}", "${CFE_MISSION/CF_EOT_TLM_TOPICID}"),
+        ),
+        # CloseAllCmd (function code 18) sits after the end of DataTypeSet.
+        "apps/ds/eds/ds.xml": (
+            (
+                '    </DataTypeSet>\n\n    <ContainerDataType name="CloseAllCmd"',
+                '    <ContainerDataType name="CloseAllCmd"',
+            ),
+            (
+                "    </ContainerDataType>\n\n    <ComponentSet>",
+                "    </ContainerDataType>\n    </DataTypeSet>\n\n    <ComponentSet>",
+            ),
         ),
     }
 
     def _vendor_repaired(self, path: Path) -> str:
-        """Return the file text with known upstream typos corrected; the file is not modified."""
+        """Return the file text with known upstream errors corrected; the file is not modified."""
         text = path.read_text()
-        repair = next(
-            (rule for name, rule in self.VENDOR_REPAIRS.items() if path.as_posix().endswith(name)),
-            None,
+        repairs = next(
+            (
+                rules
+                for name, rules in self.VENDOR_REPAIRS.items()
+                if path.as_posix().endswith(name)
+            ),
+            (),
         )
-        if repair is None:
-            return text
-        broken, fixed = repair
-        if broken not in text:
-            self.warnings.append(
-                f"{path.name}: repair target {broken} no longer present - upstream "
-                "fixed it, delete the VENDOR_REPAIRS entry"
-            )
-            return text
-        return text.replace(broken, fixed)
+        for broken, fixed in repairs:
+            if broken not in text:
+                self.warnings.append(
+                    f"{path.name}: repair target {broken!r} no longer present - upstream "
+                    "fixed it, delete the VENDOR_REPAIRS entry"
+                )
+                continue
+            text = text.replace(broken, fixed)
+        return text
 
     def load_xml(self, path: Path, mission: bool = False) -> None:
         """Load one XML file of mission defines and/or data-type packages.
