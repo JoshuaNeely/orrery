@@ -94,8 +94,7 @@ def _written_disturbances() -> frozenset[str]:
 
 
 def test_the_sims_declare_only_the_censused_disturbances() -> None:
-    """Gravity gradient and drag, which load the wheels in the momentum scenarios, are the only
-    disturbances.
+    """Gravity gradient and drag, which load the momentum scenarios' wheels, are the only ones.
 
     A disturbance leaves flight-minus-truth unchanged (`tests/test_disturbance_dynamics.py`),
     so no truth check covers it; the momentum objectives grade its effect instead.
