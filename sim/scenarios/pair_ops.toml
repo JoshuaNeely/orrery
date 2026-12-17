@@ -203,15 +203,43 @@ sample_time = 1.0
 
 # Onboard attitude control: these sections give the wheels to the pointing
 # controller (one controller per effector, sim/forge_scenario/effectors.py).
-[spacecraft.fsw.estimator]
-type = "simpleNav"
+# FCS_SET_POINTING chooses the mode; ids follow this order, and the first three
+# match lesson_wheel_failure's so one procedure serves both.
+[spacecraft.fsw]
+default_mode = "track_deputy"
 
-[spacecraft.fsw.guidance]
+[[spacecraft.fsw.modes]]
+name = "sun_safe"
+
+[spacecraft.fsw.modes.guidance]
+type = "sunSafePoint"
+sun_axis_B = [1.0, 0.0, 0.0]
+
+[[spacecraft.fsw.modes]]
+name = "inertial_hold"
+
+[spacecraft.fsw.modes.guidance]
+type = "inertial3D"
+sigma_R0N = [0.0, 0.0, 0.0]
+
+[[spacecraft.fsw.modes]]
+name = "nadir"
+
+[spacecraft.fsw.modes.guidance]
+type = "hillPoint"
+
 # Closed-loop pointing: reads both vehicles' navigation every tick.
+[[spacecraft.fsw.modes]]
+name = "track_deputy"
+
+[spacecraft.fsw.modes.guidance]
 type = "vehiclePoint"
 target = "deputy"
 point_axis_B = [0.0, 0.0, -1.0]    # camera axis: the frame centre is [BN] * z_hat
 scan_axis_B = [0.0, 1.0, 0.0]
+
+[spacecraft.fsw.estimator]
+type = "simpleNav"
 
 [spacecraft.fsw.control]
 type = "mrpFeedback"

@@ -36,12 +36,15 @@ TABLES: dict[str, dict] = {
         "hk": "GAINS",
     },
     "FCS.Limits": {
-        "layout": "<dIIdd",
-        "fields": [["WheelLimit", "f64", 1], ["SensorStallBeats", "u32", 1], ["OnboardMaxAge", "u32", 1], ["BurnMaxForceN", "f64", 1], ["BurnMaxDurationS", "f64", 1]],
-        "defaults": {"WheelLimit": 596.6, "SensorStallBeats": 2, "OnboardMaxAge": 5, "BurnMaxForceN": 100.0, "BurnMaxDurationS": 900.0},
+        "layout": "<dIIddddd",
+        "fields": [["WheelLimit", "f64", 1], ["SensorStallBeats", "u32", 1], ["OnboardMaxAge", "u32", 1], ["BurnMaxForceN", "f64", 1], ["BurnMaxDurationS", "f64", 1], ["SlewDoneDeg", "f64", 1], ["SlewDoneRateDps", "f64", 1], ["SlewTimeoutS", "f64", 1]],
+        "defaults": {"WheelLimit": 596.6, "SensorStallBeats": 2, "OnboardMaxAge": 5, "BurnMaxForceN": 100.0, "BurnMaxDurationS": 900.0, "SlewDoneDeg": 0.5, "SlewDoneRateDps": 0.05, "SlewTimeoutS": 300.0},
         "upload": "fcs_limits_up.tbl",
         "hk": "LIMITS",
     },
+}
+VEHICLES = ["chief", "deputy"]
+MODES: dict[str, dict] = {
 }
 # end generated
 TIMEOUT_S = 60.0

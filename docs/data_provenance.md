@@ -302,6 +302,14 @@ results. A spacecraft without thrusters reports `NozzlesOwner = UNMOUNTED` (0);
 an order for a missing effector or an unknown mode increments
 `RefusedNoEffector`. A handover appears in the frame of the following tick.
 
+### Pointing guidance is flight-software state
+
+`BSK_LINK/GuidanceState` (88 bytes, row `guidance`) reports the active pointing
+mode and the tracking error the onboard controller acts on, computed in the
+simulation from navigation, not truth. FCS reads it to answer each
+`BSK_LINK/PointingCommand` (`LastSeq`, `LastResult`) and to judge convergence;
+`tests/test_pointing_modes.py` checks it against the mode the world applied.
+
 ## Known gaps
 
 - **Value kinds are not in the registry.** `registry/parts.toml` records

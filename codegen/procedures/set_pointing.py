@@ -1,0 +1,88 @@
+"""Set pointing: send FCS_SET_POINTING for a mode by name and confirm the simulation applied it.
+
+Environment (Script Runner "Environment"):
+  POINTING_MODE     a mode name from MODES below (required)
+  POINTING_PARAMS   JSON of every runtime parameter of the mode, e.g.
+                    {"sigma_R0N": [0.1, -0.05, 0.2]} or {"target": "deputy"};
+                    omit to keep the mode's current parameters
+  POINTING_WAIT_S   seconds to wait for FCS_HK_TLM POINTING_STATE CONVERGED; 0 skips
+FCS checks the mode and every value: a refusal shows as POINTING_REFUSED and the
+procedure fails. Success is POINTING_ACCEPTED moving and POINTING_MODE naming the mode.
+MODES comes from the scenario regen_defs.sh ran with: ids follow the scenario's mode order.
+"""
+
+import json
+import os
+
+from openc3.script import cmd, tlm, wait, wait_check  # ty: ignore[missing-module-member]
+
+TARGET = "SAT_CHIEF"
+# begin generated: per-vehicle CFDP route, table layouts and defaults, and pointing modes
+CFDP_INTERFACE = "CFDP_INT"
+CF_ENTITY = 25
+TABLES: dict[str, dict] = {}
+VEHICLES = ["chief", "deputy"]
+MODES: dict[str, dict] = {
+    "sun_safe": {"id": 1, "params": []},
+}
+# end generated
+TIMEOUT_S = 30.0
+POLL_S = 1.0
+SLOTS = 6
+
+
+def say(msg: str) -> None:
+    """Print one line to the Script Runner log."""
+    print(f"[{TARGET}] {msg}", flush=True)
+
+
+def slot_values(name: str, params: dict) -> list[float]:
+    """Return the Params slots for ``params``, which name every parameter of mode ``name``."""
+    wanted = [param for param, _ in MODES[name]["params"]]
+    if sorted(params) != sorted(wanted):
+        raise RuntimeError(f"mode {name} takes parameters {wanted}, got {sorted(params)}")
+    values: list[float] = []
+    for param, kind in MODES[name]["params"]:
+        value = params[param]
+        if kind == "vec3":
+            values += [float(v) for v in value]
+        elif kind == "vehicle":
+            if value not in VEHICLES:
+                raise RuntimeError(f"{param}: {value!r} is not one of {VEHICLES}")
+            values.append(float(VEHICLES.index(value) + 1))
+        else:
+            values.append(float(value))
+    return values
+
+
+def main() -> None:
+    """Send the mode, then check the simulation applied it and, optionally, the slew ends."""
+    name = os.environ.get("POINTING_MODE", "")
+    if name not in MODES:
+        raise RuntimeError(f"POINTING_MODE {name!r} is not one of {sorted(MODES)}")
+    raw = os.environ.get("POINTING_PARAMS", "")
+    values = slot_values(name, json.loads(raw)) if raw else []
+    accepted = int(tlm(f"{TARGET} FCS_HK_TLM POINTING_ACCEPTED"))
+    refused = int(tlm(f"{TARGET} FCS_HK_TLM POINTING_REFUSED"))
+    args = {"MODE_ID": MODES[name]["id"], "PARAM_COUNT": len(values)}
+    for slot in range(SLOTS):
+        args[f"PARAMS_{slot}"] = values[slot] if slot < len(values) else 0.0
+    say(f"SET_POINTING {name} (id {MODES[name]['id']}) values {values}")
+    cmd(TARGET, "FCS_SET_POINTING", args)
+    waited = 0.0
+    while int(tlm(f"{TARGET} FCS_HK_TLM POINTING_ACCEPTED")) == accepted:
+        if int(tlm(f"{TARGET} FCS_HK_TLM POINTING_REFUSED")) > refused:
+            raise RuntimeError(f"FCS or the simulation refused {name}: read the FCS events")
+        if waited >= TIMEOUT_S:
+            raise RuntimeError(f"no answer to SET_POINTING {name} within {TIMEOUT_S:g} s")
+        wait(POLL_S)
+        waited += POLL_S
+    wait_check(f"{TARGET} FCS_HK_TLM POINTING_MODE == {MODES[name]['id']}", TIMEOUT_S)
+    say(f"{name} in force")
+    wait_s = float(os.environ.get("POINTING_WAIT_S", "0") or 0)
+    if wait_s > 0:
+        wait_check(f"{TARGET} FCS_HK_TLM POINTING_STATE == 'CONVERGED'", wait_s)
+        say(f"slew complete within {wait_s:g} s")
+
+
+main()

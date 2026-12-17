@@ -74,7 +74,8 @@ A new workspace per run is what empties the onboard store between flights.
 
 FCS reads its configuration from two cFE tables: `FCS.Gains` (`Kp`) and
 `FCS.Limits` (`WheelLimit`, `SensorStallBeats`, `OnboardMaxAge`,
-`BurnMaxForceN`, `BurnMaxDurationS`). Each build carries default images computed
+`BurnMaxForceN`, `BurnMaxDurationS`, and the slew bounds `SlewDoneDeg`,
+`SlewDoneRateDps`, `SlewTimeoutS`). Each build carries default images computed
 from the scenario (`python -m sim.fsw_tables defaults --scenario S --vehicle V`
 prints them), and they are inputs to the provenance stamp. To change a value in
 flight:
@@ -94,6 +95,26 @@ flight:
    `python -m sim.fsw_tables show FILE`.
 
 A processor reset reloads the default images.
+
+### Pointing modes and authority
+
+Two commands decide how the wheels move. `FCS_SET_CONTROL_MODE` decides who
+drives them: the onboard controller (`ENABLE`) or FCS rate damping from the
+ground (`DISABLE`). `FCS_SET_POINTING` decides which reference the onboard
+controller follows: one of the scenario's `[[spacecraft.fsw.modes]]`, numbered
+1..N in file order, with its runtime parameters in the `Params` slots
+(`sim/pointing_modes.py`). A mode can change while the ground holds the wheels;
+it takes effect when the controller gets them back.
+
+FCS checks the mode id, the parameter count and each value against the
+vehicle's catalogue, which the build generates into `orrery_tables.h` and the
+provenance stamp covers. An accepted request is staged (`pointing staged`), sent
+to the world on the next frame and applied at that tick boundary (`pointing mode
+N (name) in force`). `BSK_LINK_GUIDANCE_STATE_TLM` reports the active mode,
+attitude and rate error, and whether the controller is engaged; while it is,
+FCS reports `slew complete` inside `SlewDoneDeg` and `SlewDoneRateDps`, and
+`pointing not converging` after `SlewTimeoutS` outside them. `FCS_HK_TLM`
+carries `POINTING_MODE`, `POINTING_STATE` and the accepted and refused counts.
 
 ## Networking
 
@@ -151,13 +172,17 @@ the socket and cross in order on resume.
    simulated time or on a condition, and apply at the start of the boundary,
    before live commands; `events.jsonl` marks each with `source` `scenario` or
    `instructor`, and `GET /api/runs/<id>/timeline` returns it with the events
-   that have not fired. bskforge never sees `[[events]]`: orrery removes the table
-   before validating the rest.
+   that have not fired. An `uplink` event names a command packet and, in
+   `args`, its payload fields by EDS name (state names allowed); a `pointing`
+   event sends `FCS_SET_POINTING` for a mode by name with its `params`. bskforge
+   never sees `[[events]]` or `[[objectives]]`: a scenario lists them in
+   `external_sections`, and orrery removes them before validating the rest.
 6. **Finish.** The world ends at its duration, or at its next tick after a stop.
    `control` stops the rest, collects logs, frames and the world's report into
    a flight record, `flights/<scenario>-<time>/` in its volume, and returns
    every agent to idle. The record holds `samples.jsonl` (`sim/samples.py`:
-   each spacecraft's truth and the FCS mode from its step ack, every tick) and
+   each spacecraft's truth, the FCS mode from its step ack and the pointing mode
+   and error, every tick) and
    each spacecraft's flight software and link logs under `onboard/` and
    `link/`. `control` grades the record against the scenario's
    `[[objectives]]` (`sim/objectives.py`, `sim/grading.py`) and writes the
@@ -212,9 +237,10 @@ The same run writes each vehicle's Script Runner procedures into
 `targets/<target>/procedures/` from the templates in `codegen/procedures/`:
 `safe_mode_entry`, `safe_mode_recovery`, `wheel_check`, `contact_pass` (run at
 AOS: resyncs the ground command count, proves a NOOP, lists out-of-limits items)
-and `fcs_table_load` (builds, uploads, loads, validates and activates an FCS table;
+`fcs_table_load` (builds, uploads, loads, validates and activates an FCS table;
 `FCS_TABLE` and `FCS_TABLE_VALUES` in the script environment pick the table and
-fields). `python -m sim.run_procedure SAT_CHIEF contact_pass` runs one without
+fields) and `set_pointing` (sends a mode by name; `POINTING_MODE`,
+`POINTING_PARAMS` and `POINTING_WAIT_S` in the environment). `python -m sim.run_procedure SAT_CHIEF contact_pass` runs one without
 the browser.
 
 ## Kubernetes

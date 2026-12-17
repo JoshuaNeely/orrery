@@ -3,12 +3,17 @@
 # The trainee diagnoses the failure from telemetry; the timeline also drops the GNSS
 # receiver, cuts the space link, and clears the wheel so the run ends converged.
 # The [[objectives]] at the end grade the run (python -m control grade <flight>).
+# After the recovery the ground hands the wheels to the onboard controller and
+# commands pointing modes: an inertial hold, then nadir.
 #
 #   uv run python -m control run lesson_wheel_failure
 
+# [[events]] and [[objectives]] belong to orrery; bskforge skips them.
+external_sections = ["events", "objectives"]
+
 [simulation]
 name = "lesson: reaction wheel failure"
-duration = 240.0
+duration = 800.0
 
 [simulation.dt]
 dynamics = 0.1
@@ -161,6 +166,46 @@ noise_sigma = 1.0e-8
 type = "gpsReceiver"
 name = "gnss"
 
+# --- onboard pointing ------------------------------------------------------------
+# A declared controller starts in charge of the wheels; the timeline hands them to
+# the ground (FCS rate damping) at once and back to the controller after the
+# recovery. A mode chooses the reference the controller follows.
+
+[spacecraft.fsw]
+default_mode = "sun_safe"
+
+[[spacecraft.fsw.modes]]
+name = "sun_safe"
+
+[spacecraft.fsw.modes.guidance]
+type = "sunSafePoint"
+sun_axis_B = [1.0, 0.0, 0.0]
+
+[[spacecraft.fsw.modes]]
+name = "inertial_hold"
+
+[spacecraft.fsw.modes.guidance]
+type = "inertial3D"
+sigma_R0N = [0.0, 0.0, 0.0]
+
+[[spacecraft.fsw.modes]]
+name = "nadir"
+
+[spacecraft.fsw.modes.guidance]
+type = "hillPoint"
+
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+# Stiffer than pair_ops: the wheels carry the detumble momentum, which slows a soft loop.
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 20.0
+p = 80.0
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
 [spacecraft.logging.state]
 sample_time = 1.0
 
@@ -174,6 +219,19 @@ at = 0.0
 [events.action]
 kind = "note"
 text = "lesson start: detumble on three wheels"
+
+[[events]]
+id = "wheels-ground"
+at = 0.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_SET_CONTROL_MODE"
+
+[events.action.args]
+ControlMode = "POINTING"
+Mode = "DISABLE"  # the ground (FCS rate damping) drives the wheels
 
 [[events]]
 id = "fcs-enable"
@@ -250,6 +308,40 @@ kind = "clear"
 vehicle = "chief"
 component = "rw1"
 
+[[events]]
+id = "point-hold"
+at = 230.0
+
+[events.action]
+kind = "pointing"
+vehicle = "chief"
+mode = "inertial_hold"
+
+[events.action.params]
+sigma_R0N = [0.1, -0.05, 0.2]
+
+[[events]]
+id = "wheels-onboard"
+at = 232.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_SET_CONTROL_MODE"
+
+[events.action.args]
+ControlMode = "POINTING"
+Mode = "ENABLE"  # the onboard controller drives the wheels
+
+[[events]]
+id = "point-nadir"
+at = 500.0
+
+[events.action]
+kind = "pointing"
+vehicle = "chief"
+mode = "nadir"
+
 # --- objectives ----------------------------------------------------------------
 # Graded after the run from the flight record (sim/objectives.py, sim/grading.py).
 
@@ -292,6 +384,26 @@ within_s = 40.0
 after_event = "wheel-back"
 weight = 2.0
 required = true
+
+[[objectives]]
+id = "hold"
+description = "Onboard control holds the commanded attitude within 1 deg within 250 s"
+kind = "recover"
+quantity = "pointing_error_deg"
+below = 1.0
+within_s = 250.0
+after_event = "wheels-onboard"
+weight = 2.0
+
+[[objectives]]
+id = "nadir"
+description = "Slew to nadir and hold it within 1 deg within 250 s of the command"
+kind = "recover"
+quantity = "pointing_error_deg"
+below = 1.0
+within_s = 250.0
+after_event = "point-nadir"
+weight = 2.0
 
 [[objectives]]
 id = "no-safe-mode"

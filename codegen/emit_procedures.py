@@ -3,7 +3,7 @@
 Every template names `TARGET = "SAT_CHIEF"` once; the copy in
 `targets/<TARGET>/procedures/` names its own target. A template may hold one
 block between `# begin generated` and `# end generated`, which is rewritten
-with the vehicle's CFDP route and FCS table layouts and defaults.
+with the vehicle's CFDP route, FCS table layouts and defaults, and pointing modes.
 """
 
 from __future__ import annotations
@@ -18,6 +18,8 @@ from pathlib import Path
 from codegen.emit_screens import PLUGIN, REPO
 from sim.fleet import sat_target
 from sim.fsw_tables import TABLES, scenario_defaults
+from sim.pointing_modes import catalogue
+from sim.scenario_events import load_config
 
 TEMPLATES = Path(__file__).resolve().parent / "procedures"
 TARGET_LINE = 'TARGET = "SAT_CHIEF"\n'
@@ -31,7 +33,7 @@ class ProcedureError(ValueError):
 
 
 def generated_block(scenario: Path, vehicle: str, slot: int) -> str:
-    """The per-vehicle block: CFDP route, table layouts and the vehicle's table defaults."""
+    """The per-vehicle block: CFDP route, table layouts and defaults, and pointing modes."""
     defaults = scenario_defaults(scenario, vehicle)
     tables = {
         name: {
@@ -53,7 +55,15 @@ def generated_block(scenario: Path, vehicle: str, slot: int) -> str:
         lines.append(f"    {json.dumps(name)}: {{")
         lines += [f"        {json.dumps(k)}: {json.dumps(v)}," for k, v in table.items()]
         lines.append("    },")
-    return "\n".join([*lines, "}"]) + "\n"
+    lines.append("}")
+    config, _ = load_config(scenario)
+    lines.append(f"VEHICLES = {json.dumps([sc.name for sc in config.spacecraft])}")
+    lines.append("MODES: dict[str, dict] = {")
+    for mode in catalogue(config, vehicle):
+        params = [[name, kind] for name, kind in mode.params]
+        lines.append(f'    "{mode.name}": {{"id": {mode.id}, "params": {json.dumps(params)}}},')
+    lines.append("}")
+    return "\n".join(lines) + "\n"
 
 
 def render(template: Path, target: str, block: str) -> str:
