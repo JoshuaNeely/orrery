@@ -99,6 +99,12 @@ class FrameMixin(VehicleBase):
                     else None
                 ),
                 "wheels": [load.nodePowerOutMsg.addSubscriber() for load in wheels],
+                "devices": [
+                    ctx.modules_by_tag[
+                        f"{self.name}_dev_{device.name}"
+                    ].nodePowerOutMsg.addSubscriber()
+                    for device in sc_cfg.power.loads.devices
+                ],
             }
 
         # Declared thermal gauges by tag, in declaration order; node temperatures stay truth-only.
@@ -276,6 +282,7 @@ class FrameMixin(VehicleBase):
         hk = self._power["hk"]
         hk_w = 0.0 if hk is None else float(hk().netPower)
         wheels_w = sum(float(sub().netPower) for sub in self._power["wheels"])
+        devices_w = sum(float(sub().netPower) for sub in self._power["devices"])
         return encode_container(
             "BSK_LINK/PowerState",
             {
@@ -286,6 +293,7 @@ class FrameMixin(VehicleBase):
                 "ArrayW": array_w,
                 "HousekeepingW": hk_w,
                 "WheelsW": wheels_w,
+                "DevicesW": devices_w,
             },
         )
 
@@ -356,7 +364,8 @@ class FrameMixin(VehicleBase):
 
         Visible is true if any station has access; geometry and RF fields come from the
         highest-elevation station, with 0 for unmeasured RF (never NaN, so fields compare
-        equal). DarkCode: 0 in contact, 1 below horizon, 2 below the declared CNR floor.
+        equal). DarkCode: 0 in contact, 1 below horizon, 2 below the declared CNR floor, 3 with
+        the transponder switch open.
         """
         results = [(station, msg.read()) for station, msg in self._contact_pairs]
         best_station, best = max(results, key=lambda pair: float(pair[1].elevation))
@@ -379,6 +388,8 @@ class FrameMixin(VehicleBase):
                     margin_db = cnr_db - floor
                     if visible and margin_db < 0.0:
                         dark_code = 2
+        if not self.powered("transponder"):
+            dark_code = 3
         return {
             "Visible": 1 if visible else 0,
             "BestElevationDeg": math.degrees(float(best.elevation)),
@@ -419,11 +430,12 @@ class FrameMixin(VehicleBase):
         The receiver locks when the access result is LINK, acquires while a station is
         above the horizon below its CNR floor, and hears nothing otherwise. Under the
         ``outage`` and ``uplink-loss`` modes it hears nothing; under ``force-link`` it
-        locks. The CNR estimate is the link budget's CNR (0 with no signal) plus noise.
+        locks. An unpowered transponder hears nothing in any mode. The CNR estimate is the
+        link budget's CNR (0 with no signal) plus noise.
         """
         assert self._contact_pairs, "transponder_state_bytes without a referenced station"
         access = self._access()
-        if self._link_mode in ("outage", "uplink-loss"):
+        if self._link_mode in ("outage", "uplink-loss") or access["DarkCode"] == 3:
             state = 0
         elif self._link_mode == "force-link":
             state = 2

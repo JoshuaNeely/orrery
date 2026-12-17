@@ -1,9 +1,12 @@
 """Faults on one vehicle's hardware, applied between ticks and reversed by ``clear``.
 
 Basilisk's own fault states carry what they can: a stuck sun sensor or magnetometer, a
-degraded battery, a wheel's deadband, friction and torque limit. Bias, noise and dropout
-are applied where orrery reads a sensor, once per tick, so every frame of one tick agrees.
-A failed or stuck magnetorquer rod is applied where orrery writes the rod commands.
+degraded battery or solar array, a wheel's deadband, friction and torque limit. Bias, noise
+and dropout are applied where orrery reads a sensor, once per tick, so every frame of one
+tick agrees.
+A failed or stuck magnetorquer rod is applied where orrery writes the rod commands, and a
+stuck PDU switch where orrery applies switch commands. An unpowered wheel takes no torque
+and spins down under the same friction as a failed one.
 Noise draws from a generator seeded by vehicle, component and fault, so a fault injected
 at the same tick gives the same run.
 """
@@ -22,6 +25,7 @@ from Basilisk.utilities import macros
 
 from sim.faults import FAIL_FRICTION_NM, Component, vehicle_components
 from sim.forge_scenario.common import ForgeError, VehicleBase
+from sim.pdu import Pdu
 
 #: A deadband no motor command reaches, so a failed wheel takes no torque [N m].
 FAILED_DEADBAND_NM = 1.0e9
@@ -62,14 +66,24 @@ class FaultMixin(VehicleBase):
     _thruster_umax: np.ndarray | None
     _fuel_out: Any
     _fuel_remaining: Callable[[], float]
+    _array_panel: Any
+    _array_efficiency: float
+    _wheels_powered: bool | None
 
     def _wire_faults(
         self,
         ctx: Any,  # noqa: ANN401 - bskforge SimContext (SWIG types inside)
         sc_cfg: Any,  # noqa: ANN401 - bskforge SpacecraftSection
+        pdu: Pdu | None = None,
     ) -> None:
         """Name this vehicle's components and find the Basilisk modules their faults touch."""
-        self._components = vehicle_components(sc_cfg)
+        self._components = vehicle_components(sc_cfg, pdu)
+        powered = getattr(sc_cfg, "power", None) is not None
+        self._array_panel = ctx.modules_by_tag.get(f"{self.name}_array") if powered else None
+        self._array_efficiency = (
+            float(self._array_panel.panelEfficiency) if self._array_panel is not None else 0.0
+        )
+        self._wheels_powered = None
         self._faults = {}
         self._fault_modules = {
             sensor.name: ctx.modules_by_tag.get(f"{self.name}_{sensor.name}")
@@ -148,6 +162,12 @@ class FaultMixin(VehicleBase):
                 module.setFaultState(axis, state)
         elif part.kind == "battery":
             self._apply_battery(active)
+        elif part.kind == "solar_array":
+            ratio = float(active["degrade"]["value"]) if "degrade" in active else 1.0
+            self._array_panel.panelEfficiency = self._array_efficiency * ratio
+        elif part.kind == "switch" and "stuck_on" in active:
+            self._set(part.index, True, "stuck on")
+            self._push_switches()
         elif part.kind == "thruster" and self._burn_msg is None:
             raise ForgeError(f"{self.name}: no thruster effector for {part.name}")
         elif part.kind == "torquer" and getattr(self, "_dipole_msg", None) is None:
@@ -166,7 +186,10 @@ class FaultMixin(VehicleBase):
                 float(wheel.fCoulomb),
             )
         u_min, u_max, friction = self._wheel_nominal[index]
-        if "fail" in active:
+        if not self.powered("wheels"):
+            u_min = FAILED_DEADBAND_NM
+            friction += FAIL_FRICTION_NM
+        elif "fail" in active:
             u_min = FAILED_DEADBAND_NM
             extra = active["fail"].get("value")
             friction += FAIL_FRICTION_NM if extra is None else float(extra)
@@ -178,6 +201,18 @@ class FaultMixin(VehicleBase):
         wheel.u_min = u_min
         wheel.u_max = u_max
         wheel.fCoulomb = friction
+
+    def _apply_wheel_power(self) -> None:
+        """Re-apply every wheel's state when the wheels switch has moved."""
+        powered = self.powered("wheels")
+        if self.bundle.rw is None or powered == self._wheels_powered:
+            return
+        self._wheels_powered = powered
+        wheels = sorted(
+            (c for c in self._components.values() if c.kind == "wheel"), key=lambda c: c.index
+        )
+        for wheel in wheels:
+            self._apply_wheel(wheel.index, self._active(wheel.name))
 
     def _apply_battery(self, active: dict[str, dict[str, Any]]) -> None:
         """Write the battery's capacity fraction to its fault input."""

@@ -64,3 +64,19 @@ class VehicleBase:
     def thruster_overrides(self, on_times: np.ndarray) -> np.ndarray:
         """Return per-thruster on-times with stuck thrusters forced on or off."""
         raise NotImplementedError
+
+    def powered(self, kind: str) -> bool:
+        """Whether the PDU switch of ``kind`` is closed; True without one."""
+        raise NotImplementedError
+
+    def _set(self, slot: int, on: bool, why: str) -> None:
+        """Move one PDU switch and log it."""
+        raise NotImplementedError
+
+    def _push_switches(self) -> None:
+        """Write every PDU switch's position into the modules it governs."""
+        raise NotImplementedError
+
+    def _apply_wheel_power(self) -> None:
+        """Re-apply every wheel's state when the wheels switch has moved."""
+        raise NotImplementedError

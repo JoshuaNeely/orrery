@@ -24,6 +24,8 @@ from sim.faults import catalogue
 from sim.fleet import Ports, scenario_vehicles
 from sim.fsw_tables import TableError
 from sim.parts import Part, load_registry
+from sim.pdu import check_scenario as check_pdus
+from sim.pdu import sections as pdu_sections
 from sim.scenario_events import check as check_events
 from sim.scenario_events import parse as parse_events
 from sim.scenario_events import split as split_events
@@ -91,6 +93,9 @@ def plan_scenario(path: Path) -> RunPlan:
     ]
     if not vehicles:
         raise PlanError(f"{path.name} has no [[spacecraft]] blocks")
+    pdu_problems = check_pdus(doc)
+    if pdu_problems:
+        raise PlanError(f"{path.name} [pdu]: " + "; ".join(pdu_problems))
     _check_events(doc, path)
     return RunPlan(
         stem=path.stem,
@@ -110,7 +115,7 @@ def _check_events(doc: dict[str, Any], path: Path) -> None:
         events = parse_events(raw)
     except ValueError as exc:
         raise PlanError(f"{path.name} [[events]]: {exc}") from exc
-    problems = check_events(events, catalogue(doc.get("spacecraft", [])))
+    problems = check_events(events, catalogue(doc.get("spacecraft", []), pdu_sections(doc)))
     if problems:
         raise PlanError(
             f"{path.name} [[events]]: "

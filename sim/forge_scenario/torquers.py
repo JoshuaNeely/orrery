@@ -3,7 +3,7 @@
 orrery writes the MtbEffector's command input every tick. Its source is the Basilisk law
 bskforge wired (``bundle.mtb.cmd_src_msg``) while the rods are onboard, otherwise the fcs
 dipole frame of this tick, or zero without one. Each rod is then faulted and clamped to its
-rated dipole, so both owners see the same hardware.
+rated dipole, so both owners see the same hardware; an open torquers switch zeroes them all.
 """
 
 from __future__ import annotations
@@ -132,6 +132,8 @@ class TorquerMixin(VehicleBase):
                 if "held" not in held:
                     held["held"] = float(self._rod_applied[index])
                 wanted[index] = held["held"]
+        if not self.powered("torquers"):
+            wanted[:] = 0.0
         clamped = np.clip(wanted, -self._rod_max, self._rod_max)
         self._rod_saturated = sum(1 << i for i in range(count) if abs(wanted[i]) > self._rod_max[i])
         if self._rod_saturated:

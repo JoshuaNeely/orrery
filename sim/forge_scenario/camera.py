@@ -53,6 +53,7 @@ class CameraMixin(VehicleBase):
             "refused_id": 0,
             "refused_rate": 0,
             "refused_snap": 0,
+            "refused_power": 0,
             "pulses": 0,
         }
         # Image-store sender, attached by the lockstep loop.
@@ -292,6 +293,10 @@ class CameraMixin(VehicleBase):
             )
             return
         camera_id, module, _, _, _, image_recorder, store = cameras[cfg.camera_id]
+        if not self.powered("camera"):
+            self._cam_stats["refused_power"] += 1
+            print(f"[{self.name}] cam{camera_id} config refused: the camera switch is open")
+            return
         if not math.isfinite(cfg.render_rate_s) or cfg.render_rate_s <= 0.0:
             self._cam_stats["refused_rate"] += 1
             print(f"[{self.name}] cam refused: rate {cfg.render_rate_s} must be > 0 (B1)")
@@ -451,7 +456,8 @@ class CameraMixin(VehicleBase):
                 queue.remove(ask)
                 store["snaps"] += 1
         # Shutter stays open while triggers are pending, then returns to the commanded state.
-        module.cameraIsOn = 1 if queue else store["steady_shutter"]
+        shutter = 1 if queue else store["steady_shutter"]
+        module.cameraIsOn = shutter if self.powered("camera") else 0
         return int(store["snaps"])
 
     def _feed_camera_attitude(self) -> None:

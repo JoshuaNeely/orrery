@@ -870,6 +870,38 @@
       "type": "object",
       "x-summary": "CSS weighted-least-squares sunline estimator: ``type = \"cssWlsEst\"``."
     },
+    "DeviceLoadConfig": {
+      "additionalProperties": false,
+      "description": "One named constant load: ``[[spacecraft.power.loads.devices]]``.\n\nBuilt as a ``SimplePowerSink`` tagged ``<vehicle>_dev_<name>``; its\n``powerStatus`` switches it, and it starts on.\n\nAttributes:\n    name: Device name, unique within the vehicle.\n    power_w: Draw while on [W].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string",
+          "x-doc": "Device name, unique within the vehicle."
+        },
+        "power_w": {
+          "description": "draw while on [W]",
+          "exclusiveMinimum": 0,
+          "title": "Power W",
+          "type": "number",
+          "x-doc": "Draw while on [W]."
+        }
+      },
+      "required": [
+        "name",
+        "power_w"
+      ],
+      "title": "DeviceLoadConfig",
+      "type": "object",
+      "x-summary": "One named constant load: ``[[spacecraft.power.loads.devices]]``."
+    },
     "DipoleMappingAllocation": {
       "additionalProperties": false,
       "description": "Map commanded torque to MTB dipoles: ``type = \"dipoleMapping\"``.\n\nRequires an ``[environment.magnetic_field]`` model.\n\nAttributes:\n    steering_matrix: Row-major N-by-3 ``dipoleMapping`` steering matrix;\n        the pseudo-inverse of the bar axes when unset.",
@@ -2636,7 +2668,7 @@
     },
     "LoadsConfig": {
       "additionalProperties": false,
-      "description": "Electrical loads: ``[spacecraft.power.loads]``.\n\nAttributes:\n    housekeeping_w: Constant bus load for everything not modeled per\n        device, built as one ``SimplePowerSink``.\n    wheels: Add a ``ReactionWheelPower`` load per wheel, including\n        regeneration; ignored when the vehicle has no wheels.\n    wheel_efficiency: Electrical-to-mechanical efficiency, both directions.",
+      "description": "Electrical loads: ``[spacecraft.power.loads]``.\n\nAttributes:\n    housekeeping_w: Constant bus load for everything not modeled per\n        device, built as one ``SimplePowerSink``.\n    wheels: Add a ``ReactionWheelPower`` load per wheel, including\n        regeneration; ignored when the vehicle has no wheels.\n    wheel_efficiency: Electrical-to-mechanical efficiency, both directions.\n    devices: Named constant loads, one ``SimplePowerSink`` each.",
       "properties": {
         "housekeeping_w": {
           "default": 12.0,
@@ -2667,6 +2699,14 @@
           "title": "Wheel Efficiency",
           "type": "number",
           "x-doc": "Electrical-to-mechanical efficiency, both directions."
+        },
+        "devices": {
+          "items": {
+            "$ref": "#/$defs/DeviceLoadConfig"
+          },
+          "title": "Devices",
+          "type": "array",
+          "x-doc": "Named constant loads, one ``SimplePowerSink`` each."
         }
       },
       "title": "LoadsConfig",
@@ -3659,7 +3699,8 @@
             "housekeeping_w": 12.0,
             "wheels": true,
             "wheel_base_w": 5.0,
-            "wheel_efficiency": 0.5
+            "wheel_efficiency": 0.5,
+            "devices": []
           }
         },
         "monitor": {
@@ -6208,6 +6249,65 @@
       "type": "object",
       "x-summary": "Send a ground command through the space link: ``kind = \"uplink\"``."
     },
+    "BrownoutObjective": {
+      "additionalProperties": false,
+      "description": "The PDU's undervoltage cutoff trips no more often than allowed: ``kind = \"brownout\"``.\n\nAttributes:\n    at_most: Most cutoffs allowed.",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "vehicle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vehicle"
+        },
+        "weight": {
+          "default": 1.0,
+          "minimum": 0,
+          "title": "Weight",
+          "type": "number"
+        },
+        "required": {
+          "default": false,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "brownout",
+          "default": "brownout",
+          "title": "Kind",
+          "type": "string"
+        },
+        "at_most": {
+          "minimum": 0,
+          "title": "At Most",
+          "type": "integer",
+          "x-doc": "Most cutoffs allowed."
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "at_most"
+      ],
+      "title": "BrownoutObjective",
+      "type": "object",
+      "x-summary": "The PDU's undervoltage cutoff trips no more often than allowed: ``kind = \"brownout\"``."
+    },
     "CommandsObjective": {
       "additionalProperties": false,
       "description": "The spacecraft rejects no more ground commands than allowed: ``kind = \"commands\"``.\n\nAttributes:\n    rejected_at_most: Most uplinked commands the command counter may refuse.",
@@ -6326,9 +6426,115 @@
       "type": "object",
       "x-summary": "Enough files reach the ground: ``kind = \"downlink\"``."
     },
+    "DutyObjective": {
+      "additionalProperties": false,
+      "description": "A PDU switch is closed for enough of the window: ``kind = \"duty\"``.\n\nAttributes:\n    switch: The ``[pdu.<vehicle>]`` switch name.\n    at_least_percent: Smallest share of the window the switch is on [%].",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "vehicle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vehicle"
+        },
+        "weight": {
+          "default": 1.0,
+          "minimum": 0,
+          "title": "Weight",
+          "type": "number"
+        },
+        "required": {
+          "default": false,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "after_event": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "After Event"
+        },
+        "from_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "From S"
+        },
+        "until_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Until S"
+        },
+        "kind": {
+          "const": "duty",
+          "default": "duty",
+          "title": "Kind",
+          "type": "string"
+        },
+        "switch": {
+          "minLength": 1,
+          "title": "Switch",
+          "type": "string",
+          "x-doc": "The ``[pdu.<vehicle>]`` switch name."
+        },
+        "at_least_percent": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "At Least Percent",
+          "type": "number",
+          "x-doc": "Smallest share of the window the switch is on [%]."
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "switch",
+        "at_least_percent"
+      ],
+      "title": "DutyObjective",
+      "type": "object",
+      "x-summary": "A PDU switch is closed for enough of the window: ``kind = \"duty\"``."
+    },
     "HoldObjective": {
       "additionalProperties": false,
-      "description": "A quantity stays under a threshold for long enough: ``kind = \"hold\"``.\n\nAttributes:\n    quantity: What is held.\n    below: Threshold, in the quantity's unit.\n    for_s: Simulated seconds it must stay below.\n    accumulate: ``continuous`` needs one unbroken stretch; ``cumulative`` adds them up.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
+      "description": "A quantity stays under a threshold for long enough: ``kind = \"hold\"``.\n\nAttributes:\n    quantity: What is held.\n    zone: Thermal node of a ``zone_temp_c`` quantity.\n    below: Threshold, in the quantity's unit.\n    for_s: Simulated seconds it must stay below.\n    accumulate: ``continuous`` needs one unbroken stretch; ``cumulative`` adds them up.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
       "properties": {
         "id": {
           "pattern": "^[a-z0-9][a-z0-9_-]*$",
@@ -6415,11 +6621,25 @@
             "rate_dps",
             "battery_percent",
             "wheel_speed_rads",
-            "fuel_used_kg"
+            "fuel_used_kg",
+            "zone_temp_c"
           ],
           "title": "Quantity",
           "type": "string",
           "x-doc": "What is held."
+        },
+        "zone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Zone",
+          "x-doc": "Thermal node of a ``zone_temp_c`` quantity."
         },
         "below": {
           "title": "Below",
@@ -6492,7 +6712,7 @@
     },
     "LimitObjective": {
       "additionalProperties": false,
-      "description": "A quantity stays within a bound for the whole window: ``kind = \"limit\"``.\n\nAttributes:\n    quantity: What is bounded.\n    at_most: Upper bound, in the quantity's unit.\n    at_least: Lower bound, in the quantity's unit.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
+      "description": "A quantity stays within a bound for the whole window: ``kind = \"limit\"``.\n\nAttributes:\n    quantity: What is bounded.\n    zone: Thermal node of a ``zone_temp_c`` quantity.\n    at_most: Upper bound, in the quantity's unit.\n    at_least: Lower bound, in the quantity's unit.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
       "properties": {
         "id": {
           "pattern": "^[a-z0-9][a-z0-9_-]*$",
@@ -6579,11 +6799,25 @@
             "rate_dps",
             "battery_percent",
             "wheel_speed_rads",
-            "fuel_used_kg"
+            "fuel_used_kg",
+            "zone_temp_c"
           ],
           "title": "Quantity",
           "type": "string",
           "x-doc": "What is bounded."
+        },
+        "zone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Zone",
+          "x-doc": "Thermal node of a ``zone_temp_c`` quantity."
         },
         "at_most": {
           "anyOf": [
@@ -6657,9 +6891,89 @@
       "type": "object",
       "x-summary": "A quantity stays within a bound for the whole window: ``kind = \"limit\"``."
     },
+    "LoadShedObjective": {
+      "additionalProperties": false,
+      "description": "EPS sheds loads a counted number of times: ``kind = \"load_shed\"``.\n\nAttributes:\n    at_least: Fewest load sheds expected.\n    at_most: Most load sheds allowed.",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "vehicle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vehicle"
+        },
+        "weight": {
+          "default": 1.0,
+          "minimum": 0,
+          "title": "Weight",
+          "type": "number"
+        },
+        "required": {
+          "default": false,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "load_shed",
+          "default": "load_shed",
+          "title": "Kind",
+          "type": "string"
+        },
+        "at_least": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "At Least",
+          "x-doc": "Fewest load sheds expected."
+        },
+        "at_most": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "At Most",
+          "x-doc": "Most load sheds allowed."
+        }
+      },
+      "required": [
+        "id",
+        "description"
+      ],
+      "title": "LoadShedObjective",
+      "type": "object",
+      "x-summary": "EPS sheds loads a counted number of times: ``kind = \"load_shed\"``."
+    },
     "RecoverObjective": {
       "additionalProperties": false,
-      "description": "A quantity is back under a threshold soon enough after an event: ``kind = \"recover\"``.\n\nAttributes:\n    quantity: What must recover.\n    below: Threshold, in the quantity's unit.\n    within_s: Simulated seconds allowed after the event fires.\n    after_event: The ``[[events]]`` id the clock starts from.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
+      "description": "A quantity is back under a threshold soon enough after an event: ``kind = \"recover\"``.\n\nAttributes:\n    quantity: What must recover.\n    zone: Thermal node of a ``zone_temp_c`` quantity.\n    below: Threshold, in the quantity's unit.\n    within_s: Simulated seconds allowed after the event fires.\n    after_event: The ``[[events]]`` id the clock starts from.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
       "properties": {
         "id": {
           "pattern": "^[a-z0-9][a-z0-9_-]*$",
@@ -6707,11 +7021,25 @@
             "rate_dps",
             "battery_percent",
             "wheel_speed_rads",
-            "fuel_used_kg"
+            "fuel_used_kg",
+            "zone_temp_c"
           ],
           "title": "Quantity",
           "type": "string",
           "x-doc": "What must recover."
+        },
+        "zone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Zone",
+          "x-doc": "Thermal node of a ``zone_temp_c`` quantity."
         },
         "below": {
           "title": "Below",
@@ -6966,10 +7294,13 @@
       "items": {
         "discriminator": {
           "mapping": {
+            "brownout": "#/$defs/BrownoutObjective",
             "commands": "#/$defs/CommandsObjective",
             "downlink": "#/$defs/DownlinkObjective",
+            "duty": "#/$defs/DutyObjective",
             "hold": "#/$defs/HoldObjective",
             "limit": "#/$defs/LimitObjective",
+            "load_shed": "#/$defs/LoadShedObjective",
             "recover": "#/$defs/RecoverObjective",
             "safe_mode": "#/$defs/SafeModeObjective"
           },
@@ -6993,6 +7324,15 @@
           },
           {
             "$ref": "#/$defs/DownlinkObjective"
+          },
+          {
+            "$ref": "#/$defs/BrownoutObjective"
+          },
+          {
+            "$ref": "#/$defs/LoadShedObjective"
+          },
+          {
+            "$ref": "#/$defs/DutyObjective"
           }
         ]
       },

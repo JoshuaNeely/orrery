@@ -33,6 +33,7 @@ __all__ = [
     "NavState",
     "OnboardState",
     "OpNavState",
+    "PduCommand",
     "PointingCommand",
     "PowerState",
     "StepAck",
@@ -50,6 +51,7 @@ __all__ = [
     "decode_nav_state",
     "decode_onboard_state",
     "decode_opnav_state",
+    "decode_pdu_command",
     "decode_pointing_command",
     "decode_power_state",
     "decode_step_ack",
@@ -61,6 +63,7 @@ __all__ = [
     "encode_dipole_command",
     "encode_equipment_manifest",
     "encode_mode_command",
+    "encode_pdu_command",
     "encode_pointing_command",
     "encode_sensor_frame",
     "encode_truth_state",
@@ -426,6 +429,7 @@ class PowerState:
     array_w: float
     housekeeping_w: float
     wheels_w: float
+    devices_w: float
 
 
 def decode_power_state(payload: bytes) -> PowerState:
@@ -440,6 +444,7 @@ def decode_power_state(payload: bytes) -> PowerState:
         array_w=obj["ArrayW"](),
         housekeeping_w=obj["HousekeepingW"](),
         wheels_w=obj["WheelsW"](),
+        devices_w=obj["DevicesW"](),
     )
 
 
@@ -754,6 +759,47 @@ def encode_dipole_command(sim_time_s: float, frame: int, dipoles: Sequence[float
     obj["RodCount"] = len(dipoles)
     for index, value in enumerate(dipoles):
         obj["Dipoles"][index] = float(value)
+    return lib.PackedObject(obj)
+
+
+@dataclass(frozen=True)
+class PduCommand:
+    """A decoded ``BSK_LINK/PduCommand`` frame: one switch to open or close.
+
+    ``frame`` is the newest sensor frame EPS had seen; ``switch`` is 1-based.
+    """
+
+    sim_time_s: float
+    frame: int
+    switch: int
+    state: int
+    source: int
+
+
+def decode_pdu_command(payload: bytes) -> PduCommand:
+    """Decode the body of a ``BSK_LINK/PduCommand`` frame."""
+    lib = _lib()
+    obj = entry("BSK_LINK/PduCommand")(lib.PackedObject(payload))
+    return PduCommand(
+        sim_time_s=float(obj["SimTimeS"]()),
+        frame=int(obj["Frame"]()),
+        switch=int(obj["Switch"]()),
+        state=int(obj["State"]()),
+        source=int(obj["Source"]()),
+    )
+
+
+def encode_pdu_command(
+    sim_time_s: float, frame: int, switch: int, state: int, source: int = 1
+) -> Any:  # noqa: ANN401 - stub-less C extension
+    """Build a packed ``BSK_LINK/PduCommand`` for tests; bsk_link sends the real ones."""
+    lib = _lib()
+    obj = entry("BSK_LINK/PduCommand")()
+    obj["SimTimeS"] = sim_time_s
+    obj["Frame"] = frame
+    obj["Switch"] = switch
+    obj["State"] = state
+    obj["Source"] = source
     return lib.PackedObject(obj)
 
 

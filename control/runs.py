@@ -26,6 +26,7 @@ from control.events import Channel
 from control.frames import dump_frames
 from sim.faults import Catalogue, catalogue, check_command
 from sim.grading import grade_summary
+from sim.pdu import load as load_pdus
 from sim.run_control import EVENTS_FILE
 from sim.scenario_events import load_config
 
@@ -477,7 +478,7 @@ class RunManager:
             path = self.run_dir(run_id) / f"{record.stem}.toml"
             try:
                 config, _events = load_config(path)
-                cached = catalogue(list(config.spacecraft))
+                cached = catalogue(list(config.spacecraft), load_pdus(path))
             except (OSError, ValueError) as exc:
                 raise RunError(f"run {run_id}'s scenario does not load: {exc}") from exc
             self._catalogues[run_id] = cached

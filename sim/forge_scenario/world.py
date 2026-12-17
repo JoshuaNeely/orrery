@@ -27,6 +27,8 @@ from sim.lockstep import (
     Truth,
     truth_bytes,
 )
+from sim.pdu import Pdu, PduError
+from sim.pdu import load as load_pdus
 from sim.pointing import pointing_wrap
 from sim.scenario_events import ScenarioEvent, load_config
 from sim.track import (
@@ -140,6 +142,10 @@ class _ForgeWorld:
         """
         config, events = load_config(scenario_path)
         self.events: list[ScenarioEvent] = events
+        try:
+            self.pdus: dict[str, Pdu] = load_pdus(scenario_path)
+        except PduError as exc:
+            raise ForgeError(f"{scenario_path}: {exc}") from exc
         check_count(config)
         for sc_cfg in config.spacecraft:
             _reject_fsw(sc_cfg, scenario_path)
@@ -273,6 +279,7 @@ class _ForgeWorld:
             "burn_sink": body.apply_burn if body.has_thrusters else None,
             "pointing_sink": body.apply_pointing if body.has_sim_guidance else None,
             "dipole_sink": body.apply_dipoles if body.has_torquers else None,
+            "pdu_sink": body.apply_pdu_command if body.has_pdu else None,
             "equipment_provider": equipment_provider(
                 body,
                 self._clock,
@@ -388,6 +395,7 @@ class ForgeScenario(_ForgeWorld):
             gyro_noise_sigma_rads=gyro_noise_sigma_rads,
             gyro_bias_rads=gyro_bias_rads,
             control_period_s=control_period_s,
+            pdu=self.pdus.get(sc_cfg.name),
         )
         self.bundle = self.body.bundle
 
@@ -521,6 +529,7 @@ class ForgeFleet(_ForgeWorld):
                 gyro_noise_sigma_rads=gyro_noise_sigma_rads,
                 gyro_bias_rads=gyro_bias_rads,
                 control_period_s=control_period_s,
+                pdu=self.pdus.get(sc_cfg.name),
             )
             for index, sc_cfg in enumerate(config.spacecraft)
         ]

@@ -32,6 +32,9 @@ from sim.objectives import Objective, raw_objectives
 from sim.objectives import check as check_objectives
 from sim.objectives import parse as parse_objectives
 from sim.parts import load_registry, mount_rule_violations
+from sim.pdu import SECTION as PDU_SECTION
+from sim.pdu import check_scenario as check_pdus
+from sim.pdu import sections as pdu_sections
 from sim.scenario_events import SECTION as EVENTS_SECTION
 from sim.scenario_events import ScenarioEvent
 from sim.scenario_events import check as check_events
@@ -223,9 +226,13 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
                 )
             )
 
-    if schema_ok and config is not None:
+    pdu_problems = check_pdus(doc)
+    for message in pdu_problems:
+        where: list[PathPart] = [PDU_SECTION]
+        report.diagnostics.append(Diagnostic("error", "orrery", message, where, locate(where)))
+    if schema_ok and config is not None and not pdu_problems:
         report.diagnostics.extend(_orrery_checks(text, doc, stem, scratch, locate))
-        found = catalogue(list(config.spacecraft))
+        found = catalogue(list(config.spacecraft), pdu_sections(doc))
         for event_index, message in check_events(events, found):
             where: list[PathPart] = [EVENTS_SECTION, event_index]
             report.diagnostics.append(Diagnostic("error", "orrery", message, where, locate(where)))
