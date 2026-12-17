@@ -145,7 +145,7 @@ def test_the_world_streams_one_frame_per_set_from_the_live_module() -> None:
     sample = body.module_sample()
     assert sample is not None
     assert set(sample) == {"nav_att", "nav_orbit"}
-    assert list(sample["nav_att"]) == ["omega_BN_B", "sigma_BN"]
+    assert list(sample["nav_att"]) == ["omega_BN_B", "sigma_BN", "vehSunPntBdy"]
 
 
 def _sat_defs() -> str:
@@ -161,7 +161,7 @@ def test_cosmos_gets_one_packet_per_set_in_place_of_the_generic_one() -> None:
     assert "APPEND_ID_ITEM SET_ID 64 UINT 1 " in packet
     assert "APPEND_ITEM OMEGA_BN_B_2 64 FLOAT" in packet
     assert "LIMITS DEFAULT 1 ENABLED -0.05 -0.02 0.02 0.05" in packet
-    assert f"APPEND_ITEM UNFILLED {(32 - 6) * 64} BLOCK" in packet
+    assert f"APPEND_ITEM UNFILLED {(32 - 9) * 64} BLOCK" in packet
     assert "MODULE_NAV_ORBIT" in defs
 
 

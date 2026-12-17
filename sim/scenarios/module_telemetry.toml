@@ -1,6 +1,7 @@
 # module_telemetry: chief with a Basilisk module added by class ([[spacecraft.modules]]) whose
 # outputs reach cFS, COSMOS and the grade as [[telemetry.chief]] sets. simpleNav reads the
-# hub state; set nav_att carries its attitude output, nav_orbit its translation output.
+# hub state and the sun ephemeris; set nav_att carries its attitude output and sun heading,
+# nav_orbit its translation output.
 # COSMOS shows them as SAT_CHIEF MODULE_NAV_ATT and MODULE_NAV_ORBIT; the objectives grade
 # the rate the module reports after the ground enables FCS.
 #
@@ -156,12 +157,13 @@ name = "nav"
 
 [spacecraft.modules.inputs]
 scStateInMsg = "chief.scStateOutMsg"
+sunStateInMsg = "ephemeris.sun"
 
 [[telemetry.chief]]
 name = "nav_att"
 module = "nav"
 message = "attOutMsg"
-fields = ["omega_BN_B", "sigma_BN"]
+fields = ["omega_BN_B", "sigma_BN", "vehSunPntBdy"]
 
 [telemetry.chief.units]
 omega_BN_B = "rad/s"

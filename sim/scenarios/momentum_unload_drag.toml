@@ -42,15 +42,11 @@ position = [-1.501336e11, 3.251692e9, 1.410326e9]
 [environment.magnetic_field]
 type = "centered_dipole"
 
-# An exponential profile fitted near 300 km (density about 2.5e-11 kg/m^3, scale height
-# 50 km); Earth's preset profile is a sea-level one and gives no drag this high.
+# NRLMSISE-00 with constant space weather: about 2.2e-11 kg/m^3 at 300 km.
 [environment.atmosphere]
-type = "exponential"
-
-[environment.atmosphere.params]
-baseDensity = 1.0e-8
-scaleHeight = 50.0e3
-planetRadius = 6378136.6
+type = "msis"
+ap = 4.0
+f107 = 150.0
 
 [[spacecraft]]
 name = "chief"  # COSMOS target SAT_CHIEF
