@@ -6,6 +6,7 @@ import type {
   FlightTimeline,
   FrameIndex,
   InstructorCommand,
+  DelayOverride,
   LinkMode,
   AccessEvent,
   PathQuery,
@@ -142,6 +143,12 @@ export const api = {
     request<RunRecord>('POST', `/api/runs/${enc(id)}/pace`, { pace }),
   setContact: (id: string, vehicle: string, state: LinkMode, note = '') =>
     request<{ vehicles: string[]; state: LinkMode }>('POST', `/api/runs/${enc(id)}/contact`, { vehicle, state, note }),
+  /** Override a spacecraft's one-way delay; an empty override restores the light time. */
+  setDelay: (id: string, vehicle: string, override: DelayOverride) =>
+    request<{ vehicles: string[] } & DelayOverride>('POST', `/api/runs/${enc(id)}/delay`, {
+      vehicle,
+      ...override,
+    }),
   /** Apply an instructor command at the run's next tick; the reply names the tick. */
   inject: (id: string, command: InstructorCommand) =>
     request<{ ok: boolean; tick: number; sim_time_s: number } & Record<string, unknown>>(

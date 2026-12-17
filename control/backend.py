@@ -514,6 +514,7 @@ class ServicesBackend:
             world = state.get("world") or {}
             if not world.get("running"):
                 return world.get("exit_code"), None
+            ctx.link_delays(state.get("link_delays") or {})
             if plan.cameras:
                 await self._mirror_frames(ctx)
             await self._mirror_track(ctx)

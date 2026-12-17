@@ -141,6 +141,10 @@ class RunRecord:
     clock: Clock = field(default_factory=Clock)
     #: Each spacecraft's instructor link mode, once one was set.
     links: dict[str, str] = field(default_factory=dict)
+    #: Each spacecraft's instructor delay override (``fixed_s`` or ``scale``), once one was set.
+    delays: dict[str, dict[str, float]] = field(default_factory=dict)
+    #: Each spacecraft's one-way link delay in force [s], as the world last reported it.
+    link_delays: dict[str, float] = field(default_factory=dict)
     #: Whether COSMOS serves this run's targets (``sim.cosmos_ground.Readiness``).
     cosmos: dict[str, Any] | None = None
 
@@ -219,6 +223,13 @@ class RunContext:
         """Record where one spacecraft's firmware build stands."""
         if self.record.builds.get(vehicle) != state:
             self.record.builds[vehicle] = state
+            self._changed()
+
+    def link_delays(self, delays: dict[str, float]) -> None:
+        """Record each spacecraft's one-way link delay, to the millisecond."""
+        rounded = {name: round(float(value), 3) for name, value in delays.items()}
+        if rounded != self.record.link_delays:
+            self.record.link_delays = rounded
             self._changed()
 
     def ground(self, readiness: dict[str, Any]) -> None:
@@ -514,6 +525,10 @@ class RunManager:
         if checked["kind"] == "link":
             for name in reply.get("vehicles", []):
                 record.links[name] = checked["mode"]
+        if checked["kind"] == "delay":
+            override = {k: v for k, v in checked.items() if k in ("fixed_s", "scale")}
+            for name in reply.get("vehicles", []):
+                record.delays[name] = override
         what = " ".join(str(v) for k, v in checked.items() if k != "kind")
         ctx.log("control", f"{checked['kind']} {what} applied at tick {reply.get('tick')}")
         self._publish(record, self._channels[run_id])

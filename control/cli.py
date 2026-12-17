@@ -221,11 +221,22 @@ def cmd_status(client: Client, _args: argparse.Namespace) -> int:
         print(f"  clock: {_clock(active)}")
     for vehicle, mode in sorted((active.get("links") or {}).items()):
         print(f"  link {vehicle}: {mode}")
+    for vehicle, delay in sorted((active.get("link_delays") or {}).items()):
+        override = (active.get("delays") or {}).get(vehicle)
+        how = f" ({_delay_text(override)})" if override else ""
+        print(f"  one-way delay {vehicle}: {delay:.3f} s{how}")
     cosmos = active.get("cosmos") or {}
     if cosmos:
         detail = cosmos.get("plugin") or cosmos.get("detail") or ""
         print(f"  cosmos: {cosmos.get('state')} {detail}".rstrip())
     return 0
+
+
+def _delay_text(override: dict[str, float]) -> str:
+    if "fixed_s" in override:
+        return f"fixed {override['fixed_s']:g} s"
+    scale = override.get("scale", 1.0)
+    return "light time" if scale == 1.0 else f"light time x {scale:g}"
 
 
 def cmd_plan(client: Client, args: argparse.Namespace) -> int:
@@ -371,6 +382,16 @@ def cmd_clear(client: Client, args: argparse.Namespace) -> int:
     if args.fault:
         command["fault"] = args.fault
     return _inject(client, "clear", command)
+
+
+def cmd_delay(client: Client, args: argparse.Namespace) -> int:
+    """Override a spacecraft's one-way link delay on the active run: fixed, scaled, or reset."""
+    command: dict[str, Any] = {"kind": "delay", "vehicle": args.vehicle}
+    if args.fixed is not None:
+        command["fixed_s"] = args.fixed
+    elif args.scale is not None:
+        command["scale"] = args.scale
+    return _inject(client, "delay", command)
 
 
 def cmd_resync(client: Client, args: argparse.Namespace) -> int:
@@ -535,6 +556,12 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("state", choices=LINK_MODES)
     p.add_argument("note", nargs="?", default="")
     p.set_defaults(func=cmd_contact)
+    p = sub.add_parser("delay", help=cmd_delay.__doc__)
+    p.add_argument("vehicle", help="a spacecraft name, or 'all'")
+    how = p.add_mutually_exclusive_group()
+    how.add_argument("--fixed", type=float, help="one-way delay in seconds, for any range")
+    how.add_argument("--scale", type=float, help="light time multiplier; 0 turns the delay off")
+    p.set_defaults(func=cmd_delay)
     p = sub.add_parser("resync", help=cmd_resync.__doc__)
     p.add_argument("vehicle", help="a spacecraft name, or 'all'")
     p.set_defaults(func=cmd_resync)

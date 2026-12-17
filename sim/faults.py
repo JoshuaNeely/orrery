@@ -96,11 +96,14 @@ FAIL_FRICTION_RATIO = 0.01
 FAIL_FRICTION_NM = 0.02
 
 _APP = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
+#: Largest one-way delay or delay scale an instructor may set.
+MAX_DELAY_S = 3600.0
 #: Command kinds a scenario ``[[events]]`` action or an instructor may send.
 KINDS = (
     "fault",
     "clear",
     "link",
+    "delay",
     "resync",
     "note",
     "uplink",
@@ -343,6 +346,30 @@ def check_link(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
     return {"kind": "link", "vehicle": vehicle, "mode": mode, "note": note}
 
 
+def check_delay(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
+    """Return a ``delay`` command in canonical form: a fixed delay, a scale, or neither.
+
+    Neither returns the link to its light time; a scale of 0 turns the delay off.
+    """
+    vehicle = _vehicle(command, found, allow_all=True)
+    scale, fixed = command.get("scale"), command.get("fixed_s")
+    if scale is not None and fixed is not None:
+        raise ValueError("a delay is a fixed_s or a scale, not both")
+    for name, value in (("scale", scale), ("fixed_s", fixed)):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError(f"delay {name} is a number, not {value!r}")
+        if not 0 <= value <= MAX_DELAY_S:
+            raise ValueError(f"delay {name} is between 0 and {MAX_DELAY_S:g}, not {value!r}")
+    out: dict[str, Any] = {"kind": "delay", "vehicle": vehicle}
+    if fixed is not None:
+        out["fixed_s"] = float(fixed)
+    else:
+        out["scale"] = 1.0 if scale is None else float(scale)
+    return out
+
+
 def check_resync(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
     """Return a ``resync`` command (the station resyncs the command count) in canonical form."""
     return {"kind": "resync", "vehicle": _vehicle(command, found, allow_all=True)}
@@ -410,6 +437,8 @@ def check_command(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any
         return check_clear(command, found)
     if kind == "link":
         return check_link(command, found)
+    if kind == "delay":
+        return check_delay(command, found)
     if kind == "resync":
         return check_resync(command, found)
     if kind == "note":

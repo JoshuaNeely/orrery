@@ -89,6 +89,22 @@ class LinkAction(_Strict):
     note: str = ""
 
 
+class DelayAction(_Strict):
+    """Override the one-way light-time delay: ``kind = "delay"``.
+
+    Attributes:
+        vehicle: Spacecraft name, or ``all``.
+        fixed_s: A fixed one-way delay [s] in place of the light time.
+        scale: Light time multiplier; 0 turns the delay off. Neither field restores the
+            light time.
+    """
+
+    kind: Literal["delay"] = "delay"
+    vehicle: str = "all"
+    fixed_s: float | None = Field(default=None, ge=0, le=3600)
+    scale: float | None = Field(default=None, ge=0, le=3600)
+
+
 class ResyncAction(_Strict):
     """Resync the ground command count at the ground station: ``kind = "resync"``.
 
@@ -169,6 +185,7 @@ EventAction = Annotated[
     FaultAction
     | ClearAction
     | LinkAction
+    | DelayAction
     | ResyncAction
     | NoteAction
     | UplinkAction

@@ -79,6 +79,17 @@ class ContactBody(BaseModel):
     note: str = ""
 
 
+class DelayBody(BaseModel):
+    """Override a spacecraft's one-way link delay: a fixed delay, a light-time scale, or neither.
+
+    Neither returns the link to its light time; a scale of 0 turns the delay off.
+    """
+
+    vehicle: str = "all"
+    fixed_s: float | None = Field(default=None, ge=0, le=3600)
+    scale: float | None = Field(default=None, ge=0, le=3600)
+
+
 class PaceBody(BaseModel):
     """Set the world's pace in simulated seconds per wall second; None runs unpaced."""
 
@@ -266,6 +277,12 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
     async def contact(run_id: str, body: ContactBody) -> dict[str, Any]:
         names = await runs.contact(run_id, body.vehicle, body.state, body.note)
         return {"vehicles": names, "state": body.state}
+
+    @app.post("/api/runs/{run_id}/delay")
+    async def delay(run_id: str, body: DelayBody) -> dict[str, Any]:
+        command = {"kind": "delay", **body.model_dump(exclude_none=True)}
+        reply = await runs.inject(run_id, command)
+        return {"vehicles": reply.get("vehicles", []), **body.model_dump(exclude_none=True)}
 
     @app.post("/api/runs/{run_id}/inject")
     async def inject(run_id: str, body: dict[str, Any]) -> dict[str, Any]:

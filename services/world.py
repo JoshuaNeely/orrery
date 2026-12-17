@@ -40,7 +40,7 @@ from services.agent import (
     stop_all,
 )
 from sim.run_control import EVENTS_FILE, send_command
-from sim.samples import SAMPLES_FILE
+from sim.samples import SAMPLES_FILE, last_sample, link_delays
 from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
 
 log = logging.getLogger("orrery.world")
@@ -171,6 +171,7 @@ class Run:
             "clock": self.clock,
             "truth": {name: proc.describe() for name, proc in self.truth.items()},
             "stores": sorted(p.name for p in self.stores.glob("cam_store_*") if p.is_dir()),
+            "link_delays": link_delays(last_sample(self.samples)),
         }
 
 

@@ -123,6 +123,20 @@ def test_a_resync_names_a_spacecraft_or_all_and_schedules_as_an_event() -> None:
     assert event.command() == {"kind": "resync", "vehicle": "chief"}
 
 
+def test_a_delay_override_is_fixed_scaled_or_back_to_the_light_time() -> None:
+    """A delay command takes one of fixed_s or scale, within bounds; neither restores scale 1."""
+    found = catalogue(_CHIEF_DOC["spacecraft"])
+    base = {"kind": "delay", "vehicle": "chief"}
+    assert check_command({**base, "fixed_s": 2}, found) == {**base, "fixed_s": 2.0}
+    assert check_command({**base, "scale": 0}, found) == {**base, "scale": 0.0}
+    assert check_command(base, found) == {**base, "scale": 1.0}
+    for bad in ({"fixed_s": 1.0, "scale": 2.0}, {"scale": -1}, {"fixed_s": True}):
+        with pytest.raises(ValueError, match="delay"):
+            check_command({**base, **bad}, found)
+    (event,) = parse([{"at": 5.0, "action": {"kind": "delay", "vehicle": "chief", "scale": 0.0}}])
+    assert event.command() == {"kind": "delay", "vehicle": "chief", "scale": 0.0}
+
+
 @pytest.mark.parametrize("fault", [None, "reset", "app_kill"])
 def test_a_flight_software_clear_is_refused_naming_the_reset_command(fault: str | None) -> None:
     """Clearing an fsw fault is refused before the world, naming `inject <vehicle> fsw reset`."""

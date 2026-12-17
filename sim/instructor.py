@@ -21,6 +21,7 @@ from sim import ground_commands
 from sim.faults import (
     Catalogue,
     check_clear,
+    check_delay,
     check_fault,
     check_link,
     check_note,
@@ -117,6 +118,7 @@ class Instructor:
             "fault": self._fault,
             "clear": self._clear,
             "link": self._link,
+            "delay": self._delay,
             "resync": self._resync,
             "note": self._note,
             "uplink": self._uplink,
@@ -173,6 +175,14 @@ class Instructor:
         names = list(self.index) if cmd["vehicle"] == "all" else [cmd["vehicle"]]
         for name in names:
             self.driver.set_link_mode(self.index[name], cmd["mode"])
+        return {"vehicles": names}
+
+    def _delay(self, command: dict[str, Any]) -> dict[str, Any]:
+        cmd = self._checked(check_delay, command)
+        names = list(self.index) if cmd["vehicle"] == "all" else [cmd["vehicle"]]
+        scale, fixed = float(cmd.get("scale", 1.0)), float(cmd.get("fixed_s", -1.0))
+        for name in names:
+            self.driver.set_link_delay(self.index[name], scale, fixed)
         return {"vehicles": names}
 
     def _resync(self, command: dict[str, Any]) -> dict[str, Any]:

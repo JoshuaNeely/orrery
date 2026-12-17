@@ -144,7 +144,7 @@
     },
     "AtmosphereConfig": {
       "additionalProperties": false,
-      "description": "Planetary atmosphere: ``[environment.atmosphere]``.\n\nAttributes:\n    type: ``\"exponential\"`` (preset profile) or ``\"msis\"``\n        (NRLMSISE-00 with static space-weather inputs).\n    ap: Daily geomagnetic Ap index used by MSIS.\n    f107: F10.7 cm solar radio flux used by MSIS.",
+      "description": "Planetary atmosphere: ``[environment.atmosphere]``.\n\nAttributes:\n    type: ``\"exponential\"`` (preset profile) or ``\"msis\"``\n        (NRLMSISE-00 with static space-weather inputs).\n    ap: Geomagnetic Ap index used by MSIS, for the daily and every\n        3-hourly input.\n    f107: F10.7 cm solar radio flux used by MSIS, for the 81-day mean and\n        the previous day. MSIS also reads ``[world].epoch`` when set.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -164,19 +164,19 @@
         },
         "ap": {
           "default": 4.0,
-          "description": "Daily Ap index (MSIS)",
+          "description": "Ap index, every MSIS Ap input",
           "minimum": 0,
           "title": "Ap",
           "type": "number",
-          "x-doc": "Daily geomagnetic Ap index used by MSIS."
+          "x-doc": "Geomagnetic Ap index used by MSIS, for the daily and every 3-hourly input."
         },
         "f107": {
           "default": 150.0,
-          "description": "F10.7 flux (MSIS)",
+          "description": "F10.7 flux, mean and previous day (MSIS)",
           "minimum": 0,
           "title": "F107",
           "type": "number",
-          "x-doc": "F10.7 cm solar radio flux used by MSIS."
+          "x-doc": "F10.7 cm solar radio flux used by MSIS, for the 81-day mean and the previous day. MSIS also reads ``[world].epoch`` when set."
         }
       },
       "title": "AtmosphereConfig",
@@ -3095,7 +3095,7 @@
     },
     "ModuleConfig": {
       "additionalProperties": false,
-      "description": "One Basilisk module instance.\n\nAttributes:\n    module: Import path to the class, e.g.\n        ``\"Basilisk.ExternalModules.torqueFilter.TorqueFilter\"``.\n    name: Unique name; the module's ModelTag (prefixed by its spacecraft's\n        name inside ``[[spacecraft.modules]]``).\n    task: Task the module runs on.\n    priority: Model priority on that task (higher runs earlier).\n    settings: Attributes set on the module before the simulation starts.\n    inputs: The module's input message -> the ``\"tag.outMsgName\"`` it reads.\n    outputs: The module's output message -> the ``\"tag.inMsgName\"`` readers\n        that read it instead of their current source.\n    record: Output messages recorded as ``<tag>.<message>`` streams.",
+      "description": "One Basilisk module instance.\n\nAttributes:\n    module: Import path to the class, e.g.\n        ``\"Basilisk.ExternalModules.torqueFilter.TorqueFilter\"``.\n    name: Unique name; the module's ModelTag (prefixed by its spacecraft's\n        name inside ``[[spacecraft.modules]]``).\n    task: Task the module runs on.\n    priority: Model priority on that task (higher runs earlier).\n    settings: Attributes set on the module before the simulation starts.\n    inputs: The module's input message -> the ``\"tag.outMsgName\"`` it reads;\n        ``\"ephemeris.sun\"`` and ``\"ephemeris.<body>\"`` name planet states.\n    outputs: The module's output message -> the ``\"tag.inMsgName\"`` readers\n        that read it instead of their current source.\n    record: Output messages recorded as ``<tag>.<message>`` streams.",
       "properties": {
         "module": {
           "title": "Module",
@@ -3135,7 +3135,7 @@
           },
           "title": "Inputs",
           "type": "object",
-          "x-doc": "The module's input message -> the ``\"tag.outMsgName\"`` it reads."
+          "x-doc": "The module's input message -> the ``\"tag.outMsgName\"`` it reads; ``\"ephemeris.sun\"`` and ``\"ephemeris.<body>\"`` name planet states."
         },
         "outputs": {
           "additionalProperties": {
@@ -5810,6 +5810,57 @@
       "type": "object",
       "x-summary": "Clear a component's faults: ``kind = \"clear\"``."
     },
+    "DelayAction": {
+      "additionalProperties": false,
+      "description": "Override the one-way light-time delay: ``kind = \"delay\"``.\n\nAttributes:\n    vehicle: Spacecraft name, or ``all``.\n    fixed_s: A fixed one-way delay [s] in place of the light time.\n    scale: Light time multiplier; 0 turns the delay off. Neither field restores the\n        light time.",
+      "properties": {
+        "kind": {
+          "const": "delay",
+          "default": "delay",
+          "title": "Kind",
+          "type": "string"
+        },
+        "vehicle": {
+          "default": "all",
+          "title": "Vehicle",
+          "type": "string",
+          "x-doc": "Spacecraft name, or ``all``."
+        },
+        "fixed_s": {
+          "anyOf": [
+            {
+              "maximum": 3600,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fixed S",
+          "x-doc": "A fixed one-way delay [s] in place of the light time."
+        },
+        "scale": {
+          "anyOf": [
+            {
+              "maximum": 3600,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scale",
+          "x-doc": "Light time multiplier; 0 turns the delay off. Neither field restores the light time."
+        }
+      },
+      "title": "DelayAction",
+      "type": "object",
+      "x-summary": "Override the one-way light-time delay: ``kind = \"delay\"``."
+    },
     "EventCondition": {
       "additionalProperties": false,
       "description": "A test on one spacecraft's truth, checked at every tick boundary.\n\nAttributes:\n    vehicle: Spacecraft name.\n    field: ``rate_dps`` (body rate), ``wheel_speed_rads`` (fastest wheel),\n        ``battery_fraction`` or ``fuel_kg``.\n    op: One of ``<``, ``<=``, ``>``, ``>=``.\n    value: Threshold in the field's unit.",
@@ -6161,6 +6212,7 @@
           "discriminator": {
             "mapping": {
               "clear": "#/$defs/ClearAction",
+              "delay": "#/$defs/DelayAction",
               "fault": "#/$defs/FaultAction",
               "link": "#/$defs/LinkAction",
               "note": "#/$defs/NoteAction",
@@ -6181,6 +6233,9 @@
             },
             {
               "$ref": "#/$defs/LinkAction"
+            },
+            {
+              "$ref": "#/$defs/DelayAction"
             },
             {
               "$ref": "#/$defs/ResyncAction"

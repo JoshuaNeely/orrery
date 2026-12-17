@@ -137,9 +137,9 @@ export interface RunComponents {
   apps: Record<string, string[]>
 }
 
-/** A command the instructor sends to a flying run (fault, clear, link, note, uplink). */
+/** A command the instructor sends to a flying run (fault, clear, link, delay, note, uplink). */
 export interface InstructorCommand {
-  kind: 'fault' | 'clear' | 'link' | 'note' | 'uplink'
+  kind: 'fault' | 'clear' | 'link' | 'delay' | 'note' | 'uplink'
   vehicle?: string
   component?: string
   fault?: string
@@ -243,6 +243,16 @@ export interface RunRecord {
   clock?: RunClock
   /** Each spacecraft's instructor link mode, once one was set. */
   links?: Record<string, LinkMode>
+  /** Each spacecraft's instructor delay override, once one was set. */
+  delays?: Record<string, DelayOverride>
+  /** Each spacecraft's one-way link delay in force [s], as the world last reported it. */
+  link_delays?: Record<string, number>
+}
+
+/** An instructor delay override: a fixed one-way delay, or a light-time scale (0 = off). */
+export interface DelayOverride {
+  fixed_s?: number
+  scale?: number
 }
 
 export interface Frame {
