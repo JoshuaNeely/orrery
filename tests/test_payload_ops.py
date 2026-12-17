@@ -14,6 +14,7 @@ from sim.eds_link import PayloadCommand
 from sim.faults import catalogue, check_fault
 from sim.forge_scenario.payload import COLLECT, FREE, STOP
 from sim.instructor import _packets, dispatched, payload_bytes
+from sim.parts import equipment_bit
 from sim.payload import PayloadError, mode_ids
 from sim.payload import sections as payload_sections
 from sim.recorder import Recorder, RecorderError, filters
@@ -258,3 +259,10 @@ def test_an_instrument_stuck_off_produces_nothing(world: fz.ForgeScenario) -> No
     body.clear_fault("instrument", "stuck_off")
     _payload_command(world, STOP, 3)
     world.run_to(world.sim_time_s + 2.0)
+
+
+def test_a_payload_vehicle_declares_the_payload_stream(world: fz.ForgeScenario) -> None:
+    """The equipment manifest claims the payload row it streams, so bsk_link accepts it."""
+    bit = equipment_bit("payload")
+    declared = world.body.declared_equipment()
+    assert declared & bit, f"payload bit {bit:#x} missing from {declared:#x}"

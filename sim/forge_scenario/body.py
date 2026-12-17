@@ -214,8 +214,8 @@ class ForgeBody(
         """Return this vehicle's installed-equipment bitmask.
 
         A row is set when the scenario declares any bskforge type it covers; transponder,
-        authority, guidance and torquers, which have no bskforge type, are set when the
-        vehicle has them.
+        authority, guidance, torquers, pdu and payload, which have no bskforge type, are set
+        when the vehicle has them.
         ``override`` forces rows on or off for acceptance tests.
         """
         claims = [
@@ -226,6 +226,7 @@ class ForgeBody(
                 ("guidance", self.has_sim_guidance),
                 ("torquers", self.has_torquers),
                 ("pdu", self.has_pdu),
+                ("payload", self.has_payload),
             )
             if present
         ]
