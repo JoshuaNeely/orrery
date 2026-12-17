@@ -1,0 +1,455 @@
+"""The debrief timeline of a flight record: one list of what happened, in sim time order.
+
+Built only from the record, like the grade: ``events.jsonl`` (scenario and instructor
+commands, faults, link modes, pause and pace, notes), each spacecraft's onboard event log
+(FCS modes, safe entries, LC actionpoints, RTS, slews, tables, command rejects), its link log
+(link open and closed, files delivered), the grade, and limit crossings derived from
+``samples.jsonl`` against ``registry/limits.toml``. Times are simulated seconds from the
+start of the run; add ``time_origin_s`` for the track's clock.
+
+    uv run python -m sim.debrief state/control/flights/<flight>
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+import tomllib
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from codegen.emit_limits import load_registry, resolve, scenario_scales
+from sim.fault_protection import AP_EVENT_BASE
+from sim.grading import _onboard_time, grade_flight, load_evidence, scenario_of
+from sim.objectives import load
+from sim.truth_checks import _angle_gap_rad, _mrp_to_quat
+
+#: Most points per plotted series; longer series are thinned evenly.
+SERIES_MAX = 2000
+SEVERITIES = ("info", "warning", "critical")
+#: The limit rows the samples can be checked against: sample field, packet, item, label.
+LIMITED = (
+    ("wheel_rads", "BSK_LINK_ONBOARD_STATE_TLM", "WHEEL_SPEEDS_0", "fastest wheel", "rad/s"),
+    ("battery", "BSK_LINK_POWER_STATE_TLM", "BATTERY_LEVEL_FRAC", "battery", "fraction"),
+    ("fuel_kg", "BSK_LINK_FUEL_STATE_TLM", "FUEL_REMAINING_KG", "fuel remaining", "kg"),
+)
+FCS_MODES = {0: "DISABLED", 1: "ENABLED", 2: "SAFE"}
+
+_EVS = re.compile(r"EVS Port\d+ \S+ \d+/\d+/(\w+) (\d+): (.*)$")
+_LINK_TIME = re.compile(r"at sim ([0-9.]+) s|\(sim ([0-9.]+) s")
+
+
+@dataclass(frozen=True)
+class Rule:
+    """How one onboard event reads on the timeline."""
+
+    category: str
+    severity: str
+    title: Callable[[str], str]
+
+
+def _fixed(text: str) -> Callable[[str], str]:
+    return lambda _message: text
+
+
+def _message(prefix: str = "") -> Callable[[str], str]:
+    return lambda message: f"{prefix}{message}"
+
+
+#: Onboard events by (app, event id).
+ONBOARD: dict[tuple[str, int], Rule] = {
+    ("FCS", 3): Rule("mode", "info", _fixed("FCS control loop ENABLED")),
+    ("FCS", 4): Rule("mode", "info", _fixed("FCS control loop DISABLED")),
+    ("FCS", 6): Rule("reject", "warning", _message("FCS command refused: ")),
+    ("FCS", 12): Rule("safe", "critical", _message("FCS wheel trip: ")),
+    ("FCS", 13): Rule("reject", "warning", _message("FCS ENABLE refused: ")),
+    ("FCS", 19): Rule("reject", "warning", _message("FCS burn refused: ")),
+    ("FCS", 23): Rule("safe", "critical", _message("FCS sensor watchdog: ")),
+    ("FCS", 29): Rule("reject", "warning", _message("FCS staged ENABLE refused: ")),
+    ("FCS", 31): Rule("mode", "info", _message()),
+    ("FCS", 35): Rule("table", "warning", _message("table refused: ")),
+    ("FCS", 36): Rule("table", "info", _message()),
+    ("FCS", 39): Rule("reject", "warning", _message()),
+    ("FCS", 40): Rule("mode", "info", _message()),
+    ("FCS", 41): Rule("mode", "warning", _message("pointing refused by the simulation: ")),
+    ("FCS", 42): Rule("slew", "info", _message()),
+    ("FCS", 43): Rule("slew", "warning", _message("slew not converging: ")),
+    ("FCS", 44): Rule("safe", "critical", _message()),
+    ("FCS", 45): Rule("safe", "warning", _message()),
+    ("FCS", 46): Rule("mode", "info", _message()),
+    ("FCS", 18): Rule("mode", "info", _message()),
+    ("FCS", 21): Rule("mode", "info", _message()),
+    ("FCS", 22): Rule("mode", "info", _message()),
+    ("LC", 28): Rule("protection", "info", _message("LC ")),
+    ("LC", 33): Rule("protection", "info", _message("LC ")),
+    ("LC", 58): Rule("protection", "warning", _message("LC ")),
+    ("LC", 61): Rule("protection", "info", _message("LC ")),
+    ("SC", 73): Rule("protection", "info", _message()),
+    ("SC", 76): Rule("protection", "warning", _message()),
+    ("SC", 86): Rule("protection", "info", _message()),
+    ("GS_TCP", 6): Rule("reject", "warning", _message("uplink frame not delivered: ")),
+    ("GS_TCP", 18): Rule("reject", "warning", _message()),
+    ("GS_TCP", 19): Rule("reject", "warning", _message("ground command rejected: ")),
+    ("GS_TCP", 20): Rule("command", "info", _message()),
+    ("CFE_TBL", 37): Rule("table", "info", _message()),
+}
+
+
+def _onboard_rule(app: str, eid: int, message: str) -> Rule | None:
+    if app == "LC" and eid >= AP_EVENT_BASE:
+        return Rule("protection", "critical", _message("LC actionpoint fired: "))
+    if app == "BSK_LINK" and message.startswith("instructor fault:"):
+        return Rule("fault", "critical", _message())
+    if app == "BSK_LINK" and "EQUIPMENT " in message:
+        matched = "EQUIPMENT MATCHED" in message
+        return Rule("equipment", "info" if matched else "critical", _message())
+    return ONBOARD.get((app, eid))
+
+
+def onboard_entries(vehicle: str, lines: list[str], origin_s: float) -> list[dict[str, Any]]:
+    """Return the timeline entries an onboard event log holds.
+
+    Events stamped before the mission clock follows the world (during a boot) take the
+    last sim time seen, since their stamps are host time.
+    """
+    out: list[dict[str, Any]] = []
+    booting = True
+    last = 0.0
+    for line in lines:
+        match = _EVS.search(line)
+        if match is None:
+            continue
+        app, eid, message = match.group(1), int(match.group(2)), match.group(3).strip()
+        if app == "CFE_ES" and eid == 1:
+            booting = True
+        if app == "BSK_LINK" and message.startswith("mission clock slaved"):
+            booting = False
+            continue
+        t = None if booting else _onboard_time(line, origin_s)
+        if t is not None:
+            last = max(last, t)
+        rule = _onboard_rule(app, eid, message)
+        if rule is None:
+            continue
+        out.append(
+            _entry(
+                last if t is None else t,
+                vehicle,
+                rule.category,
+                rule.severity,
+                rule.title(message),
+                source="onboard",
+                detail=f"{app} {eid}: {message}",
+            )
+        )
+    return out
+
+
+def link_entries(vehicle: str, lines: list[str], origin_s: float) -> list[dict[str, Any]]:
+    """Return the timeline entries a link log holds: each direction opening and closing."""
+    out: list[dict[str, Any]] = []
+    for line in lines:
+        text = line.split("] ", 1)[-1]
+        match = _LINK_TIME.search(text)
+        if match is None:
+            continue
+        t = float(match.group(1) or match.group(2)) - origin_s
+        if " CLOSED at sim " in text:
+            direction = text.split(" ", 1)[0]
+            out.append(
+                _entry(t, vehicle, "link", "warning", f"{direction} lost", "link", detail=text)
+            )
+        elif " OPEN at sim " in text:
+            direction = text.split(" ", 1)[0]
+            out.append(
+                _entry(t, vehicle, "link", "info", f"{direction} acquired", "link", detail=text)
+            )
+        elif text.startswith("CFDP file delivered"):
+            out.append(_entry(t, vehicle, "link", "info", "file delivered", "link", detail=text))
+    return out
+
+
+def _entry(
+    t: float,
+    vehicle: str | None,
+    category: str,
+    severity: str,
+    title: str,
+    source: str,
+    detail: str = "",
+) -> dict[str, Any]:
+    return {
+        "t": round(t, 6),
+        "vehicle": vehicle,
+        "category": category,
+        "severity": severity,
+        "title": title,
+        "detail": detail,
+        "source": source,
+    }
+
+
+def _args_text(args: Mapping[str, Any]) -> str:
+    return " ".join(f"{k}={json.dumps(v, separators=(',', ':'))}" for k, v in args.items())
+
+
+def applied_entries(
+    events: list[dict[str, Any]], origin_s: float, event_ids: list[str | None]
+) -> list[dict[str, Any]]:
+    """Return the timeline entries for what the scenario and the instructor applied."""
+    out: list[dict[str, Any]] = []
+    for record in events:
+        kind = str(record.get("kind"))
+        args = dict(record.get("args") or {})
+        source = str(record.get("source") or "instructor")
+        index = record.get("event")
+        named = event_ids[index] if isinstance(index, int) and index < len(event_ids) else None
+        who = f"{source} event {named!r}" if named else source
+        vehicle = args.pop("vehicle", None)
+        t = float(record.get("sim_time_s", 0.0)) - origin_s
+        if kind == "fault":
+            title = f"fault: {args.get('component')} {args.get('fault')}"
+            entry = _entry(t, vehicle, "fault", "critical", title, "events")
+        elif kind == "clear":
+            title = f"fault cleared: {args.get('component')}"
+            entry = _entry(t, vehicle, "fault", "info", title, "events")
+        elif kind == "link":
+            mode = args.get("mode")
+            severity = "info" if mode in ("enforce", "force-link") else "warning"
+            entry = _entry(t, vehicle, "link", severity, f"link mode {mode}", "events")
+        elif kind == "resync":
+            entry = _entry(t, vehicle, "command", "info", "command count resync", "events")
+        elif kind == "uplink":
+            title = f"uplink {args.get('packet')}"
+            inner = args.get("args")
+            if isinstance(inner, Mapping) and inner:
+                title += " " + " ".join(f"{k}={v}" for k, v in inner.items())
+            entry = _entry(t, vehicle, "command", "info", title, "events")
+        elif kind == "pointing":
+            entry = _entry(t, vehicle, "command", "info", f"pointing {args.get('mode')}", "events")
+        elif kind in ("pause", "resume"):
+            entry = _entry(t, None, "time", "info", f"run {kind}d", "events")
+        elif kind == "pace":
+            pace = args.get("pace")
+            title = "pace unpaced" if pace is None else f"pace {pace:g}x"
+            entry = _entry(t, None, "time", "info", title, "events")
+        elif kind == "note":
+            entry = _entry(t, vehicle, "note", "info", str(args.get("text", "")), "events")
+        else:
+            entry = _entry(t, vehicle, "command", "info", kind, "events")
+        entry["detail"] = f"{who}: {kind} {_args_text(args)}".rstrip()
+        entry["by"] = source
+        out.append(entry)
+    return out
+
+
+def grade_entries(result: dict[str, Any], end_s: float | None) -> list[dict[str, Any]]:
+    """Return one entry per objective, at the time it was decided."""
+    out: list[dict[str, Any]] = []
+    for r in result.get("objectives", []):
+        status = r["status"]
+        severity = {"met": "info", "missed": "critical"}.get(status, "warning")
+        when = r.get("decided_s")
+        t = when if when is not None else (end_s or 0.0)
+        flag = " (required)" if r.get("required") else ""
+        detail = f"{r['description']}; target {r['target']}"
+        if r.get("measured") is not None:
+            detail += f", measured {r['measured']:.4g} {r.get('unit', '')}".rstrip()
+        entry = _entry(t, r["vehicle"], "grade", severity, f"{r['id']} {status}{flag}", "grade")
+        entry["detail"] = detail
+        entry["objective"] = r["id"]
+        out.append(entry)
+    return out
+
+
+def _zone(value: float, bounds: tuple[float, float, float, float]) -> str:
+    red_low, yellow_low, yellow_high, red_high = bounds
+    if value <= red_low or value >= red_high:
+        return "red"
+    if value <= yellow_low or value >= yellow_high:
+        return "yellow"
+    return "green"
+
+
+def vehicle_limits(scenario: Mapping[str, Any], vehicle: str) -> dict[str, dict[str, Any]]:
+    """Return the registry bounds of the sampled quantities for one spacecraft."""
+    craft = next(
+        (s for s in scenario.get("spacecraft", []) if s.get("name") == vehicle),
+        {},
+    )
+    _colors, rules = load_registry()
+    resolved = {(lim.packet, lim.item): lim for lim in resolve(rules, scenario_scales(craft))}
+    out: dict[str, dict[str, Any]] = {}
+    for field, packet, item, label, unit in LIMITED:
+        limit = resolved.get((packet, item))
+        if limit is not None:
+            out[field] = {
+                "bounds": list(limit.bounds),
+                "label": label,
+                "unit": unit,
+                "source": limit.source,
+            }
+    return out
+
+
+def limit_entries(
+    vehicle: str,
+    times: list[float],
+    rows: list[dict[str, Any]],
+    limits: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return an entry each time a sampled quantity changes limit zone."""
+    out: list[dict[str, Any]] = []
+    for field, limit in limits.items():
+        bounds = tuple(limit["bounds"])
+        zone = "green"
+        for t, row in zip(times, rows, strict=True):
+            value = row.get(field)
+            if value is None:
+                continue
+            now = _zone(float(value), bounds)
+            if now == zone:
+                continue
+            severity = {"red": "critical", "yellow": "warning", "green": "info"}[now]
+            title = (
+                f"{limit['label']} back within limits"
+                if now == "green"
+                else f"{limit['label']} {now} limit"
+            )
+            detail = f"{limit['label']} {value:.4g} {limit['unit']}, bounds {list(bounds)}"
+            out.append(_entry(t, vehicle, "limit", severity, title, "samples", detail=detail))
+            zone = now
+    return out
+
+
+def _thin(n: int) -> list[int]:
+    if n <= SERIES_MAX:
+        return list(range(n))
+    step = n / SERIES_MAX
+    picked = sorted({min(n - 1, int(i * step)) for i in range(SERIES_MAX)} | {n - 1})
+    return picked
+
+
+def _rate_dps(row: dict[str, Any]) -> float | None:
+    omega = row.get("omega")
+    return math.degrees(math.sqrt(sum(w * w for w in omega))) if omega else None
+
+
+def _attitude_deg(row: dict[str, Any]) -> float | None:
+    """The pointing error to the active mode's reference, or else the angle from identity."""
+    if row.get("pointing_error_deg") is not None:
+        return float(row["pointing_error_deg"])
+    sigma = row.get("sigma")
+    if not sigma:
+        return None
+    return math.degrees(_angle_gap_rad(_mrp_to_quat(tuple(sigma)), _mrp_to_quat((0.0, 0.0, 0.0))))
+
+
+def vehicle_series(times: list[float], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return the plotted quantities of one spacecraft, thinned to ``SERIES_MAX`` points."""
+    keep = _thin(len(times))
+    picked = [rows[i] for i in keep]
+    has_pointing = any(r.get("pointing_error_deg") is not None for r in rows)
+    wheels = [r.get("wheels_rads") for r in picked]
+    return {
+        "t": [round(times[i], 6) for i in keep],
+        "attitude_error_deg": [_attitude_deg(r) for r in picked],
+        "attitude_reference": "pointing mode" if has_pointing else "inertial identity",
+        "rate_dps": [_rate_dps(r) for r in picked],
+        "wheel_rads": [r.get("wheel_rads") for r in picked],
+        "wheels_rads": wheels if any(w is not None for w in wheels) else None,
+        "battery_percent": [
+            None if r.get("battery") is None else 100.0 * r["battery"] for r in picked
+        ],
+        "fcs_mode": [r.get("fcs_mode") for r in picked],
+        "pointing_mode": [r.get("pointing_mode") for r in picked],
+    }
+
+
+def _stored_grade(flight_dir: Path) -> dict[str, Any] | None:
+    path = flight_dir / "report.json"
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text("utf-8")).get("grade")
+    except ValueError:
+        return None
+
+
+def flight_timeline(flight_dir: Path) -> dict[str, Any]:
+    """Return the debrief timeline of a flight record, with the plotted series and limits."""
+    try:
+        scenario_path = scenario_of(flight_dir)
+        scenario = tomllib.loads(scenario_path.read_text("utf-8"))
+        _objectives, events, vehicles = load(scenario_path)
+    except (OSError, ValueError) as exc:
+        return {"error": str(exc), "entries": [], "vehicles": [], "series": {}, "limits": {}}
+    event_ids = [e.id for e in events]
+    evidence = load_evidence(flight_dir, vehicles, event_ids)
+    origin = evidence.time_origin_s
+    entries = applied_entries(evidence.events, origin, event_ids)
+    for name in vehicles:
+        entries += onboard_entries(name, evidence.onboard.get(name, []), origin)
+        entries += link_entries(name, evidence.link.get(name, []), origin)
+    grade = _stored_grade(flight_dir) or grade_flight(flight_dir)
+    entries += grade_entries(grade, evidence.end_s)
+    limits: dict[str, Any] = {}
+    series: dict[str, Any] = {}
+    for name in vehicles:
+        rows = evidence.samples.get(name)
+        if not rows:
+            continue
+        limits[name] = vehicle_limits(scenario, name)
+        entries += limit_entries(name, evidence.times, rows, limits[name])
+        series[name] = vehicle_series(evidence.times, rows)
+    sources = ["events", "onboard", "link", "grade", "samples"]
+    entries.sort(key=lambda e: (e["t"], sources.index(e["source"])))
+    for i, entry in enumerate(entries):
+        entry["id"] = i
+    return {
+        "flight": flight_dir.name,
+        "scenario": scenario_path.stem,
+        "vehicles": vehicles,
+        "time_origin_s": origin,
+        "span": [0.0, evidence.end_s] if evidence.end_s is not None else None,
+        "entries": entries,
+        "grade": {k: grade.get(k) for k in ("met", "total", "score", "passed", "error")},
+        "series": series,
+        "limits": limits,
+    }
+
+
+def format_timeline(timeline: dict[str, Any]) -> list[str]:
+    """Return a timeline as text lines for a terminal."""
+    if timeline.get("error"):
+        return [f"no timeline: {timeline['error']}"]
+    out = []
+    for e in timeline["entries"]:
+        who = e["vehicle"] or "-"
+        out.append(
+            f"{e['t']:9.1f} s  {e['severity']:<8} {e['category']:<10} {who:<10} {e['title']}"
+        )
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Print a flight record's debrief timeline."""
+    ap = argparse.ArgumentParser(prog="debrief", description=__doc__.splitlines()[0])
+    ap.add_argument("flight", type=Path, help="a flight record directory")
+    ap.add_argument("--json", action="store_true", help="print the timeline as JSON")
+    args = ap.parse_args(argv)
+    timeline = flight_timeline(args.flight)
+    if args.json:
+        print(json.dumps(timeline, indent=2))
+    else:
+        print("\n".join(format_timeline(timeline)))
+    return 1 if timeline.get("error") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

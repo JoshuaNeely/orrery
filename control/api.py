@@ -40,6 +40,7 @@ from control.track import (
     path_bytes,
     rows_bytes,
 )
+from sim.debrief import flight_timeline
 from sim.faults import catalogue_json
 from sim.grading import grade_flight
 
@@ -380,7 +381,7 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
     def list_flights() -> dict[str, Any]:
         out = []
         if flights_root.is_dir():
-            for entry in sorted(flights_root.iterdir(), reverse=True):
+            for entry in sorted(flights_root.iterdir(), key=_flight_order, reverse=True):
                 if not _FLIGHT.match(entry.name) or not entry.is_dir():
                     continue
                 cameras = store_frames(entry / "store")
@@ -430,6 +431,11 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
             same = None if stored is None else graded == stored
             return {**graded, "source": "graded", "matches_stored": same}
         return {**stored, "source": "stored"}
+
+    @app.get("/api/flights/{name}/timeline")
+    def flight_debrief(name: str) -> dict[str, Any]:
+        """Return the flight's debrief timeline, plotted series and limits, from its record."""
+        return flight_timeline(flight_dir(name))
 
     # ---- system --------------------------------------------------------------------
 
@@ -496,6 +502,11 @@ async def _plan_json(
             }
         )
     return {"stem": plan.stem, "cameras": plan.cameras, "vehicles": vehicles}
+
+
+def _flight_order(entry: Path) -> tuple[str, str]:
+    """Sort key of a flight record: its UTC stamp, then its name."""
+    return entry.name.rsplit("-", 1)[-1], entry.name
 
 
 def _frames_json(cameras: dict[str, list[Any]], last: int | None = None) -> dict[str, Any]:

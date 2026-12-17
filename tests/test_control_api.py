@@ -492,3 +492,40 @@ def test_a_quiet_spell_keeps_the_event_stream_open() -> None:
     assert chunks[1] == ": keep-alive\n\n", chunks
     assert any("after the quiet spell" in c for c in chunks), chunks
     assert chunks[-1].startswith("event: end"), chunks
+
+
+def test_flights_list_newest_first_whatever_their_names(tmp_path: Path) -> None:
+    """The flight list orders by the stamp in each name, not by the scenario stem."""
+    settings = _settings(tmp_path)
+    for name in ("zeta-20261201T000000Z", "alpha-20261217T000000Z", "mid-20261210T000000Z"):
+        (settings.flights_dir / name).mkdir(parents=True)
+    client = _app(tmp_path, FakeBackend())
+    names = [f["name"] for f in client.get("/api/flights").json()["flights"]]
+    assert names == ["alpha-20261217T000000Z", "mid-20261210T000000Z", "zeta-20261201T000000Z"]
+
+
+def test_a_flight_serves_its_debrief_timeline(tmp_path: Path) -> None:
+    """/timeline lists the record's applied events and grade decisions in sim time order."""
+    settings = _settings(tmp_path)
+    flight = settings.flights_dir / "drill-20261217T000000Z"
+    flight.mkdir(parents=True)
+    (flight / "drill.toml").write_text('[[spacecraft]]\nname = "chief"\n', encoding="utf-8")
+    applied = [
+        {"kind": "note", "source": "instructor", "args": {"text": "late"}, "sim_time_s": 9.0},
+        {
+            "kind": "fault",
+            "source": "instructor",
+            "args": {"vehicle": "chief", "component": "rw1", "fault": "fail"},
+            "sim_time_s": 4.0,
+        },
+    ]
+    (flight / "events.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in applied), encoding="utf-8"
+    )
+    client = _app(tmp_path, FakeBackend())
+    got = client.get(f"/api/flights/{flight.name}/timeline").json()
+    assert [(e["t"], e["title"]) for e in got["entries"]] == [
+        (4.0, "fault: rw1 fail"),
+        (9.0, "late"),
+    ], got
+    assert client.get("/api/flights/nope-20261217T000000Z/timeline").status_code == 404
