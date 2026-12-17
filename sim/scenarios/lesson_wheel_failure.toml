@@ -291,6 +291,7 @@ below = 0.01
 within_s = 40.0
 after_event = "wheel-back"
 weight = 2.0
+required = true
 
 [[objectives]]
 id = "no-safe-mode"
