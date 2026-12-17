@@ -28,6 +28,7 @@
 #define FCS_TBL_SLEW_DONE_MAX_DEG 180.0
 #define FCS_TBL_SLEW_RATE_MAX_DPS 10.0
 #define FCS_TBL_SLEW_TIMEOUT_MAX_S 86400.0
+#define FCS_TBL_SLEW_REARM_MAX_DEG 180.0
 
 /* FCS.Gains: rate-damping gain, torque = -Kp * omega. */
 typedef struct
@@ -39,16 +40,17 @@ typedef struct
 typedef struct
 {
     double WheelLimit;       /* per-wheel |speed| that trips ENABLED -> SAFE [rad/s]        */
-    uint32 SensorStallBeats; /* housekeeping wakes without a new sensor frame before SAFE  */
+    uint32 SensorStallBeats; /* housekeeping requests without a new sensor frame before SAFE */
     uint32 OnboardMaxAge;    /* sensor frames an onboard snapshot stays usable             */
     double BurnMaxForceN;    /* largest BURN force accepted [N]                            */
     double BurnMaxDurationS; /* longest BURN duration accepted [s]                         */
     double SlewDoneDeg;      /* attitude error under which a slew is complete [deg]        */
     double SlewDoneRateDps;  /* rate error under which a slew is complete [deg/s]          */
     double SlewTimeoutS;     /* time off the reference before NOT_CONVERGING [s]           */
+    double SlewRearmDeg;     /* error past SlewDoneDeg that ends a completed slew [deg]    */
 } __attribute__((packed)) FCS_LimitsTbl_t;
 
 _Static_assert(sizeof(FCS_GainsTbl_t) == 24, "Gains table drift vs fcs.xml");
-_Static_assert(sizeof(FCS_LimitsTbl_t) == 56, "Limits table drift vs fcs.xml");
+_Static_assert(sizeof(FCS_LimitsTbl_t) == 64, "Limits table drift vs fcs.xml");
 
 #endif /* FCS_TBL_H */

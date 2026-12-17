@@ -48,6 +48,7 @@ def test_lesson_defaults_are_the_flown_constants() -> None:
         "SlewDoneDeg": 0.5,
         "SlewDoneRateDps": 0.05,
         "SlewTimeoutS": 300.0,
+        "SlewRearmDeg": 0.5,
     }
 
 
@@ -143,6 +144,7 @@ def test_the_validator_bounds_match_fcs_tbl_h() -> None:
     assert defines["FCS_TBL_SLEW_DONE_MAX_DEG"] == fields["SlewDoneDeg"].high
     assert defines["FCS_TBL_SLEW_RATE_MAX_DPS"] == fields["SlewDoneRateDps"].high
     assert defines["FCS_TBL_SLEW_TIMEOUT_MAX_S"] == fields["SlewTimeoutS"].high
+    assert defines["FCS_TBL_SLEW_REARM_MAX_DEG"] == fields["SlewRearmDeg"].high
     sizes = dict(re.findall(r"sizeof\((FCS_\w+Tbl_t)\) == (\d+)", header))
     assert int(sizes["FCS_GainsTbl_t"]) == GAINS.size
     assert int(sizes["FCS_LimitsTbl_t"]) == LIMITS.size

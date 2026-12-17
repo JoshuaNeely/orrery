@@ -133,6 +133,10 @@ static int32 FCS_ValidateLimits(void *TblPtr)
     {
         return FCS_TblReject("Limits", "SlewTimeoutS", Tbl->SlewTimeoutS, false, 0.0, FCS_TBL_SLEW_TIMEOUT_MAX_S);
     }
+    if (!FCS_InRange(Tbl->SlewRearmDeg, 0.0, FCS_TBL_SLEW_REARM_MAX_DEG))
+    {
+        return FCS_TblReject("Limits", "SlewRearmDeg", Tbl->SlewRearmDeg, false, 0.0, FCS_TBL_SLEW_REARM_MAX_DEG);
+    }
     return CFE_SUCCESS;
 }
 

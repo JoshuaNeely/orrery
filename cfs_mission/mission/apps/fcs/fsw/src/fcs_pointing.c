@@ -196,8 +196,17 @@ void FCS_IngestGuidance(const BskGuidanceState_Payload_t *State)
         Now                           = FCS_POINTING_SLEWING;
     }
 
-    Converged = State->AttErrorDeg <= FCS_AppData.Limits.SlewDoneDeg &&
-                State->RateErrorDps <= FCS_AppData.Limits.SlewDoneRateDps;
+    /* A completed slew holds until the error passes SlewDoneDeg by SlewRearmDeg, so drift
+     * across the tolerance does not repeat "slew complete"; a new mode re-arms it. */
+    if (Now == FCS_POINTING_CONVERGED)
+    {
+        Converged = State->AttErrorDeg <= FCS_AppData.Limits.SlewDoneDeg + FCS_AppData.Limits.SlewRearmDeg;
+    }
+    else
+    {
+        Converged = State->AttErrorDeg <= FCS_AppData.Limits.SlewDoneDeg &&
+                    State->RateErrorDps <= FCS_AppData.Limits.SlewDoneRateDps;
+    }
     if (Converged)
     {
         if (Now != FCS_POINTING_CONVERGED)

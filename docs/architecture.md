@@ -75,7 +75,7 @@ A new workspace per run is what empties the onboard store between flights.
 FCS reads its configuration from two cFE tables: `FCS.Gains` (`Kp`) and
 `FCS.Limits` (`WheelLimit`, `SensorStallBeats`, `OnboardMaxAge`,
 `BurnMaxForceN`, `BurnMaxDurationS`, and the slew bounds `SlewDoneDeg`,
-`SlewDoneRateDps`, `SlewTimeoutS`). Each build carries default images computed
+`SlewDoneRateDps`, `SlewTimeoutS`, `SlewRearmDeg`). Each build carries default images computed
 from the scenario (`python -m sim.fsw_tables defaults --scenario S --vehicle V`
 prints them), and they are inputs to the provenance stamp. To change a value in
 flight:
@@ -119,7 +119,9 @@ to the world on the next frame and applied at that tick boundary (`pointing mode
 N (name) in force`). `BSK_LINK_GUIDANCE_STATE_TLM` reports the active mode,
 attitude and rate error, and whether the controller is engaged; while it is,
 FCS reports `slew complete` inside `SlewDoneDeg` and `SlewDoneRateDps`, and
-`pointing not converging` after `SlewTimeoutS` outside them. `FCS_HK_TLM`
+`pointing not converging` after `SlewTimeoutS` outside them. A completed slew
+holds until the attitude error passes `SlewDoneDeg + SlewRearmDeg` or a new
+mode is in force, so drift across the tolerance reports it once. `FCS_HK_TLM`
 carries `POINTING_MODE`, `POINTING_STATE` and the accepted and refused counts.
 
 ### Fault protection

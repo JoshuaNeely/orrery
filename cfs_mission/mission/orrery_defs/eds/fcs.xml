@@ -69,13 +69,14 @@
       <ContainerDataType name="LimitsTable" shortDescription="fcs supervisor limits table">
         <EntryList>
           <Entry name="WheelLimit" type="BSK_LINK/float64" shortDescription="per-wheel |speed| that trips ENABLED -> SAFE [rad/s]" />
-          <Entry name="SensorStallBeats" type="BASE_TYPES/uint32" shortDescription="housekeeping wakes without a new sensor frame before SAFE" />
+          <Entry name="SensorStallBeats" type="BASE_TYPES/uint32" shortDescription="housekeeping requests without a new sensor frame before SAFE" />
           <Entry name="OnboardMaxAge" type="BASE_TYPES/uint32" shortDescription="sensor frames an onboard snapshot stays usable" />
           <Entry name="BurnMaxForceN" type="BSK_LINK/float64" shortDescription="largest BURN force accepted [N]" />
           <Entry name="BurnMaxDurationS" type="BSK_LINK/float64" shortDescription="longest BURN duration accepted [s]" />
           <Entry name="SlewDoneDeg" type="BSK_LINK/float64" shortDescription="attitude error under which a slew is complete [deg]" />
           <Entry name="SlewDoneRateDps" type="BSK_LINK/float64" shortDescription="rate error under which a slew is complete [deg/s]" />
           <Entry name="SlewTimeoutS" type="BSK_LINK/float64" shortDescription="time off the reference before NOT_CONVERGING [s]" />
+          <Entry name="SlewRearmDeg" type="BSK_LINK/float64" shortDescription="error past SlewDoneDeg that ends a completed slew [deg]" />
         </EntryList>
       </ContainerDataType>
 

@@ -55,7 +55,7 @@ typedef enum
 #define FCS_POINTING_IDLE           0 /* no onboard controller on the wheels, or no modes */
 #define FCS_POINTING_STAGED         1 /* a request waits for the simulation's answer      */
 #define FCS_POINTING_SLEWING        2 /* off the reference, inside SlewTimeoutS           */
-#define FCS_POINTING_CONVERGED      3 /* within SlewDoneDeg and SlewDoneRateDps           */
+#define FCS_POINTING_CONVERGED      3 /* reached SlewDoneDeg and SlewDoneRateDps; held to SlewDoneDeg + SlewRearmDeg */
 #define FCS_POINTING_NOT_CONVERGING 4 /* off the reference past SlewTimeoutS              */
 
 /* GuidanceState LastResult values (bsk_link.xml). */
