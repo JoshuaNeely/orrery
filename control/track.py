@@ -348,7 +348,7 @@ def path_arrays(
         allowed = np.full(len(p), max(tol, 0.0))
         if eye is not None and angle > 0:
             distance = np.linalg.norm(p - eye, axis=1)
-            if followed is not None:
+            if followed is not None and follow is not None:
                 distance = np.minimum(
                     distance, follow_distance(p, tk, followed[finite], frame, follow)
                 )
