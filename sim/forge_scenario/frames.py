@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import struct
 import zlib
 from typing import Any
 
@@ -11,6 +12,7 @@ from bskforge.schema.comm import site_antenna_tag
 
 from sim.eds_link import encode_container
 from sim.forge_scenario.common import ForgeError, VehicleBase
+from sim.link_emulator import LINK_STATE_FMT, MODES
 
 #: Standard deviation of the transponder's CNR estimate [dB].
 TRANSPONDER_CNR_SIGMA_DB = 0.5
@@ -26,6 +28,7 @@ class FrameMixin(VehicleBase):
     _transponder_rng: np.random.Generator
     _transponder_locked: bool
     _transponder_locks: int
+    _link_mode: str
     _power: dict[str, Any] | None
     _thermal: list[Any]
     _hinge: list[Any]
@@ -57,6 +60,7 @@ class FrameMixin(VehicleBase):
         )
         self._transponder_locked = False
         self._transponder_locks = 0
+        self._link_mode = "enforce"
         for station, _ in self._contact_pairs:
             budget = ctx.link_budgets.get((station, self.name))
             if budget is None:
@@ -361,16 +365,37 @@ class FrameMixin(VehicleBase):
             {"SimTimeS": float(sim_time_s), "Frame": int(frame), **self._access()},
         )
 
+    def apply_link_state(self, payload: bytes, sim_time_s: float, frame: int) -> None:
+        """Take the instructor mode from a link emulator ``LinkState`` for this tick on."""
+        if len(payload) != struct.calcsize(LINK_STATE_FMT):
+            return
+        index = struct.unpack_from("<Q", payload)[0]
+        mode = MODES[index] if index < len(MODES) else "enforce"
+        if mode == self._link_mode:
+            return
+        print(
+            f"transponder {self.name}: uplink mode {self._link_mode} -> {mode} "
+            f"from frame {frame} (sim {sim_time_s:.1f} s)",
+            flush=True,
+        )
+        self._link_mode = mode
+
     def transponder_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
         """Pack one ``TransponderState``: what the onboard receiver observes of the uplink.
 
         The receiver locks when the access result is LINK, acquires while a station is
-        above the horizon below its CNR floor, and hears nothing otherwise. The CNR estimate
-        is the link budget's CNR (0 with no signal) plus receiver noise.
+        above the horizon below its CNR floor, and hears nothing otherwise. Under the
+        ``outage`` and ``uplink-loss`` modes it hears nothing; under ``force-link`` it
+        locks. The CNR estimate is the link budget's CNR (0 with no signal) plus noise.
         """
         assert self._contact_pairs, "transponder_state_bytes without a referenced station"
         access = self._access()
-        state = 2 if access["DarkCode"] == 0 else 1 if access["Visible"] else 0
+        if self._link_mode in ("outage", "uplink-loss"):
+            state = 0
+        elif self._link_mode == "force-link":
+            state = 2
+        else:
+            state = 2 if access["DarkCode"] == 0 else 1 if access["Visible"] else 0
         if state == 2 and not self._transponder_locked:
             self._transponder_locks += 1
         self._transponder_locked = state == 2

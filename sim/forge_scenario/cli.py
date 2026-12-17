@@ -18,6 +18,7 @@ from sim.lockstep import (
     ACK_TIMEOUT_S,
     LockStalled,
     bind_link,
+    connect_link_state,
     install_stop_handlers,
     trajectory_sha256,
 )
@@ -115,6 +116,12 @@ def _parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="record the world's scene stream to PATH (.bin + .manifest.json sidecar);"
         " a recording world NEEDS the renderer on the socket - boot it first",
+    )
+    ap.add_argument(
+        "--link-host",
+        default="",
+        metavar="HOST",
+        help="host of the link emulators; the transponder follows their instructor mode",
     )
     ap.add_argument(
         "--track",
@@ -256,6 +263,9 @@ def _main_fleet(args: argparse.Namespace) -> int:
             )
             for v in vehicles
         ]
+        if args.link_host:
+            for v, sockets in zip(vehicles, socket_sets, strict=True):
+                sockets["link"] = connect_link_state(f"tcp://{args.link_host}:{v.ports.link_state}")
         fleet.attach_links(socket_sets)
         fleet.flush_link()
 
@@ -329,14 +339,15 @@ def _main_single(args: argparse.Namespace) -> int:
         viz_record=args.viz_record,
     )
     if args.zmq:
-        scenario.attach_link(
-            bind_link(
-                args.sensor_endpoint,
-                args.cmd_endpoint,
-                args.truth_endpoint,
-                args.echo_endpoint,
-            )
+        sockets = bind_link(
+            args.sensor_endpoint,
+            args.cmd_endpoint,
+            args.truth_endpoint,
+            args.echo_endpoint,
         )
+        if args.link_host:
+            sockets["link"] = connect_link_state(f"tcp://{args.link_host}:{block.link_state}")
+        scenario.attach_link(sockets)
         scenario.flush_link()
 
     start_rate = scenario.rate_norm()

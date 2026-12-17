@@ -235,6 +235,11 @@ class _ForgeWorld:
             "truth_contact_provider": (
                 (lambda: body.contact_state_bytes(*self._clock())) if body.has_sim_contact else None
             ),
+            "link_state_sink": (
+                (lambda payload: body.apply_link_state(payload, *self._clock()))
+                if body.has_sim_transponder
+                else None
+            ),
             "cam_sink": body.apply_cam_config if body.has_sim_cam else None,
             "burn_sink": body.apply_burn if body.has_thrusters else None,
             "equipment_provider": equipment_provider(

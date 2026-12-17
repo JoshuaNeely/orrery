@@ -23,6 +23,7 @@ from sim.eds_link import (
     encode_torque_command,
     entry,
 )
+from sim.link_emulator import TOPIC_TRUTH_LINK
 from sim.lockstep import (
     TOPIC_ACK,
     TOPIC_CMD,
@@ -31,6 +32,7 @@ from sim.lockstep import (
     LockstepChannel,
     LockstepDriver,
     bind_link,
+    connect_link_state,
     trajectory_sha256,
 )
 
@@ -453,3 +455,29 @@ def test_await_subscribers_names_every_channel_without_a_peer() -> None:
         peer.close(linger=0)
         for sock in socks:
             sock.close(linger=0)
+
+
+def test_a_tick_hands_over_only_the_newest_link_state(tmp_path: Path) -> None:
+    """At a tick's start the channel's sink gets the last link state queued, once."""
+    got: list[bytes] = []
+    channel = LockstepChannel(
+        name="sc",
+        gyro=lambda: np.zeros(3),
+        apply_torque=lambda torque: None,
+        truth_provider=lambda: b"",
+        kp=np.zeros(3),
+        link_state_sink=got.append,
+    )
+    driver, sockets = _driver(tmp_path, [channel], lockstep=False)
+    pub = zmq.Context.instance().socket(zmq.PUB)
+    pub.bind(f"ipc://{tmp_path}/link")
+    sockets[0]["link"] = connect_link_state(f"ipc://{tmp_path}/link")
+    time.sleep(0.3)  # the subscription reaches the PUB
+    for state in (b"first", b"second"):
+        pub.send_multipart([TOPIC_TRUTH_LINK, state])
+    time.sleep(0.2)
+    driver.control_tick()
+    driver.control_tick()
+    assert got == [b"second"], f"link states handed over: {got}"
+    pub.close(linger=0)
+    driver.close()

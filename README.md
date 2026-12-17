@@ -135,7 +135,9 @@ applied at the next tick; every run starts in `enforce`. The truth stream is
 never gated: it carries the access result (`CONTACT_STATE_TLM`) and the
 emulator's state (`LINK_STATE_TLM`) through every outage. The flight software
 sees only its transponder (`BSK_LINK_TRANSPONDER_STATE_TLM`: carrier lock, a
-noisy CNR estimate, receiver state).
+noisy CNR estimate, receiver state), which loses lock under `outage` and
+`uplink-loss` and locks under `force-link`, from the tick after the emulator
+applies the mode.
 
 **Downlink traffic.** `[[downlinks]]` queues data on a station link and drains
 it only while the station is in view. `BSK_LINK/DownlinkState` reports the

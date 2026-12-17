@@ -201,9 +201,9 @@ class World:
             render_host = body.get("render_host")
             if isinstance(render_host, str) and render_host:
                 env["ORRERY_RENDER_HOST"] = render_host
-            run.argv = self._argv(run, body)
             link_host = body.get("link_host")
             relay = ["--link-host", link_host] if isinstance(link_host, str) and link_host else []
+            run.argv = [*self._argv(run, body), *relay]
             for name, instance in vehicles:
                 gateway = Process(
                     f"truth-{name}",

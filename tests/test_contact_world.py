@@ -18,6 +18,7 @@ from codegen.eds_sources import CFS
 from sim import forge_scenario as fz
 from sim.eds_link import available, decode_contact_state, decode_transponder_state
 from sim.forge_scenario.frames import TRANSPONDER_CNR_SIGMA_DB
+from sim.link_emulator import pack_link_state
 from sim.parts import equipment_bit
 
 pytestmark = [
@@ -373,3 +374,28 @@ class TestTransponder:
         row = decode_transponder_state(body.transponder_state_bytes(1.0, 1))
         assert (row.carrier_lock, row.receiver_state, row.lock_count) == (0, 0, 0)
         assert abs(row.cnr_est_db) < 5 * TRANSPONDER_CNR_SIGMA_DB
+
+    def test_instructor_modes_turn_the_carrier_off_or_on(self) -> None:
+        """Outage and uplink-loss drop lock in view, force-link locks out of view."""
+        lit, _ = fly_first_vehicle(
+            doc(
+                [vehicle("sc1", 0.0, ["site"], tie=self._tie(20.0))],
+                [station("site", 0.0, radio=True)],
+            )
+        )
+
+        def lock(body: fz.ForgeBody, mode: str, frame: int) -> tuple[int, int, int]:
+            body.apply_link_state(
+                pack_link_state(mode, True, True, True, 1.0, frame, (0, 0, 0, 0)), 1.0, frame
+            )
+            row = decode_transponder_state(body.transponder_state_bytes(1.0, frame))
+            return row.carrier_lock, row.receiver_state, row.lock_count
+
+        assert lock(lit, "enforce", 1) == (1, 2, 1)
+        assert lock(lit, "outage", 2) == (0, 0, 1)
+        assert lock(lit, "enforce", 3) == (1, 2, 2), "relock after the outage counts"
+        assert lock(lit, "uplink-loss", 4) == (0, 0, 2)
+        assert lock(lit, "downlink-loss", 5) == (1, 2, 3)
+        dark, _ = fly_first_vehicle(doc([vehicle("sc1", 180.0, ["site"])], [station("site", 0.0)]))
+        assert lock(dark, "enforce", 1) == (0, 0, 0)
+        assert lock(dark, "force-link", 2) == (1, 2, 1)

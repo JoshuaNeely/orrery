@@ -36,6 +36,7 @@ from sim.eds_link import (
     encode_torque_command,
     encode_truth_state,
 )
+from sim.link_emulator import TOPIC_TRUTH_LINK
 from sim.parts import load_registry
 
 # The simulation binds every socket; the FSW connects.
@@ -149,6 +150,14 @@ def trajectory_sha256(rate_history: list[tuple[float, float]]) -> str:
     return digest.hexdigest()
 
 
+def connect_link_state(endpoint: str) -> zmq.Socket:
+    """Return a SUB on a link emulator's state PUB, for a channel's ``link`` socket."""
+    sock = zmq.Context.instance().socket(zmq.SUB)
+    sock.setsockopt(zmq.SUBSCRIBE, TOPIC_TRUTH_LINK)
+    sock.connect(endpoint)
+    return sock
+
+
 def bind_link(
     sensor_endpoint: str = SENSOR_ENDPOINT,
     cmd_endpoint: str = CMD_ENDPOINT,
@@ -197,6 +206,8 @@ class LockstepChannel:
     cam_sink: Callable[[CamConfig], None] | None = None
     burn_sink: Callable[[BurnCommand], None] | None = None
     mode_sink: Callable[[ControlModeCommand], str] | None = None
+    # Takes the newest link emulator state received before a tick, at the start of that tick.
+    link_state_sink: Callable[[bytes], None] | None = None
     sockets: dict[str, zmq.Socket] = field(default_factory=dict)
 
     stale_torques: int = 0  # torque or ack frames for an earlier frame number
@@ -248,6 +259,7 @@ class LockstepDriver:
         cam_sink: Callable[[CamConfig], None] | None = None,
         burn_sink: Callable[[BurnCommand], None] | None = None,
         mode_sink: Callable[[ControlModeCommand], str] | None = None,
+        link_state_sink: Callable[[bytes], None] | None = None,
         truth_contact_provider: Callable[[], bytes] | None = None,
         time_origin_s: float = 0.0,
     ) -> None:
@@ -284,6 +296,7 @@ class LockstepDriver:
                     cam_sink=cam_sink,
                     burn_sink=burn_sink,
                     mode_sink=mode_sink,
+                    link_state_sink=link_state_sink,
                     truth_contact_provider=truth_contact_provider,
                 )
             ]
@@ -544,6 +557,23 @@ class LockstepDriver:
             else:
                 ch.foreign_frames += 1
 
+    @staticmethod
+    def _take_link_state(ch: LockstepChannel) -> None:
+        """Hand the newest queued link emulator state to the channel's sink."""
+        sock = ch.sockets.get("link")
+        if sock is None:
+            return
+        newest = None
+        while True:
+            try:
+                parts = sock.recv_multipart(flags=zmq.NOBLOCK)
+            except zmq.Again:
+                break
+            if len(parts) == 2 and parts[0] == TOPIC_TRUTH_LINK:
+                newest = parts[1]
+        if newest is not None and ch.link_state_sink is not None:
+            ch.link_state_sink(newest)
+
     def control_tick(self) -> np.ndarray:
         """Run one tick: measure all, publish all, wait for all acks, apply all torques.
 
@@ -567,6 +597,8 @@ class LockstepDriver:
         samples = [(ch, np.asarray(ch.gyro(), dtype=float)) for ch in self.channels]
         self.frame += 1
         sim_time_s = self.sim_time_s
+        for ch in self.channels:
+            self._take_link_state(ch)
 
         published: list[tuple[LockstepChannel, np.ndarray, bytes]] = []
         for ch, omega_meas in samples:
