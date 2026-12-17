@@ -3,6 +3,7 @@ import type {
   FirmwarePlan,
   FlightRecord,
   FrameIndex,
+  InstructorCommand,
   LinkMode,
   AccessEvent,
   PathQuery,
@@ -10,8 +11,10 @@ import type {
   Library,
   Registry,
   Report,
+  RunComponents,
   RunOptions,
   RunRecord,
+  RunTimeline,
   ScenarioFile,
   ScenarioSummary,
   SystemFacts,
@@ -137,6 +140,15 @@ export const api = {
     request<RunRecord>('POST', `/api/runs/${enc(id)}/pace`, { pace }),
   setContact: (id: string, vehicle: string, state: LinkMode, note = '') =>
     request<{ vehicles: string[]; state: LinkMode }>('POST', `/api/runs/${enc(id)}/contact`, { vehicle, state, note }),
+  /** Apply an instructor command at the run's next tick; the reply names the tick. */
+  inject: (id: string, command: InstructorCommand) =>
+    request<{ ok: boolean; tick: number; sim_time_s: number } & Record<string, unknown>>(
+      'POST',
+      `/api/runs/${enc(id)}/inject`,
+      command,
+    ),
+  timeline: (id: string) => request<RunTimeline>('GET', `/api/runs/${enc(id)}/timeline`),
+  components: (id: string) => request<RunComponents>('GET', `/api/runs/${enc(id)}/components`),
   deleteRun: (id: string) => request<void>('DELETE', `/api/runs/${enc(id)}`),
   runScenario: (id: string) => request<{ text: string }>('GET', `/api/runs/${enc(id)}/scenario`),
   /** Each camera's frame count and frames; `last` keeps only the newest frames. */

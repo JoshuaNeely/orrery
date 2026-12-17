@@ -25,8 +25,14 @@ from codegen.emit_store import StoreConfigError, store_rows
 from console.schema import SchemaIndex
 from console.tomledit import PathPart, path_lines
 from control.plan import VEHICLE_NAME
+from sim.faults import catalogue
 from sim.fleet import scenario_vehicles
 from sim.parts import load_registry, mount_rule_violations
+from sim.scenario_events import SECTION as EVENTS_SECTION
+from sim.scenario_events import ScenarioEvent
+from sim.scenario_events import check as check_events
+from sim.scenario_events import parse as parse_events
+from sim.scenario_events import split as split_events
 
 Severity = Literal["error", "warning"]
 Source = Literal["toml", "schema", "orrery"]
@@ -171,8 +177,10 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
 
     index = SchemaIndex()
     schema_ok = True
+    forge_doc, raw_events = split_events(doc)
+    config: ScenarioConfig | None = None
     try:
-        ScenarioConfig.model_validate(doc)
+        config = ScenarioConfig.model_validate(forge_doc)
     except ValidationError as exc:
         schema_ok = False
         for error in exc.errors():
@@ -185,9 +193,25 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
     except ValueError as exc:
         schema_ok = False
         report.diagnostics.append(Diagnostic("error", "schema", str(exc)))
+    events: list[ScenarioEvent] = []
+    try:
+        events = parse_events(raw_events)
+    except ValidationError as exc:
+        schema_ok = False
+        for error in exc.errors():
+            path = doc_path((EVENTS_SECTION, *error.get("loc", ())), doc)
+            report.diagnostics.append(
+                Diagnostic(
+                    "error", "schema", _schema_message(error, path, index, doc), path, locate(path)
+                )
+            )
 
-    if schema_ok:
+    if schema_ok and config is not None:
         report.diagnostics.extend(_orrery_checks(text, doc, stem, scratch, locate))
+        found = catalogue(list(config.spacecraft))
+        for event_index, message in check_events(events, found):
+            where: list[PathPart] = [EVENTS_SECTION, event_index]
+            report.diagnostics.append(Diagnostic("error", "orrery", message, where, locate(where)))
     report.ok = not any(d.severity == "error" for d in report.diagnostics)
     return report
 

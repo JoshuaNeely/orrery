@@ -118,6 +118,63 @@ export interface RunClock {
 export const LINK_MODES = ['enforce', 'force-link', 'outage', 'uplink-loss', 'downlink-loss'] as const
 export type LinkMode = (typeof LINK_MODES)[number]
 
+/** One fault a component takes; `unit` is null when it takes no value. */
+export interface FaultSpec {
+  fault: string
+  unit: string | null
+  help: string
+}
+
+/** A faultable part of a spacecraft, named as the scenario names it. */
+export interface FaultComponent {
+  name: string
+  kind: string
+  faults: FaultSpec[]
+}
+
+export interface RunComponents {
+  vehicles: Record<string, FaultComponent[]>
+  apps: Record<string, string[]>
+}
+
+/** A command the instructor sends to a flying run (fault, clear, link, note, uplink). */
+export interface InstructorCommand {
+  kind: 'fault' | 'clear' | 'link' | 'note' | 'uplink'
+  vehicle?: string
+  component?: string
+  fault?: string
+  value?: number | number[]
+  app?: string
+  mode?: LinkMode
+  note?: string
+  text?: string
+}
+
+/** A command the world applied, with the tick it applied at. */
+export interface TimelineEvent {
+  kind: string
+  source: 'instructor' | 'scenario'
+  args: Record<string, unknown>
+  result: Record<string, unknown>
+  tick: number
+  sim_time_s: number
+  event?: number
+}
+
+/** A scenario `[[events]]` entry and whether it has fired. */
+export interface ScheduledEvent {
+  index: number
+  fired: boolean
+  at?: number
+  when?: { vehicle: string; field: string; op: string; value: number }
+  action: Record<string, unknown> & { kind: string }
+}
+
+export interface RunTimeline {
+  events: TimelineEvent[]
+  scheduled: ScheduledEvent[]
+}
+
 export interface FlightSummary {
   verdict?: string
   healthy?: boolean | null

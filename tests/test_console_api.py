@@ -157,6 +157,27 @@ def test_validation_locates_a_misspelt_field(client: TestClient) -> None:
     assert broken.splitlines()[errors[0]["line"] - 1].startswith("duraton"), errors[0]
 
 
+def test_events_validate_and_a_misnamed_target_is_located(client: TestClient) -> None:
+    """``[[events]]`` passes bskforge's check; an event naming a missing wheel is an error there."""
+    text = client.get("/api/scenarios/examples/pair_cam").json()["text"]
+    good = text + '\n[[events]]\nat = 5.0\n\n[events.action]\nkind = "note"\ntext = "go"\n'
+    report = client.post("/api/validate", json={"text": good, "stem": "pair_cam"}).json()
+    assert not [d for d in report["diagnostics"] if d["severity"] == "error"], report
+    bad = (
+        text + '\n[[events]]\nat = 5.0\n\n[events.action]\nkind = "fault"\n'
+        'vehicle = "chief"\ncomponent = "rw9"\nfault = "fail"\n'
+    )
+    report = client.post("/api/validate", json={"text": bad, "stem": "pair_cam"}).json()
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert errors and "rw9" in errors[0]["message"] and "rw1" in errors[0]["message"], errors
+    assert errors[0]["path"][:2] == ["events", 0], errors[0]
+    assert bad.splitlines()[errors[0]["line"] - 1] == "[[events]]", errors[0]
+    unknown = text + '\n[[events]]\nat = 5.0\n\n[events.action]\nkind = "warp"\n'
+    report = client.post("/api/validate", json={"text": unknown, "stem": "pair_cam"}).json()
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert errors and errors[0]["path"][:2] == ["events", 0], errors
+
+
 def test_a_launch_sends_control_the_saved_text_and_the_firmware_plan(
     client: TestClient, control: FakeControl
 ) -> None:

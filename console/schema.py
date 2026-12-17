@@ -1,4 +1,4 @@
-"""The scenario JSON schema, from the installed bskforge, with lookups by document path.
+"""The scenario JSON schema, from the installed bskforge plus orrery's ``[[events]]``.
 
 bskforge documents most fields only in each model's ``Attributes:`` docstring section;
 ``scenario_schema`` copies those lines onto the properties so the editor can show them.
@@ -15,6 +15,7 @@ from typing import Any
 from bskforge.schema import ScenarioConfig
 
 from console.tomledit import PathPart
+from sim.scenario_events import EVENTS, SECTION
 
 _ATTR_LINE = re.compile(r"^\s{4}(\w+):\s*(.*)$")
 _CONT_LINE = re.compile(r"^\s{8,}(\S.*)$")
@@ -49,6 +50,16 @@ def _summary(description: str) -> str:
 def scenario_schema() -> dict[str, Any]:
     """Return the scenario JSON schema with field help and model summaries filled in."""
     schema = copy.deepcopy(ScenarioConfig.model_json_schema())
+    events = EVENTS.json_schema()
+    clash = set(events.get("$defs", {})) & set(schema.get("$defs", {}))
+    if clash:
+        raise RuntimeError(f"[[events]] models clash with bskforge's: {sorted(clash)}")
+    schema.setdefault("$defs", {}).update(events.pop("$defs", {}))
+    schema["properties"][SECTION] = {
+        **events,
+        "title": "Events",
+        "x-doc": "Instructor commands the run applies at a time or on a condition (orrery).",
+    }
     models = [schema, *schema.get("$defs", {}).values()]
     for model in models:
         description = model.get("description", "")

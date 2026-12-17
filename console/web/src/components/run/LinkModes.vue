@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Each spacecraft's instructor link mode on its ground link emulator. */
+/** Each spacecraft's instructor link mode; the world applies it at its next tick. */
 import { RadioTower } from 'lucide-vue-next'
 import { ref } from 'vue'
 import { api } from '@/api/client'

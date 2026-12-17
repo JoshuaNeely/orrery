@@ -14,6 +14,7 @@ import {
   Globe,
   HardDrive,
   Layers,
+  ListOrdered,
   Link,
   Orbit,
   Puzzle,
@@ -57,6 +58,7 @@ const BY_KEY: Record<string, Component> = {
   thermal: Thermometer,
   hinge: Layers,
   css_constellations: Sun,
+  events: ListOrdered,
 }
 
 const BY_TYPE: Record<string, Component> = {

@@ -5607,6 +5607,386 @@
    "title": "WorldSection",
    "type": "object",
    "x-summary": "``[world]``: gravitational environment shared by all vehicles."
+  },
+  "ClearAction": {
+   "additionalProperties": false,
+   "description": "Clear a component's faults: ``kind = \"clear\"``.\n\nAttributes:\n    vehicle: Spacecraft name.\n    component: Component as the scenario names it.\n    fault: One fault to clear; every fault on the component when omitted.",
+   "properties": {
+    "kind": {
+     "const": "clear",
+     "default": "clear",
+     "title": "Kind",
+     "type": "string"
+    },
+    "vehicle": {
+     "title": "Vehicle",
+     "type": "string",
+     "x-doc": "Spacecraft name."
+    },
+    "component": {
+     "title": "Component",
+     "type": "string",
+     "x-doc": "Component as the scenario names it."
+    },
+    "fault": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Fault",
+     "x-doc": "One fault to clear; every fault on the component when omitted."
+    }
+   },
+   "required": [
+    "vehicle",
+    "component"
+   ],
+   "title": "ClearAction",
+   "type": "object",
+   "x-summary": "Clear a component's faults: ``kind = \"clear\"``."
+  },
+  "EventCondition": {
+   "additionalProperties": false,
+   "description": "A test on one spacecraft's truth, checked at every tick boundary.\n\nAttributes:\n    vehicle: Spacecraft name.\n    field: ``rate_dps`` (body rate), ``wheel_speed_rads`` (fastest wheel),\n        ``battery_fraction`` or ``fuel_kg``.\n    op: One of ``<``, ``<=``, ``>``, ``>=``.\n    value: Threshold in the field's unit.",
+   "properties": {
+    "vehicle": {
+     "title": "Vehicle",
+     "type": "string",
+     "x-doc": "Spacecraft name."
+    },
+    "field": {
+     "enum": [
+      "rate_dps",
+      "wheel_speed_rads",
+      "battery_fraction",
+      "fuel_kg"
+     ],
+     "title": "Field",
+     "type": "string",
+     "x-doc": "``rate_dps`` (body rate), ``wheel_speed_rads`` (fastest wheel), ``battery_fraction`` or ``fuel_kg``."
+    },
+    "op": {
+     "enum": [
+      "<",
+      "<=",
+      ">",
+      ">="
+     ],
+     "title": "Op",
+     "type": "string",
+     "x-doc": "One of ``<``, ``<=``, ``>``, ``>=``."
+    },
+    "value": {
+     "title": "Value",
+     "type": "number",
+     "x-doc": "Threshold in the field's unit."
+    }
+   },
+   "required": [
+    "vehicle",
+    "field",
+    "op",
+    "value"
+   ],
+   "title": "EventCondition",
+   "type": "object",
+   "x-summary": "A test on one spacecraft's truth, checked at every tick boundary."
+  },
+  "FaultAction": {
+   "additionalProperties": false,
+   "description": "Inject a fault: ``kind = \"fault\"``.\n\nAttributes:\n    vehicle: Spacecraft name.\n    component: Component as the scenario names it (``rw1``, ``imu``, ``battery``, ``fsw``).\n    fault: Fault the component takes (``fail``, ``bias``, ``dropout``, ...).\n    value: Fault size in the fault's unit: one number, or three for a vector reading.\n    app: cFS app for ``app_kill``.",
+   "properties": {
+    "kind": {
+     "const": "fault",
+     "default": "fault",
+     "title": "Kind",
+     "type": "string"
+    },
+    "vehicle": {
+     "title": "Vehicle",
+     "type": "string",
+     "x-doc": "Spacecraft name."
+    },
+    "component": {
+     "title": "Component",
+     "type": "string",
+     "x-doc": "Component as the scenario names it (``rw1``, ``imu``, ``battery``, ``fsw``)."
+    },
+    "fault": {
+     "title": "Fault",
+     "type": "string",
+     "x-doc": "Fault the component takes (``fail``, ``bias``, ``dropout``, ...)."
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Value",
+     "x-doc": "Fault size in the fault's unit: one number, or three for a vector reading."
+    },
+    "app": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "App",
+     "x-doc": "cFS app for ``app_kill``."
+    }
+   },
+   "required": [
+    "vehicle",
+    "component",
+    "fault"
+   ],
+   "title": "FaultAction",
+   "type": "object",
+   "x-summary": "Inject a fault: ``kind = \"fault\"``."
+  },
+  "LinkAction": {
+   "additionalProperties": false,
+   "description": "Set a link mode on the ground link: ``kind = \"link\"``.\n\nAttributes:\n    vehicle: Spacecraft name, or ``all``.\n    mode: ``enforce`` follows ground access; the others force the link.\n    note: Text logged with the change.",
+   "properties": {
+    "kind": {
+     "const": "link",
+     "default": "link",
+     "title": "Kind",
+     "type": "string"
+    },
+    "vehicle": {
+     "default": "all",
+     "title": "Vehicle",
+     "type": "string",
+     "x-doc": "Spacecraft name, or ``all``."
+    },
+    "mode": {
+     "enum": [
+      "enforce",
+      "force-link",
+      "outage",
+      "uplink-loss",
+      "downlink-loss"
+     ],
+     "title": "Mode",
+     "type": "string",
+     "x-doc": "``enforce`` follows ground access; the others force the link."
+    },
+    "note": {
+     "default": "",
+     "title": "Note",
+     "type": "string",
+     "x-doc": "Text logged with the change."
+    }
+   },
+   "required": [
+    "mode"
+   ],
+   "title": "LinkAction",
+   "type": "object",
+   "x-summary": "Set a link mode on the ground link: ``kind = \"link\"``."
+  },
+  "NoteAction": {
+   "additionalProperties": false,
+   "description": "Put a note for the instructor on the timeline: ``kind = \"note\"``.\n\nAttributes:\n    text: The note.",
+   "properties": {
+    "kind": {
+     "const": "note",
+     "default": "note",
+     "title": "Kind",
+     "type": "string"
+    },
+    "text": {
+     "title": "Text",
+     "type": "string",
+     "x-doc": "The note."
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "title": "NoteAction",
+   "type": "object",
+   "x-summary": "Put a note for the instructor on the timeline: ``kind = \"note\"``."
+  },
+  "PaceAction": {
+   "additionalProperties": false,
+   "description": "Change the pace: ``kind = \"pace\"``.\n\nAttributes:\n    pace: Simulated seconds per wall second; omit to run unpaced.",
+   "properties": {
+    "kind": {
+     "const": "pace",
+     "default": "pace",
+     "title": "Kind",
+     "type": "string"
+    },
+    "pace": {
+     "anyOf": [
+      {
+       "exclusiveMinimum": 0,
+       "maximum": 1000,
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Pace",
+     "x-doc": "Simulated seconds per wall second; omit to run unpaced."
+    }
+   },
+   "title": "PaceAction",
+   "type": "object",
+   "x-summary": "Change the pace: ``kind = \"pace\"``."
+  },
+  "PauseAction": {
+   "additionalProperties": false,
+   "description": "Pause the run until the instructor resumes it: ``kind = \"pause\"``.",
+   "properties": {
+    "kind": {
+     "const": "pause",
+     "default": "pause",
+     "title": "Kind",
+     "type": "string"
+    }
+   },
+   "title": "PauseAction",
+   "type": "object",
+   "x-summary": "Pause the run until the instructor resumes it: ``kind = \"pause\"``."
+  },
+  "ScenarioEvent": {
+   "additionalProperties": false,
+   "description": "One ``[[events]]`` entry: when it fires and what it does.\n\nAttributes:\n    at: Simulated seconds from the start of the run.\n    when: Condition that fires it instead of a time.\n    action: The run-control command it applies.",
+   "properties": {
+    "at": {
+     "anyOf": [
+      {
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "At",
+     "x-doc": "Simulated seconds from the start of the run."
+    },
+    "when": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/EventCondition"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "x-doc": "Condition that fires it instead of a time."
+    },
+    "action": {
+     "discriminator": {
+      "mapping": {
+       "clear": "#/$defs/ClearAction",
+       "fault": "#/$defs/FaultAction",
+       "link": "#/$defs/LinkAction",
+       "note": "#/$defs/NoteAction",
+       "pace": "#/$defs/PaceAction",
+       "pause": "#/$defs/PauseAction",
+       "uplink": "#/$defs/UplinkAction"
+      },
+      "propertyName": "kind"
+     },
+     "oneOf": [
+      {
+       "$ref": "#/$defs/FaultAction"
+      },
+      {
+       "$ref": "#/$defs/ClearAction"
+      },
+      {
+       "$ref": "#/$defs/LinkAction"
+      },
+      {
+       "$ref": "#/$defs/NoteAction"
+      },
+      {
+       "$ref": "#/$defs/UplinkAction"
+      },
+      {
+       "$ref": "#/$defs/PauseAction"
+      },
+      {
+       "$ref": "#/$defs/PaceAction"
+      }
+     ],
+     "title": "Action",
+     "x-doc": "The run-control command it applies."
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "title": "ScenarioEvent",
+   "type": "object",
+   "x-summary": "One ``[[events]]`` entry: when it fires and what it does."
+  },
+  "UplinkAction": {
+   "additionalProperties": false,
+   "description": "Send a ground command with no arguments through the space link: ``kind = \"uplink\"``.\n\nAttributes:\n    vehicle: Spacecraft name.\n    packet: Command packet name from the mission EDS, e.g. ``FCS_CMD``.\n    fc: Function code, e.g. 1 for FCS ENABLE.",
+   "properties": {
+    "kind": {
+     "const": "uplink",
+     "default": "uplink",
+     "title": "Kind",
+     "type": "string"
+    },
+    "vehicle": {
+     "title": "Vehicle",
+     "type": "string",
+     "x-doc": "Spacecraft name."
+    },
+    "packet": {
+     "title": "Packet",
+     "type": "string",
+     "x-doc": "Command packet name from the mission EDS, e.g. ``FCS_CMD``."
+    },
+    "fc": {
+     "default": 0,
+     "maximum": 127,
+     "minimum": 0,
+     "title": "Fc",
+     "type": "integer",
+     "x-doc": "Function code, e.g. 1 for FCS ENABLE."
+    }
+   },
+   "required": [
+    "vehicle",
+    "packet"
+   ],
+   "title": "UplinkAction",
+   "type": "object",
+   "x-summary": "Send a ground command with no arguments through the space link: ``kind = \"uplink\"``."
   }
  },
  "additionalProperties": false,
@@ -5715,6 +6095,14 @@
    },
    "title": "Modules",
    "type": "array"
+  },
+  "events": {
+   "items": {
+    "$ref": "#/$defs/ScenarioEvent"
+   },
+   "type": "array",
+   "title": "Events",
+   "x-doc": "Instructor commands the run applies at a time or on a condition (orrery)."
   }
  },
  "title": "ScenarioConfig",

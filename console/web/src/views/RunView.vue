@@ -3,13 +3,15 @@ import { ArrowLeft, CircleAlert, FileCode2, FolderOpen, LoaderCircle, Orbit, Squ
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { api } from '@/api/client'
-import type { FirmwarePlan, Frame, LogLine, RunRecord } from '@/api/types'
+import type { FirmwarePlan, Frame, LogLine, RunComponents, RunRecord, RunTimeline } from '@/api/types'
 import FirmwarePanel from '@/components/editor/FirmwarePanel.vue'
 import CameraGrid, { type CameraTile } from '@/components/run/CameraGrid.vue'
 import FrameViewer from '@/components/run/FrameViewer.vue'
 import LogView from '@/components/run/LogView.vue'
 import PhaseStepper from '@/components/run/PhaseStepper.vue'
 import LinkModes from '@/components/run/LinkModes.vue'
+import EventTimeline from '@/components/run/EventTimeline.vue'
+import InstructorPanel from '@/components/run/InstructorPanel.vue'
 import {
   currentPace,
   estimateSimSeconds,
@@ -40,8 +42,28 @@ const stopping = ref(false)
 const confirmDelete = ref(false)
 const viewer = ref<{ camera: string; frames: Frame[] } | null>(null)
 const snapshot = ref<string | null>(null)
+const timeline = ref<RunTimeline>({ events: [], scheduled: [] })
+const components = ref<RunComponents | null>(null)
 let clock: number | undefined
+let timelineTimer: number | undefined
 let seq = 0
+
+// The timeline is polled while the run flies and read when it ends.
+const TIMELINE_POLL_MS = 2000
+async function refreshTimeline(): Promise<void> {
+  try {
+    timeline.value = await api.timeline(props.id)
+  } catch {
+    /* a run that never flew has no timeline */
+  }
+}
+async function loadComponents(): Promise<void> {
+  try {
+    components.value = await api.components(props.id)
+  } catch {
+    components.value = null
+  }
+}
 
 // A replayed log arrives line by line; lines join the view once per animation frame.
 const MAX_LINES = 20000
@@ -95,10 +117,16 @@ async function load(): Promise<void> {
 
 onMounted(() => {
   void load()
+  void refreshTimeline()
+  void loadComponents()
   clock = window.setInterval(() => (now.value = Date.now()), 1000)
+  timelineTimer = window.setInterval(() => {
+    if (run.value && isActive(run.value.status)) void refreshTimeline()
+  }, TIMELINE_POLL_MS)
 })
 onBeforeUnmount(() => {
   window.clearInterval(clock)
+  window.clearInterval(timelineTimer)
   window.clearTimeout(viewerTimer)
   clearLines()
 })
@@ -107,7 +135,17 @@ watch(
   () => {
     clearLines()
     counts.value = {}
+    timeline.value = { events: [], scheduled: [] }
+    components.value = null
     void load()
+    void refreshTimeline()
+    void loadComponents()
+  },
+)
+watch(
+  () => run.value?.status,
+  (status, before) => {
+    if (status && before && status !== before) void refreshTimeline()
   },
 )
 
@@ -281,6 +319,14 @@ async function showSnapshot(): Promise<void> {
           Unpaced: the world log reports the pace achieved when the flight ends.
         </div>
         <LinkModes v-if="run.status === 'flying'" :run="run" />
+        <InstructorPanel
+          v-if="run.status === 'flying'"
+          :run="run"
+          :components="components"
+          :events="timeline.events"
+          @applied="refreshTimeline"
+        />
+        <EventTimeline v-if="run.phases.flying || timeline.events.length" :timeline="timeline" />
         <p v-if="run.error" class="run-error"><CircleAlert />{{ run.error }}</p>
         <div v-if="!active" class="result">
           <span v-if="run.flight?.verdict" class="badge" :class="run.flight.verdict === 'ok' ? 'badge-success' : 'badge-danger'">
