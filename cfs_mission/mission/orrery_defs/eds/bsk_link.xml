@@ -235,6 +235,7 @@
               <State name="NO TRANSPONDER" value="3" />
             </States>
           </Entry>
+          <Entry name="DownlinkRateBps" type="float64" shortDescription="downlink data rate the link's rate steps give at this margin [bit/s]; 0 = the link declares no rate steps" />
         </EntryList>
       </ContainerDataType>
 
@@ -274,6 +275,10 @@
           <Entry name="UplinkDropped" type="uint64" shortDescription="command frames dropped while the uplink was closed" />
           <Entry name="DownlinkPassed" type="uint64" shortDescription="telemetry frames passed to the ground" />
           <Entry name="DownlinkDropped" type="uint64" shortDescription="telemetry frames dropped while the downlink was closed" />
+          <Entry name="DownlinkRateBps" type="float64" shortDescription="downlink data rate in force [bit/s]; 0 = uncapped" />
+          <Entry name="TxQueuedBytes" type="uint64" shortDescription="bytes waiting in the transmitter buffer for the downlink rate" />
+          <Entry name="RateDropped" type="uint64" shortDescription="telemetry frames dropped because the transmitter buffer was full" />
+          <Entry name="DownlinkUtilisation" type="float64" shortDescription="fraction of the downlink rate used over the last second of sim time" />
         </EntryList>
       </ContainerDataType>
 

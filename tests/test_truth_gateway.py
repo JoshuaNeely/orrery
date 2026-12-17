@@ -19,7 +19,7 @@ from sim.lockstep import TOPIC_TRUTH, TOPIC_TRUTH_CONTACT
 from sim.truth_gateway import PACKET_IDS, build_frame
 
 TRUTH_PAYLOAD_BYTES = 176  # BSK_LINK/TruthState: 22 LE f64 (14 orbit + burn + fuel)
-CONTACT_PAYLOAD_BYTES = 80  # BSK_LINK/ContactState: 5 result + 5 RF fields
+CONTACT_PAYLOAD_BYTES = 88  # BSK_LINK/ContactState: 5 result + 5 RF fields + rate
 
 
 def test_frame_header_matches_the_generated_def_and_protocol() -> None:
@@ -39,7 +39,7 @@ def test_contact_frame_shares_the_framing_and_brings_its_own_id() -> None:
     """A contact frame uses the same header with packet id 2."""
     payload = bytes(range(CONTACT_PAYLOAD_BYTES))
     frame = build_frame(payload, TRUTH_CONTACT_PACKET_ID)
-    assert len(frame) == TRUTH_HEADER_BYTES + CONTACT_PAYLOAD_BYTES == 84
+    assert len(frame) == TRUTH_HEADER_BYTES + CONTACT_PAYLOAD_BYTES == 92
     packet_id, reserved, length = struct.unpack_from(">BBH", frame)
     assert packet_id == TRUTH_CONTACT_PACKET_ID == 2  # def: PACKET_ID 8 UINT 2
     assert reserved == 0

@@ -3,15 +3,21 @@
 Listens on the vehicle's ground ports (downlink 5050+2N, uplink 5051+2N, CFDP 5060 or
 5300+N), dials gs_tcp's and cf_tcp's radio ports on the flight computer, and passes whole
 CCSDS frames and CFDP PDUs only while their direction is open. A closed direction drops
-them; nothing is queued. The emulator is the ground station: it numbers every uplink frame
-with the vehicle's ground command count (``sim/gcc_link.py``), whichever client sent it,
-and sends ``GS_TCP_RESYNC`` under the next count when the world orders a resync. Each
-Finished PDU that passes is logged with its transaction, so the flight record shows which
-file transfers completed. The world's access result arrives
-once per tick on the truth channel, after the world's link order: the instructor's link
-mode and whether the run is paused. Frames between two ticks take the state of the earlier
-one. While the run is paused, ground bytes wait unread in their sockets and pass in order on
-resume, so a held spacecraft executes nothing.
+them. When the world's access row names a downlink rate (the link's rate steps at this
+margin), the downlink carries at most that many bits per simulated second: frames wait in
+a transmitter buffer of ``TX_BUFFER_BYTES``, a telemetry frame that finds it full is
+dropped, and a CFDP PDU always waits, since CF paces its own output. Frames still waiting
+when the downlink closes are dropped.
+
+The emulator is the ground station: it numbers every uplink frame with the vehicle's ground
+command count (``sim/gcc_link.py``), whichever client sent it, and sends ``GS_TCP_RESYNC``
+under the next count when the world orders a resync. Each Finished PDU that passes is
+logged with its transaction and file, and the station keeps every file it receives
+(``sim/cfdp_archive.py``). The world's access result arrives once per tick on the truth
+channel, after the world's link order: the instructor's link mode and whether the run is
+paused. Frames between two ticks take the state of the earlier one. While the run is
+paused, ground bytes wait unread in their sockets and pass in order on resume, so a held
+spacecraft executes nothing.
 
 The link state goes out every tick on a PUB socket as ``TRUTH_LINK``, which the truth
 gateway relays to the ground as packet id 3.
@@ -28,11 +34,15 @@ import socket
 import struct
 import sys
 import time
+from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import zmq
 
 from sim import gcc_link
+from sim.cfdp_archive import Archive
 from sim.fleet import Ports, ports
 
 #: Instructor modes, in ``BSK_LINK/LinkState`` ``Mode`` order.
@@ -45,9 +55,13 @@ TOPIC_LINK_ORDER = b"LINK_ORDER"
 #: and the world's sim time.
 LINK_ORDER_FMT = "<QQQd"
 #: ``BSK_LINK/ContactState``, as the world packs it.
-CONTACT_FMT = "<dQQddddddQ"
+CONTACT_FMT = "<dQQddddddQd"
 #: ``BSK_LINK/LinkState`` field order.
-LINK_STATE_FMT = "<QQQQdQQQQQ"
+LINK_STATE_FMT = "<QQQQdQQQQQdQQd"
+#: The spacecraft transmitter's buffer for frames waiting on the downlink rate [B].
+TX_BUFFER_BYTES = 32 << 10
+#: Unspent downlink rate carries over for at most this long [s].
+TX_BURST_S = 1.0
 DARK_WORDS = {0: "IN CONTACT", 1: "BELOW HORIZON", 2: "BELOW MARGIN", 3: "NO TRANSPONDER"}
 PRIMARY_HDR = 6
 GCC_TAG_MASK = 0xF0
@@ -85,6 +99,15 @@ def cfdp_finished(segment: bytes) -> tuple[int, int, int, int] | None:
     seq = int.from_bytes(pdu[4 + eid_len : 4 + eid_len + seq_len], "big")
     flags = pdu[at + 1]
     return source, seq, flags >> 4, (flags >> 2) & 0x01
+
+
+def downlink_rate(steps: Sequence[tuple[float, float]], margin_db: float) -> float:
+    """Return the bit rate of the highest step at or below ``margin_db``, 0 when none applies.
+
+    ``steps`` are (lowest margin [dB], bit rate [bit/s]) in any order.
+    """
+    applies = [(low, rate) for low, rate in steps if margin_db >= low]
+    return float(max(applies)[1]) if applies else 0.0
 
 
 def link_open(mode: str, access_seen: bool, in_contact: bool) -> tuple[bool, bool]:
@@ -132,8 +155,9 @@ def pack_link_state(
     result_sim_time_s: float,
     rows_seen: int,
     counts: tuple[int, int, int, int],
+    meter: tuple[float, int, int, float] = (0.0, 0, 0, 0.0),
 ) -> bytes:
-    """Encode ``BSK_LINK/LinkState``; ``counts`` as in :attr:`LinkEmulator.counts`."""
+    """Encode ``BSK_LINK/LinkState``; ``counts`` and ``meter`` as on :class:`LinkEmulator`."""
     return struct.pack(
         LINK_STATE_FMT,
         MODES.index(mode),
@@ -143,6 +167,7 @@ def pack_link_state(
         result_sim_time_s,
         rows_seen,
         *counts,
+        *meter,
     )
 
 
@@ -229,11 +254,12 @@ class LinkEmulator:
         radio_host: str,
         bind_host: str = "0.0.0.0",
         resync_msgid: int | None = None,
+        archive: Path | None = None,
     ) -> None:
         """Bind the ground ports and the state PUB, and connect to the world's truth PUB.
 
         ``resync_msgid`` is ``GS_TCP_RESYNC``'s message id; None reads it from the EDS on
-        the first resync.
+        the first resync. ``archive`` keeps a copy of every file the ground receives.
         """
         self.name = name
         self.block = block
@@ -247,6 +273,20 @@ class LinkEmulator:
         self.rows_seen = 0
         self.up = Direction("uplink")
         self.down = Direction("downlink")
+        # Downlink meter: rate in force (0 = uncapped), unspent bits, and the transmitter
+        # buffer of (frame, is CFDP) waiting for the rate.
+        self.rate_bps = 0.0
+        self.credit_bits = 0.0
+        self.metered_at_s: float | None = None
+        self.tx_queue: deque[tuple[bytes, bool]] = deque()
+        self.tx_bytes = 0
+        self.rate_dropped = 0
+        self.bits_sent = 0
+        self._window_start_s = 0.0
+        self._window_bits = 0
+        self.utilisation = 0.0
+        self._full_warned = False
+        self.archive = Archive(archive)
         # The ground command count of the last frame this station numbered.
         self.gcc = 0
         self.resyncs = 0
@@ -299,6 +339,11 @@ class LinkEmulator:
         """Uplink passed and dropped, downlink passed and dropped."""
         return (self.up.passed, self.up.dropped, self.down.passed, self.down.dropped)
 
+    @property
+    def meter(self) -> tuple[float, int, int, float]:
+        """Downlink rate in force, bytes queued, frames dropped for rate, and utilisation."""
+        return (self.rate_bps, self.tx_bytes, self.rate_dropped, self.utilisation)
+
     # ---- tick state ------------------------------------------------------------------
 
     def note_order(self, payload: bytes) -> None:
@@ -335,7 +380,100 @@ class LinkEmulator:
         self.in_contact = self.dark_code == 0
         self.access_seen = True
         self.rows_seen += 1
+        self._meter(self.result_sim_time_s)
         self._update()
+        rate = float(fields[10])
+        if rate != self.rate_bps:
+            self._log(
+                f"downlink rate {self._rate_text(self.rate_bps)} -> {self._rate_text(rate)} "
+                f"at sim {self.result_sim_time_s:.1f} s (margin {float(fields[6]):.1f} dB)"
+            )
+            self.rate_bps = rate
+        self._drain_tx()
+
+    @staticmethod
+    def _rate_text(rate: float) -> str:
+        return f"{rate:.0f} bit/s" if rate > 0 else "uncapped"
+
+    def _meter(self, sim_time_s: float) -> None:
+        """Earn downlink bits at the rate in force for the sim time since the last row."""
+        if self.metered_at_s is not None and sim_time_s > self.metered_at_s:
+            elapsed = sim_time_s - self.metered_at_s
+            if self.rate_bps > 0:
+                # The burst cap admits the waiting frame, so no frame outgrows the rate.
+                head = len(self.tx_queue[0][0]) * 8 if self.tx_queue else 0
+                cap = max(self.rate_bps * TX_BURST_S, head)
+                self.credit_bits = min(cap, self.credit_bits + self.rate_bps * elapsed)
+            window = sim_time_s - self._window_start_s
+            if window >= 1.0:
+                self.utilisation = (
+                    min(1.0, self._window_bits / (self.rate_bps * window))
+                    if self.rate_bps > 0
+                    else 0.0
+                )
+                self._window_start_s = sim_time_s
+                self._window_bits = 0
+        if self.metered_at_s is None:
+            self._window_start_s = sim_time_s
+        self.metered_at_s = sim_time_s
+
+    def _transmit(self, frame: bytes, cfdp: bool) -> None:
+        """Queue one downlink frame the open downlink passed, then send what the rate covers."""
+        if self.rate_bps <= 0:
+            self._deliver(frame, cfdp)
+            return
+        if not cfdp and self.tx_bytes + len(frame) > TX_BUFFER_BYTES:
+            self.rate_dropped += 1
+            if not self._full_warned:
+                self._full_warned = True
+                self._log(
+                    f"transmitter buffer full ({self.tx_bytes} B at "
+                    f"{self._rate_text(self.rate_bps)}): telemetry frames are dropped "
+                    f"(sim {self.result_sim_time_s:.1f} s)"
+                )
+            return
+        self.tx_queue.append((frame, cfdp))
+        self.tx_bytes += len(frame)
+        self._drain_tx()
+
+    def _drain_tx(self) -> None:
+        """Send queued frames while the downlink has bits for them."""
+        while self.tx_queue:
+            frame, cfdp = self.tx_queue[0]
+            bits = len(frame) * 8
+            if self.rate_bps > 0 and self.credit_bits < bits:
+                return
+            self.tx_queue.popleft()
+            self.tx_bytes -= len(frame)
+            if self.rate_bps > 0:
+                self.credit_bits -= bits
+            self._deliver(frame, cfdp)
+        self._full_warned = False
+
+    def _deliver(self, frame: bytes, cfdp: bool) -> None:
+        """Hand one downlink frame to the ground."""
+        self.bits_sent += len(frame) * 8
+        self._window_bits += len(frame) * 8
+        if cfdp:
+            if self.ground_cfdp is not None:
+                self.ground_cfdp.out += frame
+                self.archive.outbound(frame)
+                self._note_finished(frame, "to the spacecraft")
+            return
+        for client in self.ground_down.values():
+            client.out += frame
+
+    def _flush_tx(self) -> None:
+        """Drop every frame still waiting when the downlink closes."""
+        if self.tx_queue:
+            self._log(
+                f"downlink closed with {len(self.tx_queue)} frames ({self.tx_bytes} B) waiting "
+                "in the transmitter: dropped"
+            )
+            self.down.dropped += len(self.tx_queue)
+        self.tx_queue.clear()
+        self.tx_bytes = 0
+        self.credit_bits = 0.0
 
     def _update(self) -> None:
         """Set each direction from the mode and access result, logging every change."""
@@ -354,6 +492,8 @@ class LinkEmulator:
                 self._log(
                     f"{direction.name} CLOSED at sim {self.result_sim_time_s:.1f} s ({self._why()})"
                 )
+                if direction is self.down:
+                    self._flush_tx()
         self._publish_state()
 
     def _why(self) -> str:
@@ -376,6 +516,7 @@ class LinkEmulator:
                     self.result_sim_time_s,
                     self.rows_seen,
                     self.counts,
+                    self.meter,
                 ),
             ]
         )
@@ -512,8 +653,7 @@ class LinkEmulator:
                 return
             for frame in peer.reader.feed(data):
                 if self.pass_frame(self.down, frame):
-                    for client in self.ground_down.values():
-                        client.out += frame
+                    self._transmit(frame, cfdp=False)
 
     def _read_ground_up(self, fd: int) -> None:
         """Read commands from one ground client and pass each whole frame the uplink allows."""
@@ -621,9 +761,8 @@ class LinkEmulator:
             self._drop_cfdp_radio(str(exc))
             return
         for segment in segments:
-            if self.pass_frame(self.down, segment, cfdp=True) and self.ground_cfdp is not None:
-                self.ground_cfdp.out += segment
-                self._note_finished(segment, "to the spacecraft")
+            if self.pass_frame(self.down, segment, cfdp=True):
+                self._transmit(segment, cfdp=True)
 
     def _read_cfdp_ground(self) -> None:
         """Read PDUs from the ground client and pass each one the uplink allows."""
@@ -664,9 +803,17 @@ class LinkEmulator:
         source, seq, condition, delivery = finished
         ok = condition == 0 and delivery == 0
         result = "delivered" if ok else f"failed (condition {condition})"
+        named = ""
+        if where == "to the ground":
+            closed = self.archive.finished(segment, ok)
+            if closed is not None and closed[0].source_name:
+                transfer, kept = closed
+                named = f" {transfer.source_name} ({len(transfer.content)} B)"
+                if kept is not None:
+                    named += f" kept as {kept.name}"
         self._log(
             f"CFDP file {result} {where}: transaction {source}:{seq} "
-            f"(sim {self.result_sim_time_s:.1f} s)"
+            f"(sim {self.result_sim_time_s:.1f} s){named}"
         )
 
     def _flush(self) -> None:
@@ -764,7 +911,9 @@ class LinkEmulator:
                 up_pass, up_drop, down_pass, down_drop = self.counts
                 self._log(
                     f"uplink passed={up_pass} dropped={up_drop}, downlink passed={down_pass} "
-                    f"dropped={down_drop}, command count {self.gcc} "
+                    f"dropped={down_drop} rate-dropped={self.rate_dropped} "
+                    f"queued={self.tx_bytes} B at {self._rate_text(self.rate_bps)} "
+                    f"utilisation {self.utilisation:.0%}, command count {self.gcc} "
                     f"(sim {self.result_sim_time_s:.1f} s, mode {self.mode})"
                 )
 
@@ -779,7 +928,8 @@ class LinkEmulator:
         up_pass, up_drop, down_pass, down_drop = self.counts
         self._log(
             f"link emulator down: uplink passed={up_pass} dropped={up_drop}, "
-            f"downlink passed={down_pass} dropped={down_drop}, command count {self.gcc}"
+            f"downlink passed={down_pass} dropped={down_drop} rate-dropped={self.rate_dropped} "
+            f"bits={self.bits_sent}, command count {self.gcc}"
         )
         for pool in (self.ground_down, self.ground_up):
             for peer in pool.values():
@@ -804,6 +954,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--radio-host", default="127.0.0.1", help="flight computer running gs_tcp and cf_tcp"
     )
+    ap.add_argument("--archive", type=Path, help="directory for the files the ground receives")
     args = ap.parse_args(argv)
 
     emulator = LinkEmulator(
@@ -811,6 +962,7 @@ def main(argv: list[str] | None = None) -> int:
         ports(args.instance),
         args.world_host,
         args.radio_host,
+        archive=args.archive,
     )
     signal.signal(signal.SIGTERM, lambda *_: emulator.request_stop())
     signal.signal(signal.SIGINT, lambda *_: emulator.request_stop())

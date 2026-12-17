@@ -143,9 +143,22 @@ def decode_truth(payload: bytes) -> TruthRow:
 
 def decode_link_state(payload: bytes) -> dict[str, object]:
     """Decode the link emulator's LinkState frame (LINK_STATE_FMT)."""
-    mode, access, up, down, t, rows, up_pass, up_drop, down_pass, down_drop = struct.unpack(
-        LINK_STATE_FMT, payload
-    )
+    (
+        mode,
+        access,
+        up,
+        down,
+        t,
+        rows,
+        up_pass,
+        up_drop,
+        down_pass,
+        down_drop,
+        rate,
+        queued,
+        rate_dropped,
+        utilisation,
+    ) = struct.unpack(LINK_STATE_FMT, payload)
     return {
         "mode": MODES[mode] if mode < len(MODES) else f"unknown {mode}",
         "access": bool(access),
@@ -157,6 +170,10 @@ def decode_link_state(payload: bytes) -> dict[str, object]:
         "uplink_dropped": up_drop,
         "downlink_passed": down_pass,
         "downlink_dropped": down_drop,
+        "downlink_rate_bps": rate,
+        "tx_queued_bytes": queued,
+        "rate_dropped": rate_dropped,
+        "downlink_utilisation": utilisation,
     }
 
 

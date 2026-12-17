@@ -40,6 +40,7 @@ from control.track import TRACK_DIR
 from sim import cosmos_ground
 from sim.flight_report import build_report, parse_closing, split_run_log, write_report
 from sim.grading import grade_flight
+from sim.playback import DOWNLINK_DIR
 from sim.run_control import EVENTS_FILE
 from sim.samples import SAMPLES_FILE
 from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
@@ -607,6 +608,11 @@ class ServicesBackend:
                     "bytes": sum(p.stat().st_size for p in files),
                 }
             )
+        for v in plan.vehicles:
+            with contextlib.suppress(AgentError, tarfile.TarError):
+                data = await self.link.files(v.name)
+                with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                    tar.extractall(out / DOWNLINK_DIR / v.name, filter="data")
         world_state = await self.world.state()
         spacecraft = []
         for v in plan.vehicles:

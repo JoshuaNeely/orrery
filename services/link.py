@@ -9,11 +9,13 @@ from the world's link order at every tick (``sim/run_control.py``).
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import re
 import shutil
 import sys
+import tarfile
 import threading
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -112,6 +114,8 @@ class Links:
                         world_host,
                         "--radio-host",
                         radio,
+                        "--archive",
+                        str(self.archive(name)),
                     ],
                     cwd=Path.cwd(),
                     env=env,
@@ -121,6 +125,21 @@ class Links:
                 self.emulators[name] = proc
             log.info("link: %s with %d spacecraft", stem, len(vehicles))
             return self.describe()
+
+    def archive(self, vehicle: str) -> Path:
+        """Where one emulator keeps the files its ground station receives."""
+        return self.root / f"files-{vehicle}"
+
+    def files_tar(self, vehicle: str) -> bytes:
+        """Return the files the ground received from ``vehicle`` as an uncompressed tar."""
+        if vehicle not in self.emulators:
+            raise HttpError(HTTPStatus.NOT_FOUND, f"no link for {vehicle}")
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w") as tar:
+            source = self.archive(vehicle)
+            for path in sorted(source.glob("*")) if source.is_dir() else []:
+                tar.add(path, arcname=path.name)
+        return buffer.getvalue()
 
     def stop(self) -> dict[str, Any]:
         """Stop every emulator."""
@@ -154,6 +173,12 @@ def build_server(links: Links) -> Server:
     def link_log(request: Request) -> Reply:
         return lines_reply(
             links.emulators.get(request.params["vehicle"]), request.query.get("since")
+        )
+
+    @server.route("GET", "/run/(?P<vehicle>[a-z0-9][a-z0-9_-]*)/files\\.tar")
+    def files(request: Request) -> Reply:
+        return Reply(
+            body=links.files_tar(request.params["vehicle"]), content_type="application/x-tar"
         )
 
     return server

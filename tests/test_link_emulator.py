@@ -24,9 +24,11 @@ from sim.link_emulator import (
     TOPIC_LINK_ORDER,
     TOPIC_TRUTH_CONTACT,
     TOPIC_TRUTH_LINK,
+    TX_BUFFER_BYTES,
     CfdpReader,
     FrameReader,
     LinkEmulator,
+    downlink_rate,
     link_open,
     pack_link_order,
     pack_link_state,
@@ -43,9 +45,9 @@ def _tlm(msgid: int, body: bytes) -> bytes:
     return msgid.to_bytes(2, "big") + b"\xc0\x00" + (len(body) - 1).to_bytes(2, "big") + body
 
 
-def _access(t: float, dark_code: int) -> bytes:
+def _access(t: float, dark_code: int, rate_bps: float = 0.0) -> bytes:
     return struct.pack(
-        CONTACT_FMT, t, int(t), int(dark_code != 1), 30.0, 900.0, 0, 0, 0, 0, dark_code
+        CONTACT_FMT, t, int(t), int(dark_code != 1), 30.0, 900.0, 0, 0, 0, 0, dark_code, rate_bps
     )
 
 
@@ -114,10 +116,38 @@ def test_cfdp_segments_split_whole_and_refuse_a_bad_length() -> None:
 
 
 def test_link_state_packs_the_eds_layout() -> None:
-    """LinkState is ten 8-byte fields, mode first, in MODES order."""
-    payload = pack_link_state("downlink-loss", True, True, False, 12.5, 9, (1, 2, 3, 4))
-    assert len(payload) == struct.calcsize(LINK_STATE_FMT) == 80
-    assert struct.unpack(LINK_STATE_FMT, payload) == (4, 1, 1, 0, 12.5, 9, 1, 2, 3, 4)
+    """LinkState is fourteen 8-byte fields, mode first, in MODES order, the meter last."""
+    payload = pack_link_state(
+        "downlink-loss", True, True, False, 12.5, 9, (1, 2, 3, 4), (9600.0, 512, 7, 0.5)
+    )
+    assert len(payload) == struct.calcsize(LINK_STATE_FMT) == 112
+    assert struct.unpack(LINK_STATE_FMT, payload) == (
+        4,
+        1,
+        1,
+        0,
+        12.5,
+        9,
+        1,
+        2,
+        3,
+        4,
+        9600.0,
+        512,
+        7,
+        0.5,
+    )
+
+
+def test_the_downlink_rate_is_the_highest_step_the_margin_reaches() -> None:
+    """A margin picks the step with the highest floor at or below it; below every step, 0."""
+    steps = [(3.0, 9600.0), (10.0, 64000.0), (0.0, 1200.0)]
+    assert downlink_rate(steps, 12.0) == 64000.0
+    assert downlink_rate(steps, 10.0) == 64000.0
+    assert downlink_rate(steps, 5.0) == 9600.0
+    assert downlink_rate(steps, 0.5) == 1200.0
+    assert downlink_rate(steps, -1.0) == 0.0
+    assert downlink_rate([], 20.0) == 0.0
 
 
 class _Bench:
@@ -177,6 +207,19 @@ class _Bench:
             [TOPIC_LINK_ORDER, pack_link_order(self.mode, False, self.resyncs, self.t)]
         )
         self.world.send_multipart([TOPIC_TRUTH_CONTACT, _access(self.t, dark_code)])
+        deadline = time.monotonic() + 5
+        while self.emulator.rows_seen == before and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert self.emulator.rows_seen > before, "the emulator never read the access row"
+
+    def tick_at_rate(self, rate_bps: float, step_s: float = 1.0) -> None:
+        """Publish one in-contact tick ``step_s`` later whose access row caps the downlink."""
+        self.t += step_s
+        before = self.emulator.rows_seen
+        self.world.send_multipart(
+            [TOPIC_LINK_ORDER, pack_link_order(self.mode, False, self.resyncs, self.t)]
+        )
+        self.world.send_multipart([TOPIC_TRUTH_CONTACT, _access(self.t, 0, rate_bps)])
         deadline = time.monotonic() + 5
         while self.emulator.rows_seen == before and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -441,3 +484,56 @@ def test_a_link_order_alone_dates_the_link_log(
     out = capsys.readouterr().out
     assert "mode enforce -> outage after sim 41.0 s" in out, out
     assert "uplink CLOSED at sim 41.0 s" in out, out
+
+
+def test_a_rate_cap_holds_the_downlink_to_its_bits_per_simulated_second(bench: _Bench) -> None:
+    """At 8000 bit/s a second of sim time carries 1000 B; the rest waits in the transmitter."""
+    bench.tick_at_rate(8000.0)
+    frame = _tlm(0x0801, b"\0" * 194)  # 200 B
+    sent = b""
+    for _ in range(10):
+        bench.gs_down.sendall(frame)
+    sent += _read(bench.ground_down)
+    assert sent == b"", "frames left before the next tick earned any bits"
+    bench.tick_at_rate(8000.0)
+    sent += _read(bench.ground_down)
+    assert len(sent) == 1000, f"one second at 8000 bit/s carried {len(sent)} B, expected 1000"
+    rate, queued, dropped, _ = bench.emulator.meter
+    assert (rate, queued, dropped) == (8000.0, 1000, 0)
+    bench.tick_at_rate(8000.0)
+    sent += _read(bench.ground_down)
+    assert len(sent) == 2000 and bench.emulator.meter[1] == 0
+
+
+def test_telemetry_that_finds_the_transmitter_full_is_dropped(bench: _Bench) -> None:
+    """Frames beyond the transmitter buffer are dropped and counted; CFDP is not."""
+    bench.tick_at_rate(800.0)
+    frame = _tlm(0x0801, b"\0" * 1018)  # 1024 B
+    count = TX_BUFFER_BYTES // len(frame) + 4
+    for _ in range(count):
+        bench.gs_down.sendall(frame)
+    deadline = time.monotonic() + 5
+    while bench.emulator.meter[2] < 4 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    _, queued, dropped, _ = bench.emulator.meter
+    assert dropped == 4, f"{dropped} frames dropped for rate, expected 4"
+    assert queued == TX_BUFFER_BYTES
+    pdu = _segment(b"\x04" * 200)
+    bench.cf_tcp.sendall(pdu)
+    deadline = time.monotonic() + 5
+    while bench.emulator.meter[1] == TX_BUFFER_BYTES and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert bench.emulator.meter[1:3] == (TX_BUFFER_BYTES + len(pdu), 4)
+
+
+def test_frames_waiting_when_the_downlink_closes_are_dropped(bench: _Bench) -> None:
+    """A pass that ends with frames in the transmitter drops them as downlink drops."""
+    bench.tick_at_rate(800.0)
+    for _ in range(5):
+        bench.gs_down.sendall(_tlm(0x0801, b"\0" * 194))
+    deadline = time.monotonic() + 5
+    while bench.emulator.meter[1] < 1000 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    bench.tick(1)
+    assert bench.emulator.meter[1] == 0
+    assert bench.emulator.counts[3] == 5

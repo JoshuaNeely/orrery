@@ -12,7 +12,7 @@ from bskforge.schema.comm import site_antenna_tag
 
 from sim.eds_link import encode_container
 from sim.forge_scenario.common import ForgeError, VehicleBase
-from sim.link_emulator import LINK_STATE_FMT, MODES
+from sim.link_emulator import LINK_STATE_FMT, MODES, downlink_rate
 from sim.parts import max_wheels
 
 #: Standard deviation of the transponder's CNR estimate [dB].
@@ -56,9 +56,9 @@ class FrameMixin(VehicleBase):
             for (station, vehicle), msg in ctx.ground_access_msgs.items()
             if vehicle == self.name
         ]
-        # Downlink budget per linked station: (LinkBudget, CNR floor, site antenna). Only the
-        # derived margin goes on the wire; the budget applies no forces.
-        self._contact_rf: dict[str, tuple[Any, float | None, Any]] = {}
+        # Downlink budget per linked station: (LinkBudget, CNR floor, site antenna, rate steps
+        # as (margin dB, bit/s)). Only the derived margin and rate go on the wire.
+        self._contact_rf: dict[str, tuple[Any, float | None, Any, list[tuple[float, float]]]] = {}
         # Transponder receiver noise, seeded per vehicle so runs repeat.
         self._transponder_rng = np.random.default_rng(
             zlib.crc32(f"transponder:{self.name}".encode())
@@ -72,7 +72,8 @@ class FrameMixin(VehicleBase):
                 continue
             tie = next(tie for tie in sc_cfg.link if tie.station == station)
             site_antenna = ctx.modules_by_tag.get(site_antenna_tag(station))
-            self._contact_rf[station] = (budget, tie.min_cnr_db, site_antenna)
+            steps = [(float(st.min_margin_db), float(st.bit_rate)) for st in tie.rate_steps]
+            self._contact_rf[station] = (budget, tie.min_cnr_db, site_antenna, steps)
 
         # Power modules by tag; bskforge builds one battery per [spacecraft.power], and no
         # battery means no power frame.
@@ -364,17 +365,18 @@ class FrameMixin(VehicleBase):
 
         Visible is true if any station has access; geometry and RF fields come from the
         highest-elevation station, with 0 for unmeasured RF (never NaN, so fields compare
-        equal). DarkCode: 0 in contact, 1 below horizon, 2 below the declared CNR floor, 3 with
-        the transponder switch open.
+        equal). DarkCode: 0 in contact, 1 below horizon, 2 below the declared CNR floor or every
+        rate step, 3 with the transponder switch open. DownlinkRateBps is the rate step in
+        force, 0 when the link declares none.
         """
         results = [(station, msg.read()) for station, msg in self._contact_pairs]
         best_station, best = max(results, key=lambda pair: float(pair[1].elevation))
         visible = any(bool(v.hasAccess) for _, v in results)
-        cnr_db = margin_db = rx_dbw = fspl_db = 0.0
+        cnr_db = margin_db = rx_dbw = fspl_db = rate_bps = 0.0
         dark_code = 0 if visible else 1
         rf = self._contact_rf.get(best_station)
         if rf is not None:
-            budget, floor, site_antenna = rf
+            budget, floor, site_antenna, steps = rf
             cnr = float(budget.getCNR2())
             if cnr > 0.0:  # Basilisk's sentinel: 0 (or NaN) = unmeasured
                 cnr_db = 10.0 * math.log10(cnr)
@@ -388,6 +390,9 @@ class FrameMixin(VehicleBase):
                     margin_db = cnr_db - floor
                     if visible and margin_db < 0.0:
                         dark_code = 2
+                    rate_bps = downlink_rate(steps, margin_db)
+                    if visible and steps and rate_bps == 0.0:
+                        dark_code = 2
         if not self.powered("transponder"):
             dark_code = 3
         return {
@@ -399,6 +404,7 @@ class FrameMixin(VehicleBase):
             "RxPowerDbw": rx_dbw,
             "FsplDb": fspl_db,
             "DarkCode": dark_code,
+            "DownlinkRateBps": rate_bps,
         }
 
     def contact_state_bytes(self, sim_time_s: float, frame: int) -> bytes:

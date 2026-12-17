@@ -3848,6 +3848,30 @@
       "type": "object",
       "x-summary": "Steering + rate-servo control: ``type = \"rateServo\"``."
     },
+    "RateStep": {
+      "additionalProperties": false,
+      "description": "A downlink data rate, in force while the margin is at least ``min_margin_db``.",
+      "properties": {
+        "min_margin_db": {
+          "description": "Lowest CNR margin over min_cnr_db [dB]",
+          "title": "Min Margin Db",
+          "type": "number"
+        },
+        "bit_rate": {
+          "description": "Downlink data rate [bit/s]",
+          "exclusiveMinimum": 0,
+          "title": "Bit Rate",
+          "type": "number"
+        }
+      },
+      "required": [
+        "min_margin_db",
+        "bit_rate"
+      ],
+      "title": "RateStep",
+      "type": "object",
+      "x-summary": "A downlink data rate, in force while the margin is at least ``min_margin_db``."
+    },
     "ReactionWheelsConfig": {
       "additionalProperties": false,
       "description": "Reaction-wheel set: ``type = \"reactionWheels\"``.\n\nAttributes:\n    wheels: Individual wheel devices of this set.\n    inertia: Spin-axis moment of inertia, shared by all wheels.\n    recorder: Recorder for the aggregate wheel-speed message.",
@@ -4645,7 +4669,7 @@
     },
     "StationLinkConfig": {
       "additionalProperties": false,
-      "description": "One ``[[spacecraft.link]]``: this spacecraft's link to a ground station.\n\nOne ``LinkBudget`` is built per link; stations are shared.\n\nAttributes:\n    station: Must also appear in this vehicle's ``ground_stations`` list.\n    min_cnr_db: Minimum carrier-to-noise ratio, reported for consumers;\n        bskforge does not apply it.\n    antenna: This spacecraft's antenna for the link.\n    pointing_loss: Include ``LinkBudget``'s pointing-mismatch loss [dB]; off by\n        default because an unpointed body-mounted antenna yields huge losses.\n    atmos_att: Include ITU-R P.676 slant-path attenuation [dB].",
+      "description": "One ``[[spacecraft.link]]``: this spacecraft's link to a ground station.\n\nOne ``LinkBudget`` is built per link; stations are shared.\n\nAttributes:\n    station: Must also appear in this vehicle's ``ground_stations`` list.\n    min_cnr_db: Minimum carrier-to-noise ratio, reported for consumers;\n        bskforge does not apply it.\n    rate_steps: Downlink data rates by margin over ``min_cnr_db``, reported\n        for consumers; bskforge does not apply them.\n    antenna: This spacecraft's antenna for the link.\n    pointing_loss: Include ``LinkBudget``'s pointing-mismatch loss [dB]; off by\n        default because an unpointed body-mounted antenna yields huge losses.\n    atmos_att: Include ITU-R P.676 slant-path attenuation [dB].",
       "properties": {
         "station": {
           "description": "[[ground_station]] name",
@@ -4666,6 +4690,14 @@
           "description": "Minimum carrier-to-noise ratio [dB]",
           "title": "Min Cnr Db",
           "x-doc": "Minimum carrier-to-noise ratio, reported for consumers; bskforge does not apply it."
+        },
+        "rate_steps": {
+          "items": {
+            "$ref": "#/$defs/RateStep"
+          },
+          "title": "Rate Steps",
+          "type": "array",
+          "x-doc": "Downlink data rates by margin over ``min_cnr_db``, reported for consumers; bskforge does not apply them."
         },
         "antenna": {
           "$ref": "#/$defs/AntennaConfig",
