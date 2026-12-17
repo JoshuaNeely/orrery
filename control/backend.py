@@ -302,7 +302,8 @@ class ServicesBackend:
             ctx.log(
                 "cosmos",
                 f"COSMOS ready: {ready.plugin} {done} in {ready.seconds} s,"
-                f" {len(ready.targets)} targets, {ready.cleared} stale limits cleared",
+                f" {len(ready.targets)} targets, {ready.cleared} stale limits cleared,"
+                f" {ready.canceled} open CFDP transactions canceled",
             )
         else:
             ctx.log("cosmos", f"COSMOS not prepared ({ready.state}): {ready.detail}")

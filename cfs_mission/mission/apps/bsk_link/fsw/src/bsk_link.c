@@ -54,6 +54,8 @@ static int32 BSK_Link_AppInit(void)
     OS_mkdir("/cf/rec", 0);
     OS_mkdir("/cf/down", 0);
     OS_mkdir("/cf/products", 0);
+    /* CF moves a file it failed to send here (CF.config_table fail_dir). */
+    OS_mkdir("/cf/fail", 0);
     for (unsigned RowIndex = 0; RowIndex < BSK_LINK_FRAME_ROWS; ++RowIndex)
     {
         /* One pre-initialized message per registry row: 16 B header plus the declared container size. */

@@ -413,8 +413,11 @@ engines add about 2 GB to COSMOS's operator. Replacing a plugin empties its targ
 current values. When the plugin is reused, every item of the run's targets still out of
 limits from an earlier flight has its limits disabled and enabled again, which clears its
 state until its packet next arrives; the values themselves stay until then and COSMOS
-shows them as stale. The run record's `cosmos` field (`state` `ready`, `failed`, `absent`
-or `off`) and the `cosmos` log lines report the result. COSMOS is never required: when it
+shows them as stale. CF numbers its transactions from 1 at every boot, so each engine
+accepts a reused transaction id as a new transaction, and the step cancels every transaction
+an engine holds open from an earlier flight. The run record's `cosmos` field (`state`
+`ready`, `failed`, `absent` or `off`) and the `cosmos` log lines report the result.
+COSMOS is never required: when it
 does not answer the run flies without it, and boot waits for it at most 300 s. `control`
 finds COSMOS at `OPENC3_URL`; `compose.cosmos.yml` points it at the COSMOS that
 `scripts/cosmos_stack.sh` starts, whose gateway listens on the host's loopback only.

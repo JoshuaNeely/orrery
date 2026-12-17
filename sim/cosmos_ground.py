@@ -5,7 +5,10 @@ only when COSMOS serves a different one: the gem name carries a digest of the ge
 files, so the same scenario costs one plugin listing. Installing replaces every target,
 which empties COSMOS's current values. On a cached plugin, ``clear_limits`` resets the
 limits state of every item still out of limits, so a value from an earlier flight is not
-reported against this one. Talks only to the COSMOS HTTP API (``OPENC3_URL``).
+reported against this one. CF numbers its transactions from 1 at every boot, so
+``cancel_open_transfers`` cancels every transaction an engine holds open from an earlier
+flight; a reused id then starts a new transaction. Talks only to the COSMOS HTTP API
+(``OPENC3_URL``).
 
     python -m sim.cosmos_ground prepare SCENARIO [--force]
     python -m sim.cosmos_ground status
@@ -57,6 +60,7 @@ class Readiness:
     installed: bool = False
     cfdp: bool = False
     cleared: int = 0
+    canceled: int = 0
     seconds: float = 0.0
     detail: str = ""
 
@@ -229,6 +233,42 @@ def clear_limits(token: str, targets: list[str]) -> int:
     return cleared
 
 
+def _engine(token: str, method: str, path: str, body: dict[str, Any] | None = None) -> Any:  # noqa: ANN401 - JSON
+    """One request to a CFDP engine's own route (``/cfdp-chief/...``)."""
+    data = None if body is None else json.dumps(body).encode()
+    sep = "&" if "?" in path else "?"
+    req = urllib.request.Request(
+        f"{BASE}{path}{sep}scope={SCOPE}",
+        method=method,
+        data=data,
+        headers={"Authorization": token, "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            text = resp.read().decode()
+    except urllib.error.HTTPError as exc:
+        raise GroundError(f"{method} {path}: HTTP {exc.code}") from exc
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def cancel_open_transfers(token: str, prefixes: list[str], log: Callable[[str], None]) -> int:
+    """Cancel every transaction the engines hold open; return how many were canceled."""
+    canceled = 0
+    for prefix in prefixes:
+        rows = _engine(token, "GET", f"{prefix}/transactions?active=true")
+        for row in rows if isinstance(rows, list) else []:
+            tid = str(row.get("id", "")) if isinstance(row, dict) else ""
+            if not tid:
+                continue
+            _engine(token, "POST", f"{prefix}/cancel", {"transaction_id": tid})
+            log(f"canceled open CFDP transaction {tid} on {prefix}")
+            canceled += 1
+    return canceled
+
+
 def prepare(
     scenario: Path,
     log: Callable[[str], None] = print,
@@ -265,6 +305,10 @@ def prepare(
         wait_served(token, ready.targets + [r.target for r in routes], interfaces)
         if not new_orrery:
             ready.cleared = clear_limits(token, ready.targets)
+        try:
+            ready.canceled = cancel_open_transfers(token, [r.prefix for r in routes], log)
+        except (GroundError, OSError, urllib.error.URLError) as exc:
+            log(f"open CFDP transactions not canceled: {exc}")
         ready.state = "ready"
     except (GroundError, emit_plugin.PluginError, RuntimeError, OSError) as exc:
         ready.state = "failed"

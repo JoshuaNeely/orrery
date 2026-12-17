@@ -23,6 +23,18 @@ class FakeCosmos:
         self.lines: dict[str, list[str]] = {}
         self.out_of_limits = out_of_limits or []
         self.calls: list[tuple[str, ...]] = []
+        self.open_transfers: dict[str, list[str]] = {}
+
+    def engine(self, _token: str, method: str, path: str, body: Any = None) -> Any:  # noqa: ANN401 - JSON
+        """Answer one CFDP engine request: list the open transactions or cancel one."""
+        prefix, _, action = path.partition("?")[0].rpartition("/")
+        if method == "GET" and action == "transactions":
+            return [{"id": tid, "state": "ACTIVE"} for tid in self.open_transfers.get(prefix, [])]
+        if method == "POST" and action == "cancel":
+            self.calls.append(("cancel", prefix, body["transaction_id"]))
+            self.open_transfers[prefix].remove(body["transaction_id"])
+            return body["transaction_id"]
+        raise AssertionError(f"unexpected engine request {method} {path}")
 
     def rpc(self, _token: str, method: str, *params: object) -> Any:  # noqa: ANN401 - JSON
         """Answer one JSON-RPC call."""
@@ -70,6 +82,7 @@ def fake(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFacto
     monkeypatch.setattr(cosmos_ground, "uninstall", cosmos.uninstall)
     monkeypatch.setattr(cosmos_ground, "upload", cosmos.upload)
     monkeypatch.setattr(cosmos_ground, "install", cosmos.install)
+    monkeypatch.setattr(cosmos_ground, "_engine", cosmos.engine)
     gem = tmp_path_factory.mktemp("gems") / "openc3-cosmos-cfdp-0.1.0.gem"
     gem.write_bytes(b"gem")
     monkeypatch.setattr(cosmos_ground, "CFDP_GEM_FILE", gem)
@@ -105,6 +118,17 @@ def test_flying_the_same_scenario_again_installs_nothing_and_clears_stale_limits
     assert ("disable_limits", "SAT_DEPUTY", "FCS_HK_TLM", "MODE") in fake.calls
     assert ("enable_limits", "SAT_DEPUTY", "FCS_HK_TLM", "MODE") in fake.calls
     assert not [c for c in fake.calls if "INST" in c]
+
+
+def test_transfers_left_open_by_an_earlier_flight_are_canceled_before_boot(
+    fake: FakeCosmos, tmp_path: Path
+) -> None:
+    """CF reuses transaction ids at every boot, so each engine's open transactions are canceled."""
+    fake.open_transfers = {"/cfdp-chief": ["25__3", "23__1"], "/cfdp-deputy": []}
+    ready = cosmos_ground.prepare(PAIR, log=lambda _l: None, work=tmp_path)
+    assert ready.state == "ready" and ready.canceled == 2, ready
+    assert ("cancel", "/cfdp-chief", "25__3") in fake.calls
+    assert fake.open_transfers == {"/cfdp-chief": [], "/cfdp-deputy": []}
 
 
 def test_a_cosmos_that_does_not_answer_leaves_the_run_alone(
