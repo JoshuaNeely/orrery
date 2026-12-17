@@ -74,6 +74,12 @@ class ContactBody(BaseModel):
     note: str = ""
 
 
+class PaceBody(BaseModel):
+    """Set the world's pace in simulated seconds per wall second; None runs unpaced."""
+
+    pace: float | None = Field(gt=0, le=1000)
+
+
 def _equipment(options: EquipmentOptions | None) -> dict[str, Any]:
     return options.model_dump(exclude_defaults=True) if options else {}
 
@@ -238,9 +244,20 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
 
     @app.post("/api/runs/{run_id}/contact")
     async def contact(run_id: str, body: ContactBody) -> dict[str, Any]:
-        ctx = runs.context(run_id)
-        names = await services.contact(ctx, body.vehicle, body.state, body.note)
+        names = await runs.contact(run_id, body.vehicle, body.state, body.note)
         return {"vehicles": names, "state": body.state}
+
+    @app.post("/api/runs/{run_id}/pause")
+    async def pause_run(run_id: str) -> dict[str, Any]:
+        return (await runs.control(run_id, {"kind": "pause"})).to_json()
+
+    @app.post("/api/runs/{run_id}/resume")
+    async def resume_run(run_id: str) -> dict[str, Any]:
+        return (await runs.control(run_id, {"kind": "resume"})).to_json()
+
+    @app.post("/api/runs/{run_id}/pace")
+    async def pace_run(run_id: str, body: PaceBody) -> dict[str, Any]:
+        return (await runs.control(run_id, {"kind": "pace", "pace": body.pace})).to_json()
 
     @app.delete("/api/runs/{run_id}", status_code=204)
     def delete_run(run_id: str) -> None:

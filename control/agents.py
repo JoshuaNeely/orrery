@@ -197,6 +197,15 @@ class World:
         """Ask the world to finish at its next tick; returns once it has exited."""
         return await _call(self.client, "POST", f"{self.url}/run/stop", timeout=90)
 
+    async def control(self, command: dict[str, Any]) -> dict[str, Any]:
+        """Send a run-control command; returns once the world applied it at a tick boundary."""
+        return await _call(self.client, "POST", f"{self.url}/run/control", json=command, timeout=45)
+
+    async def events(self) -> bytes:
+        """Return the applied run-control commands as JSON lines."""
+        raw = await _call(self.client, "GET", f"{self.url}/run/events.jsonl", timeout=30)
+        return raw if isinstance(raw, bytes) else b""
+
     def log_url(self) -> str:
         """Return the world log endpoint."""
         return f"{self.url}/run/log"

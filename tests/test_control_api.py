@@ -56,6 +56,8 @@ class FakeBackend:
         self.busy = busy
         self.flown: list[str] = []
         self.contacts: list[tuple[str, str, str]] = []
+        self.commands: list[dict[str, Any]] = []
+        self.clock: dict[str, Any] = {"paused": False, "pace": 1.0}
 
     async def preflight(self) -> None:
         """Refuse when ``busy`` stands in for a world that is already flying."""
@@ -81,6 +83,18 @@ class FakeBackend:
     async def stop(self, ctx: RunContext) -> None:
         """End a held flight."""
         ctx.stopping.set()
+
+    async def control(self, ctx: RunContext, command: dict[str, Any]) -> dict[str, Any]:
+        """Apply a time command to a fake clock, at a tick that counts commands."""
+        self.commands.append(command)
+        if command["kind"] == "pause":
+            self.clock["paused"] = True
+        elif command["kind"] == "resume":
+            self.clock["paused"] = False
+        elif command["kind"] == "pace":
+            self.clock["pace"] = command["pace"]
+        tick = 10 * len(self.commands)
+        return {"ok": True, **self.clock, "tick": tick, "sim_time_s": tick / 2}
 
     async def contact(self, ctx: RunContext, vehicle: str, state: str, note: str) -> list[str]:
         """Record the contact change."""
@@ -238,6 +252,34 @@ def test_contact_reaches_the_backend_only_while_a_run_is_active(tmp_path: Path) 
         _wait_status(client, run_id, {"stopped"})
         late = client.post(f"/api/runs/{run_id}/contact", json=body)
         assert late.status_code == 400, late.text
+
+
+def test_time_commands_reach_a_flying_run_and_show_in_its_record(tmp_path: Path) -> None:
+    """Pause, pace and resume reach the world; the record carries the clock they left."""
+    backend = FakeBackend(hold=True)
+    with _app(tmp_path, backend) as client:
+        run_id = client.post("/api/runs", json=_body(pace=2)).json()["id"]
+        record = _wait_status(client, run_id, {"flying"})
+        assert record["clock"]["paused"] is False and record["clock"]["pace"] == 2, record
+        paused = client.post(f"/api/runs/{run_id}/pause").json()
+        assert (paused["status"], paused["clock"]["paused"]) == ("flying", True), paused
+        assert paused["clock"]["tick"] == 10
+        paced = client.post(f"/api/runs/{run_id}/pace", json={"pace": 8}).json()
+        assert paced["clock"]["pace"] == 8
+        unpaced = client.post(f"/api/runs/{run_id}/pace", json={"pace": None}).json()
+        assert unpaced["clock"]["pace"] is None
+        resumed = client.post(f"/api/runs/{run_id}/resume").json()
+        assert resumed["clock"]["paused"] is False
+        assert [c["kind"] for c in backend.commands] == ["pause", "pace", "pace", "resume"]
+        bad = client.post(f"/api/runs/{run_id}/pace", json={"pace": 0})
+        assert bad.status_code == 422, "a zero pace reached the world"
+        client.post(f"/api/runs/{run_id}/contact", json={"vehicle": "chief", "state": "outage"})
+        assert client.get(f"/api/runs/{run_id}").json()["links"] == {"chief": "outage"}
+        client.post(f"/api/runs/{run_id}/stop")
+        _wait_status(client, run_id, {"stopped"})
+        late = client.post(f"/api/runs/{run_id}/pause")
+        assert late.status_code == 409, late.text
+        assert len(backend.commands) == 4
 
 
 def test_the_run_log_streams_with_escapes_removed(client: TestClient) -> None:

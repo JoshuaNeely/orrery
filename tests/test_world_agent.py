@@ -88,3 +88,25 @@ def test_only_the_track_files_are_served(tmp_path: Path) -> None:
     """A name outside the track's own files is refused."""
     with pytest.raises(HttpError):
         track_file(tmp_path, "../secrets", 0)
+
+
+def test_the_world_gets_a_control_socket_and_events_file(tmp_path: Path) -> None:
+    """Every world binds its run-control socket and logs applied commands in its workspace."""
+    run = Run(tmp_path, "pair_ops", [("chief", 0)])
+    pairs = list(pairwise(World._argv(run, {"duration": 5})))
+    assert ("--control", f"ipc://{tmp_path / 'control.ipc'}") in pairs, pairs
+    assert ("--events", str(tmp_path / "events.jsonl")) in pairs, pairs
+
+
+def test_control_is_refused_without_a_flying_world(tmp_path: Path) -> None:
+    """A command with no run, or to a finished world, is refused before any socket is used."""
+    from services.world import Settings
+
+    world = World(Settings(work=tmp_path, host="127.0.0.1", port=0))
+    with pytest.raises(HttpError) as missing:
+        world.control({"kind": "pause"})
+    assert missing.value.status == 404
+    world.run = Run(tmp_path, "pair_ops", [("chief", 0)])
+    with pytest.raises(HttpError) as idle:
+        world.control({"kind": "pause"})
+    assert idle.value.status == 409

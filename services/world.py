@@ -4,7 +4,8 @@ A run gets a fresh workspace holding the scenario, the renderer record and the
 camera stores (the world's ``TMPDIR``). The world
 ends at its duration or at its next tick after SIGTERM; the truth gateways are
 stopped with it. Logs, facts, stores and the flight track (``sim/track.py``) are served
-to the control service.
+to the control service. Run-control commands (pause, resume, pace) go to the world's
+control socket and apply at its next tick boundary (``sim/run_control.py``).
 
     python -m services.world
 """
@@ -38,6 +39,7 @@ from services.agent import (
     require,
     stop_all,
 )
+from sim.run_control import EVENTS_FILE, send_command
 from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
 
 log = logging.getLogger("orrery.world")
@@ -56,6 +58,8 @@ STOP_GRACE = 35
 TRUTH = (sys.executable, "-m", "sim.truth_gateway")
 #: The most track bytes one request returns; a reader asks again from where it stopped.
 TRACK_CHUNK = 4 << 20
+#: How long a run-control command may wait for the world's next tick boundary.
+CONTROL_TIMEOUT = 30.0
 
 
 def track_chunk(path: Path, offset: int, limit: int = TRACK_CHUNK, row: int = 0) -> bytes:
@@ -120,6 +124,8 @@ class Run:
         self.argv: list[str] = []
         self.started = time.time()
         self.finished: float | None = None
+        # The world's paused state and pace as of its last control reply.
+        self.clock: dict[str, Any] = {"paused": False, "pace": None}
 
     @property
     def scenario(self) -> Path:
@@ -136,6 +142,16 @@ class Run:
         """The world's TMPDIR, where camera stores land."""
         return self.root / "tmp"
 
+    @property
+    def control_endpoint(self) -> str:
+        """The world's run-control socket."""
+        return f"ipc://{self.root / 'control.ipc'}"
+
+    @property
+    def events(self) -> Path:
+        """The applied run-control commands, one JSON line each."""
+        return self.root / EVENTS_FILE
+
     def describe(self) -> dict[str, Any]:
         """Return the run's state for an API response."""
         world = self.world.describe() if self.world else None
@@ -146,6 +162,7 @@ class Run:
             "argv": self.argv,
             "started": self.started,
             "finished": self.finished,
+            "clock": self.clock,
             "truth": {name: proc.describe() for name, proc in self.truth.items()},
             "stores": sorted(p.name for p in self.stores.glob("cam_store_*") if p.is_dir()),
         }
@@ -204,6 +221,8 @@ class World:
             link_host = body.get("link_host")
             relay = ["--link-host", link_host] if isinstance(link_host, str) and link_host else []
             run.argv = [*self._argv(run, body), *relay]
+            pace = body.get("pace", 1.0)
+            run.clock = {"paused": False, "pace": None if pace is None else float(pace)}
             for name, instance in vehicles:
                 gateway = Process(
                     f"truth-{name}",
@@ -229,6 +248,7 @@ class World:
         argv = [sys.executable, "-m", "sim.forge_scenario", "--scenario", str(run.scenario)]
         argv += ["--duration", "inf" if duration is None else f"{float(duration):g}", "--zmq"]
         argv += ["--track", str(run.track)]
+        argv += ["--control", run.control_endpoint, "--events", str(run.events)]
         pace = body.get("pace", 1.0)
         if pace is not None:
             argv += ["--pace", f"{float(pace):g}"]
@@ -258,6 +278,23 @@ class World:
             run.world.stop(grace=STOP_GRACE)
         stop_all(run.truth.values(), 5)
         return run.describe()
+
+    def control(self, command: dict[str, Any]) -> dict[str, Any]:
+        """Send a run-control command to the flying world; reply once it is applied."""
+        run = self.current()
+        if run.world is None or not run.world.running:
+            raise HttpError(HTTPStatus.CONFLICT, f"the world is not flying {run.stem}")
+        require(command, "kind", str)
+        try:
+            reply = send_command(run.control_endpoint, command, CONTROL_TIMEOUT)
+        except TimeoutError as exc:
+            raise HttpError(HTTPStatus.GATEWAY_TIMEOUT, str(exc)) from exc
+        if not reply.get("ok"):
+            raise HttpError(HTTPStatus.BAD_REQUEST, str(reply.get("error", "refused")))
+        if "paused" in reply:
+            run.clock = {"paused": bool(reply["paused"]), "pace": reply.get("pace")}
+        log.info("world: %s at tick %s", command["kind"], reply.get("tick"))
+        return reply
 
     def store_archive(self, name: str) -> bytes:
         """Return one camera store as an uncompressed tar."""
@@ -291,6 +328,15 @@ def build_server(world: World) -> Server:
     @server.route("POST", "/run/stop")
     def stop(_: Request) -> Reply:
         return Reply(json=world.stop())
+
+    @server.route("POST", "/run/control")
+    def control(request: Request) -> Reply:
+        return Reply(json=world.control(request.json()))
+
+    @server.route("GET", "/run/events.jsonl")
+    def events(_: Request) -> Reply:
+        path = world.current().events
+        return Reply(body=path.read_bytes() if path.is_file() else b"", content_type="text/plain")
 
     @server.route("GET", "/run/log")
     def world_log(request: Request) -> Reply:

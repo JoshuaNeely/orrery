@@ -189,7 +189,14 @@ def cmd_status(client: Client, _args: argparse.Namespace) -> int:
     for slot in facts["slots"]:
         print(f"  slot {slot['slot']:<3} {slot['state']:<8} {slot.get('vehicle') or ''}")
     active = facts.get("active_run")
-    print(f"active run: {active['id']} {active['stem']} {active['status']}" if active else "no run")
+    if active is None:
+        print("no run")
+        return 0
+    print(f"active run: {active['id']} {active['stem']} {active['status']}")
+    if active["status"] == "flying":
+        print(f"  clock: {_clock(active)}")
+    for vehicle, mode in sorted((active.get("links") or {}).items()):
+        print(f"  link {vehicle}: {mode}")
     return 0
 
 
@@ -244,6 +251,46 @@ def cmd_contact(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _clock(record: dict[str, Any]) -> str:
+    clock = record.get("clock") or {}
+    pace = clock.get("pace")
+    state = "paused" if clock.get("paused") else "running"
+    where = f" at tick {clock['tick']} (t={clock['sim_time_s']:.3f} s)" if clock.get("tick") else ""
+    return f"{state}, {'unpaced' if pace is None else f'pace {pace:g}x'}{where}"
+
+
+def _time(client: Client, verb: str, body: object = None) -> int:
+    active = _active(client)
+    if active is None:
+        raise CliError(f"no run is active: {verb} applies to a flying run")
+    record = client.call("POST", f"/api/runs/{active['id']}/{verb}", body)
+    print(f"run {record['id']} {_clock(record)}")
+    return 0
+
+
+def cmd_pause(client: Client, _args: argparse.Namespace) -> int:
+    """Pause the active run: the world holds the next tick until resumed."""
+    return _time(client, "pause")
+
+
+def cmd_resume(client: Client, _args: argparse.Namespace) -> int:
+    """Resume a paused run at the tick it held."""
+    return _time(client, "resume")
+
+
+def cmd_pace(client: Client, args: argparse.Namespace) -> int:
+    """Set the active run's pace, from its next tick."""
+    pace = None if args.pace == "unpaced" else _pace_value(args.pace)
+    return _time(client, "pace", {"pace": pace})
+
+
+def _pace_value(text: str) -> float:
+    try:
+        return float(text)
+    except ValueError:
+        raise CliError(f"pace is sim seconds per wall second, or 'unpaced': {text!r}") from None
+
+
 def cmd_reset(client: Client, _args: argparse.Namespace) -> int:
     """Return every service to idle."""
     print(client.call("POST", "/api/system/reset")["output"])
@@ -274,6 +321,8 @@ def _parser() -> argparse.ArgumentParser:
         ("status", cmd_status),
         ("flights", cmd_flights),
         ("reset", cmd_reset),
+        ("pause", cmd_pause),
+        ("resume", cmd_resume),
     ):
         sub.add_parser(verb, help=func.__doc__).set_defaults(func=func)
     p = sub.add_parser("plan", help=cmd_plan.__doc__)
@@ -282,6 +331,9 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("build", help=cmd_build.__doc__)
     p.add_argument("scenario", nargs="+")
     p.set_defaults(func=cmd_build)
+    p = sub.add_parser("pace", help=cmd_pace.__doc__)
+    p.add_argument("pace", help="simulated seconds per wall second, or 'unpaced'")
+    p.set_defaults(func=cmd_pace)
     p = sub.add_parser("contact", help=cmd_contact.__doc__)
     p.add_argument("vehicle", help="a spacecraft name, or 'all'")
     p.add_argument("state", choices=LINK_MODES)

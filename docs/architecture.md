@@ -98,7 +98,15 @@ transfer stalls during an outage and CF's own retransmission finishes it afterwa
    emulators, then `world`, then every spacecraft's core in its slot, and waits
    until each core reports its scenario startup table.
 4. **Fly.** `control` watches every process. A process that exits early fails the
-   run.
+   run. `python -m control pause`, `resume` and `pace <rate|unpaced>` (and
+   `POST /api/runs/<id>/pause`, `/resume`, `/pace`) reach the world through its
+   run-control socket (`sim/run_control.py`) and apply at the next tick boundary.
+   A paused world withholds the next tick, so every flight computer waits on the
+   barrier; the hold counts toward neither the ack timeout nor the pace. Pace
+   never changes what a tick computes, so the trajectory digest is unchanged.
+   Each applied command is written to the world log and to `events.jsonl` in
+   the flight record with its tick. Between frames cFE's clock runs on the
+   flight computer's own clock; the next frame sets it back to simulation time.
 5. **Finish.** The world ends at its duration, or at its next tick after a stop.
    `control` stops the rest, collects logs, frames and the world's report into
    a flight record, `flights/<scenario>-<time>/` in its volume, and returns

@@ -77,6 +77,12 @@ class RunNotFound(RunError):
     status = 404
 
 
+class RunNotFlying(RunError):
+    """The run is not in flight, so its world takes no commands."""
+
+    status = 409
+
+
 @dataclass
 class RunOptions:
     """How to fly a run.
@@ -89,6 +95,20 @@ class RunOptions:
     duration: float | None
     pace: float | None = 1.0
     equipment: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class Clock:
+    """The flying world's time: paused or not, and its pace (None when unpaced).
+
+    ``tick`` and ``sim_time_s`` are where the last time command applied, ``at`` when (UTC).
+    """
+
+    paused: bool = False
+    pace: float | None = None
+    tick: int | None = None
+    sim_time_s: float | None = None
+    at: str | None = None
 
 
 @dataclass
@@ -112,6 +132,9 @@ class RunRecord:
     flight_dir: str | None = None
     flight: dict[str, Any] | None = None
     error: str | None = None
+    clock: Clock = field(default_factory=Clock)
+    #: Each spacecraft's instructor link mode, once one was set.
+    links: dict[str, str] = field(default_factory=dict)
 
     def to_json(self) -> dict[str, Any]:
         """Return the record as JSON-ready data."""
@@ -123,6 +146,8 @@ class RunRecord:
         data = dict(data)
         known = {f.name for f in fields(RunOptions)}
         data["options"] = RunOptions(**{k: v for k, v in data["options"].items() if k in known})
+        clock = {f.name for f in fields(Clock)}
+        data["clock"] = Clock(**{k: v for k, v in (data.get("clock") or {}).items() if k in clock})
         return cls(**data)
 
     @property
@@ -212,6 +237,14 @@ class Backend(Protocol):
 
     async def stop(self, ctx: RunContext) -> None:
         """Ask a flying run to end at its next tick boundary."""
+        ...
+
+    async def control(self, ctx: RunContext, command: dict[str, Any]) -> dict[str, Any]:
+        """Send a run-control command to the flying world; return its reply."""
+        ...
+
+    async def contact(self, ctx: RunContext, vehicle: str, state: str, note: str) -> list[str]:
+        """Set the link mode of one spacecraft, or of ``all``; return the names set."""
         ...
 
     async def describe(self) -> dict[str, Any]:
@@ -357,6 +390,7 @@ class RunManager:
                 firmware=firmware,
                 builds=dict.fromkeys(summary.get("spacecraft", []), "waiting"),
                 phases={"preparing": now_iso()},
+                clock=Clock(pace=options.pace),
             )
             self._records[run_id] = record
             self._save(record)
@@ -387,6 +421,39 @@ class RunManager:
             ctx.log("control", "stop requested")
             await self.backend.stop(ctx)
         return record
+
+    async def control(self, run_id: str, command: dict[str, Any]) -> RunRecord:
+        """Apply a time command (pause, resume, pace) to a flying run at its next tick."""
+        record = self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        if record.status != "flying" or ctx is None or ctx.stopping.is_set():
+            raise RunNotFlying(f"run {run_id} is {record.status}, not flying")
+        reply = await self.backend.control(ctx, command)
+        record.clock = Clock(
+            paused=bool(reply.get("paused")),
+            pace=reply.get("pace"),
+            tick=reply.get("tick"),
+            sim_time_s=reply.get("sim_time_s"),
+            at=dt.datetime.now(dt.UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        )
+        pace = "unpaced" if record.clock.pace is None else f"pace {record.clock.pace:g}x"
+        ctx.log(
+            "control",
+            f"{command['kind']} applied at tick {record.clock.tick}"
+            f" (t={record.clock.sim_time_s or 0:.3f} s):"
+            f" {'paused' if record.clock.paused else 'running'}, {pace}",
+        )
+        self._publish(record, self._channels[run_id])
+        return record
+
+    async def contact(self, run_id: str, vehicle: str, state: str, note: str) -> list[str]:
+        """Set a spacecraft's link mode, or every spacecraft's, on an active run."""
+        record = self.get(run_id)
+        names = await self.backend.contact(self.context(run_id), vehicle, state, note)
+        for name in names:
+            record.links[name] = state
+        self._publish(record, self._channels[run_id])
+        return names
 
     async def shutdown(self) -> None:
         """Stop every active run and wait for teardown (server shutdown)."""

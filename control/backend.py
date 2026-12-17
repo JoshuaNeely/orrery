@@ -38,6 +38,7 @@ from control.plan import PlanError, RunPlan, VehiclePlan, plan_scenario
 from control.runs import BuildState, Outcome, RunBusy, RunContext, RunError, SlotMissing
 from control.track import TRACK_DIR
 from sim.flight_report import build_report, parse_closing, write_report
+from sim.run_control import EVENTS_FILE
 from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
 
 #: How long a core may take to report its scenario startup table and ground ports.
@@ -207,6 +208,16 @@ class ServicesBackend:
         if computer is None:
             raise SlotMissing(f"no flight computer hosts slot {slot}")
         return await computer.call(method, f"/slots/{slot}{rest}", params)
+
+    async def control(self, ctx: RunContext, command: dict[str, Any]) -> dict[str, Any]:
+        """Send a run-control command to the world; it answers once applied at a tick."""
+        flight = self._flights.get(ctx.record.id)
+        if flight is None or not flight.world_started:
+            raise RunError(f"run {ctx.record.id} is not flying")
+        try:
+            return await self.world.control(command)
+        except AgentError as exc:
+            raise RunError(f"the world refused {command.get('kind')}: {exc}") from exc
 
     async def contact(self, ctx: RunContext, vehicle: str, state: str, note: str) -> list[str]:
         """Set the link mode of one spacecraft, or of ``all``, on its link emulator."""
@@ -492,6 +503,8 @@ class ServicesBackend:
             shutil.copytree(ctx.run_dir / TRACK_DIR, out / TRACK_DIR, dirs_exist_ok=True)
         log = await self.world.full_log()
         (out / "world.log").write_text(log, encoding="utf-8")
+        with contextlib.suppress(AgentError):
+            (out / EVENTS_FILE).write_bytes(await self.world.events())
         scenario = out / f"{plan.stem}.toml"
         shutil.copyfile(ctx.scenario_path, scenario)
         stores: list[dict[str, Any]] = []
