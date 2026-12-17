@@ -110,9 +110,13 @@ class GuidanceMixin(VehicleBase):
         self._mode_entered_s = self.sim_time_s
 
     def tracking_error(self) -> tuple[float, float, bool]:
-        """Return attitude error [deg], rate error [deg/s] and whether the reference is valid."""
+        """Return attitude error [deg], rate error [deg/s] and whether the reference is valid.
+
+        The error is invalid until the active mode's guidance has run after the switch.
+        """
         msg = self._modes.guidance_msg
-        if not self._written(msg):
+        written_ns = self._written_ns(msg)
+        if written_ns is None or written_ns <= round(self._mode_entered_s * 1e9):
             return 0.0, 0.0, False
         payload = msg.read()
         sigma = np.asarray(payload.sigma_BR, dtype=float).reshape(-1)
@@ -122,15 +126,15 @@ class GuidanceMixin(VehicleBase):
         angle = math.degrees(4.0 * math.atan(float(np.linalg.norm(sigma))))
         return angle, math.degrees(float(np.linalg.norm(omega))), True
 
-    def _written(self, msg: Any) -> bool:  # noqa: ANN401 - Basilisk message (C or C++)
-        """Whether a module has written ``msg``; C messages carry the flag, C++ readers know it."""
+    def _written_ns(self, msg: Any) -> int | None:  # noqa: ANN401 - Basilisk message (C or C++)
+        """When a module last wrote ``msg`` [ns], or None if it never has."""
         header = getattr(msg, "header", None)
         if header is not None:
-            return bool(header.isWritten)
+            return int(header.timeWritten) if header.isWritten else None
         reader = self._readers.get(id(msg))
         if reader is None:
             reader = self._readers[id(msg)] = msg.addSubscriber()
-        return bool(reader.isWritten())
+        return int(reader.timeWritten()) if reader.isWritten() else None
 
     def _wheels_saturated(self) -> bool:
         if self._wheel_sub is None or self._wheel_speed_max is None:

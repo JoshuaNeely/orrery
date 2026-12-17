@@ -207,3 +207,20 @@ def test_scenario_actions_check_pointing_and_uplink_arguments() -> None:
     assert "args" not in check_command(uplink, found)
     with pytest.raises(ValueError, match="needs a number, a state name or numbers"):
         check_command({**uplink, "args": {"Mode": [True]}}, found)
+
+
+@pytest.mark.skipif(not available(), reason="edslink/build.sh has not built the EDS database")
+def test_the_error_is_invalid_until_the_new_mode_has_run() -> None:
+    """At the boundary that applies a switch, the old mode's error is not reported as new."""
+    world = fz.ForgeScenario(LESSON, lockstep=False)
+    body = world.body
+    try:
+        world.run_to(5.0)
+        assert body.tracking_error()[2]
+        body.apply_pointing(PointingCommand(5.0, 5, 1, 3, ()))
+        assert body.tracking_error() == (0.0, 0.0, False)
+        assert _guidance(body.guidance_state_bytes(5.0, 5))["ReferenceValid"] == 0
+        world.run_to(7.0)
+        assert body.tracking_error()[2]
+    finally:
+        world.close()
