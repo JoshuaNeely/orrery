@@ -23,6 +23,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
+from sim.module_telemetry import parse_item
 from sim.scenario_events import ID_PATTERN, ScenarioEvent, load_document
 from sim.scenario_events import parse as parse_events
 from sim.scenario_events import split as split_events
@@ -40,6 +41,7 @@ Quantity = Literal[
     "fuel_used_kg",
     "zone_temp_c",
     "storage_fill_percent",
+    "module_value",
 ]
 UNITS: dict[str, str] = {
     "attitude_error_deg": "deg",
@@ -50,6 +52,7 @@ UNITS: dict[str, str] = {
     "fuel_used_kg": "kg",
     "zone_temp_c": "deg C",
     "storage_fill_percent": "%",
+    "module_value": "",
 }
 
 
@@ -98,13 +101,22 @@ class _Windowed(_Objective):
 
 
 class _Zoned(BaseModel):
-    """A ``zone_temp_c`` objective names the thermal node it reads."""
+    """A ``zone_temp_c`` objective names its thermal node, a ``module_value`` one its item.
+
+    The item is a ``[[telemetry.<vehicle>]]`` value as ``set.field`` or ``set.field[i]``; an
+    array field without an index reads as its Euclidean norm.
+    """
 
     @model_validator(mode="after")
     def _zone_with_temperature(self) -> _Zoned:
         quantity, zone = getattr(self, "quantity", None), getattr(self, "zone", None)
         if (quantity == "zone_temp_c") != (zone is not None):
             raise ValueError("`zone` goes with quantity zone_temp_c, and only with it")
+        item = getattr(self, "item", None)
+        if (quantity == "module_value") != (item is not None):
+            raise ValueError("`item` goes with quantity module_value, and only with it")
+        if item is not None:
+            parse_item(item)
         return self
 
 
@@ -114,6 +126,7 @@ class LimitObjective(_Windowed, _Zoned):
     Attributes:
         quantity: What is bounded.
         zone: Thermal node of a ``zone_temp_c`` quantity.
+        item: Telemetry item of a ``module_value`` quantity.
         at_most: Upper bound, in the quantity's unit.
         at_least: Lower bound, in the quantity's unit.
         target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.
@@ -123,6 +136,7 @@ class LimitObjective(_Windowed, _Zoned):
     kind: Literal["limit"] = "limit"
     quantity: Quantity
     zone: str | None = None
+    item: str | None = None
     at_most: float | None = None
     at_least: float | None = None
     target_sigma_BN: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -141,6 +155,7 @@ class HoldObjective(_Windowed, _Zoned):
     Attributes:
         quantity: What is held.
         zone: Thermal node of a ``zone_temp_c`` quantity.
+        item: Telemetry item of a ``module_value`` quantity.
         below: Threshold, in the quantity's unit.
         for_s: Simulated seconds it must stay below.
         accumulate: ``continuous`` needs one unbroken stretch; ``cumulative`` adds them up.
@@ -151,6 +166,7 @@ class HoldObjective(_Windowed, _Zoned):
     kind: Literal["hold"] = "hold"
     quantity: Quantity
     zone: str | None = None
+    item: str | None = None
     below: float
     for_s: float = Field(gt=0)
     accumulate: Literal["continuous", "cumulative"] = "continuous"
@@ -164,6 +180,7 @@ class RecoverObjective(_Objective, _Zoned):
     Attributes:
         quantity: What must recover.
         zone: Thermal node of a ``zone_temp_c`` quantity.
+        item: Telemetry item of a ``module_value`` quantity.
         below: Threshold, in the quantity's unit.
         within_s: Simulated seconds allowed after the event fires.
         after_event: The ``[[events]]`` id the clock starts from.
@@ -174,6 +191,7 @@ class RecoverObjective(_Objective, _Zoned):
     kind: Literal["recover"] = "recover"
     quantity: Quantity
     zone: str | None = None
+    item: str | None = None
     below: float
     within_s: float = Field(gt=0)
     after_event: str = Field(pattern=ID_PATTERN)

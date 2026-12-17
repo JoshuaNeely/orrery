@@ -62,4 +62,7 @@
 /** \brief imaging payload (instrument state, partitioned storage fill) (part "payload") */
 #define BSK_LINK_PAYLOAD_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_PAYLOAD_STATE_TLM_TOPICID)
 
+/** \brief module telemetry (values from [[modules]] outputs the scenario names) (part "module_telemetry") */
+#define BSK_LINK_MODULE_TELEMETRY_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_MODULE_TELEMETRY_TLM_TOPICID)
+
 #endif /* ORRERY_PART_MSGIDS_H */

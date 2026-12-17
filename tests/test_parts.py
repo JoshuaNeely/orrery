@@ -296,7 +296,7 @@ def test_instance_ids_are_counted_only_on_frames_that_reach_firmware(tmp_path: P
 def test_only_id_rows_are_aimable() -> None:
     """Only rows with an instance id accept injected ids."""
     rows = load_registry()
-    assert [row.name for row in id_rows(rows)] == ["camstate"]
+    assert [row.name for row in id_rows(rows)] == ["camstate", "module_telemetry"]
     with pytest.raises(ValueError, match="no id row"):
         declared_id_masks({"camera": [1]}, {"attitude": [2]}, rows)
 
@@ -304,10 +304,10 @@ def test_only_id_rows_are_aimable() -> None:
 def test_declared_id_masks_claim_the_mounted_ids_and_the_injected() -> None:
     """Id masks include mounted and injected ids and reject ids that do not fit."""
     rows = load_registry()
-    assert declared_id_masks({"camera": [1]}, None, rows) == [0b1]
-    assert declared_id_masks({"camera": [1, 2]}, None, rows) == [0b11]
-    assert declared_id_masks({"camera": [1]}, {"camstate": [3]}, rows) == [0b101]
-    assert declared_id_masks({}, None, rows) == [0]
+    assert declared_id_masks({"camera": [1]}, None, rows) == [0b1, 0]
+    assert declared_id_masks({"camera": [1, 2]}, None, rows) == [0b11, 0]
+    assert declared_id_masks({"camera": [1]}, {"camstate": [3]}, rows) == [0b101, 0]
+    assert declared_id_masks({}, None, rows) == [0, 0]
     with pytest.raises(ValueError, match="does not fit"):
         declared_id_masks({"camera": [33]}, None, rows)
 

@@ -23,6 +23,7 @@ from codegen.emit_tables import vehicle_header
 from sim.faults import catalogue
 from sim.fleet import Ports, scenario_vehicles
 from sim.fsw_tables import TableError
+from sim.module_telemetry import TelemetryError, check_item, vehicle_layouts
 from sim.parts import Part, load_registry
 from sim.payload import PayloadError
 from sim.payload import sections as payload_sections
@@ -103,6 +104,7 @@ def plan_scenario(path: Path) -> RunPlan:
     except PayloadError as exc:
         raise PlanError(f"{path.name}: {exc}") from exc
     _check_events(doc, path)
+    _check_telemetry(doc, path, [v.name for v in vehicles])
     return RunPlan(
         stem=path.stem,
         vehicles=vehicles,
@@ -128,6 +130,21 @@ def _check_events(doc: dict[str, Any], path: Path) -> None:
             f"{path.name} [[events]]: "
             + "; ".join(f"event {i + 1}: {message}" for i, message in problems)
         )
+
+
+def _check_telemetry(doc: dict[str, Any], path: Path, vehicles: list[str]) -> None:
+    """Refuse telemetry sets that do not resolve, and objectives naming items no set carries."""
+    try:
+        layouts = {name: vehicle_layouts(doc, name) for name in vehicles}
+    except TelemetryError as exc:
+        raise PlanError(f"{path.name}: {exc}") from exc
+    for objective in doc.get("objectives", []):
+        if not isinstance(objective, dict) or objective.get("quantity") != "module_value":
+            continue
+        vehicle = objective.get("vehicle") or (vehicles[0] if len(vehicles) == 1 else None)
+        why = check_item(layouts.get(str(vehicle), []), str(objective.get("item")))
+        if why is not None:
+            raise PlanError(f"{path.name} objective {objective.get('id')!r}: {why}")
 
 
 def _vehicle(

@@ -60,10 +60,14 @@
 /* part: payload - imaging payload (instrument state, partitioned storage fill) */
 #define CFE_MISSION_BSK_LINK_PAYLOAD_STATE_TLM_TOPICID 239
 
+/* part: module_telemetry - module telemetry (values from [[modules]] outputs the scenario names) */
+#define CFE_MISSION_BSK_LINK_MODULE_TELEMETRY_TLM_TOPICID 241
+
 /* wire array sizes */
 #define CFE_MISSION_BSK_LINK_MAX_WHEELS 6
 #define CFE_MISSION_BSK_LINK_MAX_TORQUERS 6
 #define CFE_MISSION_BSK_LINK_MAX_SWITCHES 8
 #define CFE_MISSION_BSK_LINK_MAX_PARTITIONS 8
+#define CFE_MISSION_BSK_LINK_MAX_MODULE_VALUES 32
 
 #endif /* ORRERY_PART_TOPICIDS_H */

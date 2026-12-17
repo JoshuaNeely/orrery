@@ -35,6 +35,7 @@ FLOWN_ORDER = [
     "torquers",
     "pdu",
     "payload",
+    "module_telemetry",
 ]
 
 

@@ -1,0 +1,211 @@
+# module_telemetry: chief with a Basilisk module added by class ([[spacecraft.modules]]) whose
+# outputs reach cFS, COSMOS and the grade as [[telemetry.chief]] sets. simpleNav reads the
+# hub state; set nav_att carries its attitude output, nav_orbit its translation output.
+# COSMOS shows them as SAT_CHIEF MODULE_NAV_ATT and MODULE_NAV_ORBIT; the objectives grade
+# the rate the module reports after the ground enables FCS.
+#
+#   uv run python -m control run module_telemetry
+
+# [[events]], [[objectives]] and [[telemetry]] belong to orrery; bskforge skips them.
+external_sections = ["events", "objectives", "telemetry"]
+
+[simulation]
+name = "module telemetry: simpleNav outputs on the bus"
+duration = 180.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+epoch = "2026-09-22 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[world.sun]
+position = [-1.501336e11, 3.251692e9, 1.410326e9]
+
+[environment]
+
+[environment.magnetic_field]
+type = "centered_dipole"
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+
+[spacecraft.hub]
+mass = 300.0
+
+[spacecraft.hub.inertia]
+ixx = 750.0
+iyy = 620.0
+izz = 540.0
+
+[spacecraft.orbit]
+type = "rv"
+
+[spacecraft.orbit.rv]
+position = [7.0e6, 0.0, 0.0]
+# m/s, not km/s: circular at r = 7000 km is sqrt(mu/r) = 7546 m/s.
+velocity = [0.0, 7546.1, 0.0]
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.05, -0.08, 0.11]
+omega_BN_B = [0.05, -0.04, 0.03]
+
+# --- actuators: three orthogonal reaction wheels -----------------------------
+# Capacity J*omega_max = 0.2 * 628 = 125 N m s per axis; detumbling this rate
+# stores about 37 N m s.
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 0.2
+
+[[spacecraft.effectors.wheels]]
+direction_B = [1.0, 0.0, 0.0]
+max_speed = 628.0      # rad/s (6000 rpm)
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 1.0, 0.0]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.0, 1.0]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+# --- sensors -----------------------------------------------------------------
+# Gyro bias matches sim/detumble_scenario.GYRO_BIAS_RADS; bskforge seeds noise
+# from each ModelTag, so runs are deterministic.
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "starTracker"
+name = "st"
+sigma_SB = [0.0, 0.0, 0.0]
+white_noise = 1.0e-4
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css1"
+boresight_B = [1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css2"
+boresight_B = [-1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css3"
+boresight_B = [0.0, 1.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css4"
+boresight_B = [0.0, -1.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "magnetometer"
+name = "mag"
+noise_sigma = 1.0e-8
+
+# GNSS receiver: publishes NavState (0x08CF). Without it, no NavState is sent.
+[[spacecraft.sensors]]
+type = "gpsReceiver"
+name = "gnss"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- a Basilisk module by class, and its outputs as telemetry -----------------
+
+[[spacecraft.modules]]
+module = "Basilisk.simulation.simpleNav.SimpleNav"
+name = "nav"
+
+[spacecraft.modules.inputs]
+scStateInMsg = "chief.scStateOutMsg"
+
+[[telemetry.chief]]
+name = "nav_att"
+module = "nav"
+message = "attOutMsg"
+fields = ["omega_BN_B", "sigma_BN"]
+
+[telemetry.chief.units]
+omega_BN_B = "rad/s"
+
+# [red_low, yellow_low, yellow_high, red_high]
+[telemetry.chief.limits]
+omega_BN_B = [-0.05, -0.02, 0.02, 0.05]
+
+[[telemetry.chief]]
+name = "nav_orbit"
+module = "nav"
+message = "transOutMsg"
+fields = ["r_BN_N", "v_BN_N"]
+
+[telemetry.chief.units]
+r_BN_N = "m"
+v_BN_N = "m/s"
+
+[[events]]
+id = "fcs-enable"
+at = 5.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_CMD"
+fc = 1
+
+[[objectives]]
+id = "detumble"
+description = "Bring the module-reported body rate under 0.5 deg/s within 60 s of enabling FCS"
+kind = "recover"
+quantity = "module_value"
+item = "nav_att.omega_BN_B"
+below = 0.0087
+within_s = 60.0
+after_event = "fcs-enable"
+required = true
+
+[[objectives]]
+id = "hold-x"
+description = "Hold the module-reported x rate under 0.001 rad/s for 30 s"
+kind = "hold"
+quantity = "module_value"
+item = "nav_att.omega_BN_B[0]"
+below = 0.001
+for_s = 30.0

@@ -6580,7 +6580,7 @@
     },
     "HoldObjective": {
       "additionalProperties": false,
-      "description": "A quantity stays under a threshold for long enough: ``kind = \"hold\"``.\n\nAttributes:\n    quantity: What is held.\n    zone: Thermal node of a ``zone_temp_c`` quantity.\n    below: Threshold, in the quantity's unit.\n    for_s: Simulated seconds it must stay below.\n    accumulate: ``continuous`` needs one unbroken stretch; ``cumulative`` adds them up.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
+      "description": "A quantity stays under a threshold for long enough: ``kind = \"hold\"``.\n\nAttributes:\n    quantity: What is held.\n    zone: Thermal node of a ``zone_temp_c`` quantity.\n    item: Telemetry item of a ``module_value`` quantity.\n    below: Threshold, in the quantity's unit.\n    for_s: Simulated seconds it must stay below.\n    accumulate: ``continuous`` needs one unbroken stretch; ``cumulative`` adds them up.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
       "properties": {
         "id": {
           "pattern": "^[a-z0-9][a-z0-9_-]*$",
@@ -6669,7 +6669,8 @@
             "wheel_speed_rads",
             "fuel_used_kg",
             "zone_temp_c",
-            "storage_fill_percent"
+            "storage_fill_percent",
+            "module_value"
           ],
           "title": "Quantity",
           "type": "string",
@@ -6687,6 +6688,19 @@
           "default": null,
           "title": "Zone",
           "x-doc": "Thermal node of a ``zone_temp_c`` quantity."
+        },
+        "item": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Item",
+          "x-doc": "Telemetry item of a ``module_value`` quantity."
         },
         "below": {
           "title": "Below",
@@ -6759,7 +6773,7 @@
     },
     "LimitObjective": {
       "additionalProperties": false,
-      "description": "A quantity stays within a bound for the whole window: ``kind = \"limit\"``.\n\nAttributes:\n    quantity: What is bounded.\n    zone: Thermal node of a ``zone_temp_c`` quantity.\n    at_most: Upper bound, in the quantity's unit.\n    at_least: Lower bound, in the quantity's unit.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
+      "description": "A quantity stays within a bound for the whole window: ``kind = \"limit\"``.\n\nAttributes:\n    quantity: What is bounded.\n    zone: Thermal node of a ``zone_temp_c`` quantity.\n    item: Telemetry item of a ``module_value`` quantity.\n    at_most: Upper bound, in the quantity's unit.\n    at_least: Lower bound, in the quantity's unit.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
       "properties": {
         "id": {
           "pattern": "^[a-z0-9][a-z0-9_-]*$",
@@ -6848,7 +6862,8 @@
             "wheel_speed_rads",
             "fuel_used_kg",
             "zone_temp_c",
-            "storage_fill_percent"
+            "storage_fill_percent",
+            "module_value"
           ],
           "title": "Quantity",
           "type": "string",
@@ -6866,6 +6881,19 @@
           "default": null,
           "title": "Zone",
           "x-doc": "Thermal node of a ``zone_temp_c`` quantity."
+        },
+        "item": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Item",
+          "x-doc": "Telemetry item of a ``module_value`` quantity."
         },
         "at_most": {
           "anyOf": [
@@ -7087,7 +7115,7 @@
     },
     "RecoverObjective": {
       "additionalProperties": false,
-      "description": "A quantity is back under a threshold soon enough after an event: ``kind = \"recover\"``.\n\nAttributes:\n    quantity: What must recover.\n    zone: Thermal node of a ``zone_temp_c`` quantity.\n    below: Threshold, in the quantity's unit.\n    within_s: Simulated seconds allowed after the event fires.\n    after_event: The ``[[events]]`` id the clock starts from.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
+      "description": "A quantity is back under a threshold soon enough after an event: ``kind = \"recover\"``.\n\nAttributes:\n    quantity: What must recover.\n    zone: Thermal node of a ``zone_temp_c`` quantity.\n    item: Telemetry item of a ``module_value`` quantity.\n    below: Threshold, in the quantity's unit.\n    within_s: Simulated seconds allowed after the event fires.\n    after_event: The ``[[events]]`` id the clock starts from.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
       "properties": {
         "id": {
           "pattern": "^[a-z0-9][a-z0-9_-]*$",
@@ -7137,7 +7165,8 @@
             "wheel_speed_rads",
             "fuel_used_kg",
             "zone_temp_c",
-            "storage_fill_percent"
+            "storage_fill_percent",
+            "module_value"
           ],
           "title": "Quantity",
           "type": "string",
@@ -7155,6 +7184,19 @@
           "default": null,
           "title": "Zone",
           "x-doc": "Thermal node of a ``zone_temp_c`` quantity."
+        },
+        "item": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Item",
+          "x-doc": "Telemetry item of a ``module_value`` quantity."
         },
         "below": {
           "title": "Below",

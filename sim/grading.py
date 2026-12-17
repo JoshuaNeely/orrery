@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from sim.flight_report import LINK_DIR, ONBOARD_DIR
+from sim.module_telemetry import sampled_value
 from sim.objectives import (
     UNITS,
     BrownoutObjective,
@@ -124,6 +125,7 @@ def _series(
     target: tuple[float, float, float],
     in_mode: str | None = None,
     zone: str | None = None,
+    item: str | None = None,
 ) -> list[float | None]:
     """Return one quantity at every sample, None where the spacecraft lacks it.
 
@@ -132,6 +134,9 @@ def _series(
     rows = evidence.samples.get(vehicle, [])
     if quantity == "zone_temp_c":
         values = [(r.get("zones_c") or {}).get(zone) for r in rows]
+    elif quantity == "module_value":
+        assert item is not None
+        values = [sampled_value(r, item) for r in rows]
     else:
         values = _quantity(rows, quantity, target)
     if in_mode is None:
@@ -260,6 +265,7 @@ def _limit(objective: LimitObjective, vehicle: str, evidence: Evidence) -> dict[
         objective.target_sigma_BN,
         objective.in_mode,
         objective.zone,
+        objective.item,
     )
     seen = _in_window(evidence, values, start, stop)
     if not seen:
@@ -304,6 +310,7 @@ def _hold(objective: HoldObjective, vehicle: str, evidence: Evidence) -> dict[st
         objective.target_sigma_BN,
         objective.in_mode,
         objective.zone,
+        objective.item,
     )
     seen = _in_window(evidence, values, start, stop)
     if not seen:
@@ -365,6 +372,7 @@ def _recover(objective: RecoverObjective, vehicle: str, evidence: Evidence) -> d
         objective.target_sigma_BN,
         objective.in_mode,
         objective.zone,
+        objective.item,
     )
     after = _in_window(evidence, values, fired, evidence.end_s)
     if not after:

@@ -80,6 +80,29 @@ firmware and its COSMOS dictionary. Limits:
 Removing an app that another app `requires` is an error before anything is
 compiled.
 
+### Telemetry from a module added by class
+
+A Basilisk module the scenario adds with `[[spacecraft.modules]]` or `[[modules]]`
+reaches the ground when a `[[telemetry.<vehicle>]]` set names one of its output
+messages (list `"telemetry"` in `external_sections`):
+
+```toml
+[[telemetry.chief]]
+name = "nav_att"                 # COSMOS packet SAT_CHIEF MODULE_NAV_ATT
+module = "nav"                   # the module's name in [[spacecraft.modules]]
+message = "attOutMsg"
+fields = ["omega_BN_B"]          # empty: every numeric field of the payload
+units = { omega_BN_B = "rad/s" }
+limits = { omega_BN_B = [-0.05, -0.02, 0.02, 0.05] }
+```
+
+Each set travels as one `BSK_LINK/ModuleTelemetry` frame per tick (at most 32
+values, 8 sets per spacecraft). The firmware does not change with the sets;
+the scenario's COSMOS plugin names the values, `samples.jsonl` keeps them under
+`modules`, the debrief plots them, and objectives grade them with
+`quantity = "module_value"` and `item = "nav_att.omega_BN_B"` (an array without
+an index is its norm). `sim/scenarios/module_telemetry.toml` flies one.
+
 ## 4. Fly it
 
 With the services up (`docker compose up -d`), fly from the console at

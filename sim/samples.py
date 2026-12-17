@@ -13,7 +13,8 @@
                                      "failed_partition": null},
                          "downlink": {"rate_bps": 64000.0, "utilisation": 0.4,
                                       "rate_dropped": 0, "queued_bytes": 0},
-                         "momentum": {"wheels_nms": 0.84, "unloading": true}}}
+                         "momentum": {"wheels_nms": 0.84, "unloading": true},
+                         "modules": {"nav_att": {"omega_BN_B": [0.01, 0.0, -0.02]}}}}
 
 ``t`` is on the clock ``events.jsonl`` uses. ``omega`` (rad/s, body) and ``sigma`` (MRP) are
 truth; ``battery`` is the state of charge as a fraction, ``wheel_rads`` the fastest wheel
@@ -30,7 +31,8 @@ points at that target within ``max_error_deg``, and the storage fill, null witho
 of it used over the last second and the telemetry frames it dropped, null before the
 emulator reports. ``momentum`` holds the norm of the total wheel momentum in the body frame
 [N m s] and whether the magnetorquers apply an fcs dipole outside DETUMBLE (fcs unloading
-the wheels), null without wheels.
+the wheels), null without wheels. ``modules`` holds each ``[[telemetry.<vehicle>]]`` set's
+fields as the module wrote them, a number or a flat list, null without sets.
 """
 
 from __future__ import annotations
@@ -77,6 +79,7 @@ def body_sample(body: ForgeBody, fcs_mode: int | None) -> dict[str, Any]:
         "payload": payload_sample(body, pointing_error),
         "downlink": body.downlink_load,
         "momentum": momentum_sample(body, fcs_mode),
+        "modules": body.module_sample(),
     }
 
 

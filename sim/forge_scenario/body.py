@@ -19,8 +19,11 @@ from sim.forge_scenario.frames import FrameMixin
 from sim.forge_scenario.guidance import GuidanceMixin
 from sim.forge_scenario.payload import PayloadMixin
 from sim.forge_scenario.pdu import PduMixin
+from sim.forge_scenario.telemetry import TelemetryMixin
 from sim.forge_scenario.torquers import TorquerMixin
 from sim.lockstep import Truth
+from sim.module_telemetry import PART as TELEMETRY_PART
+from sim.module_telemetry import TelemetrySet
 from sim.parts import declared_id_masks, declared_mask, declared_types_mask, mount_rule_violations
 from sim.payload import Payload
 from sim.pdu import Pdu
@@ -35,6 +38,7 @@ class ForgeBody(
     FrameMixin,
     PduMixin,
     PayloadMixin,
+    TelemetryMixin,
 ):
     """One bskforge-built vehicle: commands in, sensor frames and truth out.
 
@@ -52,11 +56,13 @@ class ForgeBody(
         control_period_s: float | None = None,
         pdu: Pdu | None = None,
         payload: Payload | None = None,
+        telemetry: list[TelemetrySet] | None = None,
     ) -> None:
         """Fix effector order and subscribe to the vehicle's messages.
 
-        The simulation must be built but not yet initialized. ``pdu`` and ``payload`` are the
-        vehicle's ``[pdu.<vehicle>]`` and ``[payload.<vehicle>]`` sections, if declared.
+        The simulation must be built but not yet initialized. ``pdu``, ``payload`` and
+        ``telemetry`` are the vehicle's ``[pdu.<vehicle>]``, ``[payload.<vehicle>]`` and
+        ``[[telemetry.<vehicle>]]`` sections, if declared.
         """
         bundle = ctx.bundles[sc_cfg.name]
         self.name = sc_cfg.name
@@ -128,6 +134,9 @@ class ForgeBody(
         self._wire_cameras(ctx, cams)
         self._wire_pdu(ctx, sc_cfg, pdu)
         self._wire_payload(ctx, payload, pdu)
+        self._wire_module_telemetry(ctx, sc_cfg, telemetry or [])
+        if self._telemetry:
+            self._instance_ids[TELEMETRY_PART] = self.telemetry_set_ids
 
     def write_torque(self, torque: np.ndarray) -> None:
         """Write this tick's switches, torque and rod commands; zero is written too.
@@ -214,8 +223,8 @@ class ForgeBody(
         """Return this vehicle's installed-equipment bitmask.
 
         A row is set when the scenario declares any bskforge type it covers; transponder,
-        authority, guidance, torquers, pdu and payload, which have no bskforge type, are set
-        when the vehicle has them.
+        authority, guidance, torquers, pdu, payload and module telemetry, which have no
+        bskforge type, are set when the vehicle has them.
         ``override`` forces rows on or off for acceptance tests.
         """
         claims = [
@@ -227,6 +236,7 @@ class ForgeBody(
                 ("torquers", self.has_torquers),
                 ("pdu", self.has_pdu),
                 ("payload", self.has_payload),
+                (TELEMETRY_PART, self.has_module_telemetry),
             )
             if present
         ]

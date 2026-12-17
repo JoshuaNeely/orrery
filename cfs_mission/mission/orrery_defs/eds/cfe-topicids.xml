@@ -264,10 +264,12 @@
     <Define name="BSK_LINK_TORQUER_STATE_TLM_TOPICID"     value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 232" />
     <Define name="BSK_LINK_PDU_STATE_TLM_TOPICID"         value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 233" />
     <Define name="BSK_LINK_PAYLOAD_STATE_TLM_TOPICID"     value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 239" />
+    <Define name="BSK_LINK_MODULE_TELEMETRY_TLM_TOPICID"  value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 241" />
     <Define name="BSK_LINK_MAX_WHEELS"                    value="6" />
     <Define name="BSK_LINK_MAX_TORQUERS"                  value="6" />
     <Define name="BSK_LINK_MAX_SWITCHES"                  value="8" />
     <Define name="BSK_LINK_MAX_PARTITIONS"                value="8" />
+    <Define name="BSK_LINK_MAX_MODULE_VALUES"             value="32" />
     <!-- END GENERATED (codegen/emit_frames.py): registered part topics -->
 
   </Package>

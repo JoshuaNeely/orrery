@@ -74,6 +74,12 @@
         </DimensionList>
       </ArrayDataType>
 
+      <ArrayDataType dataTypeRef="float64" name="ModuleValueVector" shortDescription="one telemetry set's values, in the scenario's field order">
+        <DimensionList>
+          <Dimension size="${CFE_MISSION/BSK_LINK_MAX_MODULE_VALUES}" />
+        </DimensionList>
+      </ArrayDataType>
+
       <ArrayDataType dataTypeRef="float64" name="SwitchVector" shortDescription="one value per PDU switch slot, in scenario order">
         <DimensionList>
           <Dimension size="${CFE_MISSION/BSK_LINK_MAX_SWITCHES}" />
@@ -735,6 +741,24 @@
         </EntryList>
       </ContainerDataType>
 
+      <!-- Basilisk -> cFS: one [[telemetry.<vehicle>]] set per frame. The scenario's COSMOS
+           plugin names the values of each SetId. -->
+      <ContainerDataType name="ModuleTelemetry" shortDescription="Values from a Basilisk module output the scenario names">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
+          <Entry name="SetId" type="uint64" shortDescription="telemetry set, 1-based in the scenario's order" />
+          <Entry name="ValueCount" type="uint64" shortDescription="values filled in Values" />
+          <Entry name="Values" type="ModuleValueVector" shortDescription="the set's values in field order; unfilled slots are zero" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="ModuleTelemetryTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="ModuleTelemetry" />
+        </EntryList>
+      </ContainerDataType>
+
       <!-- cFS -> Basilisk: start or stop collection, or free a partition's data, sent by the payload
            app. Applied at the tick boundary after the successor of Frame, as PduCommand. -->
       <ContainerDataType name="PayloadCommand" shortDescription="Start or stop collection, or free stored data">
@@ -1112,6 +1136,11 @@
               <GenericTypeMap name="TelemetryDataType" type="PayloadStateTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="MODULE_TELEMETRY_TLM" shortDescription="Software bus ingested values from Basilisk module outputs" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="ModuleTelemetryTlm" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="PAYLOAD_COMMAND_TLM" shortDescription="Software bus payload command from the payload app for basilisk" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="PayloadCommandTlm" />
@@ -1168,6 +1197,7 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="PduCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_PDU_COMMAND_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="PayloadStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_PAYLOAD_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="PayloadCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_PAYLOAD_COMMAND_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="ModuleTelemetryTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_MODULE_TELEMETRY_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="EquipmentStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_EQUIPMENT_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSetTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SET_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSyncTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SYNC_TOPICID}" />
@@ -1201,6 +1231,7 @@
             <ParameterMap interface="PDU_COMMAND_TLM" parameter="TopicId" variableRef="PduCommandTlmTopicId" />
             <ParameterMap interface="PAYLOAD_STATE_TLM" parameter="TopicId" variableRef="PayloadStateTlmTopicId" />
             <ParameterMap interface="PAYLOAD_COMMAND_TLM" parameter="TopicId" variableRef="PayloadCommandTlmTopicId" />
+            <ParameterMap interface="MODULE_TELEMETRY_TLM" parameter="TopicId" variableRef="ModuleTelemetryTlmTopicId" />
             <ParameterMap interface="EQUIPMENT_STATE_TLM" parameter="TopicId" variableRef="EquipmentStateTlmTopicId" />
             <ParameterMap interface="TIME_SET" parameter="TopicId" variableRef="TimeSetTopicId" />
             <ParameterMap interface="TIME_SYNC" parameter="TopicId" variableRef="TimeSyncTopicId" />

@@ -475,3 +475,28 @@ subscribers = ["payload"]
 
 [part.wire_sizes]
 BSK_LINK_MAX_PARTITIONS = 8
+
+[[part]]
+name = "module_telemetry"
+display = "module telemetry (values from [[modules]] outputs the scenario names)"
+implemented = true
+# No bskforge_type: present when the scenario declares [[telemetry.<vehicle>]] sets.
+zmq_topic = "MODULETLM"
+stream_slot = 18
+presence = "sim_module_telemetry"
+provider = "module_telemetry"
+eds_container = "BSK_LINK/ModuleTelemetry"
+container_bytes = 288                  # Values holds BSK_LINK_MAX_MODULE_VALUES, ValueCount filled
+topic_offset = 241
+topic_name = "BSK_LINK_MODULE_TELEMETRY_TLM_TOPICID"
+mid_name = "BSK_LINK_MODULE_TELEMETRY_TLM"
+evs_info = "BSK_LINK_MODULE_TELEMETRY_INF_EID"
+evs_info_id = 54
+evs_label = "module telemetry"
+consumer = "bsk_link"
+subscribers = []                       # ground only; the scenario's COSMOS plugin names the values
+instance_field = "SetId"               # which [[telemetry.<vehicle>]] set, 1-based
+# No [part.declared]: the values are whatever the named module computes.
+
+[part.wire_sizes]
+BSK_LINK_MAX_MODULE_VALUES = 32

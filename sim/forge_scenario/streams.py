@@ -30,6 +30,7 @@ STREAM_FACTS: dict[str, Callable[[ForgeBody], bool]] = {
     "sim_torquers": lambda b: b.has_torquers,
     "sim_pdu": lambda b: b.has_pdu,
     "sim_payload": lambda b: b.has_payload,
+    "sim_module_telemetry": lambda b: b.has_module_telemetry,
 }
 STREAM_PROVIDERS: dict[str, str] = {
     "onboard_state": "onboard_state_bytes",
@@ -49,6 +50,7 @@ STREAM_PROVIDERS: dict[str, str] = {
     "torquer_state": "torquer_state_bytes",
     "pdu_state": "pdu_state_bytes",
     "payload_state": "payload_state_bytes",
+    "module_telemetry": "module_telemetry_bytes",
 }
 
 # Refuse at import a streamed registry row whose predicate or provider is not in the table.

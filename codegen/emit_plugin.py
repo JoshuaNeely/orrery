@@ -1,10 +1,11 @@
 """Generate the COSMOS plugin for one scenario's fleet and pack it as a gem.
 
 Every spacecraft gets SAT_<NAME> and TRUTH_<NAME> targets: the reference defs under
-the vehicle's name, its limits, procedures and screens, and one interface per target
-on the ground ports of the vehicle's slot. The gem version ends in a digest of the
-generated files, so the same scenario always yields the same gem. The ground CFDP
-engines live in the CFDP plugin, configured by :func:`cfdp_plugin_lines`.
+the vehicle's name with its module telemetry packets, its limits, procedures and
+screens, and one interface per target on the ground ports of the vehicle's slot. The
+gem version ends in a digest of the generated files, so the same scenario always yields
+the same gem. The ground CFDP engines live in the CFDP plugin, configured by
+:func:`cfdp_plugin_lines`.
 
     python -m codegen.emit_plugin --scenario S --out DIR [--gem GEMDIR]
 """
@@ -19,9 +20,10 @@ import re
 import shutil
 import sys
 import tarfile
+import tomllib
 from pathlib import Path
 
-from codegen import emit_limits, emit_procedures, emit_screens
+from codegen import emit_limits, emit_module_tlm, emit_procedures, emit_screens
 from codegen.emit_screens import PLUGIN
 from sim.fleet import (
     GROUND_ENTITY,
@@ -31,6 +33,7 @@ from sim.fleet import (
     scenario_vehicles,
     truth_interface,
 )
+from sim.module_telemetry import TelemetryError, vehicle_layouts
 
 GEM_NAME = "openc3-cosmos-orrery"
 #: Leading version fields; the last field is the content digest.
@@ -173,6 +176,11 @@ def write_plugin(scenario: Path, out: Path, reference: Path = PLUGIN) -> list[Ve
     vehicles = scenario_vehicles(scenario)
     if not vehicles:
         raise PluginError(f"{scenario.name} names no spacecraft")
+    doc = tomllib.loads(scenario.read_text(encoding="utf-8"))
+    try:
+        layouts = {v.name: vehicle_layouts(doc, v.name) for v in vehicles}
+    except TelemetryError as exc:
+        raise PluginError(f"{scenario.name}: {exc}") from exc
     targets = out / "targets"
     if targets.exists():
         shutil.rmtree(targets)
@@ -185,9 +193,12 @@ def write_plugin(scenario: Path, out: Path, reference: Path = PLUGIN) -> list[Ve
         (sat / "cmd_tlm" / f"{stem}_cmd_def.txt").write_text(
             rename(defs["sat_cmd"], REFERENCE_SAT, v.cosmos_target), encoding="utf-8"
         )
-        (sat / "cmd_tlm" / f"{stem}_tlm_def.txt").write_text(
-            rename(defs["sat_tlm"], REFERENCE_SAT, v.cosmos_target), encoding="utf-8"
-        )
+        sat_tlm = rename(defs["sat_tlm"], REFERENCE_SAT, v.cosmos_target)
+        try:
+            sat_tlm = emit_module_tlm.apply(sat_tlm, v.cosmos_target, layouts[v.name])
+        except emit_module_tlm.ModuleTlmError as exc:
+            raise PluginError(str(exc)) from exc
+        (sat / "cmd_tlm" / f"{stem}_tlm_def.txt").write_text(sat_tlm, encoding="utf-8")
         (truth / "cmd_tlm" / f"{v.truth_target.lower()}_tlm_def.txt").write_text(
             rename(defs["truth_tlm"], REFERENCE_TRUTH, v.truth_target), encoding="utf-8"
         )

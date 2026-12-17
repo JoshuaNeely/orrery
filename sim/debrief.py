@@ -28,6 +28,7 @@ from typing import Any
 from codegen.emit_limits import load_registry, resolve, scenario_scales
 from sim.fault_protection import AP_EVENT_BASE
 from sim.grading import _onboard_time, grade_flight, load_evidence, scenario_of
+from sim.module_telemetry import Item, TelemetryError, TelemetrySet, sampled_value, vehicle_sets
 from sim.objectives import load
 from sim.pdu import PduError, vehicle_pdu
 from sim.playback import recorded, summary
@@ -47,6 +48,8 @@ LIMITED = (
     ("downlink.rate_dropped", "LINK_STATE_TLM", "RATE_DROPPED", "rate-cap drops", "frames"),
 )
 FCS_MODES = {0: "DISABLED", 1: "ENABLED", 2: "SAFE", 3: "DETUMBLE"}
+#: Prefix of a limited ``[[telemetry.<vehicle>]]`` item in a vehicle's limits.
+MODULE_PREFIX = "module:"
 
 _EVS = re.compile(r"EVS Port\d+ \S+ \d+/\d+/(\w+) (\d+): (.*)$")
 _LINK_TIME = re.compile(r"at sim ([0-9.]+) s|\(sim ([0-9.]+) s")
@@ -357,7 +360,35 @@ def vehicle_limits(scenario: Mapping[str, Any], vehicle: str) -> dict[str, dict[
                 "unit": unit,
                 "source": limit.source,
             }
+    for tset in _sets(scenario, vehicle):
+        for field, bounds in tset.limits.items():
+            out[f"{MODULE_PREFIX}{tset.name}.{field}"] = {
+                "bounds": list(bounds),
+                "label": f"{tset.name} {field}",
+                "unit": tset.units.get(field, ""),
+                "source": f"[[telemetry.{vehicle}]] {tset.name}",
+            }
     return out
+
+
+def _sets(scenario: Mapping[str, Any], vehicle: str) -> list[TelemetrySet]:
+    """A vehicle's telemetry sets, or none when the section does not parse."""
+    try:
+        return vehicle_sets(scenario, vehicle)
+    except TelemetryError:
+        return []
+
+
+def _limited(row: dict[str, Any], field: str) -> list[float | None]:
+    """The sampled values a limit applies to: one, or each element of a module array field."""
+    if not field.startswith(MODULE_PREFIX):
+        return [_field(row, field)]
+    item = field[len(MODULE_PREFIX) :]
+    tset, name = item.split(".", 1)
+    value = ((row.get("modules") or {}).get(tset) or {}).get(name)
+    if isinstance(value, list):
+        return [sampled_value(row, f"{item}[{i}]") for i in range(len(value))]
+    return [sampled_value(row, item)]
 
 
 def limit_entries(
@@ -372,10 +403,11 @@ def limit_entries(
         bounds = tuple(limit["bounds"])
         zone = "green"
         for t, row in zip(times, rows, strict=True):
-            value = _field(row, field)
-            if value is None:
+            values = [float(v) for v in _limited(row, field) if v is not None]
+            if not values:
                 continue
-            now = _zone(float(value), bounds)
+            value = max(values, key=lambda v: abs(v - (bounds[1] + bounds[2]) / 2))
+            now = _zone(value, bounds)
             if now == zone:
                 continue
             severity = {"red": "critical", "yellow": "warning", "green": "info"}[now]
@@ -437,7 +469,9 @@ def unload_spans(times: list[float], rows: list[dict[str, Any]]) -> list[list[fl
     return spans
 
 
-def vehicle_series(times: list[float], rows: list[dict[str, Any]]) -> dict[str, Any]:
+def vehicle_series(
+    times: list[float], rows: list[dict[str, Any]], sets: list[TelemetrySet] | None = None
+) -> dict[str, Any]:
     """Return the plotted quantities of one spacecraft, thinned to ``SERIES_MAX`` points.
 
     ``unload_spans`` is taken from every sample, so a short unload is never thinned away.
@@ -463,7 +497,29 @@ def vehicle_series(times: list[float], rows: list[dict[str, Any]]) -> dict[str, 
         "downlink_rate_bps": [_field(r, "downlink.rate_bps") for r in picked],
         "momentum_nms": [_field(r, "momentum.wheels_nms") for r in picked],
         "unload_spans": unload_spans(times, rows),
+        "modules": module_series(picked, sets) if sets else None,
     }
+
+
+def module_series(rows: list[dict[str, Any]], sets: list[TelemetrySet]) -> dict[str, Any]:
+    """Each telemetry set's items as series, with their units."""
+    out: dict[str, Any] = {}
+    for tset in sets:
+        fields = next((f for r in rows if (f := (r.get("modules") or {}).get(tset.name))), {})
+        items = [
+            Item(field, i)
+            for field, value in fields.items()
+            for i in (range(len(value)) if isinstance(value, list) else [None])
+        ]
+        out[tset.name] = {
+            "module": f"{tset.module}.{tset.message}",
+            "items": {
+                item.name: [sampled_value(r, f"{tset.name}.{item.name}") for r in rows]
+                for item in items
+            },
+            "units": {item.name: tset.units.get(item.field, "") for item in items},
+        }
+    return out
 
 
 def _stored_grade(flight_dir: Path) -> dict[str, Any] | None:
@@ -504,7 +560,7 @@ def flight_timeline(flight_dir: Path) -> dict[str, Any]:
             continue
         limits[name] = vehicle_limits(scenario, name)
         entries += limit_entries(name, evidence.times, rows, limits[name])
-        series[name] = vehicle_series(evidence.times, rows)
+        series[name] = vehicle_series(evidence.times, rows, _sets(scenario, name))
     sources = ["events", "onboard", "link", "playback", "grade", "samples"]
     entries.sort(key=lambda e: (e["t"], sources.index(e["source"])))
     for i, entry in enumerate(entries):

@@ -27,6 +27,8 @@ from sim.lockstep import (
     Truth,
     truth_bytes,
 )
+from sim.module_telemetry import TelemetryError
+from sim.module_telemetry import load as load_telemetry
 from sim.payload import PayloadError
 from sim.payload import load as load_payloads
 from sim.pdu import Pdu, PduError
@@ -147,7 +149,8 @@ class _ForgeWorld:
         try:
             self.pdus: dict[str, Pdu] = load_pdus(scenario_path)
             self.payloads = load_payloads(scenario_path)
-        except (PduError, PayloadError) as exc:
+            self.telemetry = load_telemetry(scenario_path)
+        except (PduError, PayloadError, TelemetryError) as exc:
             raise ForgeError(f"{scenario_path}: {exc}") from exc
         check_count(config)
         for sc_cfg in config.spacecraft:
@@ -401,6 +404,7 @@ class ForgeScenario(_ForgeWorld):
             control_period_s=control_period_s,
             pdu=self.pdus.get(sc_cfg.name),
             payload=self.payloads.get(sc_cfg.name),
+            telemetry=self.telemetry.get(sc_cfg.name),
         )
         self.bundle = self.body.bundle
 
@@ -536,6 +540,7 @@ class ForgeFleet(_ForgeWorld):
                 control_period_s=control_period_s,
                 pdu=self.pdus.get(sc_cfg.name),
                 payload=self.payloads.get(sc_cfg.name),
+                telemetry=self.telemetry.get(sc_cfg.name),
             )
             for index, sc_cfg in enumerate(config.spacecraft)
         ]

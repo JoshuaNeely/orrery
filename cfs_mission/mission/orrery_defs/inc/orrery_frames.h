@@ -13,8 +13,8 @@
 
 #include "cfe.h"
 #include "orrery_msgids.h"
-#define BSK_LINK_FRAME_ROWS 17
-#define BSK_LINK_FRAME_MAX_PAYLOAD 168
+#define BSK_LINK_FRAME_ROWS 18
+#define BSK_LINK_FRAME_MAX_PAYLOAD 288
 #define BSK_LINK_EQUIPMENT_ID_SLOTS 4
 
 /* Equipment handshake: the digest of this table's SEMANTICS (row order,
@@ -23,7 +23,7 @@
  * EquipmentManifest; a mismatch means one side is stale, which no size check
  * can see (a stale binary is perfectly self-consistent). Rebuild:
  * uv run python -m codegen.emit_frames, then cfs_mission/build.sh. */
-#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0x3d5f6f85u
+#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0xc57d8b02u
 
 typedef struct
 {
@@ -123,6 +123,11 @@ static const BskLink_WorldFrameDef_t BskLink_WorldFrames[BSK_LINK_FRAME_ROWS] = 
       /* evs */ 144, 52 /* BSK_LINK_PAYLOAD_STATE_INF_EID */,
       "payload",
       /* id */ NULL, -1 },
+    /* name: module_telemetry - module telemetry (values from [[modules]] outputs the scenario names) */
+    { "MODULETLM", "BSK_LINK/ModuleTelemetry", BSK_LINK_MODULE_TELEMETRY_TLM_MID,
+      /* evs */ 288, 54 /* BSK_LINK_MODULE_TELEMETRY_INF_EID */,
+      "module telemetry",
+      /* id */ "SetId", 1 },
 };
 
 #endif /* ORRERY_FRAMES_H */

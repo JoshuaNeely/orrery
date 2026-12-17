@@ -345,6 +345,17 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "CommandsApplied": 5,
         },
     ),
+    # Set 2 carrying a rate vector and a scalar; the remaining slots are zero.
+    "ModuleTelemetry": (
+        "<dQQQ32d",
+        {
+            "SimTimeS": 30.0,
+            "Frame": 30,
+            "SetId": 2,
+            "ValueCount": 4,
+            "Values": (0.01, -0.02, 0.03, 7.5) + (0.0,) * 28,
+        },
+    ),
     # The payload app frees a downlinked product's data from partition 1.
     "PayloadCommand": (
         "<dQQQd",

@@ -418,8 +418,9 @@ def declared_id_masks(
 ) -> list[int]:
     """One uint32 per id row of the instance ids this vehicle declares.
 
-    ``claims`` maps a bskforge type to its mounted ids; ``inject`` adds ids with no
-    device, to test mismatch detection. Raises ValueError for ids outside 1..32.
+    ``claims`` maps a bskforge type to its mounted ids, or a row without bskforge types to
+    its ids by row name; ``inject`` adds ids with no device, to test mismatch detection.
+    Raises ValueError for ids outside 1..32.
     """
     table = frame_rows(load_registry()) if rows is None else rows
     ids = [r for r in table if r.instance_field]
@@ -430,7 +431,7 @@ def declared_id_masks(
     masks: list[int] = []
     for row in ids:
         claimed: set[int] = set()
-        for t in row.bskforge_types:
+        for t in row.bskforge_types or (row.name,):
             claimed.update(claims.get(t, ()))
         if inject and row.name in inject:
             claimed.update(inject[row.name])
