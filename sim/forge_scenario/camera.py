@@ -58,8 +58,11 @@ class CameraMixin(VehicleBase):
         }
         # Image-store sender, attached by the lockstep loop.
         self._store_emit: Callable[[bytes], None] | None = None
+        # Shutter each camera holds while powered: its build state, then the last CAM config.
+        self._cam_shutter: dict[int, int] = {}
         if cams:
             self._cameras = self._build_cameras(ctx, cams)
+            self._cam_shutter = {c[0]: int(c[1].cameraIsOn) for c in self._cameras}
 
     def _attitude_source(
         self,
@@ -302,6 +305,7 @@ class CameraMixin(VehicleBase):
             print(f"[{self.name}] cam refused: rate {cfg.render_rate_s} must be > 0 (B1)")
             return
         module.cameraIsOn = 1 if cfg.shutter else 0
+        self._cam_shutter[camera_id] = int(module.cameraIsOn)
         module.renderRate = round(cfg.render_rate_s * 1e9)
         self._cam_stats["applied"] += 1
         print(
@@ -459,6 +463,13 @@ class CameraMixin(VehicleBase):
         shutter = 1 if queue else store["steady_shutter"]
         module.cameraIsOn = shutter if self.powered("camera") else 0
         return int(store["snaps"])
+
+    def powered_shutter(self, camera: Any) -> int:  # noqa: ANN401 - camera tuple
+        """The shutter a powered camera takes: open for pending snapshots, else as commanded."""
+        camera_id, _, _, _, _, _, store = camera
+        if store is not None:
+            return 1 if store["snap"] else int(store["steady_shutter"])
+        return self._cam_shutter.get(camera_id, 1)
 
     def _feed_camera_attitude(self) -> None:
         """Feed each camera's horizonOpNav its attitude input once per tick."""

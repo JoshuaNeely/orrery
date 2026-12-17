@@ -69,6 +69,10 @@ class VehicleBase:
         """Whether the PDU switch of ``kind`` is closed; True without one."""
         raise NotImplementedError
 
+    def powered_shutter(self, camera: Any) -> int:  # noqa: ANN401 - camera tuple
+        """The shutter a powered camera takes: open for pending snapshots, else as commanded."""
+        raise NotImplementedError
+
     def _set(self, slot: int, on: bool, why: str) -> None:
         """Move one PDU switch and log it."""
         raise NotImplementedError

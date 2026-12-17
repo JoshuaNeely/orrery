@@ -264,9 +264,9 @@ class PduMixin(VehicleBase):
             on = self._switch_on[slot]
             for node in self._switch_nodes[slot]:
                 node.powerStatus = 1 if on else 0
-            if switch.kind == "camera" and not on:
+            if switch.kind == "camera":
                 for camera in self._cameras:
-                    camera[1].cameraIsOn = 0
+                    camera[1].cameraIsOn = self.powered_shutter(camera) if on else 0
         for node, base_w, _ in self._heater_zone.values():
             node.sensorPowerDraw = base_w
         for slot, (node, _, watts) in self._heater_zone.items():

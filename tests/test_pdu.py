@@ -344,3 +344,24 @@ def test_a_degraded_array_gives_less_power(world: fz.ForgeScenario) -> None:
     world.run_to(world.sim_time_s + 2.0)
     after = _pdu_state(world.body)["NetPowerW"]
     assert before - after == pytest.approx(23.0, abs=2.0)
+
+
+def test_closing_the_camera_switch_restores_the_commanded_shutter() -> None:
+    """An open camera switch closes the shutter; closing the switch reopens it as commanded."""
+    from types import SimpleNamespace
+
+    from sim.forge_scenario.body import ForgeBody
+
+    module = SimpleNamespace(cameraIsOn=1)
+    body = object.__new__(ForgeBody)
+    body._pdu = SimpleNamespace(switch=[SimpleNamespace(kind="camera")])  # ty: ignore[invalid-assignment]
+    body._switch_nodes = [[]]
+    body._cameras = [(1, module, None, None, None, None, None)]
+    body._heater_zone = {}
+    body._cam_shutter = {1: 1}
+    body._apply_wheel_power = lambda: None
+    for on, commanded, shutter in ((False, 1, 0), (True, 1, 1), (True, 0, 0)):
+        body._switch_on = [on]
+        body._cam_shutter[1] = commanded
+        body._push_switches()
+        assert module.cameraIsOn == shutter, (on, commanded, module.cameraIsOn)
