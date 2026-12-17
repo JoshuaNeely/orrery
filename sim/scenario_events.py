@@ -100,18 +100,37 @@ class NoteAction(_Strict):
 
 
 class UplinkAction(_Strict):
-    """Send a ground command with no arguments through the space link: ``kind = "uplink"``.
+    """Send a ground command through the space link: ``kind = "uplink"``.
 
     Attributes:
         vehicle: Spacecraft name.
         packet: Command packet name from the mission EDS, e.g. ``FCS_CMD``.
         fc: Function code, e.g. 1 for FCS ENABLE.
+        args: Payload fields by EDS name, e.g. ``{ ControlMode = 1, Mode = "DISABLE" }``; a
+            list fills an array field. Unnamed fields are zero.
     """
 
     kind: Literal["uplink"] = "uplink"
     vehicle: str
     packet: str
     fc: int = Field(default=0, ge=0, le=127)
+    args: dict[str, float | int | str | list[float]] | None = None
+
+
+class PointingAction(_Strict):
+    """Send ``FCS_SET_POINTING`` for a mode by name: ``kind = "pointing"``.
+
+    Attributes:
+        vehicle: Spacecraft name.
+        mode: A name from the vehicle's ``[[spacecraft.fsw.modes]]``.
+        params: Every runtime parameter of the mode, e.g. ``{ sigma_R0N = [0.1, 0, 0] }``;
+            omit to keep the mode's current parameters.
+    """
+
+    kind: Literal["pointing"] = "pointing"
+    vehicle: str
+    mode: str
+    params: dict[str, float | str | list[float]] | None = None
 
 
 class PauseAction(_Strict):
@@ -132,7 +151,14 @@ class PaceAction(_Strict):
 
 
 EventAction = Annotated[
-    FaultAction | ClearAction | LinkAction | NoteAction | UplinkAction | PauseAction | PaceAction,
+    FaultAction
+    | ClearAction
+    | LinkAction
+    | NoteAction
+    | UplinkAction
+    | PointingAction
+    | PauseAction
+    | PaceAction,
     Field(discriminator="kind"),
 ]
 

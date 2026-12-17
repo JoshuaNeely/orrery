@@ -1,4 +1,4 @@
-"""The world's instructor commands: faults, clears, link modes, notes and scripted uplinks.
+"""The world's instructor commands: faults, clears, link modes, notes, uplinks and pointing.
 
 Registered on the run-control channel (``sim/run_control.py``), so each applies at a tick
 boundary and is logged with its tick, whether the instructor sent it or the scenario's
@@ -10,7 +10,9 @@ carried out by control, which owns the flight computers.
 from __future__ import annotations
 
 import math
+import re
 import socket
+import struct
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -18,12 +20,22 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from sim import gcc_link
-from sim.faults import Catalogue, check_clear, check_fault, check_link, check_note, check_uplink
+from sim.faults import (
+    Catalogue,
+    check_clear,
+    check_fault,
+    check_link,
+    check_note,
+    check_pointing,
+    check_uplink,
+)
 from sim.forge_scenario.common import ForgeError
+from sim.pointing_modes import PointingError, by_name, set_pointing_payload
 from sim.run_control import Refused, RunControl
 from sim.scenario_events import ScenarioEvent, Timeline, check
 
 if TYPE_CHECKING:
+    from codegen.eds_model import Packet
     from sim.forge_scenario.body import ForgeBody
     from sim.lockstep import LockstepDriver
 
@@ -63,18 +75,72 @@ class GroundSession:
             self.sock = None
 
 
-def _command(msgid: int, fc: int) -> bytes:
+def _command(msgid: int, fc: int, payload: bytes = b"") -> bytes:
     from sim.ground_probe import build_cmd
 
-    return build_cmd(msgid, fc)
+    return build_cmd(msgid, fc, payload)
 
 
-def _packet_ids() -> dict[str, int]:
-    """Return every mission command and telemetry packet's message id by name."""
+def _packets() -> dict[str, Packet]:
+    """Return every mission command and telemetry packet by name."""
     from codegen.eds2cosmos import build_eds
     from sim.ground_probe import CFS, MISSION_DEFS
 
-    return {p.name: p.msgid for p in build_eds(CFS, MISSION_DEFS).packets()}
+    return {p.name: p for p in build_eds(CFS, MISSION_DEFS).packets()}
+
+
+def payload_bytes(packet: Packet, args: dict[str, Any]) -> bytes:
+    """Pack a command's payload from named fields; a list fills an array, unnamed fields are 0.
+
+    Raises:
+        Refused: A name the payload lacks, a state name the field lacks, or a value that
+            does not fit.
+    """
+    from codegen.eds_model import Leaf
+
+    out = bytearray()
+    used: set[str] = set()
+    for item in packet.items:
+        if ".Payload." not in item.name:
+            continue
+        field = item.name.split(".Payload.", 1)[1]
+        base, index = field, None
+        array = re.match(r"^(.*)_(\d+)$", field)
+        if array is not None and field not in args:
+            base, index = array.group(1), int(array.group(2))
+        value: Any = 0
+        if field in args:
+            value, used = args[field], used | {field}
+        elif index is not None and isinstance(args.get(base), list):
+            values = args[base]
+            used |= {base}
+            value = values[index] if index < len(values) else 0
+        width = item.bits // 8
+        if not isinstance(item, Leaf):
+            out += bytes(width)
+            continue
+        if isinstance(value, str):
+            states = {name: number for number, name in item.states.items()}
+            if value not in states:
+                raise Refused(
+                    f"{packet.name} {field} has no state {value!r}; states: {sorted(states)}"
+                )
+            value = states[value]
+        order = ">" if item.big_endian else "<"
+        try:
+            if item.cbase == "float":
+                out += struct.pack(order + {4: "f", 8: "d"}[width], float(value))
+            else:
+                out += int(value).to_bytes(
+                    width, "big" if item.big_endian else "little", signed=item.cbase == "int"
+                )
+        except (OverflowError, ValueError, KeyError) as exc:
+            raise Refused(f"{packet.name} {field} = {value!r} does not fit: {exc}") from exc
+    unknown = sorted(set(args) - used)
+    if unknown:
+        fields = [i.name.split(".Payload.", 1)[1] for i in packet.items if ".Payload." in i.name]
+        raise Refused(f"{packet.name} has no payload field {unknown[0]!r}; fields: {fields}")
+    return bytes(out)
 
 
 class Instructor:
@@ -108,7 +174,7 @@ class Instructor:
         self.timeline = Timeline(events)
         self.uplinks = uplinks or {}
         self.sessions: dict[str, GroundSession] = {}
-        self._packet_ids: dict[str, int] | None = None
+        self._packets: dict[str, Packet] | None = None
         self._watch_next = 0.0
 
     def attach(self, control: RunControl) -> None:
@@ -119,6 +185,7 @@ class Instructor:
             "link": self._link,
             "note": self._note,
             "uplink": self._uplink,
+            "pointing": self._pointing,
         }
         for kind, handler in handlers.items():
             control.register(kind, handler)
@@ -179,19 +246,41 @@ class Instructor:
 
     def _uplink(self, command: dict[str, Any]) -> dict[str, Any]:
         cmd = self._checked(check_uplink, command)
-        vehicle = cmd["vehicle"]
+        packet = self._packet(cmd["packet"])
+        payload = payload_bytes(packet, cmd.get("args", {}))
+        return self._send(cmd["vehicle"], packet.msgid, cmd["fc"], payload)
+
+    def _pointing(self, command: dict[str, Any]) -> dict[str, Any]:
+        cmd = self._checked(check_pointing, command)
+        body = self.bodies[self.index[cmd["vehicle"]]]
+        if not body.has_sim_guidance:
+            raise Refused(f"{body.name} declares no [[spacecraft.fsw.modes]]")
+        try:
+            mode = by_name(body.pointing_catalogue, cmd["mode"])
+            values = mode.pack(cmd.get("params", {}), [b.name for b in self.bodies])
+        except PointingError as exc:
+            raise Refused(f"{body.name}: {exc}") from exc
+        packet = self._packet("FCS_SET_POINTING")
+        sent = self._send(body.name, packet.msgid, 0, set_pointing_payload(mode.id, values))
+        return {**sent, "mode_id": mode.id, "values": values}
+
+    def _packet(self, name: str) -> Packet:
+        if self._packets is None:
+            self._packets = _packets()
+        if name not in self._packets:
+            raise Refused(f"the mission EDS has no command packet {name!r}")
+        return self._packets[name]
+
+    def _send(self, vehicle: str, msgid: int, fc: int, payload: bytes) -> dict[str, Any]:
+        """Uplink one command through ``vehicle``'s scripted ground session; return its count."""
         if vehicle not in self.uplinks:
             raise Refused(f"{vehicle} has no ground link in this world")
-        if self._packet_ids is None:
-            self._packet_ids = _packet_ids()
-        ids = self._packet_ids
-        if cmd["packet"] not in ids:
-            raise Refused(f"the mission EDS has no command packet {cmd['packet']!r}")
+        resync = self._packet("GS_TCP_RESYNC").msgid
         session = self.sessions.get(vehicle)
         if session is None:
             session = self.sessions[vehicle] = GroundSession(*self.uplinks[vehicle])
         try:
-            gcc = session.send(ids["GS_TCP_RESYNC"], _command(ids[cmd["packet"]], cmd["fc"]))
+            gcc = session.send(resync, _command(msgid, fc, payload))
         except OSError as exc:
             session.close()
             raise Refused(f"the ground link of {vehicle} refused the uplink: {exc}") from exc

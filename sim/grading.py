@@ -128,6 +128,8 @@ def _series(
             else None
             for r in rows
         ]
+    if quantity == "pointing_error_deg":
+        return [r.get("pointing_error_deg") for r in rows]
     if quantity == "battery_percent":
         return [None if r.get("battery") is None else 100.0 * r["battery"] for r in rows]
     if quantity == "wheel_speed_rads":

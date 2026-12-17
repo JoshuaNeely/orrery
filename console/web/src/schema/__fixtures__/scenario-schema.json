@@ -1318,9 +1318,73 @@
       "type": "object",
       "x-summary": "``[[formations]]``: a named vehicle group with relative states."
     },
+    "FswMode": {
+      "additionalProperties": false,
+      "description": "``[[spacecraft.fsw.modes]]``: a named pointing mode and its guidance.\n\nEvery mode's guidance module is built at start; the active mode's output\nfeeds the one tracking-error and control chain.\n\nAttributes:\n    name: Mode name: lowercase letters, digits and ``_``.\n    guidance: The guidance block, as ``[spacecraft.fsw.guidance]`` takes it.",
+      "properties": {
+        "name": {
+          "description": "Lowercase letters, digits and _",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string",
+          "x-doc": "Mode name: lowercase letters, digits and ``_``."
+        },
+        "guidance": {
+          "description": "Guidance block; runtime parameters depend on its type",
+          "discriminator": {
+            "mapping": {
+              "celestialTwoBodyPoint": "#/$defs/CelestialTwoBodyPointGuidance",
+              "hillPoint": "#/$defs/HillPointGuidance",
+              "inertial3D": "#/$defs/Inertial3DGuidance",
+              "locationPointing": "#/$defs/LocationPointingGuidance",
+              "sunSafePoint": "#/$defs/SunSafePointGuidance",
+              "vehiclePoint": "#/$defs/VehiclePointGuidance",
+              "velocityPoint": "#/$defs/VelocityPointGuidance",
+              "waypointReference": "#/$defs/WaypointReferenceGuidance"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Inertial3DGuidance"
+            },
+            {
+              "$ref": "#/$defs/VelocityPointGuidance"
+            },
+            {
+              "$ref": "#/$defs/HillPointGuidance"
+            },
+            {
+              "$ref": "#/$defs/SunSafePointGuidance"
+            },
+            {
+              "$ref": "#/$defs/LocationPointingGuidance"
+            },
+            {
+              "$ref": "#/$defs/VehiclePointGuidance"
+            },
+            {
+              "$ref": "#/$defs/CelestialTwoBodyPointGuidance"
+            },
+            {
+              "$ref": "#/$defs/WaypointReferenceGuidance"
+            }
+          ],
+          "title": "Guidance",
+          "x-doc": "The guidance block, as ``[spacecraft.fsw.guidance]`` takes it."
+        }
+      },
+      "required": [
+        "name",
+        "guidance"
+      ],
+      "title": "FswMode",
+      "type": "object",
+      "x-summary": "``[[spacecraft.fsw.modes]]``: a named pointing mode and its guidance."
+    },
     "FswSection": {
       "additionalProperties": false,
-      "description": "``[spacecraft.fsw]``: the per-vehicle flight-software stack.\n\nAttributes:\n    guidance: Attitude reference generator.\n    estimator: Attitude estimate feeding the control law.\n    control: Attitude control law producing a commanded body torque.\n    deadband: Pointing deadband in front of the control law.\n    allocation: Maps the commanded torque onto effector commands.\n    translation: Holds a point in another vehicle's Hill frame.\n    momentum_management: Wheel momentum dumping through thrusters or MTBs.\n    desaturation: Wheel-speed null-space steering.",
+      "description": "``[spacecraft.fsw]``: the per-vehicle flight-software stack.\n\nAttributes:\n    guidance: Attitude reference generator.\n    modes: Named pointing modes, each with its own guidance; replaces\n        ``guidance``.\n    default_mode: The mode active at start; required with ``modes``.\n    estimator: Attitude estimate feeding the control law.\n    control: Attitude control law producing a commanded body torque.\n    deadband: Pointing deadband in front of the control law.\n    allocation: Maps the commanded torque onto effector commands.\n    translation: Holds a point in another vehicle's Hill frame.\n    momentum_management: Wheel momentum dumping through thrusters or MTBs.\n    desaturation: Wheel-speed null-space steering.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -1378,6 +1442,29 @@
           "default": null,
           "title": "Guidance",
           "x-doc": "Attitude reference generator."
+        },
+        "modes": {
+          "description": "Named pointing modes; the active one feeds the controller",
+          "items": {
+            "$ref": "#/$defs/FswMode"
+          },
+          "title": "Modes",
+          "type": "array",
+          "x-doc": "Named pointing modes, each with its own guidance; replaces ``guidance``."
+        },
+        "default_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Mode active at start; required with modes",
+          "title": "Default Mode",
+          "x-doc": "The mode active at start; required with ``modes``."
         },
         "estimator": {
           "anyOf": [
@@ -5874,6 +5961,64 @@
       "type": "object",
       "x-summary": "Pause the run until the instructor resumes it: ``kind = \"pause\"``."
     },
+    "PointingAction": {
+      "additionalProperties": false,
+      "description": "Send ``FCS_SET_POINTING`` for a mode by name: ``kind = \"pointing\"``.\n\nAttributes:\n    vehicle: Spacecraft name.\n    mode: A name from the vehicle's ``[[spacecraft.fsw.modes]]``.\n    params: Every runtime parameter of the mode, e.g. ``{ sigma_R0N = [0.1, 0, 0] }``;\n        omit to keep the mode's current parameters.",
+      "properties": {
+        "kind": {
+          "const": "pointing",
+          "default": "pointing",
+          "title": "Kind",
+          "type": "string"
+        },
+        "vehicle": {
+          "title": "Vehicle",
+          "type": "string",
+          "x-doc": "Spacecraft name."
+        },
+        "mode": {
+          "title": "Mode",
+          "type": "string",
+          "x-doc": "A name from the vehicle's ``[[spacecraft.fsw.modes]]``."
+        },
+        "params": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "number"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Params",
+          "x-doc": "Every runtime parameter of the mode, e.g. ``{ sigma_R0N = [0.1, 0, 0] }``; omit to keep the mode's current parameters."
+        }
+      },
+      "required": [
+        "vehicle",
+        "mode"
+      ],
+      "title": "PointingAction",
+      "type": "object",
+      "x-summary": "Send ``FCS_SET_POINTING`` for a mode by name: ``kind = \"pointing\"``."
+    },
     "ScenarioEvent": {
       "additionalProperties": false,
       "description": "One ``[[events]]`` entry: when it fires and what it does.\n\nAttributes:\n    id: Name an objective uses to refer to this event.\n    at: Simulated seconds from the start of the run.\n    when: Condition that fires it instead of a time.\n    action: The run-control command it applies.",
@@ -5927,6 +6072,7 @@
               "note": "#/$defs/NoteAction",
               "pace": "#/$defs/PaceAction",
               "pause": "#/$defs/PauseAction",
+              "pointing": "#/$defs/PointingAction",
               "uplink": "#/$defs/UplinkAction"
             },
             "propertyName": "kind"
@@ -5948,6 +6094,9 @@
               "$ref": "#/$defs/UplinkAction"
             },
             {
+              "$ref": "#/$defs/PointingAction"
+            },
+            {
               "$ref": "#/$defs/PauseAction"
             },
             {
@@ -5967,7 +6116,7 @@
     },
     "UplinkAction": {
       "additionalProperties": false,
-      "description": "Send a ground command with no arguments through the space link: ``kind = \"uplink\"``.\n\nAttributes:\n    vehicle: Spacecraft name.\n    packet: Command packet name from the mission EDS, e.g. ``FCS_CMD``.\n    fc: Function code, e.g. 1 for FCS ENABLE.",
+      "description": "Send a ground command through the space link: ``kind = \"uplink\"``.\n\nAttributes:\n    vehicle: Spacecraft name.\n    packet: Command packet name from the mission EDS, e.g. ``FCS_CMD``.\n    fc: Function code, e.g. 1 for FCS ENABLE.\n    args: Payload fields by EDS name, e.g. ``{ ControlMode = 1, Mode = \"DISABLE\" }``; a\n        list fills an array field. Unnamed fields are zero.",
       "properties": {
         "kind": {
           "const": "uplink",
@@ -5992,6 +6141,38 @@
           "title": "Fc",
           "type": "integer",
           "x-doc": "Function code, e.g. 1 for FCS ENABLE."
+        },
+        "args": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "number"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Args",
+          "x-doc": "Payload fields by EDS name, e.g. ``{ ControlMode = 1, Mode = \"DISABLE\" }``; a list fills an array field. Unnamed fields are zero."
         }
       },
       "required": [
@@ -6000,7 +6181,7 @@
       ],
       "title": "UplinkAction",
       "type": "object",
-      "x-summary": "Send a ground command with no arguments through the space link: ``kind = \"uplink\"``."
+      "x-summary": "Send a ground command through the space link: ``kind = \"uplink\"``."
     },
     "CommandsObjective": {
       "additionalProperties": false,
@@ -6205,6 +6386,7 @@
         "quantity": {
           "enum": [
             "attitude_error_deg",
+            "pointing_error_deg",
             "rate_dps",
             "battery_percent",
             "wheel_speed_rads",
@@ -6355,6 +6537,7 @@
         "quantity": {
           "enum": [
             "attitude_error_deg",
+            "pointing_error_deg",
             "rate_dps",
             "battery_percent",
             "wheel_speed_rads",
@@ -6469,6 +6652,7 @@
         "quantity": {
           "enum": [
             "attitude_error_deg",
+            "pointing_error_deg",
             "rate_dps",
             "battery_percent",
             "wheel_speed_rads",
@@ -6696,6 +6880,14 @@
         "$ref": "#/$defs/ModuleConfig"
       },
       "title": "Modules",
+      "type": "array"
+    },
+    "external_sections": {
+      "description": "Top-level sections another tool owns; bskforge skips them",
+      "items": {
+        "type": "string"
+      },
+      "title": "External Sections",
       "type": "array"
     },
     "events": {

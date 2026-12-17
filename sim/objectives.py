@@ -32,10 +32,16 @@ SECTION = "objectives"
 
 #: What a quantity objective measures, from the flight record's samples.
 Quantity = Literal[
-    "attitude_error_deg", "rate_dps", "battery_percent", "wheel_speed_rads", "fuel_used_kg"
+    "attitude_error_deg",
+    "pointing_error_deg",
+    "rate_dps",
+    "battery_percent",
+    "wheel_speed_rads",
+    "fuel_used_kg",
 ]
 UNITS: dict[str, str] = {
     "attitude_error_deg": "deg",
+    "pointing_error_deg": "deg",
     "rate_dps": "deg/s",
     "battery_percent": "%",
     "wheel_speed_rads": "rad/s",

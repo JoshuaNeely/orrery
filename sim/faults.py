@@ -73,7 +73,7 @@ FAIL_FRICTION_NM = 0.02
 
 _APP = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
 #: Command kinds a scenario ``[[events]]`` action or an instructor may send.
-KINDS = ("fault", "clear", "link", "note", "uplink", "pause", "resume", "pace")
+KINDS = ("fault", "clear", "link", "note", "uplink", "pointing", "pause", "resume", "pace")
 
 
 @dataclass(frozen=True)
@@ -280,8 +280,28 @@ def check_note(command: Mapping[str, Any]) -> dict[str, Any]:
     return {"kind": "note", "text": text.strip()}
 
 
+def _arguments(what: str, raw: object) -> dict[str, Any]:
+    """Check named command arguments: a number, a state name, or a list of numbers each."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{what} is a table of named values, not {raw!r}")
+    out: dict[str, Any] = {}
+    for name, value in raw.items():
+        if not isinstance(name, str) or not re.match(r"^[A-Za-z][A-Za-z0-9_]*$", name):
+            raise ValueError(f"{what}: {name!r} is not a field name")
+        items = value if isinstance(value, list) else [value]
+        for item in items:
+            ok = isinstance(item, str) and not isinstance(value, list)
+            ok = ok or (isinstance(item, int | float) and not isinstance(item, bool))
+            if not ok or (isinstance(item, float) and not math.isfinite(item)):
+                raise ValueError(f"{what}: {name} needs a number, a state name or numbers")
+        out[name] = list(value) if isinstance(value, list) else value
+    return out
+
+
 def check_uplink(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
-    """Return an ``uplink`` command (a ground command with no arguments) in canonical form."""
+    """Return an ``uplink`` command (a ground command and its payload fields) in canonical form."""
     vehicle = _vehicle(command, found)
     packet = command.get("packet")
     if not isinstance(packet, str) or not re.match(r"^[A-Z][A-Z0-9_]*$", packet):
@@ -289,7 +309,20 @@ def check_uplink(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]
     fc = command.get("fc", 0)
     if isinstance(fc, bool) or not isinstance(fc, int) or not 0 <= fc <= 127:
         raise ValueError(f"uplink function code is an integer in [0, 127], not {fc!r}")
-    return {"kind": "uplink", "vehicle": vehicle, "packet": packet, "fc": fc}
+    out = {"kind": "uplink", "vehicle": vehicle, "packet": packet, "fc": fc}
+    args = _arguments("uplink args", command.get("args"))
+    return {**out, "args": args} if args else out
+
+
+def check_pointing(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
+    """Return a ``pointing`` command (SET_POINTING by mode name) in canonical form."""
+    vehicle = _vehicle(command, found)
+    mode = command.get("mode")
+    if not isinstance(mode, str) or not re.match(r"^[a-z][a-z0-9_]*$", mode):
+        raise ValueError(f"pointing needs a mode name such as inertial_hold, not {mode!r}")
+    out = {"kind": "pointing", "vehicle": vehicle, "mode": mode}
+    params = _arguments("pointing params", command.get("params"))
+    return {**out, "params": params} if params else out
 
 
 def check_command(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
@@ -305,6 +338,8 @@ def check_command(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any
         return check_note(command)
     if kind == "uplink":
         return check_uplink(command, found)
+    if kind == "pointing":
+        return check_pointing(command, found)
     if kind in ("pause", "resume", "pace"):
         return dict(command)
     raise ValueError(f"unknown command kind {kind!r}; known: {', '.join(KINDS)}")

@@ -363,7 +363,7 @@ def test_a_record_without_a_scenario_reports_why(tmp_path: Path) -> None:
 
 
 def test_the_sample_recorder_writes_rows_the_grader_reads(tmp_path: Path) -> None:
-    """Each tick appends a row with truth and the FCS mode."""
+    """Each tick appends a row with truth, the FCS mode and the pointing mode and error."""
     truth = SimpleNamespace(omega_bn_b=(0.01, 0.0, 0.0), sigma_bn=(0.0, 0.1, 0.0))
     body = SimpleNamespace(
         name="chief",
@@ -371,6 +371,9 @@ def test_the_sample_recorder_writes_rows_the_grader_reads(tmp_path: Path) -> Non
         wheel_speeds=np.array([1.0, -3.0, 2.0]),
         fuel_remaining_kg=lambda: None,
         battery_fraction=lambda: 0.5,
+        has_sim_guidance=True,
+        tracking_error=lambda: (2.5, 0.1, True),
+        pointing_mode="nadir",
     )
     path = tmp_path / "samples.jsonl"
     recorder = SampleRecorder(path, [body], lambda: [1], 100.0)  # ty: ignore[invalid-argument-type]
@@ -381,6 +384,7 @@ def test_the_sample_recorder_writes_rows_the_grader_reads(tmp_path: Path) -> Non
     assert row["t"] == 101.0
     assert row["chief"]["wheel_rads"] == 3.0 and row["chief"]["fcs_mode"] == 1
     assert row["chief"]["battery"] == 0.5 and row["chief"]["fuel_kg"] is None
+    assert row["chief"]["pointing_mode"] == "nadir" and row["chief"]["pointing_error_deg"] == 2.5
 
 
 def _fin(condition: int, delivery: int = 0) -> bytes:
