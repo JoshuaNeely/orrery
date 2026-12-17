@@ -48,6 +48,8 @@ KERNELS_BODIES = {
     "thermal_probe.toml": ["earth", "moon", "sun"],
     "pair_ops.toml": ["earth", "moon", "sun"],
     "sat_train.toml": ["earth", "moon", "sun"],
+    "lesson_detumble.toml": ["earth", "sun"],
+    "momentum_unload.toml": ["earth", "sun"],
 }
 
 

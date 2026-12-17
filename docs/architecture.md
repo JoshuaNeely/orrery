@@ -72,10 +72,11 @@ A new workspace per run is what empties the onboard store between flights.
 
 ### Tuning FCS with tables
 
-FCS reads its configuration from two cFE tables: `FCS.Gains` (`Kp`) and
+FCS reads its configuration from three cFE tables: `FCS.Gains` (`Kp`),
 `FCS.Limits` (`WheelLimit`, `SensorStallBeats`, `OnboardMaxAge`,
 `BurnMaxForceN`, `BurnMaxDurationS`, and the slew bounds `SlewDoneDeg`,
-`SlewDoneRateDps`, `SlewTimeoutS`, `SlewRearmDeg`). Each build carries default images computed
+`SlewDoneRateDps`, `SlewTimeoutS`, `SlewRearmDeg`) and `FCS.Momentum` (see
+Momentum management). Each build carries default images computed
 from the scenario (`python -m sim.fsw_tables defaults --scenario S --vehicle V`
 prints them), and they are inputs to the provenance stamp. To change a value in
 flight:
@@ -124,6 +125,42 @@ holds until the attitude error passes `SlewDoneDeg + SlewRearmDeg` or a new
 mode is in force, so drift across the tolerance reports it once. `FCS_HK_TLM`
 carries `POINTING_MODE`, `POINTING_STATE` and the accepted and refused counts.
 
+### Momentum management
+
+A vehicle with an `mtb` effector carries up to `BSK_LINK_MAX_TORQUERS` magnetorquer
+rods (six). The world writes the rods' command every tick from whoever owns them: a
+Basilisk law the scenario declares (`[spacecraft.fsw.momentum_management]`
+`mtbMomentumManagementSimple`, or a `dipoleMapping` allocation) or FCS's
+`BSK_LINK_DIPOLE_COMMAND_TLM` for that tick, zero without one. Each rod is then
+faulted (`fail`, `stuck`) and clamped to its `max_dipole`;
+`BSK_LINK_TORQUER_STATE_TLM` reports the applied dipoles, the clamped and faulted
+rods and the owner. `FCS_SET_CONTROL_MODE` control mode 3 (`MOMENTUM`) hands the
+rods over like the wheels and nozzles. Thruster momentum dumping
+(`thrMomentumDumping`) is refused: the nozzles belong to FCS burns and
+station-keeping.
+
+FCS runs two laws on the rods, both from the magnetometer reading in the onboard
+state, with the rod steering and the wheel and magnetometer geometry generated into
+`orrery_tables.h`:
+
+- `DETUMBLE` (`FCS_CMD DetumbleCmd`): B-dot, dipole = `-BdotGain · dB/dt`, scaled
+  down together so no rod exceeds its rating. Entering it hands the wheels (and
+  rods flown by a Basilisk law) to the ground, so the wheels hold zero torque.
+  Once the gyro rate stays under `DetumbleExitRateDps` for `DetumbleExitFrames`
+  frames FCS enters SAFE, which returns the wheels to `sun_safe` where declared.
+- Wheel unloading (`UnloadStartCmd`, `UnloadStopCmd`): dipole
+  `m = B × τ / |B|²` with `τ = -UnloadGain · (h - UnloadTargetNms)`, where `h` is
+  the wheel momentum from the wheel speeds; onboard control holds the attitude
+  while the wheels shed momentum. It stops within `UnloadStopNms` of the target.
+  FCS refuses to start while `UnloadEnable` is 0 or in DETUMBLE.
+
+`FCS.Momentum` holds the gains and thresholds. The build's defaults saturate the
+weakest rod at a field rate of 30 µT at 1 deg/s and stop unloading within a tenth
+of one wheel's momentum capacity. `FCS_HK_TLM` carries `BODY_RATE_DPS`,
+`WHEEL_MOMENTUM_NMS`, `UNLOAD_STATE`, the last `DIPOLE_CMD` and the entry and
+unload counts; the `detumble` and `momentum_unload` procedures drive both laws
+from COSMOS.
+
 ### Fault protection
 
 FCS keeps only the checks that must act on the frame that shows the fault: the
@@ -132,16 +169,21 @@ which counts housekeeping beats without a sensor frame. Every other check is an
 LC rule. A scenario's `[fault_protection.<vehicle>]` table turns the rules in
 `registry/fault_protection.toml` on for that vehicle and may override a rule's
 `threshold`, `persistence` or `enabled`; the defaults are wheel overspeed,
-pointing not converging, sensor stale, and command loss (off). Such a vehicle
-also runs NASA LC: its watchpoint and actionpoint tables and SC's four RTSs are
-generated into `orrery_tables.h` and covered by the provenance stamp.
+pointing not converging, sensor stale, and command loss, high body rate and high
+wheel momentum (the last three off). Such a vehicle also runs NASA LC: its
+watchpoint and actionpoint tables and SC's six RTSs are generated into
+`orrery_tables.h` and covered by the provenance stamp.
 
 Each frame FCS publishes `FCS_MON_TLM` and asks LC to sample every actionpoint
 against it. A failing actionpoint starts RTS 3 (RTS 4 for command loss), which
-sends `FCS_CMD SafeCmd`. RTS 1 (power-on) and RTS 2 (processor reset) enable
-RTS 3 and 4 and set LC active. SAFE stops FCS torque; on a vehicle with a
-`sun_safe` mode and onboard control it also hands the wheels to the controller
-in `sun_safe`, and FCS's startup event says which of the two SAFE does. The
+sends `FCS_CMD SafeCmd`; `high_rate` starts RTS 5 (`DetumbleCmd`) and
+`momentum_high` RTS 6 (`UnloadStartCmd`). RTS 1 (power-on) and RTS 2 (processor
+reset) enable RTS 3 to 6 and set LC active. `momentum_high` watches the wheel
+momentum against half of one wheel's capacity while unloading could start, and
+FCS re-arms it whenever unloading ends, so it fires once per unload. SAFE stops
+FCS torque; on a vehicle with a `sun_safe` mode and onboard control it also
+hands the wheels to the controller in `sun_safe`, and FCS's startup event says
+which of the two SAFE does. The
 ground ends SAFE with `FCS_SET_POINTING` (SAFE becomes DISABLED and onboard
 control keeps the wheels) or, without a safe mode, `EnableCmd`; a fired
 actionpoint is PASSIVE until the ground re-arms it.
@@ -281,8 +323,10 @@ The same generation writes each vehicle's Script Runner procedures into
 AOS: resyncs the ground command count, proves a NOOP, lists out-of-limits items)
 `fcs_table_load` (builds, uploads, loads, validates and activates an FCS table;
 `FCS_TABLE` and `FCS_TABLE_VALUES` in the script environment pick the table and
-fields) and `set_pointing` (sends a mode by name; `POINTING_MODE`,
-`POINTING_PARAMS` and `POINTING_WAIT_S` in the environment). `safe_mode_entry`
+fields), `set_pointing` (sends a mode by name; `POINTING_MODE`,
+`POINTING_PARAMS` and `POINTING_WAIT_S` in the environment), `detumble` (enters
+DETUMBLE and waits for SAFE) and `momentum_unload` (starts an unload and waits
+for it to complete; `UNLOAD_STOP=1` stops one). `safe_mode_entry`
 sends `SafeCmd`; `safe_mode_recovery` ends SAFE and re-arms every fired
 actionpoint whose condition has cleared. `lc_control` shows, enables or disables
 actionpoints (`LC_ACTION`, `LC_RULE`) or resets LC's counters. `python -m sim.run_procedure SAT_CHIEF contact_pass` runs one without

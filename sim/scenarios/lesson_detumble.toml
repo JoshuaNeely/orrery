@@ -1,0 +1,225 @@
+# lesson_detumble: the spacecraft leaves separation tumbling at 5 deg/s. Its wheels
+# are too small to absorb the tumble, so fault protection's high_rate rule starts RTS 5,
+# which commands FCS DETUMBLE: B-dot on the magnetorquers from the magnetometer, the
+# wheels at zero torque. FCS ends DETUMBLE in SAFE once the body rate stays under
+# FCS.Momentum DetumbleExitRateDps, and onboard control points the array at the Sun.
+# The trainee follows it on FCS_HK_TLM (MODE, BODY_RATE_DPS, DIPOLE_CMD) and
+# BSK_LINK_TORQUER_STATE_TLM, and may run the detumble procedure by hand.
+#
+#   uv run python -m control run lesson_detumble
+
+# [[events]], [[objectives]] and [fault_protection] belong to orrery; bskforge skips them.
+external_sections = ["events", "objectives", "fault_protection"]
+
+[simulation]
+name = "lesson: detumble on magnetorquers"
+duration = 1500.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+epoch = "2026-09-22 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[world.sun]
+position = [-1.501336e11, 3.251692e9, 1.410326e9]
+
+[environment]
+
+[environment.magnetic_field]
+type = "centered_dipole"
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+
+# A 12 kg smallsat.
+[spacecraft.hub]
+mass = 12.0
+
+[spacecraft.hub.inertia]
+ixx = 0.25
+iyy = 0.20
+izz = 0.15
+
+# 500 km, inclined 51.6 deg.
+[spacecraft.orbit]
+type = "rv"
+
+[spacecraft.orbit.rv]
+position = [6.878e6, 0.0, 0.0]
+velocity = [0.0, 4731.6, 5972.2]
+
+# About 5 deg/s off the separation springs.
+[spacecraft.attitude.initial]
+sigma_BN = [0.2, -0.1, 0.3]
+omega_BN_B = [0.06, -0.04, 0.05]
+
+# --- actuators: three small wheels and three magnetorquer rods -----------------
+# One wheel holds Js * max_speed = 2e-5 * 400 = 0.008 N m s, half the tumble's
+# 0.015 N m s about X: the wheels cannot stop it, the magnetorquers can.
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 2.0e-5
+
+[[spacecraft.effectors.wheels]]
+direction_B = [1.0, 0.0, 0.0]
+max_speed = 400.0
+max_torque = 2.0e-4
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 1.0, 0.0]
+max_speed = 400.0
+max_torque = 2.0e-4
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.0, 1.0]
+max_speed = 400.0
+max_torque = 2.0e-4
+jitter_model = "none"
+
+[[spacecraft.effectors]]
+type = "mtb"
+
+[[spacecraft.effectors.bars]]
+name = "mtb_x"
+direction_B = [1.0, 0.0, 0.0]
+max_dipole = 1.0
+
+[[spacecraft.effectors.bars]]
+name = "mtb_y"
+direction_B = [0.0, 1.0, 0.0]
+max_dipole = 1.0
+
+[[spacecraft.effectors.bars]]
+name = "mtb_z"
+direction_B = [0.0, 0.0, 1.0]
+max_dipole = 1.0
+
+# --- sensors -----------------------------------------------------------------
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css1"
+boresight_B = [1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css2"
+boresight_B = [-1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "magnetometer"
+name = "mag"
+noise_sigma = 1.0e-8
+
+# --- onboard pointing ------------------------------------------------------------
+# sun_safe points +X (the array) at the Sun. A declared controller starts in charge of
+# the wheels; DETUMBLE hands them to the ground, SAFE hands them back.
+
+[spacecraft.fsw]
+default_mode = "sun_safe"
+
+[[spacecraft.fsw.modes]]
+name = "sun_safe"
+
+[spacecraft.fsw.modes.guidance]
+type = "sunSafePoint"
+sun_axis_B = [1.0, 0.0, 0.0]
+
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 0.004
+p = 0.03
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- fault protection ------------------------------------------------------------
+# high_rate: body rate over 3 deg/s for 10 frames outside DETUMBLE starts RTS 5.
+
+[fault_protection.chief.high_rate]
+enabled = true
+
+# --- timeline --------------------------------------------------------------------
+
+[[events]]
+id = "separation"
+at = 0.0
+
+[events.action]
+kind = "note"
+text = "separation: tumbling at 5 deg/s"
+
+[[events]]
+
+[events.when]
+vehicle = "chief"
+field = "rate_dps"
+op = "<"
+value = 0.5
+
+[events.action]
+kind = "note"
+text = "body rate below 0.5 deg/s"
+
+# --- objectives ----------------------------------------------------------------
+
+[[objectives]]
+id = "detumble"
+description = "Body rate under 0.5 deg/s within 900 s of separation"
+kind = "recover"
+quantity = "rate_dps"
+below = 0.5
+within_s = 900.0
+after_event = "separation"
+required = true
+
+[[objectives]]
+id = "sun-safe"
+description = "Then onboard control holds the array within 10 deg of the Sun for 120 s"
+kind = "hold"
+quantity = "pointing_error_deg"
+in_mode = "sun_safe"
+below = 10.0
+for_s = 120.0
+required = true
+
+[[objectives]]
+id = "one-safe-entry"
+description = "FCS enters SAFE once, when DETUMBLE completes"
+kind = "safe_mode"
+at_most = 1

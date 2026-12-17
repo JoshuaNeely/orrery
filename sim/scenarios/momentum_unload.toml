@@ -1,0 +1,200 @@
+# momentum_unload: gravity gradient loads the wheels during an inertial hold, and fcs
+# unloads them through the magnetorquers. Onboard control flies the wheels from t=0;
+# the momentum_high fault-protection rule starts RTS 6, which commands FCS UNLOAD_START,
+# and fcs stops once the wheel momentum is within FCS.Momentum UnloadStopNms of the
+# target, then re-arms the rule. The objectives grade the wheels staying under the
+# yellow limit (0.80 of the rated speed).
+#
+#   uv run python -m control run momentum_unload
+
+# [[events]], [[objectives]] and [fault_protection] belong to orrery; bskforge skips them.
+external_sections = ["events", "objectives", "fault_protection"]
+
+[simulation]
+name = "momentum management: magnetic wheel unloading"
+duration = 6000.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+epoch = "2026-09-22 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[world.sun]
+position = [-1.501336e11, 3.251692e9, 1.410326e9]
+
+[environment]
+
+[environment.magnetic_field]
+type = "centered_dipole"
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+
+[spacecraft.hub]
+mass = 300.0
+
+# A long, thin bus: a large inertia difference for gravity gradient to act on.
+[spacecraft.hub.inertia]
+ixx = 1400.0
+iyy = 300.0
+izz = 1200.0
+
+# 400 km, inclined 51.6 deg.
+[spacecraft.orbit]
+type = "rv"
+
+[spacecraft.orbit.rv]
+position = [6.778e6, 0.0, 0.0]
+velocity = [0.0, 4766.6, 6016.4]
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.1, 0.2, -0.1]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+[[spacecraft.disturbances]]
+type = "gravityGradient"
+
+# --- actuators: three orthogonal wheels and three magnetorquer rods -------------
+# One wheel holds Js * max_speed = 0.01 * 300 = 3 N m s.
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 0.01
+
+[[spacecraft.effectors.wheels]]
+direction_B = [1.0, 0.0, 0.0]
+max_speed = 300.0
+max_torque = 0.2
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 1.0, 0.0]
+max_speed = 300.0
+max_torque = 0.2
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.0, 1.0]
+max_speed = 300.0
+max_torque = 0.2
+jitter_model = "none"
+
+[[spacecraft.effectors]]
+type = "mtb"
+
+[[spacecraft.effectors.bars]]
+name = "mtb_x"
+direction_B = [1.0, 0.0, 0.0]
+max_dipole = 100.0
+
+[[spacecraft.effectors.bars]]
+name = "mtb_y"
+direction_B = [0.0, 1.0, 0.0]
+max_dipole = 100.0
+
+[[spacecraft.effectors.bars]]
+name = "mtb_z"
+direction_B = [0.0, 0.0, 1.0]
+max_dipole = 100.0
+
+# --- sensors -----------------------------------------------------------------
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "starTracker"
+name = "st"
+sigma_SB = [0.0, 0.0, 0.0]
+white_noise = 1.0e-4
+
+[[spacecraft.sensors]]
+type = "magnetometer"
+name = "mag"
+noise_sigma = 1.0e-8
+
+# --- onboard pointing ------------------------------------------------------------
+
+[spacecraft.fsw]
+default_mode = "inertial_hold"
+
+[[spacecraft.fsw.modes]]
+name = "inertial_hold"
+
+[spacecraft.fsw.modes.guidance]
+type = "inertial3D"
+sigma_R0N = [0.1, 0.2, -0.1]
+
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 20.0
+p = 80.0
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- fault protection ------------------------------------------------------------
+# momentum_high fires at half of one wheel's capacity, 1.5 N m s.
+
+[fault_protection.chief.momentum_high]
+enabled = true
+
+# --- timeline --------------------------------------------------------------------
+
+[[events]]
+id = "hold"
+at = 0.0
+
+[events.action]
+kind = "note"
+text = "inertial hold under gravity gradient; momentum_high unloads the wheels"
+
+# --- objectives ----------------------------------------------------------------
+
+[[objectives]]
+id = "wheels-green"
+description = "Every wheel stays under the yellow limit, 0.80 x 300 rad/s"
+kind = "limit"
+quantity = "wheel_speed_rads"
+at_most = 240.0
+required = true
+
+[[objectives]]
+id = "hold"
+description = "Onboard control holds the attitude within 1 deg throughout"
+kind = "limit"
+quantity = "pointing_error_deg"
+at_most = 1.0
+from_s = 60.0
+
+[[objectives]]
+id = "no-safe-mode"
+description = "FCS never trips to safe mode"
+kind = "safe_mode"
+at_most = 0
+required = true
