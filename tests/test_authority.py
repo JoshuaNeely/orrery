@@ -466,7 +466,7 @@ def test_the_log_frame_ships_the_check_books(tmp_path: Path) -> None:
     An absent effector reports owner 0 and its requests count under RefusedNoEffector.
     """
     context = zmq.Context.instance()
-    assert len(bytes(entry("BSK_LINK/AuthorityState")())) == 88, "the log frame resized"
+    assert len(bytes(entry("BSK_LINK/AuthorityState")())) == 120, "the log frame resized"
     world = fz.ForgeFleet(_written(PAIR_OPS, tmp_path, "log.toml"), lockstep=False)
     world.attach_links([fz.bind_link(**_ipc(tmp_path, i)) for i in range(2)])
     subs = [_subscribe(context, tmp_path, i) for i in range(2)]

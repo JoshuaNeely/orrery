@@ -26,10 +26,12 @@ from sim.eds_link import (
     BurnCommand,
     CamConfig,
     ControlModeCommand,
+    DipoleCommand,
     PointingCommand,
     StepAck,
     decode_burn_command,
     decode_cam_config,
+    decode_dipole_command,
     decode_mode_command,
     decode_pointing_command,
     decode_step_ack,
@@ -46,13 +48,14 @@ from sim.run_control import Refused, RunControl
 TOPIC_SENSOR = b"SENSOR"
 TOPIC_ACK = b"ACK"
 TOPIC_CMD = b"CMD"
-# CAM, BURN, MODE and POINT arrive on the cmd socket and are applied on report without
-# releasing the barrier. BURN applies for one tick only, so a lost frame shortens
-# a burn instead of extending it; MODE and POINT are never re-sent.
+# CAM, BURN, MODE, POINT and DIPOLE arrive on the cmd socket and are applied on report
+# without releasing the barrier. BURN and DIPOLE apply for one tick only, so a lost frame
+# shortens a burn or a torquer pulse instead of extending it; MODE and POINT are never re-sent.
 TOPIC_CAM = b"CAM"
 TOPIC_BURN = b"BURN"
 TOPIC_CONTROL_MODE = b"MODE"
 TOPIC_POINTING = b"POINT"
+TOPIC_DIPOLE = b"DIPOLE"
 TOPIC_TRUTH = b"TRUTH"
 # Ground-station access truth, on the truth socket; the gateway maps TRUTH=1, TRUTH_CONTACT=2.
 TOPIC_TRUTH_CONTACT = b"TRUTH_CONTACT"
@@ -217,6 +220,7 @@ class LockstepChannel:
     burn_sink: Callable[[BurnCommand], None] | None = None
     mode_sink: Callable[[ControlModeCommand], str] | None = None
     pointing_sink: Callable[[PointingCommand], str] | None = None
+    dipole_sink: Callable[[DipoleCommand], None] | None = None
     # Takes the newest link emulator state received before a tick, at the start of that tick.
     link_state_sink: Callable[[bytes], None] | None = None
     sockets: dict[str, zmq.Socket] = field(default_factory=dict)
@@ -229,6 +233,7 @@ class LockstepChannel:
     burn_frames: int = 0  # burn frames received
     mode_frames: int = 0  # control-mode frames received
     pointing_frames: int = 0  # pointing-mode frames received
+    dipole_frames: int = 0  # magnetorquer dipole frames received
     fcs_mode: int | None = None  # FCS mode in the last step ack for the current frame
     rate_history: list[tuple[float, float]] = field(default_factory=list)
     torque_history: list[tuple[float, np.ndarray]] = field(default_factory=list)
@@ -273,6 +278,7 @@ class LockstepDriver:
         burn_sink: Callable[[BurnCommand], None] | None = None,
         mode_sink: Callable[[ControlModeCommand], str] | None = None,
         pointing_sink: Callable[[PointingCommand], str] | None = None,
+        dipole_sink: Callable[[DipoleCommand], None] | None = None,
         link_state_sink: Callable[[bytes], None] | None = None,
         truth_contact_provider: Callable[[], bytes] | None = None,
         time_origin_s: float = 0.0,
@@ -311,6 +317,7 @@ class LockstepDriver:
                     burn_sink=burn_sink,
                     mode_sink=mode_sink,
                     pointing_sink=pointing_sink,
+                    dipole_sink=dipole_sink,
                     link_state_sink=link_state_sink,
                     truth_contact_provider=truth_contact_provider,
                 )
@@ -652,6 +659,12 @@ class LockstepDriver:
                     ch.pointing_frames += 1
                     if ch.pointing_sink is not None:
                         ch.pointing_sink(request)
+                    continue
+                if topic == TOPIC_DIPOLE:
+                    dipoles = decode_dipole_command(body)
+                    ch.dipole_frames += 1
+                    if ch.dipole_sink is not None:
+                        ch.dipole_sink(dipoles)
                     continue
                 if topic == TOPIC_CMD:
                     cmd = decode_torque_command(body)

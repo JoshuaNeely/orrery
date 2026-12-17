@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -18,6 +19,7 @@ from codegen.eds_sources import CFS
 from sim import detumble_scenario as dz
 from sim import forge_scenario as fz
 from sim.eds_link import available, decode_onboard_state, encode_step_ack, encode_torque_command
+from sim.forge_scenario.world import _reject_fsw
 
 pytestmark = [
     pytest.mark.skipif(not CFS.is_dir(), reason="cFS is not fetched: run scripts/fetch_cfs.sh"),
@@ -95,13 +97,14 @@ def test_bskforge_fsw_stack_is_rejected(tmp_path: Path) -> None:
         fz.ForgeScenario(path)
 
 
-def test_an_unnamed_fsw_section_is_rejected_by_name(tmp_path: Path) -> None:
-    """An FSW section outside orrery's allow-list is refused by name."""
-    path = _write(
-        tmp_path, _SIM_CONTROLLER_TOML + '[spacecraft.fsw.desaturation]\ntype = "rwNullSpace"\n'
+def test_thruster_momentum_dumping_is_refused_by_name(tmp_path: Path) -> None:
+    """Momentum management on the thrusters is refused: fcs burns own the nozzles."""
+    fsw = SimpleNamespace(
+        model_fields_set={"control", "momentum_management"},
+        momentum_management=SimpleNamespace(type="thrMomentumDumping"),
     )
-    with pytest.raises(fz.ForgeError, match=r"\[spacecraft\.fsw\.desaturation\]"):
-        fz.ForgeScenario(path)
+    with pytest.raises(fz.ForgeError, match=r"thrMomentumDumping"):
+        _reject_fsw(SimpleNamespace(name="sc1", fsw=fsw), tmp_path / "scenario.toml")
 
 
 _SIM_CONTROLLER_TOML = (

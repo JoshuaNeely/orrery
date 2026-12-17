@@ -13,6 +13,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from sim.parts import max_torquers
+
 REPO = Path(__file__).resolve().parents[1]
 # Same variable edslink/build.sh writes to, so the binding matches this interpreter.
 DIST = Path(os.environ.get("EDSLINK_DIST") or REPO / "edslink" / "dist")
@@ -24,6 +26,7 @@ __all__ = [
     "BurnCommand",
     "ContactState",
     "ControlModeCommand",
+    "DipoleCommand",
     "DownlinkState",
     "EquipmentManifest",
     "HingeState",
@@ -39,6 +42,7 @@ __all__ = [
     "available",
     "decode_burn_command",
     "decode_contact_state",
+    "decode_dipole_command",
     "decode_downlink_state",
     "decode_equipment_manifest",
     "decode_hinge_state",
@@ -54,6 +58,7 @@ __all__ = [
     "decode_transponder_state",
     "encode_burn_command",
     "encode_container",
+    "encode_dipole_command",
     "encode_equipment_manifest",
     "encode_mode_command",
     "encode_pointing_command",
@@ -713,6 +718,42 @@ def encode_mode_command(sim_time_s: float, frame: int, mode: int, owner: int) ->
     obj["Frame"] = frame
     obj["ControlMode"] = mode
     obj["Owner"] = owner
+    return lib.PackedObject(obj)
+
+
+@dataclass(frozen=True)
+class DipoleCommand:
+    """A decoded ``BSK_LINK/DipoleCommand`` frame: one tick of magnetorquer dipoles [A m^2]."""
+
+    sim_time_s: float
+    frame: int
+    dipoles: tuple[float, ...]
+
+
+def decode_dipole_command(payload: bytes) -> DipoleCommand:
+    """Decode the body of a ``BSK_LINK/DipoleCommand`` frame; ``dipoles`` holds RodCount values."""
+    lib = _lib()
+    obj = entry("BSK_LINK/DipoleCommand")(lib.PackedObject(payload))
+    count = int(obj["RodCount"]())
+    slots = max_torquers()
+    if count > slots:
+        raise ValueError(f"DipoleCommand RodCount {count} exceeds {slots} slots")
+    return DipoleCommand(
+        sim_time_s=float(obj["SimTimeS"]()),
+        frame=int(obj["Frame"]()),
+        dipoles=tuple(float(obj["Dipoles"][i]()) for i in range(count)),
+    )
+
+
+def encode_dipole_command(sim_time_s: float, frame: int, dipoles: Sequence[float]) -> Any:  # noqa: ANN401 - stub-less C extension
+    """Build a packed ``BSK_LINK/DipoleCommand`` for tests; bsk_link sends the real ones."""
+    lib = _lib()
+    obj = entry("BSK_LINK/DipoleCommand")()
+    obj["SimTimeS"] = sim_time_s
+    obj["Frame"] = frame
+    obj["RodCount"] = len(dipoles)
+    for index, value in enumerate(dipoles):
+        obj["Dipoles"][index] = float(value)
     return lib.PackedObject(obj)
 
 

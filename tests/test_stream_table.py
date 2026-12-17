@@ -32,6 +32,7 @@ FLOWN_ORDER = [
     "downlink",
     "authority",
     "guidance",
+    "torquers",
 ]
 
 

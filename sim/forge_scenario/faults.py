@@ -3,6 +3,7 @@
 Basilisk's own fault states carry what they can: a stuck sun sensor or magnetometer, a
 degraded battery, a wheel's deadband, friction and torque limit. Bias, noise and dropout
 are applied where orrery reads a sensor, once per tick, so every frame of one tick agrees.
+A failed or stuck magnetorquer rod is applied where orrery writes the rod commands.
 Noise draws from a generator seeded by vehicle, component and fault, so a fault injected
 at the same tick gives the same run.
 """
@@ -149,6 +150,8 @@ class FaultMixin(VehicleBase):
             self._apply_battery(active)
         elif part.kind == "thruster" and self._burn_msg is None:
             raise ForgeError(f"{self.name}: no thruster effector for {part.name}")
+        elif part.kind == "torquer" and getattr(self, "_dipole_msg", None) is None:
+            raise ForgeError(f"{self.name}: no magnetorquers for {part.name}")
 
     def _apply_wheel(self, index: int, active: dict[str, dict[str, Any]]) -> None:
         """Set one wheel's deadband, friction and torque limit from its nominal and its faults."""

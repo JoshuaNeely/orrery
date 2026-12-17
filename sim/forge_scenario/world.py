@@ -43,8 +43,22 @@ from sim.viz_record import apply_recording
 #: Except ``estimator``, ``modes`` and ``default_mode``, each one commands an effector,
 #: which ``ForgeBody`` then leaves to that algorithm instead of the cFS command.
 SIM_FSW_SECTIONS = frozenset(
-    {"estimator", "guidance", "modes", "default_mode", "control", "allocation", "translation"}
+    {
+        "estimator",
+        "guidance",
+        "modes",
+        "default_mode",
+        "control",
+        "deadband",
+        "allocation",
+        "translation",
+        "momentum_management",
+        "desaturation",
+    }
 )
+#: Momentum management laws the simulation flies; the rest need an effector path orrery
+#: does not hand over.
+SIM_MOMENTUM_LAWS = frozenset({"mtbMomentumManagementSimple"})
 
 
 def _hill_error_m(station: Truth, other: Truth, hold_H: Iterable[float]) -> float:
@@ -72,6 +86,14 @@ def _reject_fsw(sc_cfg: Any, scenario_path: str | Path) -> None:  # noqa: ANN401
             "control law lives in cFS fcs_app, not in the simulator; a simulation that "
             "flies its own controller must name one of "
             f"{', '.join(sorted(SIM_FSW_SECTIONS))} - otherwise delete it"
+        )
+    law = sc_cfg.fsw.momentum_management
+    if law is not None and law.type not in SIM_MOMENTUM_LAWS:
+        raise ForgeError(
+            f"[spacecraft.fsw.momentum_management] {law.type} in {sc_cfg.name!r} "
+            f"({scenario_path}): it drives the thrusters, which fcs burns and station-keeping "
+            "hand over; use mtbMomentumManagementSimple on magnetorquers, or fcs wheel "
+            "unloading (FCS.Momentum)"
         )
 
 
@@ -250,6 +272,7 @@ class _ForgeWorld:
             "cam_sink": body.apply_cam_config if body.has_sim_cam else None,
             "burn_sink": body.apply_burn if body.has_thrusters else None,
             "pointing_sink": body.apply_pointing if body.has_sim_guidance else None,
+            "dipole_sink": body.apply_dipoles if body.has_torquers else None,
             "equipment_provider": equipment_provider(
                 body,
                 self._clock,

@@ -276,6 +276,11 @@ def max_wheels() -> int:
     return wire_sizes()["BSK_LINK_MAX_WHEELS"]
 
 
+def max_torquers() -> int:
+    """Magnetorquer slots in ``BSK_LINK/DipoleCommand`` and ``BSK_LINK/TorquerState``."""
+    return wire_sizes()["BSK_LINK_MAX_TORQUERS"]
+
+
 def mount_limits(parts: list[Part] | None = None) -> dict[str, int]:
     """Max mounts per vehicle for each registered type (1 unless ``instances`` says otherwise).
 

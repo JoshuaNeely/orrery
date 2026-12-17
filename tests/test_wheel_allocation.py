@@ -39,4 +39,4 @@ def test_a_planar_set_uses_the_pseudo_inverse() -> None:
 def test_the_wire_carries_a_pyramid_and_spares() -> None:
     """The registry's wheel slots hold at least a four-wheel pyramid."""
     assert max_wheels() >= 4
-    assert wire_sizes(load_registry()) == {"BSK_LINK_MAX_WHEELS": max_wheels()}
+    assert wire_sizes(load_registry())["BSK_LINK_MAX_WHEELS"] == max_wheels()

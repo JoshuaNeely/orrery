@@ -1,7 +1,8 @@
 """Instructor faults: what each spacecraft component can suffer, and the check on a command.
 
-A component is named as the scenario names it: sensors by their ``name``, wheels and
-thrusters by their ``name`` or ``rw1``/``thr1``… in declaration order, ``battery`` for
+A component is named as the scenario names it: sensors by their ``name``, wheels,
+thrusters and magnetorquer rods by their ``name`` or ``rw1``/``thr1``/``mtb1``… in
+declaration order, ``battery`` for
 ``[spacecraft.power]`` and ``fsw`` for the flight computer. Every run-control command an
 instructor or a scenario sends is checked here before the world applies it, so an
 unknown target is refused with the names that exist.
@@ -40,6 +41,7 @@ SENSOR_DEFAULT_NAMES = {
 FAULTS: dict[str, dict[str, str | None]] = {
     "wheel": {"fail": None, "friction": "N m", "torque_limit": "N m"},
     "thruster": {"stuck_on": None, "stuck_off": None},
+    "torquer": {"fail": None, "stuck": None},
     "imu": {"bias": "rad/s", "noise": "rad/s", "dropout": None},
     "star_tracker": {"bias": "rad", "noise": "rad", "dropout": None, "stuck": None},
     "css": {"bias": "cosine", "noise": "cosine", "dropout": None, "stuck": None},
@@ -63,6 +65,12 @@ FAULT_HELP = {
     "degrade": "scales the battery capacity; charge above it is lost",
     "app_kill": "deletes one cFS app; ground restarts it with ES START_APP",
     "reset": "processor reset: the core restarts and keeps its CDS and store",
+}
+
+#: Help text where a fault means something else on this kind of component.
+KIND_FAULT_HELP = {
+    ("torquer", "fail"): "the rod produces no dipole",
+    ("torquer", "stuck"): "the rod holds the dipole it applied when the fault started",
 }
 
 #: Apps whose loss stalls the lockstep barrier, which ends the run instead of the lesson.
@@ -101,7 +109,11 @@ class Component:
             "name": self.name,
             "kind": self.kind,
             "faults": [
-                {"fault": fault, "unit": unit, "help": FAULT_HELP[fault]}
+                {
+                    "fault": fault,
+                    "unit": unit,
+                    "help": KIND_FAULT_HELP.get((self.kind, fault), FAULT_HELP[fault]),
+                }
                 for fault, unit in FAULTS[self.kind].items()
             ],
         }
@@ -128,7 +140,7 @@ def vehicle_components(spacecraft: object) -> dict[str, Component]:
             )
         out[component.name] = component
 
-    wheels = thrusters = 0
+    wheels = thrusters = rods = 0
     for effector in _attr(spacecraft, "effectors", []) or []:
         kind = _attr(effector, "type")
         if kind == "reactionWheels":
@@ -140,6 +152,10 @@ def vehicle_components(spacecraft: object) -> dict[str, Component]:
                 thrusters += 1
                 name = _attr(device, "name") or f"thr{thrusters}"
                 add(Component(name, "thruster", thrusters - 1))
+        elif kind == "mtb":
+            for device in _attr(effector, "bars", []) or []:
+                rods += 1
+                add(Component(_attr(device, "name") or f"mtb{rods}", "torquer", rods - 1))
     counts: dict[str, int] = {}
     for sensor in _attr(spacecraft, "sensors", []) or []:
         kind = SENSOR_KINDS.get(str(_attr(sensor, "type")))

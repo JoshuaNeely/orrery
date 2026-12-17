@@ -17,11 +17,12 @@ from sim.forge_scenario.equipment import EQUIPMENT_HASH, EQUIPMENT_ROWS
 from sim.forge_scenario.faults import FaultMixin
 from sim.forge_scenario.frames import FrameMixin
 from sim.forge_scenario.guidance import GuidanceMixin
+from sim.forge_scenario.torquers import TorquerMixin
 from sim.lockstep import Truth
 from sim.parts import declared_id_masks, declared_mask, declared_types_mask, mount_rule_violations
 
 
-class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, GuidanceMixin, FrameMixin):
+class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, TorquerMixin, GuidanceMixin, FrameMixin):
     """One bskforge-built vehicle: commands in, sensor frames and truth out.
 
     A fleet builds one per ``[[spacecraft]]`` block in a shared Basilisk simulation.
@@ -77,6 +78,7 @@ class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, GuidanceMixin, FrameMixi
             else float(ctx.config.simulation.dt.fsw)
         )
         self._wire_effectors(ctx, sc_cfg)
+        self._wire_torquers(ctx, sc_cfg)
         self._wire_guidance(ctx, sc_cfg)
         self._wire_telemetry(ctx, sc_cfg)
 
@@ -110,7 +112,7 @@ class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, GuidanceMixin, FrameMixi
         self._wire_cameras(ctx, cams)
 
     def write_torque(self, torque: np.ndarray) -> None:
-        """Write this tick's torque command; zero is written too, so nothing latches.
+        """Write this tick's torque and rod commands; zero is written too, so nothing latches.
 
         With wheels the body torque is spread over the spin axes (``wheel_allocation``): a
         positive motor torque applies ``-gsHat*u`` to the body.
@@ -126,6 +128,7 @@ class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, GuidanceMixin, FrameMixi
             else:
                 self._torque_msg.write(messaging.CmdTorqueBodyMsgPayload(torqueRequestBody=values))
             self._torque_stats["honoured"] += 1
+        self.write_dipoles()
         if self._cameras:
             self._feed_camera_attitude()
 
@@ -191,7 +194,8 @@ class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, GuidanceMixin, FrameMixi
         """Return this vehicle's installed-equipment bitmask.
 
         A row is set when the scenario declares any bskforge type it covers; transponder,
-        authority and guidance, which have no bskforge type, are set when the vehicle has them.
+        authority, guidance and torquers, which have no bskforge type, are set when the
+        vehicle has them.
         ``override`` forces rows on or off for acceptance tests.
         """
         claims = [
@@ -200,6 +204,7 @@ class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, GuidanceMixin, FrameMixi
                 ("transponder", self.has_sim_transponder),
                 ("authority", self.has_authority_table),
                 ("guidance", self.has_sim_guidance),
+                ("torquers", self.has_torquers),
             )
             if present
         ]

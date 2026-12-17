@@ -22,10 +22,11 @@ AUTHORITY_GROUND = "ground"
 AUTHORITY_EFFECTORS = {
     "wheels": ("control", "allocation", "rwMotorTorqueOutMsg"),
     "nozzles": ("translation", "thruster_firing", "onTimeOutMsg"),
+    "torquers": ("momentum_management", "dipole_mapping", "dipoleRequestMtbOutMsg"),
 }
 
 #: Handover frame control-mode number (fcs.xml enumeration) to the effector it owns.
-MODE_GROUPS = {1: "wheels", 2: "nozzles"}
+MODE_GROUPS = {1: "wheels", 2: "nozzles", 3: "torquers"}
 
 #: Handover frame FCS_CMD number: ENABLE returns the effector onboard, DISABLE to ground.
 MODE_OWNERS = {1: AUTHORITY_ONBOARD, 2: AUTHORITY_GROUND}
@@ -73,6 +74,9 @@ class EffectorMixin(VehicleBase):
     _burn_stats: dict[str, Any]
     _controller_source: dict[str, Any]
     _burn_written_ns: int
+    _dipole_msg: Any
+    _dipole_pending: Any
+    _torquer_law: str | None
 
     def _wire_effectors(
         self,
@@ -201,11 +205,15 @@ class EffectorMixin(VehicleBase):
         # The onboard algorithm's output message per effector, read back from bskforge's
         # wiring; a missing entry makes a handover report "unsupported".
         self._controller_source: dict[str, Any] = {}
+        # rwNullSpace desaturation sits between the allocation and the wheels.
+        null_space = ctx.modules_by_tag.get(f"{self.name}_rwNullSpace")
         for group, (_, role, output) in AUTHORITY_EFFECTORS.items():
             if self._authority.get(group) != AUTHORITY_ONBOARD:
                 continue
             module = bundle.fsw.get(role)
             source = getattr(module, output, None) if module is not None else None
+            if group == "wheels" and null_space is not None:
+                source = null_space.rwMotorTorqueOutMsg
             inlet = self._effector_inlet(group)
             if source is not None and inlet is not None and inlet.isSubscribedTo(source):
                 self._controller_source[group] = source
@@ -323,20 +331,27 @@ class EffectorMixin(VehicleBase):
             controllers["wheels"] = self._attitude_controller
         if self._hold_controller is not None:
             controllers["nozzles"] = self._hold_controller
+        if self._torquer_law is not None:
+            controllers["torquers"] = self._torquer_law
         return controllers
 
     def _effector_inlet(self, group: str) -> Any:  # noqa: ANN401 - Basilisk message reader
         """Return the effector's command input message, which a handover re-points."""
         if group == "wheels":
             return self.bundle.rw.effector.rwMotorCmdInMsg if self.bundle.rw is not None else None
+        if group == "torquers":
+            return self.bundle.mtb.effector.mtbCmdInMsg if self.bundle.mtb is not None else None
         thruster = self.bundle.thruster
         return thruster.effector.cmdsInMsg if thruster is not None else None
 
     def _repoint(self, group: str, to_controller: bool) -> None:
         """Subscribe one effector's command input to the onboard algorithm or the cFS command.
 
-        The onboard algorithm keeps running either way, so a hand-back starts warm.
+        The onboard algorithm keeps running either way, so a hand-back starts warm. The
+        torquers stay on orrery's message, which picks its source each tick.
         """
+        if group == "torquers":
+            return
         inlet = self._effector_inlet(group)
         assert inlet is not None  # the caller refused an unmounted effector
         inlet.subscribeTo(
@@ -345,6 +360,8 @@ class EffectorMixin(VehicleBase):
 
     def _driver_command(self, group: str) -> Any:  # noqa: ANN401 - Basilisk message
         """Return the message the cFS command writes for this effector."""
+        if group == "torquers":
+            return self._dipole_msg
         return self._motor_msg if group == "wheels" else self._burn_msg
 
     def _zero_driver_command(self, group: str) -> None:
@@ -353,6 +370,10 @@ class EffectorMixin(VehicleBase):
         assert msg is not None  # the caller refused an effector the vehicle does not mount
         if group == "wheels":
             msg.write(messaging.ArrayMotorTorqueMsgPayload(motorTorque=[0.0, 0.0, 0.0]))
+            return
+        if group == "torquers":
+            self._dipole_pending = None
+            msg.write(messaging.MTBCmdMsgPayload())
             return
         devices = self._thruster_umax
         assert devices is not None
@@ -386,7 +407,11 @@ class EffectorMixin(VehicleBase):
         if self._driver_command(group) is None:
             self._mode_stats["refused_no_hardware"] += 1
             return "no_hardware"
-        controller = self._attitude_controller if group == "wheels" else self._hold_controller
+        controller = {
+            "wheels": self._attitude_controller,
+            "nozzles": self._hold_controller,
+            "torquers": self._torquer_law,
+        }[group]
         if wanted == self._authority[group]:
             self._mode_stats["refused_same"] += 1
             return "same"
@@ -416,9 +441,10 @@ class EffectorMixin(VehicleBase):
     def apply_mode_command(self, cmd: ControlModeCommand, offset_m: float | None = None) -> str:
         """Apply a ground control-mode command; return the result string.
 
-        Mode 1 is pointing (wheels), mode 2 station keeping (thrusters); owner 1 is onboard,
-        owner 2 ground. Unknown numbers are counted, not raised. ``offset_m`` is the
-        fleet-measured station-keeping error; without it a station-keeping handover is refused.
+        Mode 1 is pointing (wheels), mode 2 station keeping (thrusters), mode 3 momentum
+        (magnetorquers); owner 1 is onboard, owner 2 ground. Unknown numbers are counted, not
+        raised. ``offset_m`` is the fleet-measured station-keeping error; without it a
+        station-keeping handover is refused.
         """
         group = MODE_GROUPS.get(int(cmd.mode))
         wanted = MODE_OWNERS.get(int(cmd.owner))
@@ -454,7 +480,7 @@ class EffectorMixin(VehicleBase):
                 group, dict.fromkeys(("asks", "honoured", "refused"), 0)
             )
 
-        wheels, nozzles = books("wheels"), books("nozzles")
+        wheels, nozzles, torquers = books("wheels"), books("nozzles"), books("torquers")
         stats = self._mode_stats
         return encode_container(
             "BSK_LINK/AuthorityState",
@@ -469,6 +495,12 @@ class EffectorMixin(VehicleBase):
                 "NozzlesAsks": nozzles["asks"],
                 "NozzlesHonoured": nozzles["honoured"],
                 "NozzlesRefused": nozzles["refused"],
+                "TorquersOwner": AUTHORITY_OWNER_NUMBERS.get(
+                    self._authority.get("torquers", ""), 0
+                ),
+                "TorquersAsks": torquers["asks"],
+                "TorquersHonoured": torquers["honoured"],
+                "TorquersRefused": torquers["refused"],
                 "RefusedNoEffector": stats["refused_no_hardware"] + stats["refused_unknown_mode"],
             },
         )
