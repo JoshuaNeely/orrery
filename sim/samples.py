@@ -4,13 +4,14 @@
 
     {"format": "orrery-samples", "version": 1, "time_origin_s": 0.0, "spacecraft": ["chief"]}
     {"t": 1.0, "chief": {"omega": [...], "sigma": [...], "battery": 0.6, "fuel_kg": null,
-                         "wheel_rads": 12.5, "fcs_mode": 1, "pointing_mode": "sun_safe",
-                         "pointing_error_deg": 3.2}}
+                         "wheel_rads": 12.5, "wheels_rads": [12.5, -3.1, 0.4], "fcs_mode": 1,
+                         "pointing_mode": "sun_safe", "pointing_error_deg": 3.2}}
 
 ``t`` is on the clock ``events.jsonl`` uses. ``omega`` (rad/s, body) and ``sigma`` (MRP) are
-truth; ``battery`` is the state of charge as a fraction, ``wheel_rads`` the fastest wheel;
-a quantity the spacecraft lacks is null. ``fcs_mode`` is what the flight software's step ack
-reported for the tick (0 disabled, 1 enabled, 2 safe), null without lockstep.
+truth; ``battery`` is the state of charge as a fraction, ``wheel_rads`` the fastest wheel
+and ``wheels_rads`` each wheel's signed speed; a quantity the spacecraft lacks is null.
+``fcs_mode`` is what the flight software's step ack reported for the tick (0 disabled,
+1 enabled, 2 safe), null without lockstep.
 ``pointing_mode`` and ``pointing_error_deg`` are the active pointing mode and the attitude
 error to its reference, null without ``[[spacecraft.fsw.modes]]``.
 """
@@ -48,6 +49,7 @@ def body_sample(body: ForgeBody, fcs_mode: int | None) -> dict[str, Any]:
         "battery": body.battery_fraction(),
         "fuel_kg": None if fuel is None else float(fuel),
         "wheel_rads": None if speeds is None else float(np.max(np.abs(speeds))),
+        "wheels_rads": None if speeds is None else [float(v) for v in speeds],
         "fcs_mode": fcs_mode,
         "pointing_mode": body.pointing_mode,
         "pointing_error_deg": pointing_error,

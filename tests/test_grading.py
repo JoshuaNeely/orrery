@@ -405,6 +405,7 @@ def test_the_sample_recorder_writes_rows_the_grader_reads(tmp_path: Path) -> Non
     assert header["time_origin_s"] == 100.0 and header["spacecraft"] == ["chief"]
     assert row["t"] == 101.0
     assert row["chief"]["wheel_rads"] == 3.0 and row["chief"]["fcs_mode"] == 1
+    assert row["chief"]["wheels_rads"] == [1.0, -3.0, 2.0]
     assert row["chief"]["battery"] == 0.5 and row["chief"]["fuel_kg"] is None
     assert row["chief"]["pointing_mode"] == "nadir" and row["chief"]["pointing_error_deg"] == 2.5
 
