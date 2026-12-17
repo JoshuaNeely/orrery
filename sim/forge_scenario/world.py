@@ -10,7 +10,6 @@ from typing import Any
 
 import numpy as np
 from bskforge import ScenarioRunner
-from bskforge.loader import load_scenario
 from bskforge.schema.sensors import CameraConfig
 
 from sim.detumble_scenario import GYRO_BIAS_RADS, GYRO_NOISE_SIGMA_RADS, KP_RADS
@@ -29,6 +28,7 @@ from sim.lockstep import (
     truth_bytes,
 )
 from sim.pointing import pointing_wrap
+from sim.scenario_events import ScenarioEvent, load_config
 from sim.track import (
     Camera,
     Recorders,
@@ -114,7 +114,8 @@ class _ForgeWorld:
 
         Every refusal happens before anything is built.
         """
-        config = load_scenario(scenario_path)
+        config, events = load_config(scenario_path)
+        self.events: list[ScenarioEvent] = events
         check_count(config)
         for sc_cfg in config.spacecraft:
             _reject_fsw(sc_cfg, scenario_path)
@@ -143,6 +144,10 @@ class _ForgeWorld:
 
     def _track_bodies(self) -> list[ForgeBody]:
         raise NotImplementedError
+
+    def track_bodies(self) -> list[ForgeBody]:
+        """Every spacecraft, in driver channel order."""
+        return self._track_bodies()
 
     def attach_track(self, directory: str | Path) -> TrackRecorder:
         """Record every spacecraft's truth at every dynamics step into ``directory``."""

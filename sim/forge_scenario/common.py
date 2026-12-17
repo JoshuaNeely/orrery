@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 DEFAULT_SCENARIO = Path(__file__).parent.parent / "scenarios" / "detumble_forge.toml"
 
 #: Standard gravity for mdot = F / (Isp * g0), matching Basilisk's conversion.
@@ -54,3 +56,11 @@ class VehicleBase:
     def sim_time_s(self) -> float:
         """Current simulation time in seconds."""
         return self._sim.TotalSim.CurrentNanos * 1e-9
+
+    def sensed(self, component: str | None, raw: np.ndarray) -> np.ndarray | None:
+        """Return a sensor's reading after its faults, or None while it drops out."""
+        raise NotImplementedError
+
+    def thruster_overrides(self, on_times: np.ndarray) -> np.ndarray:
+        """Return per-thruster on-times with stuck thrusters forced on or off."""
+        raise NotImplementedError

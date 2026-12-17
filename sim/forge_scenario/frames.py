@@ -37,6 +37,10 @@ class FrameMixin(VehicleBase):
     _css_subs: list[Any]
     _mag_sub: Any
     _gps_sub: Any
+    _st_name: str | None
+    _css_names: list[str]
+    _mag_name: str | None
+    _gps_name: str | None
 
     def _wire_telemetry(
         self,
@@ -124,14 +128,19 @@ class FrameMixin(VehicleBase):
         self._st_sub = None
         self._css_subs: list[Any] = []
         self._mag_sub = None
+        self._st_name = self._mag_name = self._gps_name = None
+        self._css_names = []
         for sensor in sc_cfg.sensors:
             out_msg, _ = bundle.sensor_msgs[sensor.name]
-            if sensor.type == "starTracker":
+            if sensor.type == "starTracker" and self._st_sub is None:
                 self._st_sub = out_msg.addSubscriber()
+                self._st_name = sensor.name
             elif sensor.type == "coarseSunSensor":
                 self._css_subs.append(out_msg.addSubscriber())
-            elif sensor.type == "magnetometer":
+                self._css_names.append(sensor.name)
+            elif sensor.type == "magnetometer" and self._mag_sub is None:
                 self._mag_sub = out_msg.addSubscriber()
+                self._mag_name = sensor.name
         if self._num_wheels > 3:
             raise ForgeError(
                 f"{self.name}: the OnboardState wire fixes three wheel axes, "
@@ -144,6 +153,7 @@ class FrameMixin(VehicleBase):
         if gps is not None:
             out_msg, _ = bundle.sensor_msgs[gps.name]
             self._gps_sub = out_msg.addSubscriber()
+            self._gps_name = gps.name
 
     @property
     def has_sim_state(self) -> bool:
@@ -209,8 +219,8 @@ class FrameMixin(VehicleBase):
         """
         assert self._css_subs, "css_state_bytes without installed sun cells"
         cosines = [float("nan")] * 4
-        for index, sub in enumerate(self._css_subs[:4]):
-            cosines[index] = float(sub().OutputData)
+        for index in range(min(len(self._css_subs), 4)):
+            cosines[index] = self._css_cosine(index, float("nan"))
         return encode_container(
             "BSK_LINK/SunAspect",
             {
@@ -222,6 +232,17 @@ class FrameMixin(VehicleBase):
                 "Cell4Cosine": cosines[3],
             },
         )
+
+    def battery_fraction(self) -> float | None:
+        """Return the battery's stored charge as a fraction of its capacity, or None."""
+        if self._power is None:
+            return None
+        status = self._power["battery"]()
+        capacity = float(status.storageCapacity)
+        if capacity <= 0.0:
+            declared = self._power["battery_declared"]
+            return float(declared.storedCharge_Init) / float(declared.storageCapacity)
+        return float(status.storageLevel) / capacity
 
     def power_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
         """Pack one ``PowerState`` from the power modules' own reports; loads are negative.
@@ -431,16 +452,18 @@ class FrameMixin(VehicleBase):
         if speeds is not None:
             wheels[: len(speeds)] = [float(v) for v in speeds]
         quat = [0.0] * 4
-        if self._st_sub is not None:
-            q = np.asarray(self._st_sub().qInrtl2Case, dtype=float).reshape(-1)
+        q = self._st_quat()
+        if q is not None:
             quat[: len(q)] = [float(v) for v in q]
         css = [0.0] * 4
-        for index, sub in enumerate(self._css_subs):
-            css[index] = float(sub().OutputData)
+        for index in range(min(len(self._css_subs), 4)):
+            css[index] = self._css_cosine(index, 0.0)
         mag = [0.0] * 3
         if self._mag_sub is not None:
-            field = np.asarray(self._mag_sub().tam_S, dtype=float).reshape(-1)
-            mag[: len(field)] = [float(v) for v in field]
+            raw = np.asarray(self._mag_sub().tam_S, dtype=float).reshape(-1)
+            field = self.sensed(self._mag_name, raw)
+            if field is not None:
+                mag[: len(field)] = [float(v) for v in field]
         return encode_container(
             "BSK_LINK/OnboardState",
             {
@@ -453,14 +476,21 @@ class FrameMixin(VehicleBase):
             },
         )
 
-    def nav_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
-        """Pack one ``NavState`` from the GPS receiver's output message."""
+    def nav_state_bytes(self, sim_time_s: float, frame: int) -> bytes | list[bytes]:
+        """Pack one ``NavState`` from the GPS receiver's output message; none in a dropout."""
         assert self._gps_sub is not None, "nav_state_bytes without a installed receiver"
         msg = self._gps_sub()
-        r_raw = np.asarray(msg.r_BN_N, dtype=float).ravel()
-        v_raw = np.asarray(msg.v_BN_N, dtype=float).ravel()
-        r_fix = (float(r_raw[0]), float(r_raw[1]), float(r_raw[2]))
-        v_fix = (float(v_raw[0]), float(v_raw[1]), float(v_raw[2]))
+        raw = np.concatenate(
+            [
+                np.asarray(msg.r_BN_N, dtype=float).ravel(),
+                np.asarray(msg.v_BN_N, dtype=float).ravel(),
+            ]
+        )
+        fix = self.sensed(self._gps_name, raw)
+        if fix is None:
+            return []
+        r_fix = (float(fix[0]), float(fix[1]), float(fix[2]))
+        v_fix = (float(fix[3]), float(fix[4]), float(fix[5]))
         return encode_container(
             "BSK_LINK/NavState",
             {
@@ -471,10 +501,28 @@ class FrameMixin(VehicleBase):
             },
         )
 
-    def attitude_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
-        """Pack one ``AttitudeState`` from the star tracker's quaternion (scalar first)."""
+    def _st_quat(self) -> np.ndarray | None:
+        """Return the star tracker's quaternion after its faults, or None without a reading."""
+        if self._st_sub is None:
+            return None
+        raw = np.asarray(self._st_sub().qInrtl2Case, dtype=float).ravel()
+        return self.sensed(self._st_name, raw)
+
+    def _css_cosine(self, index: int, missing: float) -> float:
+        """Return one sun cell's cosine after its faults, or ``missing`` in a dropout."""
+        raw = np.array([float(self._css_subs[index]().OutputData)])
+        value = self.sensed(self._css_names[index], raw)
+        return missing if value is None else float(value[0])
+
+    def attitude_state_bytes(self, sim_time_s: float, frame: int) -> bytes | list[bytes]:
+        """Pack one ``AttitudeState`` from the star tracker's quaternion (scalar first).
+
+        A star tracker in a dropout sends no frame.
+        """
         assert self._st_sub is not None, "attitude_state_bytes without a installed star tracker"
-        q_raw = np.asarray(self._st_sub().qInrtl2Case, dtype=float).ravel()
+        q_raw = self._st_quat()
+        if q_raw is None:
+            return []
         quat = (float(q_raw[0]), float(q_raw[1]), float(q_raw[2]), float(q_raw[3]))
         return encode_container(
             "BSK_LINK/AttitudeState",

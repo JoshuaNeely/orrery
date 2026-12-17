@@ -1,0 +1,305 @@
+"""Instructor faults: what each spacecraft component can suffer, and the check on a command.
+
+A component is named as the scenario names it: sensors by their ``name``, wheels and
+thrusters by their ``name`` or ``rw1``/``thr1``… in declaration order, ``battery`` for
+``[spacecraft.power]`` and ``fsw`` for the flight computer. Every run-control command an
+instructor or a scenario sends is checked here before the world applies it, so an
+unknown target is refused with the names that exist.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+#: Link modes the link emulator applies (``sim.link_emulator.MODES``).
+LINK_MODES = ("enforce", "force-link", "outage", "uplink-loss", "downlink-loss")
+
+#: bskforge sensor type to component kind.
+SENSOR_KINDS = {
+    "imuSensor": "imu",
+    "starTracker": "star_tracker",
+    "coarseSunSensor": "css",
+    "magnetometer": "magnetometer",
+    "gpsReceiver": "gnss",
+}
+
+#: bskforge's sensor name when a scenario table gives none.
+SENSOR_DEFAULT_NAMES = {
+    "imuSensor": "imu",
+    "starTracker": "st",
+    "coarseSunSensor": "css",
+    "magnetometer": "magnetometer",
+    "gpsReceiver": "gnss",
+}
+
+#: Faults per component kind, each with the unit of its ``value`` (None: takes no value).
+FAULTS: dict[str, dict[str, str | None]] = {
+    "wheel": {"fail": None, "friction": "N m", "torque_limit": "N m"},
+    "thruster": {"stuck_on": None, "stuck_off": None},
+    "imu": {"bias": "rad/s", "noise": "rad/s", "dropout": None},
+    "star_tracker": {"bias": "rad", "noise": "rad", "dropout": None, "stuck": None},
+    "css": {"bias": "cosine", "noise": "cosine", "dropout": None, "stuck": None},
+    "magnetometer": {"bias": "T", "noise": "T", "dropout": None, "stuck": None},
+    "gnss": {"bias": "m", "noise": "m", "dropout": None, "stuck": None},
+    "battery": {"degrade": "fraction of capacity"},
+    "fsw": {"app_kill": None, "reset": None},
+}
+
+#: What each fault does, for the instructor's menus.
+FAULT_HELP = {
+    "fail": "no torque; the wheel spins down under friction",
+    "friction": "adds Coulomb friction to the wheel",
+    "torque_limit": "caps the wheel's motor torque",
+    "stuck_on": "fires every tick and burns fuel until cleared or dry",
+    "stuck_off": "never fires",
+    "bias": "adds a constant offset to every reading",
+    "noise": "adds Gaussian noise of this standard deviation",
+    "dropout": "no data (the IMU repeats its last reading: its frame clocks the barrier)",
+    "stuck": "repeats the reading it had when the fault started",
+    "degrade": "scales the battery capacity; charge above it is lost",
+    "app_kill": "deletes one cFS app; ground restarts it with ES START_APP",
+    "reset": "processor reset: the core restarts and keeps its CDS and store",
+}
+
+#: Apps whose loss stalls the lockstep barrier, which ends the run instead of the lesson.
+BARRIER_APPS = frozenset({"fcs", "bsk_link"})
+
+#: Wheel Coulomb friction after a ``fail`` that names none [N m].
+FAIL_FRICTION_NM = 0.02
+
+_APP = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
+#: Command kinds a scenario ``[[events]]`` action or an instructor may send.
+KINDS = ("fault", "clear", "link", "note", "uplink", "pause", "resume", "pace")
+
+
+@dataclass(frozen=True)
+class Component:
+    """One faultable part of a spacecraft: its scenario name, kind and index within its kind."""
+
+    name: str
+    kind: str
+    index: int = 0
+
+    def to_json(self) -> dict[str, Any]:
+        """Return the component and the faults it takes, for the instructor's menus."""
+        return {
+            "name": self.name,
+            "kind": self.kind,
+            "faults": [
+                {"fault": fault, "unit": unit, "help": FAULT_HELP[fault]}
+                for fault, unit in FAULTS[self.kind].items()
+            ],
+        }
+
+
+#: Components per spacecraft, in scenario order.
+Catalogue = dict[str, dict[str, Component]]
+
+
+def _attr(obj: object, key: str, default: object = None) -> Any:  # noqa: ANN401 - TOML or model
+    if isinstance(obj, Mapping):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def vehicle_components(spacecraft: object) -> dict[str, Component]:
+    """Return one spacecraft's components from its bskforge section (model or TOML table)."""
+    out: dict[str, Component] = {}
+
+    def add(component: Component) -> None:
+        if component.name in out:
+            raise ValueError(
+                f"{_attr(spacecraft, 'name')}: two components named {component.name!r}"
+            )
+        out[component.name] = component
+
+    wheels = thrusters = 0
+    for effector in _attr(spacecraft, "effectors", []) or []:
+        kind = _attr(effector, "type")
+        if kind == "reactionWheels":
+            for device in _attr(effector, "wheels", []) or []:
+                wheels += 1
+                add(Component(_attr(device, "name") or f"rw{wheels}", "wheel", wheels - 1))
+        elif kind == "thrusters":
+            for device in _attr(effector, "thrusters", []) or []:
+                thrusters += 1
+                name = _attr(device, "name") or f"thr{thrusters}"
+                add(Component(name, "thruster", thrusters - 1))
+    counts: dict[str, int] = {}
+    for sensor in _attr(spacecraft, "sensors", []) or []:
+        kind = SENSOR_KINDS.get(str(_attr(sensor, "type")))
+        if kind is None:
+            continue
+        index = counts.get(kind, 0)
+        counts[kind] = index + 1
+        name = _attr(sensor, "name") or SENSOR_DEFAULT_NAMES[str(_attr(sensor, "type"))]
+        add(Component(str(name), kind, index))
+    if _attr(spacecraft, "power") is not None:
+        add(Component("battery", "battery"))
+    add(Component("fsw", "fsw"))
+    return out
+
+
+def catalogue(spacecraft: list[Any]) -> Catalogue:
+    """Return every spacecraft's components, keyed by spacecraft name."""
+    return {str(_attr(sc, "name")): vehicle_components(sc) for sc in spacecraft}
+
+
+def catalogue_json(found: Catalogue) -> dict[str, list[dict[str, Any]]]:
+    """Return the catalogue as JSON-ready data."""
+    return {v: [c.to_json() for c in comps.values()] for v, comps in found.items()}
+
+
+def _vehicle(command: Mapping[str, Any], found: Catalogue, allow_all: bool = False) -> str:
+    vehicle = command.get("vehicle")
+    if allow_all and vehicle == "all":
+        return "all"
+    if not isinstance(vehicle, str) or vehicle not in found:
+        valid = ", ".join(sorted(found)) + (", all" if allow_all else "")
+        raise ValueError(f"no spacecraft {vehicle!r}; this run has {valid}")
+    return vehicle
+
+
+def _component(command: Mapping[str, Any], vehicle: str, found: Catalogue) -> Component:
+    name = command.get("component")
+    comps = found[vehicle]
+    if not isinstance(name, str) or name not in comps:
+        raise ValueError(f"{vehicle} has no component {name!r}; it has {', '.join(comps)}")
+    return comps[name]
+
+
+def _value(fault: str, raw: object) -> float | list[float] | None:
+    """Check a fault's value: a number, or three numbers for a vector reading."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise ValueError(f"{fault} value is a number, not {raw!r}")
+    if isinstance(raw, int | float):
+        if not math.isfinite(raw):
+            raise ValueError(f"{fault} value must be finite, not {raw!r}")
+        return float(raw)
+    if isinstance(raw, list | tuple) and len(raw) == 3:
+        values = [_value(fault, v) for v in raw]
+        return [float(v) for v in values if isinstance(v, float)]
+    raise ValueError(f"{fault} value is a number or three numbers, not {raw!r}")
+
+
+def check_fault(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
+    """Return a ``fault`` command in canonical form, or raise ValueError naming what is valid."""
+    vehicle = _vehicle(command, found)
+    component = _component(command, vehicle, found)
+    fault = command.get("fault")
+    allowed = FAULTS[component.kind]
+    if fault not in allowed:
+        raise ValueError(
+            f"{vehicle} {component.name} ({component.kind}) takes faults "
+            f"{', '.join(allowed)}, not {fault!r}"
+        )
+    unit = allowed[fault]
+    value = _value(fault, command.get("value"))
+    out: dict[str, Any] = {
+        "kind": "fault",
+        "vehicle": vehicle,
+        "component": component.name,
+        "fault": fault,
+    }
+    if unit is not None:
+        if value is None:
+            raise ValueError(f"{fault} on {vehicle} {component.name} needs a value in {unit}")
+        if isinstance(value, list) and fault in ("friction", "torque_limit", "degrade", "noise"):
+            raise ValueError(f"{fault} takes one number, not {value!r}")
+        scalar = value if isinstance(value, float) else None
+        if fault in ("friction", "noise") and scalar is not None and scalar < 0:
+            raise ValueError(f"{fault} must not be negative, not {scalar:g}")
+        if fault == "torque_limit" and scalar is not None and scalar <= 0:
+            raise ValueError(f"torque_limit must be positive, not {scalar:g}")
+        if fault == "degrade" and scalar is not None and not 0 < scalar <= 1:
+            raise ValueError(f"degrade is a fraction of capacity in (0, 1], not {scalar:g}")
+        out["value"] = value
+    elif fault == "fail" and value is not None:
+        if not isinstance(value, float) or value < 0:
+            raise ValueError(f"fail takes a friction in N m (>= 0), not {value!r}")
+        out["value"] = value
+    elif value is not None:
+        raise ValueError(f"{fault} takes no value")
+    if fault == "app_kill":
+        app = command.get("app")
+        if not isinstance(app, str) or not _APP.match(app):
+            raise ValueError('app_kill needs the cFS app\'s name, e.g. app = "gs_tcp"')
+        if app in BARRIER_APPS:
+            raise ValueError(
+                f"{app} acks the lockstep barrier; without it the world stalls and the run "
+                "ends. Kill another app, or use reset"
+            )
+        out["app"] = app
+    return out
+
+
+def check_clear(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
+    """Return a ``clear`` command in canonical form; without ``fault`` it clears them all."""
+    vehicle = _vehicle(command, found)
+    component = _component(command, vehicle, found)
+    fault = command.get("fault")
+    out: dict[str, Any] = {"kind": "clear", "vehicle": vehicle, "component": component.name}
+    if fault is not None:
+        if fault not in FAULTS[component.kind]:
+            raise ValueError(
+                f"{vehicle} {component.name} has no fault {fault!r} to clear; it takes "
+                f"{', '.join(FAULTS[component.kind])}"
+            )
+        out["fault"] = fault
+    return out
+
+
+def check_link(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
+    """Return a ``link`` command in canonical form."""
+    vehicle = _vehicle(command, found, allow_all=True)
+    mode = command.get("mode")
+    if mode not in LINK_MODES:
+        raise ValueError(f"link mode is one of {', '.join(LINK_MODES)}, not {mode!r}")
+    note = command.get("note", "")
+    if not isinstance(note, str):
+        raise ValueError("a link note is text")
+    return {"kind": "link", "vehicle": vehicle, "mode": mode, "note": note}
+
+
+def check_note(command: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a ``note`` command in canonical form."""
+    text = command.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("a note needs text")
+    return {"kind": "note", "text": text.strip()}
+
+
+def check_uplink(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
+    """Return an ``uplink`` command (a ground command with no arguments) in canonical form."""
+    vehicle = _vehicle(command, found)
+    packet = command.get("packet")
+    if not isinstance(packet, str) or not re.match(r"^[A-Z][A-Z0-9_]*$", packet):
+        raise ValueError(f"uplink needs a command packet name such as FCS_CMD, not {packet!r}")
+    fc = command.get("fc", 0)
+    if isinstance(fc, bool) or not isinstance(fc, int) or not 0 <= fc <= 127:
+        raise ValueError(f"uplink function code is an integer in [0, 127], not {fc!r}")
+    return {"kind": "uplink", "vehicle": vehicle, "packet": packet, "fc": fc}
+
+
+def check_command(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
+    """Return any instructor command in canonical form; time commands pass through."""
+    kind = command.get("kind")
+    if kind == "fault":
+        return check_fault(command, found)
+    if kind == "clear":
+        return check_clear(command, found)
+    if kind == "link":
+        return check_link(command, found)
+    if kind == "note":
+        return check_note(command)
+    if kind == "uplink":
+        return check_uplink(command, found)
+    if kind in ("pause", "resume", "pace"):
+        return dict(command)
+    raise ValueError(f"unknown command kind {kind!r}; known: {', '.join(KINDS)}")

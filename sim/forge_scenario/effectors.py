@@ -58,6 +58,7 @@ class EffectorMixin(VehicleBase):
     _fuel_stats: dict[str, int]
     _burn_stats: dict[str, Any]
     _controller_source: dict[str, Any]
+    _burn_written_ns: int
 
     def _wire_effectors(
         self,
@@ -202,6 +203,10 @@ class EffectorMixin(VehicleBase):
             return self._fuel_load0_kg
         return float(msg.fuelMass)
 
+    def fuel_remaining_kg(self) -> float | None:
+        """Return the fuel left in the tank, or None without one."""
+        return self._fuel_remaining() if self._fuel_out is not None else None
+
     @property
     def has_sim_fuel(self) -> bool:
         """Whether the TOML declared a fuel tank, which feeds FUELSTATE."""
@@ -272,9 +277,10 @@ class EffectorMixin(VehicleBase):
                 self._fuel_stats["throttled"] += 1
         # The type stub exposes this name as a module; at runtime it is the class.
         payload = messaging.THRArrayOnTimeCmdMsgPayload()  # ty: ignore[not-callable]
-        payload.OnTimeRequest = alloc.on_times_s.tolist()
+        payload.OnTimeRequest = self.thruster_overrides(alloc.on_times_s).tolist()
         # The write time starts the firing window [t, t + on-time].
         self._burn_msg.write(payload, macros.sec2nano(self.sim_time_s))
+        self._burn_written_ns = int(self._sim.TotalSim.CurrentNanos)
         stats = self._burn_stats
         stats["applied"] += 1
         stats["impulse_applied_ns"] += (

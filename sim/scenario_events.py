@@ -1,0 +1,273 @@
+"""The scenario ``[[events]]`` timeline: instructor commands a lesson schedules in its file.
+
+``[[events]]`` belongs to orrery, not bskforge: every loader here takes it off the document
+before bskforge validates the rest. Each entry fires a single time, at a tick boundary,
+either at a simulated time (``at``) or on the first boundary where a condition on one
+spacecraft holds (``when``); its ``action`` is any run-control command and is logged with
+``source = "scenario"``.
+
+    [[events]]
+    at = 60.0
+    action = { kind = "fault", vehicle = "chief", component = "rw1", fault = "fail" }
+"""
+
+from __future__ import annotations
+
+import operator
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from bskforge.loader import (
+    _load_with_extends,
+    validate_scenario,
+)
+from bskforge.schema import ScenarioConfig
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+
+from sim.faults import Catalogue, check_command
+
+#: The scenario section this module owns.
+SECTION = "events"
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class FaultAction(_Strict):
+    """Inject a fault: ``kind = "fault"``.
+
+    Attributes:
+        vehicle: Spacecraft name.
+        component: Component as the scenario names it (``rw1``, ``imu``, ``battery``, ``fsw``).
+        fault: Fault the component takes (``fail``, ``bias``, ``dropout``, ...).
+        value: Fault size in the fault's unit: one number, or three for a vector reading.
+        app: cFS app for ``app_kill``.
+    """
+
+    kind: Literal["fault"] = "fault"
+    vehicle: str
+    component: str
+    fault: str
+    value: float | list[float] | None = None
+    app: str | None = None
+
+
+class ClearAction(_Strict):
+    """Clear a component's faults: ``kind = "clear"``.
+
+    Attributes:
+        vehicle: Spacecraft name.
+        component: Component as the scenario names it.
+        fault: One fault to clear; every fault on the component when omitted.
+    """
+
+    kind: Literal["clear"] = "clear"
+    vehicle: str
+    component: str
+    fault: str | None = None
+
+
+class LinkAction(_Strict):
+    """Set a link mode on the ground link: ``kind = "link"``.
+
+    Attributes:
+        vehicle: Spacecraft name, or ``all``.
+        mode: ``enforce`` follows ground access; the others force the link.
+        note: Text logged with the change.
+    """
+
+    kind: Literal["link"] = "link"
+    vehicle: str = "all"
+    mode: Literal["enforce", "force-link", "outage", "uplink-loss", "downlink-loss"]
+    note: str = ""
+
+
+class NoteAction(_Strict):
+    """Put a note for the instructor on the timeline: ``kind = "note"``.
+
+    Attributes:
+        text: The note.
+    """
+
+    kind: Literal["note"] = "note"
+    text: str
+
+
+class UplinkAction(_Strict):
+    """Send a ground command with no arguments through the space link: ``kind = "uplink"``.
+
+    Attributes:
+        vehicle: Spacecraft name.
+        packet: Command packet name from the mission EDS, e.g. ``FCS_CMD``.
+        fc: Function code, e.g. 1 for FCS ENABLE.
+    """
+
+    kind: Literal["uplink"] = "uplink"
+    vehicle: str
+    packet: str
+    fc: int = Field(default=0, ge=0, le=127)
+
+
+class PauseAction(_Strict):
+    """Pause the run until the instructor resumes it: ``kind = "pause"``."""
+
+    kind: Literal["pause"] = "pause"
+
+
+class PaceAction(_Strict):
+    """Change the pace: ``kind = "pace"``.
+
+    Attributes:
+        pace: Simulated seconds per wall second; omit to run unpaced.
+    """
+
+    kind: Literal["pace"] = "pace"
+    pace: float | None = Field(default=None, gt=0, le=1000)
+
+
+EventAction = Annotated[
+    FaultAction | ClearAction | LinkAction | NoteAction | UplinkAction | PauseAction | PaceAction,
+    Field(discriminator="kind"),
+]
+
+#: Spacecraft quantities a condition may test.
+CONDITION_FIELDS = ("rate_dps", "wheel_speed_rads", "battery_fraction", "fuel_kg")
+
+_OPS: dict[str, Callable[[float, float], bool]] = {
+    "<": operator.lt,
+    "<=": operator.le,
+    ">": operator.gt,
+    ">=": operator.ge,
+}
+
+
+class EventCondition(_Strict):
+    """A test on one spacecraft's truth, checked at every tick boundary.
+
+    Attributes:
+        vehicle: Spacecraft name.
+        field: ``rate_dps`` (body rate), ``wheel_speed_rads`` (fastest wheel),
+            ``battery_fraction`` or ``fuel_kg``.
+        op: One of ``<``, ``<=``, ``>``, ``>=``.
+        value: Threshold in the field's unit.
+    """
+
+    vehicle: str
+    field: Literal["rate_dps", "wheel_speed_rads", "battery_fraction", "fuel_kg"]
+    op: Literal["<", "<=", ">", ">="]
+    value: float
+
+    def holds(self, measured: float) -> bool:
+        """Return whether ``measured`` meets the condition."""
+        return _OPS[self.op](measured, self.value)
+
+
+class ScenarioEvent(_Strict):
+    """One ``[[events]]`` entry: when it fires and what it does.
+
+    Attributes:
+        at: Simulated seconds from the start of the run.
+        when: Condition that fires it instead of a time.
+        action: The run-control command it applies.
+    """
+
+    at: float | None = Field(default=None, ge=0)
+    when: EventCondition | None = None
+    action: EventAction
+
+    @model_validator(mode="after")
+    def _one_trigger(self) -> ScenarioEvent:
+        if (self.at is None) == (self.when is None):
+            raise ValueError("an event names exactly one of `at` or `when`")
+        return self
+
+    def command(self) -> dict[str, Any]:
+        """Return the action as a run-control command."""
+        return self.action.model_dump(exclude_none=True)
+
+
+EVENTS = TypeAdapter(list[ScenarioEvent])
+
+
+def split(doc: Mapping[str, Any]) -> tuple[dict[str, Any], list[Any]]:
+    """Return the document without ``[[events]]``, and the raw events."""
+    rest = {k: v for k, v in doc.items() if k != SECTION}
+    raw = doc.get(SECTION, [])
+    return rest, raw if isinstance(raw, list) else [raw]
+
+
+def parse(raw: list[Any]) -> list[ScenarioEvent]:
+    """Validate raw ``[[events]]`` tables; raises pydantic's ValidationError."""
+    return EVENTS.validate_python(raw)
+
+
+def check(events: list[ScenarioEvent], found: Catalogue) -> list[tuple[int, str]]:
+    """Return (index, message) for every event whose target this scenario lacks."""
+    problems: list[tuple[int, str]] = []
+    for index, event in enumerate(events):
+        if event.when is not None and event.when.vehicle not in found:
+            problems.append(
+                (
+                    index,
+                    f"condition names no spacecraft {event.when.vehicle!r}; "
+                    f"this scenario has {', '.join(found)}",
+                )
+            )
+        try:
+            check_command(event.command(), found)
+        except ValueError as exc:
+            problems.append((index, str(exc)))
+    return problems
+
+
+def load_document(path: str | Path) -> dict[str, Any]:
+    """Read a scenario file with its ``extends`` bases merged in."""
+    return _load_with_extends(Path(path), seen=[])
+
+
+def load_config(path: str | Path) -> tuple[ScenarioConfig, list[ScenarioEvent]]:
+    """Load a scenario: the bskforge config without ``[[events]]``, and the events."""
+    rest, raw = split(load_document(path))
+    return validate_scenario(rest, source=str(path)), parse(raw)
+
+
+class Timeline:
+    """A scenario's events, each fired at the first tick boundary that meets it."""
+
+    def __init__(self, events: list[ScenarioEvent]) -> None:
+        """Keep ``events`` in file order; that is their order within one boundary."""
+        self.events = list(events)
+        self.fired = [False] * len(self.events)
+
+    def due(
+        self, elapsed_s: float, measure: Callable[[str, str], float | None]
+    ) -> list[tuple[int, dict[str, Any]]]:
+        """Return (index, command) of every event that fires at this boundary, marking it fired.
+
+        ``elapsed_s`` is simulated time since the start; ``measure(vehicle, field)`` returns
+        the quantity a condition tests, or None when the spacecraft has none.
+        """
+        out: list[tuple[int, dict[str, Any]]] = []
+        for index, event in enumerate(self.events):
+            if self.fired[index]:
+                continue
+            if event.at is not None:
+                ready = elapsed_s >= event.at - 1e-9
+            else:
+                assert event.when is not None
+                measured = measure(event.when.vehicle, event.when.field)
+                ready = measured is not None and event.when.holds(measured)
+            if ready:
+                self.fired[index] = True
+                out.append((index, event.command()))
+        return out
+
+    def pending(self) -> list[dict[str, Any]]:
+        """Return the events that have not fired, as JSON-ready data."""
+        return [
+            {"index": i, **e.model_dump(exclude_none=True)}
+            for i, e in enumerate(self.events)
+            if not self.fired[i]
+        ]

@@ -16,11 +16,10 @@ import urllib.error
 from pathlib import Path
 from typing import Any, cast
 
-from bskforge.loader import load_scenario
-
 from sim.cosmos_api import login, rpc, wait_interface
 from sim.fleet import flight_interface, scenario_vehicles, truth_interface
 from sim.parts import Part, load_registry
+from sim.scenario_events import load_config
 
 # Vehicles and expectations come from the scenario file; ORRERY_SCENARIO overrides it.
 SCENARIO = Path(
@@ -32,7 +31,7 @@ SCENARIO = Path(
 @functools.cache
 def _fleet(path: Path) -> Any:  # noqa: ANN401 - bskforge config
     """The scenario's bskforge config, loaded once per path."""
-    return load_scenario(path)
+    return load_config(path)[0]
 
 
 def first_packet_s() -> float:

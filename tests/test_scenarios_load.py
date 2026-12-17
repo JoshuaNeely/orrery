@@ -7,17 +7,17 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bskforge.loader import load_scenario
+from sim.scenario_events import load_config
 
 REPO = Path(__file__).resolve().parent.parent
 SCENARIOS = sorted((REPO / "sim" / "scenarios").glob("*.toml"))
 
 
 def test_every_checked_in_scenario_loads_with_its_vehicles() -> None:
-    """Each scenario under sim/scenarios validates and names at least one spacecraft."""
+    """Each scenario under sim/scenarios validates, ``[[events]]`` included, with a spacecraft."""
     assert SCENARIOS, "no scenario files found - this test would pass vacuously"
     for path in SCENARIOS:
-        assert load_scenario(path).spacecraft, f"{path.name} loads with no vehicles"
+        assert load_config(path)[0].spacecraft, f"{path.name} loads with no vehicles"
 
 
 def test_truth_checks_imports_without_reading_the_scenario(tmp_path: Path) -> None:

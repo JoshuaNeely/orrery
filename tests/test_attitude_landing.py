@@ -88,6 +88,7 @@ def test_attitude_frame_is_the_device_opinion(tmp_path: Path) -> None:
     scenario = fz.ForgeScenario(_write(tmp_path, "st.toml", _STAR_TAIL))
     scenario.run_to(2.0)
     payload = scenario.body.attitude_state_bytes(scenario.body.sim_time_s, 0)
+    assert isinstance(payload, bytes), "a healthy star tracker sent no frame"
     assert len(payload) == 48, "registry row: SimTimeS + Frame + StqBn[4]"
     _, _, q0, q1, q2, q3 = struct.unpack("<dQ4d", payload)
     q_scalar_first = (q0, q1, q2, q3)

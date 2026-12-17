@@ -59,6 +59,12 @@ def _write(tmp_path: Path, name: str, body: str) -> Path:
     return path
 
 
+def _fix(payload: bytes | list[bytes]) -> bytes:
+    """Return a receiver's one NavState frame; a healthy receiver always sends one."""
+    assert isinstance(payload, bytes), "a healthy receiver sent no NavState"
+    return payload
+
+
 def test_fleet_manifests_equipment_receivers() -> None:
     """Both fleet scenarios declare receivers with the schema's default sigmas."""
     chief = declared_sigmas(CHIEF_TOML)
@@ -81,7 +87,7 @@ def test_sim_receiver_is_the_nav_source_when_installed(tmp_path: Path) -> None:
     assert scenario.body.has_sim_nav
     scenario.run_to(3.0)
     truth = scenario.body.truth()
-    state = decode_nav_state(scenario.body.nav_state_bytes(scenario.body.sim_time_s, 0))
+    state = decode_nav_state(_fix(scenario.body.nav_state_bytes(scenario.body.sim_time_s, 0)))
     dr = np.asarray(state.r_bn_n, dtype=float) - np.asarray(truth.r_bn_n, dtype=float)
     dv = np.asarray(state.v_bn_n, dtype=float) - np.asarray(truth.v_bn_n, dtype=float)
     dr_norm, dv_norm = float(np.linalg.norm(dr)), float(np.linalg.norm(dv))
@@ -108,8 +114,8 @@ def test_rename_cannot_redraw_the_receivers_luck(tmp_path: Path) -> None:
     two = fz.ForgeScenario(_write(tmp_path, "two.toml", _receiver_toml("bravo", "radio")))
     one.run_to(2.0)
     two.run_to(2.0)
-    fix_one = decode_nav_state(one.body.nav_state_bytes(one.body.sim_time_s, 0))
-    fix_two = decode_nav_state(two.body.nav_state_bytes(two.body.sim_time_s, 0))
+    fix_one = decode_nav_state(_fix(one.body.nav_state_bytes(one.body.sim_time_s, 0)))
+    fix_two = decode_nav_state(_fix(two.body.nav_state_bytes(two.body.sim_time_s, 0)))
     assert np.array_equal(fix_one.r_bn_n, fix_two.r_bn_n), (
         "receiver luck depends on the vehicle/sensor NAME - reseeded by a rename"
     )

@@ -14,6 +14,7 @@ from sim.fleet import add_link_args, resolve_endpoints, scenario_spacecraft, sce
 from sim.forge_scenario.common import DEFAULT_SCENARIO
 from sim.forge_scenario.equipment import announce_equipment_injections, resolve_equipment_knobs
 from sim.forge_scenario.world import ForgeFleet, ForgeScenario
+from sim.instructor import Instructor
 from sim.lockstep import (
     ACK_TIMEOUT_S,
     LockStalled,
@@ -242,15 +243,31 @@ def _attach_track(world: Any, args: argparse.Namespace) -> None:  # noqa: ANN401
         print(f"track = {args.track} at every dynamics step", flush=True)
 
 
-def _attach_control(world: Any, args: argparse.Namespace) -> RunControl | None:  # noqa: ANN401 - ForgeScenario or ForgeFleet, duck-typed
-    """Serve the run-control socket between ticks when ``--control`` names one."""
-    if not args.control:
-        return None
-    control = RunControl(args.control, args.events)
+def _attach_control(
+    world: Any,  # noqa: ANN401 - ForgeScenario or ForgeFleet, duck-typed
+    args: argparse.Namespace,
+    uplinks: dict[str, int],
+) -> tuple[RunControl | None, Instructor]:
+    """Check the scenario's ``[[events]]`` and, when ``--control`` names one, serve run control.
+
+    Without ``--control`` the timeline runs, on a control channel with no socket.
+    ``uplinks`` maps each spacecraft to its ground uplink port on ``--link-host``.
+    """
+    instructor = Instructor(
+        world.track_bodies(),
+        world.driver,
+        world.events,
+        {name: (args.link_host, port) for name, port in uplinks.items()} if args.link_host else {},
+    )
+    control = RunControl(args.control or None, args.events)
     world.driver.attach_control(control)
+    instructor.attach(control)
     if not args.quiet:
-        print(f"run control on {args.control}", flush=True)
-    return control
+        if args.control:
+            print(f"run control on {args.control}", flush=True)
+        if world.events:
+            print(f"scenario timeline: {len(world.events)} event(s)", flush=True)
+    return control, instructor
 
 
 def _dump_rates(name: str, history: list[tuple[float, float]]) -> None:
@@ -313,7 +330,7 @@ def _main_fleet(args: argparse.Namespace) -> int:
     announce_equipment_injections(args, args.quiet)
     _attach_track(fleet, args)
     install_stop_handlers(fleet.driver)
-    control = _attach_control(fleet, args)
+    control, instructor = _attach_control(fleet, args, {v.name: v.ports.uplink for v in vehicles})
     try:
         # run_to takes labeled time, so add the clock offset to the elapsed duration.
         fleet.run_to(args.clock_offset + args.duration)
@@ -323,6 +340,7 @@ def _main_fleet(args: argparse.Namespace) -> int:
         _stamp_recording(fleet, args, completed=False)
         return 2
     finally:
+        instructor.close()
         if control is not None:
             control.close()
     if fleet.driver.stop_requested and not args.quiet:
@@ -392,7 +410,7 @@ def _main_single(args: argparse.Namespace) -> int:
     announce_equipment_injections(args, args.quiet)
     _attach_track(scenario, args)
     install_stop_handlers(scenario.driver)
-    control = _attach_control(scenario, args)
+    control, instructor = _attach_control(scenario, args, {scenario.name: block.uplink})
     try:
         scenario.run_to(args.clock_offset + args.duration)
     except LockStalled as exc:
@@ -401,6 +419,7 @@ def _main_single(args: argparse.Namespace) -> int:
         _stamp_recording(scenario, args, completed=False)
         return 2
     finally:
+        instructor.close()
         if control is not None:
             control.close()
     if scenario.driver.stop_requested and not args.quiet:

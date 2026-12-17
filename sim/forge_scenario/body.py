@@ -14,12 +14,13 @@ from sim.forge_scenario.camera import CameraMixin
 from sim.forge_scenario.common import ForgeError, restore_effector_order
 from sim.forge_scenario.effectors import AUTHORITY_ONBOARD, EffectorMixin
 from sim.forge_scenario.equipment import EQUIPMENT_HASH, EQUIPMENT_ROWS
+from sim.forge_scenario.faults import FaultMixin
 from sim.forge_scenario.frames import FrameMixin
 from sim.lockstep import Truth
 from sim.parts import declared_id_masks, declared_mask, declared_types_mask, mount_rule_violations
 
 
-class ForgeBody(CameraMixin, EffectorMixin, FrameMixin):
+class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, FrameMixin):
     """One bskforge-built vehicle: commands in, sensor frames and truth out.
 
     A fleet builds one per ``[[spacecraft]]`` block in a shared Basilisk simulation.
@@ -80,10 +81,12 @@ class ForgeBody(CameraMixin, EffectorMixin, FrameMixin):
         # A declared IMU is the rate source (Basilisk's noise model and seed); without one,
         # the Python gyro error model applies.
         self._imu_sub = None
+        self._imu_name: str | None = None
         imu = next((s for s in sc_cfg.sensors if s.type == "imuSensor"), None)
         if imu is not None:
             out_msg, _ = bundle.sensor_msgs[imu.name]
             self._imu_sub = out_msg.addSubscriber()
+            self._imu_name = imu.name
 
         # Enforce the registry's per-vehicle mount limits; gauges and hinges are counted
         # here because they are not sensor or effector blocks.
@@ -98,6 +101,7 @@ class ForgeBody(CameraMixin, EffectorMixin, FrameMixin):
             raise ForgeError(f"{self.name}: {violations[0]}")
 
         self._wire_sensor_reads(sc_cfg)
+        self._wire_faults(ctx, sc_cfg)
         self._bias = np.asarray(gyro_bias_rads, dtype=float)
         self._noise_sigma = gyro_noise_sigma_rads
         self._rng = np.random.default_rng(seed)
@@ -172,7 +176,9 @@ class ForgeBody(CameraMixin, EffectorMixin, FrameMixin):
         same seed and draw order as ``DetumbleScenario``.
         """
         if self._imu_sub is not None:
-            return np.asarray(self._imu_sub().AngVelPlatform, dtype=float).reshape(-1)
+            raw = np.asarray(self._imu_sub().AngVelPlatform, dtype=float).reshape(-1)
+            rate = self.sensed(self._imu_name, raw)
+            return raw if rate is None else rate
         truth = np.asarray(self.truth().omega_bn_b, dtype=float)
         return truth + self._bias + self._rng.normal(0.0, self._noise_sigma, 3)
 
