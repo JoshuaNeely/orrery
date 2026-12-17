@@ -1,10 +1,11 @@
-"""Ground link emulator: one spacecraft's space link between COSMOS and its gs_tcp.
+"""Ground link emulator: one spacecraft's space link between COSMOS and its flight computer.
 
-Listens on the vehicle's ground ports (downlink 5050+2N, uplink 5051+2N), dials gs_tcp's
-radio ports on the flight computer, and passes whole CCSDS frames only while the link is
-open. A closed direction drops frames; nothing is queued. The world's access result
-arrives once per tick on the truth channel, and the instructor mode is read from a file
-at each tick; frames between two ticks take the state of the earlier one.
+Listens on the vehicle's ground ports (downlink 5050+2N, uplink 5051+2N, CFDP 5060 or
+5300+N), dials gs_tcp's and cf_tcp's radio ports on the flight computer, and passes whole
+CCSDS frames and CFDP PDUs only while their direction is open. A closed direction drops
+them; nothing is queued. The world's access result arrives once per tick on the truth
+channel, and the instructor mode is read from a file at each tick; frames between two
+ticks take the state of the earlier one.
 
 The link state goes out every tick on a PUB socket as ``TRUTH_LINK``, which the truth
 gateway relays to the ground as packet id 3.
@@ -41,6 +42,12 @@ PRIMARY_HDR = 6
 GCC_TAG_MASK = 0xF0
 GCC_TAG = 0xA0
 GCC_PREFIX_BYTES = 4
+#: cf_tcp framing: 4-byte big-endian length (stream id plus PDU), 4-byte stream id, PDU.
+CFDP_LEN_BYTES = 4
+#: cf_tcp's largest segment body: the 4-byte stream id and a 1024-byte PDU.
+CFDP_SEGMENT_MAX = 4 + 1024
+#: Ground CFDP bytes are not read while this many wait for cf_tcp, so TCP paces an upload.
+CFDP_RADIO_BACKLOG = 64 << 10
 #: A ground client that falls this far behind is dropped; a partial frame would desync it.
 CLIENT_BACKLOG_MAX = 16 << 20
 RADIO_RETRY_S = 1.0
@@ -126,12 +133,38 @@ class FrameReader:
             del self.buffer[:total]
 
 
+class CfdpReader:
+    """Split a cf_tcp byte stream into whole length-framed CFDP segments."""
+
+    def __init__(self) -> None:
+        """Start with an empty buffer."""
+        self.buffer = bytearray()
+
+    def feed(self, data: bytes) -> list[bytes]:
+        """Append ``data`` and return every segment it completes, framing included.
+
+        Raises ValueError on a length cf_tcp would refuse; the stream cannot resync after one.
+        """
+        self.buffer += data
+        segments: list[bytes] = []
+        while len(self.buffer) >= CFDP_LEN_BYTES:
+            length = int.from_bytes(self.buffer[:CFDP_LEN_BYTES], "big")
+            if not CFDP_LEN_BYTES < length <= CFDP_SEGMENT_MAX:
+                raise ValueError(f"CFDP segment length {length}")
+            total = CFDP_LEN_BYTES + length
+            if len(self.buffer) < total:
+                break
+            segments.append(bytes(self.buffer[:total]))
+            del self.buffer[:total]
+        return segments
+
+
 @dataclass
 class Peer:
     """One TCP connection with its read framing and unsent bytes."""
 
     sock: socket.socket
-    reader: FrameReader
+    reader: FrameReader | CfdpReader
     out: bytearray = field(default_factory=bytearray)
 
 
@@ -185,6 +218,12 @@ class LinkEmulator:
         self.ground_up: dict[int, Peer] = {}
         self.radio_down: Peer | None = None
         self.radio_up: Peer | None = None
+        self._listen_cfdp = self._listener(bind_host, block.cfdp)
+        self.ground_cfdp: Peer | None = None
+        self.radio_cfdp: Peer | None = None
+        self._cfdp_retry_at = 0.0
+        self._cfdp_warned = False
+        self._cfdp_lost_warned = False
         self._radio_retry_at = 0.0
         self._radio_warned = False
         self._stats_at = time.monotonic() + STATS_S
@@ -193,7 +232,8 @@ class LinkEmulator:
         self._apply_mode()
         self._log(
             f"link emulator up: ground :{block.downlink}/:{block.uplink} <-> radio "
-            f"{radio_host}:{block.radio_downlink}/:{block.radio_uplink}, access from "
+            f"{radio_host}:{block.radio_downlink}/:{block.radio_uplink}, CFDP "
+            f":{block.cfdp} <-> {radio_host}:{block.radio_cfdp}, access from "
             f"tcp://{world_host}:{block.truth}, mode {self.mode}"
         )
 
@@ -309,17 +349,21 @@ class LinkEmulator:
 
     # ---- frames ----------------------------------------------------------------------
 
-    def pass_frame(self, direction: Direction, frame: bytes) -> bool:
-        """Count one whole frame and return whether it passes."""
+    def pass_frame(self, direction: Direction, frame: bytes, cfdp: bool = False) -> bool:
+        """Count one whole frame or CFDP segment and return whether it passes."""
         if direction.open:
             direction.passed += 1
             return True
         direction.dropped += 1
         direction.dropped_this_close += 1
         if direction.dropped_this_close == 1:
-            head = frame[GCC_PREFIX_BYTES:] if (frame[0] & GCC_TAG_MASK) == GCC_TAG else frame
+            if cfdp:
+                what = f"CFDP PDU ({len(frame) - CFDP_LEN_BYTES - 4} B)"
+            else:
+                head = frame[GCC_PREFIX_BYTES:] if (frame[0] & GCC_TAG_MASK) == GCC_TAG else frame
+                what = f"frame msgid=0x{head[0] << 8 | head[1]:04X}"
             self._log(
-                f"{direction.name} closed: dropped frame msgid=0x{head[0] << 8 | head[1]:04X} "
+                f"{direction.name} closed: dropped {what} "
                 f"and drops the rest until it opens ({self._why()})"
             )
         return False
@@ -432,6 +476,110 @@ class LinkEmulator:
         if not data:
             self._close(self.ground_down, fd, "downlink", "peer closed")
 
+    # ---- CFDP ------------------------------------------------------------------------
+
+    def _accept_cfdp(self) -> None:
+        """Take a ground CFDP client; a newer one replaces the current one."""
+        try:
+            sock, addr = self._listen_cfdp.accept()
+        except OSError:
+            return
+        sock.setblocking(False)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if self.ground_cfdp is not None:
+            self._close_ground_cfdp("replaced by a new client")
+        self.ground_cfdp = Peer(sock, CfdpReader())
+        self._log(f"ground CFDP client connected from {addr[0]}:{addr[1]}")
+
+    def _close_ground_cfdp(self, why: str) -> None:
+        if self.ground_cfdp is None:
+            return
+        self._log(f"ground CFDP client closed ({why})")
+        self.ground_cfdp.sock.close()
+        self.ground_cfdp = None
+
+    def _service_cfdp_radio(self) -> None:
+        """Connect to cf_tcp's radio port, retrying while the core boots."""
+        now = time.monotonic()
+        if self.radio_cfdp is not None or now < self._cfdp_retry_at:
+            return
+        self._cfdp_retry_at = now + RADIO_RETRY_S
+        try:
+            sock = socket.create_connection((self.radio_host, self.block.radio_cfdp), timeout=0.5)
+        except OSError as exc:
+            if not self._cfdp_warned:
+                self._cfdp_warned = True
+                self._log(
+                    f"CFDP radio {self.radio_host}:{self.block.radio_cfdp} not reachable yet "
+                    f"({exc}); retrying"
+                )
+            return
+        sock.setblocking(False)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.radio_cfdp = Peer(sock, CfdpReader())
+        self._cfdp_warned = self._cfdp_lost_warned = False
+        self._log(f"CFDP radio connected: {self.radio_host}:{self.block.radio_cfdp}")
+
+    def _drop_cfdp_radio(self, why: str) -> None:
+        if self.radio_cfdp is not None:
+            self.radio_cfdp.sock.close()
+        self.radio_cfdp = None
+        self._log(f"CFDP radio connection lost ({why}); reconnecting")
+
+    def _read_cfdp_radio(self) -> None:
+        """Read PDUs from cf_tcp and pass each one the downlink allows."""
+        peer = self.radio_cfdp
+        if peer is None:
+            return
+        try:
+            data = peer.sock.recv(65536)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as exc:
+            self._drop_cfdp_radio(str(exc))
+            return
+        if not data:
+            self._drop_cfdp_radio("cf_tcp closed the connection")
+            return
+        try:
+            segments = peer.reader.feed(data)
+        except ValueError as exc:
+            self._drop_cfdp_radio(str(exc))
+            return
+        for segment in segments:
+            if self.pass_frame(self.down, segment, cfdp=True) and self.ground_cfdp is not None:
+                self.ground_cfdp.out += segment
+
+    def _read_cfdp_ground(self) -> None:
+        """Read PDUs from the ground client and pass each one the uplink allows."""
+        peer = self.ground_cfdp
+        if peer is None:
+            return
+        try:
+            data = peer.sock.recv(65536)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as exc:
+            self._close_ground_cfdp(str(exc))
+            return
+        if not data:
+            self._close_ground_cfdp("peer closed")
+            return
+        try:
+            segments = peer.reader.feed(data)
+        except ValueError as exc:
+            self._close_ground_cfdp(str(exc))
+            return
+        for segment in segments:
+            if not self.pass_frame(self.up, segment, cfdp=True):
+                continue
+            if self.radio_cfdp is None:
+                if not self._cfdp_lost_warned:
+                    self._cfdp_lost_warned = True
+                    self._log("CFDP PDU passed but cf_tcp is not connected: lost")
+                continue
+            self.radio_cfdp.out += segment
+
     def _flush(self) -> None:
         """Write pending bytes to every peer without blocking."""
         for pool, role in ((self.ground_down, "downlink"), (self.ground_up, "uplink")):
@@ -442,6 +590,13 @@ class LinkEmulator:
                     self._close(pool, fd, role, f"{len(peer.out)} B behind")
         if self.radio_up is not None and not self._send(self.radio_up):
             self._drop_radio("uplink write failed")
+        if self.ground_cfdp is not None:
+            if not self._send(self.ground_cfdp):
+                self._close_ground_cfdp("write failed")
+            elif len(self.ground_cfdp.out) > CLIENT_BACKLOG_MAX:
+                self._close_ground_cfdp(f"{len(self.ground_cfdp.out)} B behind")
+        if self.radio_cfdp is not None and not self._send(self.radio_cfdp):
+            self._drop_cfdp_radio("write failed")
 
     @staticmethod
     def _send(peer: Peer) -> bool:
@@ -475,6 +630,13 @@ class LinkEmulator:
             sockets[fd] = ("ground-down", fd)
         if self.radio_down is not None:
             sockets[self.radio_down.sock.fileno()] = ("radio-down", 0)
+        sockets[self._listen_cfdp.fileno()] = ("accept-cfdp", 0)
+        if self.radio_cfdp is not None:
+            sockets[self.radio_cfdp.sock.fileno()] = ("radio-cfdp", 0)
+            if self.ground_cfdp is not None and len(self.radio_cfdp.out) < CFDP_RADIO_BACKLOG:
+                sockets[self.ground_cfdp.sock.fileno()] = ("ground-cfdp", 0)
+        elif self.ground_cfdp is not None:
+            sockets[self.ground_cfdp.sock.fileno()] = ("ground-cfdp", 0)
         for fd in sockets:
             poller.register(fd, zmq.POLLIN)
         ready = dict(poller.poll(timeout_ms))
@@ -485,6 +647,7 @@ class LinkEmulator:
                 self._apply_mode()
                 self._update()
         self._service_radio()
+        self._service_cfdp_radio()
         for fd, (kind, key) in sockets.items():
             if fd not in ready:
                 continue
@@ -498,6 +661,12 @@ class LinkEmulator:
                 self._read_ground_down(key)
             elif kind == "radio-down":
                 self._read_radio()
+            elif kind == "accept-cfdp":
+                self._accept_cfdp()
+            elif kind == "ground-cfdp":
+                self._read_cfdp_ground()
+            elif kind == "radio-cfdp":
+                self._read_cfdp_radio()
         self._flush()
         if time.monotonic() >= self._stats_at:
             self._stats_at = time.monotonic() + STATS_S
@@ -526,11 +695,12 @@ class LinkEmulator:
             for peer in pool.values():
                 peer.sock.close()
             pool.clear()
-        for peer in (self.radio_down, self.radio_up):
+        for peer in (self.radio_down, self.radio_up, self.radio_cfdp, self.ground_cfdp):
             if peer is not None:
                 peer.sock.close()
         self._listen_down.close()
         self._listen_up.close()
+        self._listen_cfdp.close()
         self._sub.close(linger=0)
         self._pub.close(linger=0)
 
@@ -541,7 +711,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--instance", type=int, default=0, help="fleet port block")
     ap.add_argument("--name", default="", help="spacecraft name for log lines")
     ap.add_argument("--world-host", default="127.0.0.1", help="host of the world's truth PUB")
-    ap.add_argument("--radio-host", default="127.0.0.1", help="flight computer running gs_tcp")
+    ap.add_argument(
+        "--radio-host", default="127.0.0.1", help="flight computer running gs_tcp and cf_tcp"
+    )
     ap.add_argument("--mode-file", type=Path, default=None, help="instructor mode file")
     args = ap.parse_args(argv)
 

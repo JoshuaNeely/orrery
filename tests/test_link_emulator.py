@@ -23,6 +23,7 @@ from sim.link_emulator import (
     MODES,
     TOPIC_TRUTH_CONTACT,
     TOPIC_TRUTH_LINK,
+    CfdpReader,
     FrameReader,
     LinkEmulator,
     link_open,
@@ -90,6 +91,22 @@ def test_frames_split_whole_with_and_without_a_command_count() -> None:
     assert down.feed(packet[5:] + packet) == [packet, packet]
 
 
+def _segment(pdu: bytes) -> bytes:
+    """One cf_tcp segment: length, stream id 1, then the PDU."""
+    return (len(pdu) + 4).to_bytes(4, "big") + (1).to_bytes(4, "big") + pdu
+
+
+def test_cfdp_segments_split_whole_and_refuse_a_bad_length() -> None:
+    """A CFDP segment is returned only when complete; a length cf_tcp refuses raises."""
+    one, two = _segment(b"\x01" * 20), _segment(b"\x02" * 300)
+    reader = CfdpReader()
+    assert reader.feed(one[:6]) == []
+    assert reader.feed(one[6:] + two[:10]) == [one]
+    assert reader.feed(two[10:]) == [two]
+    with pytest.raises(ValueError, match="length"):
+        CfdpReader().feed((5000).to_bytes(4, "big") + b"\0" * 8)
+
+
 def test_link_state_packs_the_eds_layout() -> None:
     """LinkState is ten 8-byte fields, mode first, in MODES order."""
     payload = pack_link_state("downlink-loss", True, True, False, 12.5, 9, (1, 2, 3, 4))
@@ -101,7 +118,7 @@ class _Bench:
     """A link emulator between a fake world, a fake gs_tcp and one ground client."""
 
     def __init__(self, tmp_path: Path, free_ports: FreePorts) -> None:
-        down, up, truth, state, radio_down, radio_up = free_ports(6)
+        down, up, truth, state, radio_down, radio_up, cfdp, radio_cfdp = free_ports(8)
         block: Ports = dataclasses.replace(
             ports(0),
             downlink=down,
@@ -110,12 +127,15 @@ class _Bench:
             link_state=state,
             radio_downlink=radio_down,
             radio_uplink=radio_up,
+            cfdp=cfdp,
+            radio_cfdp=radio_cfdp,
         )
         self.context = zmq.Context.instance()
         self.world = self.context.socket(zmq.PUB)
         self.world.bind(f"tcp://127.0.0.1:{truth}")
         self.radio_down = socket.create_server(("127.0.0.1", radio_down))
         self.radio_up = socket.create_server(("127.0.0.1", radio_up))
+        self.radio_cfdp = socket.create_server(("127.0.0.1", radio_cfdp))
         self.mode_file = tmp_path / "chief"
         self.emulator = LinkEmulator(
             "chief", block, "127.0.0.1", "127.0.0.1", self.mode_file, bind_host="127.0.0.1"
@@ -127,9 +147,14 @@ class _Bench:
         self.thread.start()
         self.radio_down.settimeout(5)
         self.radio_up.settimeout(5)
+        self.radio_cfdp.settimeout(5)
         self.gs_down, _ = self.radio_down.accept()
         self.gs_up, _ = self.radio_up.accept()
+        self.cf_tcp, _ = self.radio_cfdp.accept()
         self.gs_up.settimeout(0.5)
+        self.cf_tcp.settimeout(0.5)
+        self.ground_cfdp = socket.create_connection(("127.0.0.1", cfdp), timeout=5)
+        self.ground_cfdp.settimeout(0.5)
         self.ground_down = socket.create_connection(("127.0.0.1", down), timeout=5)
         self.ground_up = socket.create_connection(("127.0.0.1", up), timeout=5)
         self.ground_down.settimeout(0.5)
@@ -159,13 +184,31 @@ class _Bench:
         self.gs_down.sendall(frame)
         return _read(self.ground_down)
 
+    def cfdp_up(self, segment: bytes) -> bytes:
+        """Send one CFDP segment from the ground; return what reached cf_tcp."""
+        self.ground_cfdp.sendall(segment)
+        return _read(self.cf_tcp)
+
+    def cfdp_down(self, segment: bytes) -> bytes:
+        """Send one CFDP segment from cf_tcp; return what reached the ground."""
+        self.cf_tcp.sendall(segment)
+        return _read(self.ground_cfdp)
+
     def close(self) -> None:
         self.emulator.request_stop()
         self.thread.join(timeout=5)
-        for sock in (self.gs_down, self.gs_up, self.ground_down, self.ground_up):
+        for sock in (
+            self.gs_down,
+            self.gs_up,
+            self.ground_down,
+            self.ground_up,
+            self.cf_tcp,
+            self.ground_cfdp,
+        ):
             sock.close()
         self.radio_down.close()
         self.radio_up.close()
+        self.radio_cfdp.close()
         self.world.close(linger=0)
         self.state.close(linger=0)
 
@@ -245,3 +288,25 @@ def test_each_tick_publishes_the_link_state(bench: _Bench) -> None:
         if state[5] >= 1:
             break
     assert state[:4] == (MODES.index("uplink-loss"), 1, 0, 1), f"link state {state}"
+
+
+def test_cfdp_follows_each_direction_of_the_link(bench: _Bench) -> None:
+    """CFDP PDUs pass while their direction is open and drop, unqueued, while it is closed."""
+    file_data, ack = _segment(b"\x04" * 200), _segment(b"\x05" * 12)
+    bench.tick(0)
+    assert bench.cfdp_down(file_data) == file_data
+    assert bench.cfdp_up(ack) == ack
+    bench.set_mode("outage")
+    bench.tick(0)
+    assert bench.cfdp_down(file_data) == b""
+    assert bench.cfdp_up(ack) == b""
+    bench.set_mode("uplink-loss")
+    bench.tick(0)
+    assert bench.cfdp_up(ack) == b""
+    assert bench.cfdp_down(file_data) == file_data
+    bench.set_mode("enforce")
+    bench.tick(1)
+    assert bench.cfdp_down(file_data) == b"", "CFDP crossed a link below the horizon"
+    bench.tick(0)
+    assert bench.cfdp_up(ack) == ack, "a dropped PDU came back after reacquisition"
+    assert bench.emulator.counts == (2, 2, 2, 2)

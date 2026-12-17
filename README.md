@@ -52,7 +52,7 @@ starts processes inside them ([docs/architecture.md](docs/architecture.md)):
 | `firmware` | builds each spacecraft's cFS firmware on request and keeps it by stamp |
 | `fsw-<i>` | a flight computer: runs one cFS core per flight slot it owns |
 | `world` | the Basilisk world and the truth gateways |
-| `link` | one ground link emulator per spacecraft: the space link between COSMOS and `gs_tcp`, on the ground ports |
+| `link` | one ground link emulator per spacecraft: the space link between COSMOS and `gs_tcp` and `cf_tcp`, on the ground ports |
 | `render` | scryer, for scenarios with `[[camera]]` |
 
 A run goes: **plan** (each spacecraft's slot, ports, app list, startup table
@@ -152,7 +152,9 @@ services' network.
 | --- | --- | --- |
 | `5050` | TCP (cFS → ground) | telemetry from the link emulator; inbound bytes discarded; frames dropped while the downlink is closed |
 | `5051` | TCP (ground → cFS) | commands to the link emulator; frames dropped while the uplink is closed |
+| `5060` | TCP (ground ↔ cFS) | CFDP PDUs to and from the link emulator (slot *N*: `5300+N`); dropped in a closed direction |
 | `5400` / `5401` | TCP (link ↔ cFS) | `gs_tcp` downlink and uplink on the flight computer, reached only by the link emulator |
+| `5500` | TCP (link ↔ cFS) | `cf_tcp` on the flight computer (slot *N*: `5500+N`), reached only by the link emulator |
 | `5592` | ZMQ PUB (link → ground) | link emulator state → truth gateway → `LINK_STATE_TLM` |
 | `5580` | ZMQ PUB (sim → cFS) | sensor frames (EDS-encoded, biased and noisy) |
 | `5581` | ZMQ PULL (cFS → sim) | effector commands into the simulation (`bsk_link`): wheel torques, burns |

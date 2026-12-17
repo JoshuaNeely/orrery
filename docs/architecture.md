@@ -76,16 +76,17 @@ Services find each other by name (`world`, `link`, `render`, `fsw-0`, …). The 
 each spacecraft's simulation link; a slot's core connects to `tcp://world:<port>`.
 
 The `link` service publishes every slot's ground ports (downlink 5050+2n, uplink
-5051+2n) to the host, so COSMOS connects as it always has. Each emulator dials its
-spacecraft's `gs_tcp` on the radio ports (5400+2n, 5401+2n) of the flight computer
-that hosts the slot, which are not published. It reads the world's access result
+5051+2n, CFDP 5060 for slot 0 and 5300+n for the rest) to the host, so COSMOS connects
+as it always has. Each emulator dials its spacecraft's `gs_tcp` on the radio ports
+(5400+2n, 5401+2n) and `cf_tcp` on 5500+n of the flight computer that hosts the slot,
+which publishes no ports. It reads the world's access result
 from the truth channel (`tcp://world:5590+20n`) once per tick and publishes its own
 state (`5592+20n`), which the truth gateway relays as `LINK_STATE_TLM`. A frame is
 judged when it is complete, by the state of the newest tick the emulator has read;
-out of contact it is dropped, never queued. `python -m control contact <vehicle>
+out of contact it is dropped, never queued. CFDP PDUs cross the same way, so a file
+transfer stalls during an outage and CF's own retransmission finishes it afterwards. `python -m control contact <vehicle>
 <mode>` sets the link mode (`enforce`, `force-link`, `outage`, `uplink-loss`,
-`downlink-loss`) on the link service; it takes effect at the next tick. Only
-slot 0's CFDP port (5060) is published by `fsw-0` directly.
+`downlink-loss`) on the link service; it takes effect at the next tick.
 
 ## A run
 

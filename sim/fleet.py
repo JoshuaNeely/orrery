@@ -1,9 +1,9 @@
 """Fleet addressing: port blocks and derived identity.
 
 Instance N = ``[[spacecraft]]`` block index. Ground (the link emulator): telemetry
-5050+2N, uplink 5051+2N, skipping 5060-5061 (slot 0's CFDP port), truth TCP 5150+2N.
-Radio (gs_tcp, reached only by the link emulator): downlink 5400+2N, uplink 5401+2N.
-CFDP: 5060 for instance 0, 5300+N for the rest. Link: sensor 5580+20N, cmd 5581+20N,
+5050+2N, uplink 5051+2N, skipping 5060-5061 (slot 0's CFDP port), CFDP 5060 for instance
+0 and 5300+N for the rest; truth TCP 5150+2N. Radio (reached only by the link emulator):
+gs_tcp downlink 5400+2N, uplink 5401+2N, cf_tcp 5500+N. Link: sensor 5580+20N, cmd 5581+20N,
 truth 5590+20N, echo 5591+20N, link emulator state 5592+20N. COSMOS targets:
 SAT_<NAME>, TRUTH_<SUFFIX>.
 """
@@ -16,15 +16,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 GROUND_BASE = 5050
-# cf_tcp on instance 0, which COSMOS's CFDP interface dials; no ground port uses it.
+# Instance 0's ground CFDP port, which COSMOS's CFDP interface dials.
 CFDP_GROUND_PORT = 5060
-# cf_tcp on every other instance, unique so cores sharing a flight computer never clash.
+# Ground CFDP ports of every other instance.
 CFDP_BASE = 5300
 LINK_BASE = 5580
 # Above the highest flight ground port (5115 for 32 vehicles).
 TRUTH_GROUND_BASE = 5150
 # gs_tcp's own ports on the flight computer, between the CFDP and link blocks.
 RADIO_BASE = 5400
+# cf_tcp's port on the flight computer, unique so cores sharing a computer never clash.
+RADIO_CFDP_BASE = 5500
 GROUND_STRIDE = 2
 LINK_STRIDE = 20
 
@@ -44,6 +46,7 @@ class Ports:
     radio_downlink: int
     radio_uplink: int
     link_state: int
+    radio_cfdp: int
 
     @property
     def sensor_endpoint(self) -> str:
@@ -92,6 +95,7 @@ def ports(instance: int) -> Ports:
         radio_downlink=RADIO_BASE + GROUND_STRIDE * instance,
         radio_uplink=RADIO_BASE + GROUND_STRIDE * instance + 1,
         link_state=link + 12,
+        radio_cfdp=RADIO_CFDP_BASE + instance,
     )
 
 

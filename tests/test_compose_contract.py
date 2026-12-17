@@ -74,16 +74,15 @@ def test_no_service_reaches_the_container_runtime() -> None:
 
 
 def test_the_link_service_publishes_every_slot_s_ground_ports() -> None:
-    """The link service publishes each slot's downlink and uplink; fsw-0 only slot 0's cf_tcp."""
+    """The link service publishes each slot's downlink, uplink and CFDP; flight computers none."""
     want = set()
     for name in FSW:
         env = SERVICES[name]["environment"]
         index, slots = int(env["ORRERY_FSW_INDEX"]), int(env["ORRERY_FSW_SLOTS"])
         assert name == f"fsw-{index}", f"{name} claims index {index}"
         for slot in range(index * slots, (index + 1) * slots):
-            want |= {ports(slot).downlink, ports(slot).uplink}
-        cfdp = {ports(0).cfdp} if index == 0 else set()
-        assert _published(SERVICES[name]) == cfdp, f"{name} publishes ports it must not"
+            want |= {ports(slot).downlink, ports(slot).uplink, ports(slot).cfdp}
+        assert _published(SERVICES[name]) == set(), f"{name} publishes ports it must not"
     assert _published(SERVICES["link"]) == want, "the link service publishes the wrong ports"
 
 
