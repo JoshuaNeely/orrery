@@ -23,6 +23,7 @@ from sim.lockstep import (
     trajectory_sha256,
 )
 from sim.parts import REPO
+from sim.run_control import RunControl
 from sim.viz_record import write_manifest
 
 DESCRIPTION = "A bskforge TOML simulation driven by the orrery lockstep loop."
@@ -131,6 +132,19 @@ def _parser() -> argparse.ArgumentParser:
         help="record every spacecraft's truth at every dynamics step into DIR (sim/track.py)",
     )
     ap.add_argument(
+        "--control",
+        default="",
+        metavar="ENDPOINT",
+        help="bind the run-control socket here (pause, resume, pace), served between ticks",
+    )
+    ap.add_argument(
+        "--events",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="append every applied run-control command to PATH as JSON lines",
+    )
+    ap.add_argument(
         "--clock-offset",
         type=float,
         default=0.0,
@@ -228,6 +242,17 @@ def _attach_track(world: Any, args: argparse.Namespace) -> None:  # noqa: ANN401
         print(f"track = {args.track} at every dynamics step", flush=True)
 
 
+def _attach_control(world: Any, args: argparse.Namespace) -> RunControl | None:  # noqa: ANN401 - ForgeScenario or ForgeFleet, duck-typed
+    """Serve the run-control socket between ticks when ``--control`` names one."""
+    if not args.control:
+        return None
+    control = RunControl(args.control, args.events)
+    world.driver.attach_control(control)
+    if not args.quiet:
+        print(f"run control on {args.control}", flush=True)
+    return control
+
+
 def _dump_rates(name: str, history: list[tuple[float, float]]) -> None:
     """Print the series a trajectory digest hashes when ``RATE_DUMP`` exists, for diffing runs."""
     if RATE_DUMP.exists():
@@ -288,6 +313,7 @@ def _main_fleet(args: argparse.Namespace) -> int:
     announce_equipment_injections(args, args.quiet)
     _attach_track(fleet, args)
     install_stop_handlers(fleet.driver)
+    control = _attach_control(fleet, args)
     try:
         # run_to takes labeled time, so add the clock offset to the elapsed duration.
         fleet.run_to(args.clock_offset + args.duration)
@@ -296,6 +322,9 @@ def _main_fleet(args: argparse.Namespace) -> int:
         fleet.close()
         _stamp_recording(fleet, args, completed=False)
         return 2
+    finally:
+        if control is not None:
+            control.close()
     if fleet.driver.stop_requested and not args.quiet:
         print(f"perpetual: stopped on request at sim time {fleet.sim_time_s:.0f} s", flush=True)
 
@@ -363,6 +392,7 @@ def _main_single(args: argparse.Namespace) -> int:
     announce_equipment_injections(args, args.quiet)
     _attach_track(scenario, args)
     install_stop_handlers(scenario.driver)
+    control = _attach_control(scenario, args)
     try:
         scenario.run_to(args.clock_offset + args.duration)
     except LockStalled as exc:
@@ -370,6 +400,9 @@ def _main_single(args: argparse.Namespace) -> int:
         scenario.close()
         _stamp_recording(scenario, args, completed=False)
         return 2
+    finally:
+        if control is not None:
+            control.close()
     if scenario.driver.stop_requested and not args.quiet:
         print(f"perpetual: stopped on request at sim time {scenario.sim_time_s:.0f} s", flush=True)
 

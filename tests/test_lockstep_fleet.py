@@ -481,3 +481,44 @@ def test_a_tick_hands_over_only_the_newest_link_state(tmp_path: Path) -> None:
     assert got == [b"second"], f"link states handed over: {got}"
     pub.close(linger=0)
     driver.close()
+
+
+def test_a_pause_longer_than_the_ack_timeout_does_not_stall(tmp_path: Path) -> None:
+    """A world held paused for twice the ack timeout resumes without ``LockStalled``."""
+    from sim.run_control import RunControl, send_command
+
+    sink: list[np.ndarray] = []
+    driver, _ = _driver(tmp_path, [_channel("held", sink)], ack_timeout_s=0.5)
+    acker = _Acker(f"ipc://{tmp_path}/sensor0", f"ipc://{tmp_path}/cmd0")
+    endpoint = f"ipc://{tmp_path}/control"
+    control = RunControl(endpoint)
+    driver.attach_control(control)
+    outcome: dict[str, object] = {}
+
+    def _run() -> None:
+        try:
+            driver.run_to(math.inf)
+            outcome["ok"] = True
+        except BaseException as exc:
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and driver.frame < 3:
+            time.sleep(0.02)
+        held = send_command(endpoint, {"kind": "pause"}, 5.0)["tick"]
+        time.sleep(1.0)
+        assert driver.frame == held, "a tick ran while paused"
+        send_command(endpoint, {"kind": "resume"}, 5.0)
+        while time.monotonic() < deadline and driver.frame < held + 3:
+            time.sleep(0.02)
+        driver.request_stop()
+        thread.join(5.0)
+        assert outcome.get("ok") is True, outcome
+        assert driver.frame >= held + 3
+    finally:
+        acker.close()
+        control.close()
+        driver.close()

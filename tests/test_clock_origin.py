@@ -32,17 +32,26 @@ def test_the_clock_origin_labels_the_wire_never_the_sim() -> None:
         "the clock origin leaked into ForgeBody: physics would read its own label"
     )
 
-    pace = LOCKSTEP_SRC
-    assert "(self.sim_time_s - self.time_origin_s) / wall" in pace, (
-        "pace divides LABEL by wall-clock: an offset world would report millions "
-        "of sim-seconds achieved on the first tick"
-    )
-    # run_to and the pacer must subtract the origin before comparing with raw nanos.
+    # run_to subtracts the origin before comparing with raw nanos.
     assert "macros.sec2nano(sim_time_s - self.time_origin_s)" in LOCKSTEP_SRC, (
         "the run_to horizon compares a LABEL against raw CurrentNanos: an "
         "offset world never reaches its stop line"
     )
-    assert "(self.sim_time_s - self.time_origin_s) / self.pace_rate" in LOCKSTEP_SRC, (
-        "the pacer sleeps on the LABEL: origin+1 s is a 30-day time.sleep "
-        "(the measured failure of months flight one)"
+
+
+def test_the_pacer_counts_raw_sim_time_never_the_label() -> None:
+    """An offset world paces and reports its achieved pace on elapsed sim time."""
+    driver = object.__new__(LockstepDriver)
+    driver.sim = SimpleNamespace(TotalSim=SimpleNamespace(CurrentNanos=0))
+    driver.time_origin_s = 2_591_900.0
+    driver._last_alive = 0.0
+    driver._frozen_s = 0.0
+    driver._freeze_jump_s = 1e9
+    driver._reanchor_pace()
+    wall0, _ = driver._pace_anchor
+    driver.sim.TotalSim.CurrentNanos = 10_000_000_000
+    driver._pace_anchor = (wall0 - 5.0, 0)
+    achieved = driver._pace_achieved()
+    assert achieved is not None and 1.9 < achieved < 2.0, (
+        f"10 sim-s over 5 wall-s reads {achieved}: the pacer saw the label, not elapsed time"
     )

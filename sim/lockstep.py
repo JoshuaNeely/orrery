@@ -38,6 +38,7 @@ from sim.eds_link import (
 )
 from sim.link_emulator import TOPIC_TRUTH_LINK
 from sim.parts import load_registry
+from sim.run_control import Refused, RunControl
 
 # The simulation binds every socket; the FSW connects.
 TOPIC_SENSOR = b"SENSOR"
@@ -74,6 +75,12 @@ ACK_RETRY_S = 0.5
 
 # Maximum wait for the first subscriber (see _await_subscribers).
 SUBSCRIBER_WAIT_S = 90.0
+
+# Longest wait between two looks at the run-control socket while pacing or paused.
+CONTROL_POLL_S = 0.1
+
+# Largest pace a run accepts, in sim seconds per wall second.
+PACE_MAX = 1000.0
 
 
 class LockStalled(RuntimeError):
@@ -320,7 +327,12 @@ class LockstepDriver:
         # Sim seconds per wall second; 0 runs unpaced. Pacing only sleeps, so a rate the
         # host cannot sustain runs flat out, as pace_report() shows.
         self.pace_rate = float(pace) if pace else 0.0
-        self._pace_t0 = self._awake_now()
+        # Pacing counts from this (awake wall time, elapsed sim ns); reset on every pace
+        # change and resume, so neither a pause nor an earlier pace shifts later ticks.
+        self._pace_anchor = (self._awake_now(), 0)
+        # While set, the driver holds between ticks and serves only run control.
+        self.paused = False
+        self.control: RunControl | None = None
 
         self.frame = 0  # shared by every channel
         self._link_ready = False  # first-subscriber wait done
@@ -461,6 +473,73 @@ class LockstepDriver:
             for monitor, (_, sensor) in monitors.items():
                 sensor.disable_monitor()
                 monitor.close()
+
+    def attach_control(self, control: RunControl) -> None:
+        """Serve ``control`` between ticks and register the time commands on it."""
+        self.control = control
+        control.register("pause", self._cmd_pause)
+        control.register("resume", self._cmd_resume)
+        control.register("pace", self._cmd_pace)
+
+    def clock(self) -> dict[str, Any]:
+        """Return whether the run is paused and its pace (None when unpaced)."""
+        return {"paused": self.paused, "pace": self.pace_rate or None}
+
+    def _cmd_pause(self, _command: dict[str, Any]) -> dict[str, Any]:
+        self.paused = True
+        return self.clock()
+
+    def _cmd_resume(self, _command: dict[str, Any]) -> dict[str, Any]:
+        self.paused = False
+        return self.clock()
+
+    def _cmd_pace(self, command: dict[str, Any]) -> dict[str, Any]:
+        raw = command.get("pace")
+        if raw is not None and (
+            isinstance(raw, bool) or not isinstance(raw, int | float) or not 0 < raw <= PACE_MAX
+        ):
+            raise Refused(f"pace is a number in (0, {PACE_MAX:g}] or null (unpaced), not {raw!r}")
+        achieved = self._pace_achieved()
+        self.pace_rate = float(raw) if raw is not None else 0.0
+        self._reanchor_pace()
+        return {**self.clock(), "achieved": None if achieved is None else round(achieved, 4)}
+
+    def _elapsed_ns(self) -> int:
+        return int(self.sim.TotalSim.CurrentNanos)
+
+    def _reanchor_pace(self) -> None:
+        self._pace_anchor = (self._awake_now(), self._elapsed_ns())
+
+    def _pace_achieved(self) -> float | None:
+        """Sim seconds per awake wall second since the pace was last set, or None."""
+        wall0, sim0 = self._pace_anchor
+        wall = self._awake_now() - wall0
+        return (self._elapsed_ns() - sim0) * 1e-9 / wall if wall > 0 else None
+
+    def _between_ticks(self) -> None:
+        """Pace the next tick, serve run control and hold while paused."""
+        while self.pace_rate and not self._stop.is_set() and not self.paused:
+            wall0, sim0 = self._pace_anchor
+            lag = wall0 + (self._elapsed_ns() - sim0) * 1e-9 / self.pace_rate - self._awake_now()
+            if lag <= 0:
+                break
+            if self.control is None:
+                time.sleep(lag)
+                self._last_alive = time.monotonic()  # a pacing sleep is not a freeze
+                break
+            self.control.serve(self.frame, self.sim_time_s, min(lag, CONTROL_POLL_S))
+        if self.control is None:
+            return
+        self.control.serve(self.frame, self.sim_time_s)
+        if not self.paused:
+            return
+        held_from = time.monotonic()
+        while self.paused and not self._stop.is_set():
+            self.control.serve(self.frame, self.sim_time_s, CONTROL_POLL_S)
+        # A hold is not world time: the ack timeout and the pace both skip it.
+        self._frozen_s += time.monotonic() - held_from
+        self._last_alive = time.monotonic()
+        self._reanchor_pace()
 
     def _awake_now(self) -> float:
         """Return monotonic time minus any gap longer than ``_freeze_jump_s`` (a pause)."""
@@ -655,9 +734,8 @@ class LockstepDriver:
         """Report the requested and achieved pace, or None for an unpaced run."""
         if not self.pace_rate:
             return None
-        wall = self._awake_now() - self._pace_t0
-        # Use elapsed time, not the offset-shifted label.
-        achieved = (self.sim_time_s - self.time_origin_s) / wall if wall > 0 else 0.0
+        wall = self._awake_now() - self._pace_anchor[0]
+        achieved = self._pace_achieved() or 0.0
         return (
             f"pace: declared {self.pace_rate:g}x, achieved {achieved:g} sim-s per wall-s "
             f"over {wall:.0f} s of world time"
@@ -686,7 +764,7 @@ class LockstepDriver:
             None if math.isinf(sim_time_s) else macros.sec2nano(sim_time_s - self.time_origin_s)
         )
         period_ns = macros.sec2nano(self.control_period_s)
-        wall_start = self._awake_now()
+        self._reanchor_pace()
         resumed_ns = self.sim.TotalSim.CurrentNanos
         # On resume, start from the current boundary and run the tick the previous call
         # stopped short of, so splitting a run does not change it.
@@ -712,15 +790,7 @@ class LockstepDriver:
                 continue  # boundary already ticked
             prev_boundary_index = boundary_index
             self.control_tick()
-            if self.pace_rate:
-                # Pace on elapsed time, not the offset-shifted label.
-                lag = (
-                    wall_start
-                    + (self.sim_time_s - self.time_origin_s) / self.pace_rate
-                    - self._awake_now()
-                )
-                if lag > 0:
-                    time.sleep(lag)
+            self._between_ticks()
             if self._stop.is_set():
                 return
 
