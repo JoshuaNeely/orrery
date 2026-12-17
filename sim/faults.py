@@ -84,7 +84,9 @@ KIND_FAULT_HELP = {
 #: Apps whose loss stalls the lockstep barrier, which ends the run instead of the lesson.
 BARRIER_APPS = frozenset({"fcs", "bsk_link"})
 
-#: Wheel Coulomb friction after a ``fail`` that names none [N m].
+#: Wheel Coulomb friction after a ``fail`` that names none, as a fraction of its torque limit.
+FAIL_FRICTION_RATIO = 0.01
+#: That friction on a wheel without a torque limit [N m].
 FAIL_FRICTION_NM = 0.02
 
 _APP = re.compile(r"^[a-z][a-z0-9_]{0,19}$")

@@ -5,8 +5,8 @@ degraded battery or solar array, a wheel's deadband, friction and torque limit. 
 and dropout are applied where orrery reads a sensor, once per tick, so every frame of one
 tick agrees.
 A failed or stuck magnetorquer rod is applied where orrery writes the rod commands, and a
-stuck PDU switch where orrery applies switch commands. An unpowered wheel takes no torque
-and spins down under the same friction as a failed one.
+stuck PDU switch where orrery applies switch commands. An unpowered or failed wheel takes
+no torque and spins down under drag scaled to its torque limit.
 Noise draws from a generator seeded by vehicle, component and fault, so a fault injected
 at the same tick gives the same run.
 """
@@ -23,7 +23,7 @@ from Basilisk.architecture import messaging
 from Basilisk.simulation import coarseSunSensor, magnetometer
 from Basilisk.utilities import macros
 
-from sim.faults import FAIL_FRICTION_NM, Component, vehicle_components
+from sim.faults import FAIL_FRICTION_NM, FAIL_FRICTION_RATIO, Component, vehicle_components
 from sim.forge_scenario.common import ForgeError, VehicleBase
 from sim.pdu import Pdu
 
@@ -33,6 +33,11 @@ FAILED_DEADBAND_NM = 1.0e9
 UNPOWERED_FRICTION_RATIO = 0.1
 #: Basilisk's nominal magnetometer axis state.
 MAG_NOMINAL = 0
+
+
+def wheel_drag(u_max: float, ratio: float) -> float:
+    """Return a stopped motor's bearing drag: ``ratio`` of the torque limit [N m]."""
+    return ratio * u_max if u_max > 0 else FAIL_FRICTION_NM
 
 
 def _rotate(q: np.ndarray, theta: np.ndarray) -> np.ndarray:
@@ -190,11 +195,11 @@ class FaultMixin(VehicleBase):
         u_min, u_max, friction = self._wheel_nominal[index]
         if not self.powered("wheels"):
             u_min = FAILED_DEADBAND_NM
-            friction += UNPOWERED_FRICTION_RATIO * u_max
+            friction += wheel_drag(u_max, UNPOWERED_FRICTION_RATIO)
         elif "fail" in active:
             u_min = FAILED_DEADBAND_NM
             extra = active["fail"].get("value")
-            friction += FAIL_FRICTION_NM if extra is None else float(extra)
+            friction += wheel_drag(u_max, FAIL_FRICTION_RATIO) if extra is None else float(extra)
         if "friction" in active:
             friction += float(active["friction"]["value"])
         if "torque_limit" in active:

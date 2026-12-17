@@ -384,3 +384,13 @@ def test_a_stuck_on_thruster_burns_fuel_and_stuck_off_overrides_it(tmp_path: Pat
     assert full is not None and burned is not None and held is not None
     assert burned < full - 1e-3, f"thr1 stuck on for 2 s left {burned} kg of {full} kg"
     assert held == pytest.approx(burned, abs=1e-9), f"stuck_off let thr2 burn: {burned} -> {held}"
+
+
+def test_a_failed_wheels_drag_scales_with_its_torque_limit() -> None:
+    """A failed wheel's default drag is a fraction of its torque limit."""
+    from sim.faults import FAIL_FRICTION_NM, FAIL_FRICTION_RATIO
+    from sim.forge_scenario.faults import wheel_drag
+
+    assert wheel_drag(2.0, FAIL_FRICTION_RATIO) == pytest.approx(0.02)
+    assert wheel_drag(0.004, FAIL_FRICTION_RATIO) == pytest.approx(4.0e-5)
+    assert wheel_drag(-1.0, FAIL_FRICTION_RATIO) == FAIL_FRICTION_NM
