@@ -221,6 +221,36 @@ be closed by a thermostat behind its back. `thermal` runs one thermostat per
 `heater_control` procedures drive both from COSMOS, and the instructor can
 degrade the solar array or stick a switch open or closed.
 
+### Recorder, payload and downlink
+
+A scenario's `[recorder.<vehicle>]` runs NASA DS and FM. Each `[[...file]]` becomes
+a DS destination that records its named packets (one in `every`) into `/cf/rec/`
+and closes the file at `max_bytes` or `max_age_s` into `/cf/down/`; the DS
+destination and filter tables are generated per vehicle. FM lists, deletes and
+reports free space. NASA HK builds `OBC_SUMMARY_TLM` from copy tables generated
+from `registry/summary.toml`, keeping only fields of apps the vehicle runs.
+
+After a pass the `playback` procedure sends `DS_CMD` CLOSE_ALL and
+`CF_PLAYBACK_DIR` for `/cf/down/` with class 2; the link service keeps each
+delivered file under `downlink/<vehicle>/` in the flight record, and
+`python -m sim.playback` (or `control recorded`) decodes them so the debrief
+shows telemetry from out of contact at its onboard time.
+
+`[payload.<vehicle>]` flies an imager: a Basilisk `simpleInstrument` writing a
+`partitionedStorageUnit` with one partition per target, powered through a PDU
+switch of kind `payload`. The `payload` app collects on `PAYLOAD_COLLECT` only
+while FCS holds the target's pointing mode with a valid reference and an attitude
+error within `max_error_deg`, and stops on pointing lost, a silent instrument,
+full storage, power lost, `max_collect_s` or `PAYLOAD_CMD` STOP. Each collection
+becomes `/cf/products/<target>_<n>.img`; once CF has delivered and deleted the
+file the app frees its bits. The instructor can fail a storage partition
+(`partition_fail`) or stick the instrument off (`stuck_off`).
+
+CF's class 2 timers ride out a short outage: ACK and NAK every 5 s up to 12
+times, and a 120 s inactivity limit (`orrery_defs/tables/cf_def_config.c`).
+The timers count CF wake-ups at 10 Hz of host time, so a run paced at 1 gives
+them 60 s of outage; an unpaced run shortens that by its speed-up.
+
 ## Networking
 
 Services find each other by name (`world`, `link`, `render`, `fsw-0`, …). The world binds
@@ -248,6 +278,14 @@ paused) on the truth channel ahead of every access row; the mode takes effect at
 the next tick and is logged with it. While the run is paused the emulator stops
 reading the ground's uplink and CFDP sockets, so commands sent meanwhile wait in
 the socket and cross in order on resume.
+
+A station link's `rate_steps` caps the downlink at the rate of the highest step
+whose margin over `min_cnr_db` holds. The emulator earns bits at that rate each
+tick and sends what they cover: telemetry beyond a 32 KiB transmitter buffer is
+dropped, CFDP PDUs wait in the queue, and the queue is dropped at loss of
+signal. `LINK_STATE_TLM` reports the rate, queued bytes, dropped frames and
+utilisation, and `gs_tcp`'s `GS_TCP.Filter` table, loadable from the ground,
+sends each telemetry packet one in N or not at all.
 
 ## A run
 

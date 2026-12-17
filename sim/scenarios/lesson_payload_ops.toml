@@ -1,0 +1,504 @@
+# lesson_payload_ops: image three ground targets in one pass, keep the store from filling,
+# and bring down the products and the housekeeping recorded before the pass.
+#
+# A 300 kg imager in a 500 km orbit inclined 51.6 deg passes over a station in eastern
+# Australia. Out of contact DS records housekeeping into /cf/rec/ and closes a file every
+# 120 s into /cf/down/. After acquisition the ground plays the recorder back, points at
+# each target (locationPointing) and collects for 40 s, and plays the products back; CF
+# deletes each delivered file and the payload app frees its storage.
+#
+# The downlink rate follows the link margin: 32 kbit/s low in the sky, 128 kbit/s higher
+# and 512 kbit/s near the closest approach. Telemetry beyond the transmitter buffer is
+# dropped; CFDP waits. A 15 s outage interrupts the charlie product downlink, which
+# class 2 completes afterwards. CF's timers run on host time: fly at pace 2 or slower.
+#
+# Procedures: collect, downlink_products and playback (SAT_CHIEF in Script Runner).
+# Instructor drills: `control inject chief storage partition_fail 2` empties the bravo
+# partition and the payload refuses it; `control inject chief instrument stuck_off` and
+# the payload app stops the collection as INSTRUMENT SILENT, with no product.
+#
+#   uv run python -m control run lesson_payload_ops --pace 2
+
+# [[events]], [[objectives]], [pdu], [recorder] and [payload] belong to orrery.
+external_sections = ["events", "objectives", "pdu", "recorder", "payload"]
+
+[simulation]
+name = "lesson: payload operations"
+duration = 900.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+# The Sun lies near inertial +X at this epoch: the pass is in sunlight.
+epoch = "2027-03-21 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[world.sun]
+position = [1.489e11, 1.0e9, 4.0e8]
+
+[environment]
+
+[environment.magnetic_field]
+type = "centered_dipole"
+
+# --- ground station -----------------------------------------------------------------
+# Keep the name short: the antenna tag `<vehicle>_<station>_tx` must fit Basilisk's char[20].
+[[ground_station]]
+name = "site"
+lat = -30.0
+long = 152.0
+elevation = 0.0
+min_elevation = 10.0
+
+[ground_station.antenna]
+frequency = 8.4e9             # X-band
+directivity_db = 40.0
+tx_power = 20.0
+
+# --- spacecraft ----------------------------------------------------------------------
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+ground_stations = ["site"]
+
+[spacecraft.hub]
+mass = 300.0
+
+[spacecraft.hub.inertia]
+ixx = 750.0
+iyy = 620.0
+izz = 540.0
+
+# 500 km circular, inclined 51.6 deg; the ground track crosses the station near t = 550 s.
+[spacecraft.orbit]
+type = "rv"
+
+[spacecraft.orbit.rv]
+position = [1780157.4, -4125499.8, -5207150.5]
+velocity = [7359.97, 1224.61, 1545.69]
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+# --- radio link: the downlink rate steps with the margin over 30 dB CNR ----------------
+# The margin runs from about 12 dB at acquisition (t ~ 315 s) to 23 dB at the closest
+# approach (t ~ 550 s) and back; contact ends near t = 790 s.
+[[spacecraft.link]]
+station = "site"
+min_cnr_db = 30.0
+
+[spacecraft.link.antenna]
+frequency = 8.4e9
+tx_power = 100.0
+directivity_db = 30.0
+
+[[spacecraft.link.rate_steps]]
+min_margin_db = 0.0
+bit_rate = 32000.0
+
+[[spacecraft.link.rate_steps]]
+min_margin_db = 16.0
+bit_rate = 128000.0
+
+[[spacecraft.link.rate_steps]]
+min_margin_db = 21.0
+bit_rate = 512000.0
+
+# --- power ---------------------------------------------------------------------------
+
+[spacecraft.power]
+
+[spacecraft.power.battery]
+capacity_ws = 1800000.0                 # J (500 W-h)
+initial_fraction = 0.8
+
+[spacecraft.power.array]
+nHat_B = [1.0, 0.0, 0.0]
+area_m2 = 2.0
+efficiency = 0.28
+
+[spacecraft.power.loads]
+housekeeping_w = 60.0
+wheels = true
+
+[[spacecraft.power.loads.devices]]
+name = "radio"
+power_w = 20.0
+
+[[spacecraft.power.loads.devices]]
+name = "imager"
+power_w = 35.0
+
+# --- actuators: four reaction wheels in a pyramid ------------------------------------
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 0.2
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.816497, 0.0, 0.577350]
+max_speed = 628.0      # rad/s (6000 rpm)
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.816497, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [-0.816497, 0.0, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, -0.816497, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+# --- sensors -------------------------------------------------------------------------
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "starTracker"
+name = "st"
+sigma_SB = [0.0, 0.0, 0.0]
+white_noise = 1.0e-4
+
+# --- onboard pointing ------------------------------------------------------------------
+# The imager looks along body +Z. track_site holds the station; each point_<target> mode
+# holds one target. Mode ids follow this order: track_site is 1.
+
+[spacecraft.fsw]
+default_mode = "track_site"
+
+[[spacecraft.fsw.modes]]
+name = "track_site"
+
+[spacecraft.fsw.modes.guidance]
+type = "locationPointing"
+target_latlon = [-30.0, 152.0, 0.0]
+point_axis_B = [0.0, 0.0, 1.0]
+scan_axis_B = [1.0, 0.0, 0.0]
+
+[[spacecraft.fsw.modes]]
+name = "point_alpha"
+
+[spacecraft.fsw.modes.guidance]
+type = "locationPointing"
+target_latlon = [-34.0, 147.0, 0.0]
+point_axis_B = [0.0, 0.0, 1.0]
+scan_axis_B = [1.0, 0.0, 0.0]
+
+[[spacecraft.fsw.modes]]
+name = "point_bravo"
+
+[spacecraft.fsw.modes.guidance]
+type = "locationPointing"
+target_latlon = [-30.5, 153.5, 0.0]
+point_axis_B = [0.0, 0.0, 1.0]
+scan_axis_B = [1.0, 0.0, 0.0]
+
+[[spacecraft.fsw.modes]]
+name = "point_charlie"
+
+[spacecraft.fsw.modes.guidance]
+type = "locationPointing"
+target_latlon = [-25.0, 157.0, 0.0]
+point_axis_B = [0.0, 0.0, 1.0]
+scan_axis_B = [1.0, 0.0, 0.0]
+
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 20.0
+p = 80.0
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- power distribution ---------------------------------------------------------------
+
+[pdu.chief]
+bus_voltage_full_v = 28.0
+bus_voltage_empty_v = 22.0
+shed_enable = false
+
+[[pdu.chief.switch]]
+name = "obc"
+kind = "housekeeping"
+essential = true
+
+[[pdu.chief.switch]]
+name = "radio"
+kind = "transponder"
+device = "radio"
+essential = true
+
+[[pdu.chief.switch]]
+name = "wheels"
+kind = "wheels"
+
+[[pdu.chief.switch]]
+name = "imager"
+kind = "payload"
+device = "imager"
+
+# --- recorder: housekeeping kept out of contact ----------------------------------------
+
+[recorder.chief]
+
+[[recorder.chief.file]]
+name = "hk"
+packets = ["OBC_SUMMARY_TLM", "EPS_HK_TLM", "PAYLOAD_HK_TLM", "FCS_HK_TLM"]
+every = 2
+max_bytes = 65536
+max_age_s = 120
+
+# --- payload: 8 kbit/s into 1.5 Mbit of storage, one partition per target -------------
+
+[payload.chief]
+rate_bps = 8000.0
+capacity_bits = 1.5e6
+max_error_deg = 2.0
+max_collect_s = 40.0
+
+[[payload.chief.target]]
+name = "alpha"
+mode = "point_alpha"
+
+[[payload.chief.target]]
+name = "bravo"
+mode = "point_bravo"
+
+[[payload.chief.target]]
+name = "charlie"
+mode = "point_charlie"
+
+# --- timeline: the reference pass --------------------------------------------------------
+# Slews between targets take up to 75 s; each collection runs its 40 s.
+
+[[events]]
+id = "start"
+at = 0.0
+
+[events.action]
+kind = "note"
+text = "out of contact: the recorder keeps housekeeping until the pass"
+
+[[events]]
+id = "close-recorder"
+at = 330.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "DS_CMD"
+fc = 18  # CLOSE_ALL: every open file moves to /cf/down/
+
+[[events]]
+id = "playback"
+at = 333.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "CF_CMD"
+fc = 3  # PlaybackDirCmd
+
+[events.action.args]
+cfdp_class = 1   # class 2
+keep = 0
+chan_num = 0
+priority = 1
+dest_id = 23
+src_filename = "/cf/down/"
+dst_filename = "rec/"
+
+[[events]]
+at = 336.0
+
+[events.action]
+kind = "pointing"
+vehicle = "chief"
+mode = "point_alpha"
+
+[[events]]
+id = "collect-alpha"
+at = 400.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "PAYLOAD_COLLECT"
+
+[events.action.args]
+Target = 1
+
+[[events]]
+at = 445.0
+
+[events.action]
+kind = "pointing"
+vehicle = "chief"
+mode = "point_bravo"
+
+[[events]]
+id = "collect-bravo"
+at = 525.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "PAYLOAD_COLLECT"
+
+[events.action.args]
+Target = 2
+
+[[events]]
+at = 570.0
+
+[events.action]
+kind = "pointing"
+vehicle = "chief"
+mode = "point_charlie"
+
+[[events]]
+id = "downlink-products"
+at = 572.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "CF_CMD"
+fc = 3  # PlaybackDirCmd
+
+[events.action.args]
+cfdp_class = 1   # class 2
+keep = 0
+chan_num = 0
+priority = 0
+dest_id = 23
+src_filename = "/cf/products/"
+dst_filename = "products/"
+
+[[events]]
+id = "collect-charlie"
+at = 650.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "PAYLOAD_COLLECT"
+
+[events.action.args]
+Target = 3
+
+[[events]]
+at = 695.0
+
+[events.action]
+kind = "pointing"
+vehicle = "chief"
+mode = "track_site"
+
+[[events]]
+id = "downlink-charlie"
+at = 700.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "CF_CMD"
+fc = 3  # PlaybackDirCmd
+
+[events.action.args]
+cfdp_class = 1   # class 2
+keep = 0
+chan_num = 0
+priority = 0
+dest_id = 23
+src_filename = "/cf/products/"
+dst_filename = "products/"
+
+[[events]]
+id = "outage"
+at = 704.0
+
+[events.action]
+kind = "link"
+vehicle = "chief"
+mode = "outage"
+note = "15 s outage during the charlie product downlink at 32 kbit/s"
+
+[[events]]
+id = "outage-over"
+at = 719.0
+
+[events.action]
+kind = "link"
+vehicle = "chief"
+mode = "enforce"
+
+# --- objectives --------------------------------------------------------------------------
+
+[[objectives]]
+id = "products-down"
+description = "Three payload products reach the ground"
+kind = "downlink"
+at_least = 3
+source_prefix = "/cf/products/"
+required = true
+
+[[objectives]]
+id = "recorder-played-back"
+description = "Housekeeping recorded out of contact reaches the ground"
+kind = "downlink"
+at_least = 1
+source_prefix = "/cf/down/"
+required = true
+
+[[objectives]]
+id = "storage-never-full"
+description = "Payload storage stays under 95 % full"
+kind = "limit"
+quantity = "storage_fill_percent"
+at_most = 95.0
+required = true
+
+[[objectives]]
+id = "pointed-collection"
+description = "The payload collects only while pointed at its target, 90 s or more of it"
+kind = "pointed_collection"
+grace_s = 3.0
+at_least_s = 90.0
+required = true
