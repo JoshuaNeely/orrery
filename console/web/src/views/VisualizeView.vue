@@ -16,10 +16,12 @@ import {
 } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import AxesLegend from '@/components/globe/AxesLegend.vue'
 import RicChart from '@/components/globe/RicChart.vue'
 import RicPlot from '@/components/globe/RicPlot.vue'
 import RicReadout from '@/components/globe/RicReadout.vue'
 import { useWindowed } from '@/components/ui/windowed'
+import { arrowsFor } from '@/globe/arrows'
 import { apply, geodetic, norm } from '@/globe/math'
 import { formatDistance, relativeTo } from '@/globe/relative'
 import type { RicHover, RicScene, RicSceneOptions } from '@/globe/ricScene'
@@ -48,7 +50,7 @@ const SPEEDS = [1, 10, 60, 300, 1000, 5000]
 const saved = (() => {
   try {
     return JSON.parse(localStorage.getItem(STORAGE) ?? '{}') as Partial<
-      SceneOptions & { ric: boolean; ricGrid: boolean; equal: boolean }
+      SceneOptions & { ric: boolean; ricGrid: boolean; equal: boolean; legend: boolean }
     >
   } catch {
     return {}
@@ -60,21 +62,28 @@ const options = reactive<SceneOptions>({
   trails: saved.trails ?? true,
   labels: saved.labels ?? true,
   stations: saved.stations ?? true,
-  axes: saved.axes ?? true,
+  hiddenArrows: saved.hiddenArrows ?? [],
   grid: saved.grid ?? true,
   trailSeconds: saved.trailSeconds ?? 5400,
 })
 const showRic = ref(saved.ric ?? true)
+const showLegend = ref(saved.legend ?? true)
 /** Options of the RIC 3D view and the full-screen plots. */
 const ricOptions = reactive({ grid: saved.ricGrid ?? true, equal: saved.equal ?? false })
 /** Spacecraft left out of the RIC panel, plots and frames. */
 const ricHidden = ref<number[]>([])
 watch(
-  [options, showRic, ricOptions],
+  [options, showRic, ricOptions, showLegend],
   () =>
     localStorage.setItem(
       STORAGE,
-      JSON.stringify({ ...options, ric: showRic.value, ricGrid: ricOptions.grid, equal: ricOptions.equal }),
+      JSON.stringify({
+        ...options,
+        ric: showRic.value,
+        ricGrid: ricOptions.grid,
+        equal: ricOptions.equal,
+        legend: showLegend.value,
+      }),
     ),
   { deep: true },
 )
@@ -113,11 +122,10 @@ const frames: { value: ViewFrame; label: string }[] = [
   { value: 'inertial', label: 'Inertial' },
   { value: 'ric', label: 'RIC' },
 ]
-const toggles: { key: 'trails' | 'labels' | 'stations' | 'axes' | 'grid'; label: string }[] = [
+const toggles: { key: 'trails' | 'labels' | 'stations' | 'grid'; label: string }[] = [
   { key: 'trails', label: 'Trails' },
   { key: 'labels', label: 'Labels' },
   { key: 'stations', label: 'Ground stations' },
-  { key: 'axes', label: 'Body axes of the selected spacecraft' },
   { key: 'grid', label: 'Latitude and longitude grid' },
 ]
 
@@ -424,6 +432,14 @@ watch(selected, async (index) => {
 
 const reference = computed(() => selected.value ?? 0)
 const referenceName = computed(() => track.value?.header.spacecraft[reference.value] ?? '')
+
+/** The arrows the legend lists: those of the selected spacecraft, or the general ones. */
+const legendArrows = computed(() => {
+  void revision.value
+  const tr = track.value
+  if (!tr) return []
+  return arrowsFor(tr.header, selected.value ?? -1, !!(tr.samples[0]?.moon || tr.samples.at(-1)?.moon))
+})
 watch(reference, (index) => {
   space.value?.setReference(index)
   dirty = true
@@ -706,6 +722,10 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
             @click="options[item.key] = !options[item.key]"
           />
         </label>
+        <label class="toggle">
+          <span>Axes legend</span>
+          <button class="switch" role="switch" :aria-checked="showLegend" aria-label="Axes legend" @click="showLegend = !showLegend" />
+        </label>
         <label v-if="multi" class="toggle">
           <span>Relative motion plot</span>
           <button class="switch" role="switch" :aria-checked="showRic" aria-label="Relative motion plot" @click="showRic = !showRic" />
@@ -726,6 +746,15 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
       </p>
     </aside>
 
+    <AxesLegend
+      v-if="track && hasSamples && showLegend && activeView === 'globe'"
+      v-model:hidden="options.hiddenArrows"
+      class="legend-panel"
+      :class="{ wide: !panelOpen }"
+      :arrows="legendArrows"
+      :spacecraft="selected === null ? null : track.header.spacecraft[selected]"
+      @close="showLegend = false"
+    />
     <RicPlot
       v-if="track && hasSamples && multi && showRic && activeView === 'globe'"
       v-model:hidden="ricHidden"
@@ -1105,6 +1134,15 @@ h1 {
   font-size: 12px;
   width: auto;
 }
+.legend-panel {
+  position: absolute;
+  z-index: 2;
+  right: calc(300px + 2 * var(--space-3));
+  bottom: 76px;
+}
+.legend-panel.wide {
+  right: var(--space-3);
+}
 .ric-panel {
   position: absolute;
   z-index: 2;
@@ -1153,6 +1191,9 @@ h1 {
     padding: 0 8px;
   }
   .stage {
+    right: var(--space-3);
+  }
+  .legend-panel {
     right: var(--space-3);
   }
   .panel.wide {

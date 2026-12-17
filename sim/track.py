@@ -3,12 +3,15 @@
 The file is newline-delimited JSON, appended while the world flies so a reader can tail
 it. The first line is the header; every later line is one sample:
 
-    {"t": s, "pfix": [9], "sun": [3], "sc": [[r3, v3, sigma3], ...], "access": [[i, j]]}
+    {"t": s, "pfix": [9], "sun": [3], "moon": [3],
+     "sc": [[r3, v3, sigma3], ...], "access": [[i, j]]}
 
 Positions and velocities are inertial and relative to the central body; ``pfix`` is the
 central body's inertial-to-fixed rotation (row major) as the simulation models it, so the
 view places spacecraft over the same ground the simulation does. ``sc`` follows the
 header's spacecraft order; ``access`` lists ``[station, spacecraft]`` index pairs in view.
+``moon`` appears only when the world's ephemeris has the Moon. The header's ``cameras``
+give each camera's boresight in its spacecraft's body frame.
 """
 
 from __future__ import annotations
@@ -40,6 +43,16 @@ class Station:
 
 
 @dataclass(frozen=True)
+class Camera:
+    """A camera as the header describes it: its spacecraft index, boresight and field of view."""
+
+    name: str
+    spacecraft: int
+    boresight_B: Vec3
+    fov_rad: float
+
+
+@dataclass(frozen=True)
 class Sources:
     """What a sample reads; each callable returns the state at the current tick."""
 
@@ -47,6 +60,20 @@ class Sources:
     planet: Callable[[], tuple[Sequence[float], Vec3]]
     sun: Callable[[], Vec3]
     access: Callable[[], list[tuple[int, int]]]
+    moon: Callable[[], Vec3] | None = None
+
+
+def camera_boresight(sigma_CB: Vec3) -> list[float]:
+    """The camera's +z axis (its boresight) in body components, from the MRP ``sigma_CB``."""
+    sx, sy, sz = (float(c) for c in sigma_CB)
+    s2 = sx * sx + sy * sy + sz * sz
+    d = (1.0 + s2) ** 2
+    # Row 3 of [CB] (Basilisk MRP2C) is the camera's z axis written in B.
+    return [
+        (8 * sx * sz + 4 * sy * (1 - s2)) / d,
+        (8 * sy * sz - 4 * sx * (1 - s2)) / d,
+        (4 * (-sx * sx - sy * sy + sz * sz) + (1 - s2) ** 2) / d,
+    ]
 
 
 def _round(values: Sequence[float], digits: int) -> list[float]:
@@ -105,6 +132,9 @@ class TrackRecorder:
             "sc": rows,
             "access": [list(pair) for pair in self.sources.access()],
         }
+        if self.sources.moon is not None:
+            moon = self.sources.moon()
+            line["moon"] = _round([moon[i] - center[i] for i in range(3)], 0)
         try:
             self._write(line)
         except ValueError:
@@ -139,6 +169,7 @@ def header(
     period_s: float,
     spacecraft: Sequence[str],
     stations: Sequence[Station],
+    cameras: Sequence[Camera] = (),
 ) -> dict[str, Any]:
     """Return the header fields a track file starts with."""
     return {
@@ -157,5 +188,14 @@ def header(
                 "min_elevation_deg": s.min_elevation_deg,
             }
             for s in stations
+        ],
+        "cameras": [
+            {
+                "name": c.name,
+                "spacecraft": c.spacecraft,
+                "boresight_B": _round(c.boresight_B, 9),
+                "fov_rad": float(c.fov_rad),
+            }
+            for c in cameras
         ],
     }

@@ -8,6 +8,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
+import { RIC_COLORS } from './arrows'
 import { norm, type Vec3 } from './math'
 import { niceTicks, relativeHistory, relativeNow, roundLimit, tickLabel, trailPoints, type RelPoint } from './relative'
 import type { Track } from './track'
@@ -30,9 +31,9 @@ export interface RicHover {
 
 const BACKGROUND = '#05070b'
 const AXES: { label: string; color: string; ric: Vec3 }[] = [
-  { label: 'R', color: '#ff6b7a', ric: [1, 0, 0] },
-  { label: 'I', color: '#7ee787', ric: [0, 1, 0] },
-  { label: 'C', color: '#5fb3ff', ric: [0, 0, 1] },
+  { label: 'R', color: RIC_COLORS.r, ric: [1, 0, 0] },
+  { label: 'I', color: RIC_COLORS.i, ric: [0, 1, 0] },
+  { label: 'C', color: RIC_COLORS.c, ric: [0, 0, 1] },
 ]
 /** Pixels from a point within which the cursor picks it. */
 const PICK_PX = 12

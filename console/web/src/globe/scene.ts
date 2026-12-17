@@ -12,6 +12,7 @@ import { mesh } from 'topojson-client'
 import type { GeometryCollection, Topology } from 'topojson-specification'
 import countries from 'world-atlas/countries-50m.json'
 import { apply, densify, fromRic, splitAtSeams, norm, normalize, ricBasis, scale, sub, toRic, type Mat3, type Vec3 } from './math'
+import { BODY_ARROWS, cameraArrow, MOON_ARROW, RIC_ARROWS, SUN_ARROW, type ArrowSpec } from './arrows'
 import { relativeAtSample } from './relative'
 import { epochDate } from './time'
 import type { Track, TrackSample } from './track'
@@ -27,7 +28,8 @@ export interface SceneOptions {
   trails: boolean
   labels: boolean
   stations: boolean
-  axes: boolean
+  /** Keys of the arrows (`globe/arrows`) left out at the selected spacecraft. */
+  hiddenArrows: string[]
   grid: boolean
   /** Sim seconds of history each trail shows. */
   trailSeconds: number
@@ -37,7 +39,6 @@ export const SPACECRAFT_COLORS = ['#5fb3ff', '#ffb454', '#7ee787', '#ff7b9c', '#
 
 const LINE = '#a8d8ff'
 const STATION = '#4fd1c5'
-const AXIS_COLORS = ['#ff6b7a', '#7ee787', '#5fb3ff']
 /** Trail and lead points across the whole fleet; each line gets between 100 and 1200. */
 const TRAIL_BUDGET = 150_000
 const linePoints = (lines: number) => Math.max(100, Math.min(1200, Math.floor(TRAIL_BUDGET / Math.max(1, lines))))
@@ -84,9 +85,8 @@ export class GlobeScene {
   private stationPoints: Cesium.PointPrimitive[] = []
   private stationLabels: Cesium.Label[] = []
   private accessLines = new Map<string, Cesium.Polyline>()
-  private axes: Cesium.Polyline[] = []
-  private ricAxes: Cesium.Polyline[] = []
-  private ricLabels: Cesium.Label[] = []
+  /** The arrows at the selected spacecraft, by `ArrowSpec` key. */
+  private arrows = new Map<string, { spec: ArrowSpec; line: Cesium.Polyline; label: Cesium.Label }>()
   private coast: Cesium.PolylineCollection | null = null
   private graticule: Cesium.PolylineCollection | null = null
   private imagery: Cesium.ImageryLayer | null = null
@@ -245,28 +245,34 @@ export class GlobeScene {
         horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
       }),
     )
-    this.axes = AXIS_COLORS.map((c) =>
-      this.lines.add({ width: 6, show: false, material: Cesium.Material.fromType('PolylineArrow', { color: color(c) }) }),
-    )
-    this.ricAxes = AXIS_COLORS.map((c) =>
-      this.lines.add({
-        width: 5,
+    this.arrows.clear()
+    const specs = [
+      ...BODY_ARROWS,
+      ...RIC_ARROWS,
+      SUN_ARROW,
+      MOON_ARROW,
+      ...(track.header.cameras ?? []).map((_, i) => cameraArrow(track.header, i)),
+    ]
+    for (const spec of specs) {
+      const width = spec.group === 'body' ? 6 : spec.group === 'ric' ? 5 : 4
+      const line = this.lines.add({
+        width,
         show: false,
-        material: Cesium.Material.fromType('PolylineArrow', { color: color(c, 0.75) }),
-      }),
-    )
-    this.ricLabels = ['R', 'I', 'C'].map((text, i) =>
-      this.labels.add({
+        material: Cesium.Material.fromType('PolylineArrow', { color: color(spec.color, spec.group === 'ric' ? 0.85 : 1) }),
+      })
+      const label = this.labels.add({
         position: Cesium.Cartesian3.ZERO,
-        text,
+        text: spec.label,
         show: false,
         font: '600 12px Inter, system-ui, sans-serif',
-        fillColor: color(AXIS_COLORS[i]),
+        fillColor: color(spec.color),
         outlineColor: Cesium.Color.BLACK,
         outlineWidth: 3,
         style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-      }),
-    )
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      })
+      this.arrows.set(spec.key, { spec, line, label })
+    }
     this.cameraFrame = null
     this.tracking = null
     this.home = true
@@ -361,8 +367,7 @@ export class GlobeScene {
     if (this.rebuilt) this.rebuiltAt = now
     this.drawStations(t, fixed)
     this.placeCamera(pfix, states, fixed, ref, refBasis)
-    this.drawAxes(pfix, states, fixed)
-    this.drawRicAxes(o.frame === 'ric', pfix, refBasis, fixed[ref], states)
+    this.drawArrows(t, pfix, states, fixed)
     this.scene.requestRender()
   }
 
@@ -476,41 +481,57 @@ export class GlobeScene {
     for (const [key, line] of this.accessLines) if (!live.has(key)) line.show = false
   }
 
-  /** Body axes of the selected spacecraft, sized to the camera's distance from it. */
-  private drawAxes(pfix: Mat3, states: ReturnType<Track['state']>[], fixed: Vec3[]): void {
+  /** The selected spacecraft's arrows, sized to the camera's distance from it. */
+  private drawArrows(t: number, pfix: Mat3, states: ReturnType<Track['state']>[], fixed: Vec3[]): void {
     const k = this.selected
-    const show = this.options.axes && k !== null
-    this.axes.forEach((a) => (a.show = show))
-    if (!show) return
+    const hidden = new Set(this.options.hiddenArrows)
+    if (k === null || !this.track) {
+      for (const a of this.arrows.values()) a.line.show = a.label.show = false
+      return
+    }
+    const track = this.track
+    const state = states[k]
     const origin = fixed[k]
     const distance = Cesium.Cartesian3.distance(this.scene.camera.positionWC, asCartesian(origin))
     const length = Math.max(distance * 0.07, 0.5)
     // Row i of [BN] is body axis i in the inertial frame.
-    const dcm = states[k].dcm
-    this.axes.forEach((axis, i) => {
-      const body: Vec3 = [dcm[3 * i], dcm[3 * i + 1], dcm[3 * i + 2]]
-      axis.positions = [asCartesian(origin), asCartesian(add3(origin, scale(apply(pfix, body), length)))]
-    })
-  }
-
-  private drawRicAxes(
-    show: boolean,
-    pfix: Mat3,
-    basis: ReturnType<typeof ricBasis>,
-    origin: Vec3,
-    states: ReturnType<Track['state']>[],
-  ): void {
-    this.ricAxes.forEach((a) => (a.show = show))
-    this.ricLabels.forEach((l) => (l.show = show))
-    if (!show) return
-    const spread = Math.max(...states.map((s) => norm(sub(s.r, states[this.reference].r))))
-    const distance = Cesium.Cartesian3.distance(this.scene.camera.positionWC, asCartesian(origin))
-    const length = Math.max(Math.min(distance * 0.18, spread * 0.6 || distance * 0.18), 1)
-    ;[basis.r, basis.i, basis.c].forEach((axis, i) => {
-      const tip = add3(origin, scale(apply(pfix, axis), length))
-      this.ricAxes[i].positions = [asCartesian(origin), asCartesian(tip)]
-      this.ricLabels[i].position = asCartesian(add3(origin, scale(apply(pfix, axis), length * 1.12)))
-    })
+    const row = (i: number): Vec3 => [state.dcm[3 * i], state.dcm[3 * i + 1], state.dcm[3 * i + 2]]
+    const basis = ricBasis(state.r, state.v)
+    const moon = track.moon(t)
+    const sun = track.sun(t)
+    /** Each arrow's inertial unit direction and length scale, or null when it does not apply. */
+    const direction = (spec: ArrowSpec): [Vec3, number] | null => {
+      switch (spec.key) {
+        case 'body-x':
+          return [row(0), 1]
+        case 'body-y':
+          return [row(1), 1]
+        case 'body-z':
+          return [row(2), 1]
+        case 'ric-r':
+          return [basis.r, 1.3]
+        case 'ric-i':
+          return [basis.i, 1.3]
+        case 'ric-c':
+          return [basis.c, 1.3]
+        case 'sun':
+          return [normalize(sub(sun, state.r)), 1.7]
+        case 'moon':
+          return moon ? [normalize(sub(moon, state.r)), 1.7] : null
+      }
+      const cam = track.header.cameras?.[Number(spec.key.slice('camera:'.length))]
+      if (!cam || cam.spacecraft !== k) return null
+      const b = cam.boresight_B
+      return [add3(add3(scale(row(0), b[0]), scale(row(1), b[1])), scale(row(2), b[2])), 1.7]
+    }
+    for (const { spec, line, label } of this.arrows.values()) {
+      const d = hidden.has(spec.key) ? null : direction(spec)
+      line.show = label.show = d !== null
+      if (!d) continue
+      const along = apply(pfix, d[0])
+      line.positions = [asCartesian(origin), asCartesian(add3(origin, scale(along, length * d[1])))]
+      label.position = asCartesian(add3(origin, scale(along, length * d[1] * 1.1)))
+    }
   }
 
   /** Move the camera with the chosen frame; a new frame starts from a sensible offset. */

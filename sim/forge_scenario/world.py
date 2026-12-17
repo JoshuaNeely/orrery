@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Any
 
 import numpy as np
 from bskforge import ScenarioRunner
+from bskforge.schema.sensors import CameraConfig
 
 from sim.detumble_scenario import GYRO_BIAS_RADS, GYRO_NOISE_SIGMA_RADS, KP_RADS
 from sim.eds_link import ControlModeCommand
@@ -27,7 +29,15 @@ from sim.lockstep import (
     truth_bytes,
 )
 from sim.pointing import pointing_wrap
-from sim.track import DEFAULT_PERIOD_S, Sources, Station, TrackRecorder, header
+from sim.track import (
+    DEFAULT_PERIOD_S,
+    Camera,
+    Sources,
+    Station,
+    TrackRecorder,
+    camera_boresight,
+    header,
+)
 from sim.viz_record import apply_recording
 
 #: The bskforge FSW sections a scenario may run in Basilisk; any other belongs to cFS.
@@ -152,11 +162,13 @@ class _ForgeWorld:
             pfix = np.asarray(payload.J20002Pfix, dtype=float).reshape(-1).tolist()
             return pfix, list(payload.PositionVector)
 
+        moon_msg = self.ctx.planet_state_msgs.get("moon")
         sources = Sources(
             states=lambda: [body.state() for body in bodies],
             planet=planet,
             sun=lambda: list(self._sun_msg.read().PositionVector),
             access=lambda: [(s, v) for s, v, msg in access if msg.read().hasAccess],
+            moon=(lambda: list(moon_msg.read().PositionVector)) if moon_msg is not None else None,
         )
         recorder = TrackRecorder(
             Path(path),
@@ -170,6 +182,7 @@ class _ForgeWorld:
                 stations=[
                     Station(s.name, s.lat, s.long, s.elevation, s.min_elevation) for s in stations
                 ],
+                cameras=self._track_cameras(index),
             ),
             sources,
             period_s,
@@ -177,6 +190,35 @@ class _ForgeWorld:
         self._driver.tick_listeners.append(recorder.tick)
         self.track = recorder
         return recorder
+
+    def _track_cameras(self, index: dict[str, int]) -> list[Camera]:
+        """Every rendered ``[[camera]]`` and landmark camera on a tracked spacecraft."""
+        cameras = [
+            Camera(
+                name=f"camera {cam.camera_id}",
+                spacecraft=index[cam.parent],
+                boresight_B=camera_boresight(cam.sigma_CB),
+                fov_rad=float(cam.field_of_view),
+            )
+            for cam in self.config.camera
+            if cam.parent in index
+        ]
+        for sc_cfg in self.config.spacecraft:
+            if sc_cfg.name not in index:
+                continue
+            for sensor in sc_cfg.sensors:
+                if not isinstance(sensor, CameraConfig):
+                    continue
+                height_m = sensor.resolution[1] * sensor.pixel_size
+                cameras.append(
+                    Camera(
+                        name=sensor.name,
+                        spacecraft=index[sc_cfg.name],
+                        boresight_B=camera_boresight(sensor.sigma_CB),
+                        fov_rad=2.0 * math.atan(height_m / (2.0 * sensor.focal_length)),
+                    )
+                )
+        return cameras
 
     def _clock(self) -> tuple[float, int]:
         """Return (labelled sim time, frame) of the most recent tick."""

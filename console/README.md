@@ -101,7 +101,11 @@ with no end. It has four views, switched in the top bar or with keys 1 to 4:
 - **Globe**: the Earth, each spacecraft, its trail and ground-station access,
   in the Earth-fixed, inertial or RIC frame of the selected spacecraft, over a
   dark, muted or natural Earth. Click a spacecraft to select it, double-click
-  to follow it.
+  to follow it. The axes legend names each arrow drawn at the selected
+  spacecraft and switches it on or off: its body X, Y and Z, its radial,
+  in-track and cross-track directions, and the directions to the Sun, the
+  Moon and along each of its cameras' boresights. The natural Earth is lit
+  from the simulation's Sun at the sim time shown.
 - **RIC 3D**: the formation around the selected spacecraft with no Earth, its
   radial, in-track and cross-track axes and an in-track/cross-track grid.
 - **I–R** and **I–C**: the in-track/radial and in-track/cross-track planes,

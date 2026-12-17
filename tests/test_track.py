@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from sim.track import FORMAT, Sources, Station, TrackRecorder, header
+from sim.track import FORMAT, Camera, Sources, Station, TrackRecorder, camera_boresight, header
 
 CENTER = (10.0, 20.0, 30.0)
 
@@ -98,3 +98,75 @@ def test_a_period_must_be_positive(tmp_path: Path) -> None:
     """A zero period would record every tick forever."""
     with pytest.raises(ValueError, match="positive"):
         _recorder(tmp_path / "t.ndjson", period_s=0.0)
+
+
+def test_the_header_lists_each_camera_with_its_spacecraft_and_boresight(tmp_path: Path) -> None:
+    """A viewer draws a camera's boresight from the header alone."""
+    head = header(
+        scenario="pair",
+        central_body="earth",
+        radius_m=6378136.6,
+        epoch=None,
+        period_s=5.0,
+        spacecraft=["chief", "deputy"],
+        stations=[],
+        cameras=[Camera("camera 1", 1, (0.0, -1.0, 0.0), 0.87)],
+    )
+    assert head["cameras"] == [
+        {"name": "camera 1", "spacecraft": 1, "boresight_B": [0.0, -1.0, 0.0], "fov_rad": 0.87}
+    ]
+
+
+def test_a_sample_records_the_moon_relative_to_the_central_body_when_a_source_exists(
+    tmp_path: Path,
+) -> None:
+    """The Moon is written like the Sun, and left out when the world has no Moon."""
+    rec = _recorder(tmp_path / "t.ndjson")
+    rec.tick(0.0)
+    rec.close()
+    assert "moon" not in _lines(tmp_path / "t.ndjson")[1]
+    base = _recorder(tmp_path / "m.ndjson")
+    sources = Sources(
+        states=base.sources.states,
+        planet=base.sources.planet,
+        sun=base.sources.sun,
+        access=base.sources.access,
+        moon=lambda: (3.844e8, 0.0, 0.0),
+    )
+    rec = TrackRecorder(tmp_path / "m.ndjson", {}, sources, 5.0)
+    rec.tick(0.0)
+    rec.close()
+    assert _lines(tmp_path / "m.ndjson")[1]["moon"] == [3.844e8 - CENTER[0], -CENTER[1], -CENTER[2]]
+
+
+@pytest.mark.parametrize(
+    ("sigma", "expected"),
+    [
+        ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+        # 90 degrees about body x: the camera's z axis lies along body -y.
+        ((math.tan(math.pi / 8), 0.0, 0.0), (0.0, -1.0, 0.0)),
+        # 90 degrees about body y: the camera's z axis lies along body +x.
+        ((0.0, math.tan(math.pi / 8), 0.0), (1.0, 0.0, 0.0)),
+    ],
+)
+def test_a_camera_boresight_is_its_z_axis_in_the_body_frame(
+    sigma: tuple[float, float, float], expected: tuple[float, float, float]
+) -> None:
+    """sigma_CB turns the camera's +z into body components."""
+    got = camera_boresight(sigma)
+    assert got == pytest.approx(expected, abs=1e-12), got
+
+
+def test_a_world_lists_its_rendered_cameras_on_their_spacecraft() -> None:
+    """pair_cam mounts camera 1 on chief, looking along chief's body +z."""
+    from types import SimpleNamespace
+
+    from sim.fleet_policy import load_fleet
+    from sim.forge_scenario.world import _ForgeWorld
+
+    config = load_fleet(Path(__file__).parents[1] / "sim" / "scenarios" / "pair_cam.toml")
+    world = SimpleNamespace(config=config)
+    cameras = _ForgeWorld._track_cameras(world, {"chief": 0, "deputy": 1})  # ty: ignore[invalid-argument-type]
+    assert [(c.name, c.spacecraft) for c in cameras] == [("camera 1", 0)], cameras
+    assert cameras[0].boresight_B == pytest.approx([0.0, 0.0, 1.0])
+    assert cameras[0].fov_rad == pytest.approx(0.8726646)

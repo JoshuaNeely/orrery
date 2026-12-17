@@ -23,6 +23,15 @@ export interface TrackStation {
   min_elevation_deg: number
 }
 
+/** A camera on a spacecraft: its boresight in that spacecraft's body frame. */
+export interface TrackCamera {
+  name: string
+  /** Index into `spacecraft`. */
+  spacecraft: number
+  boresight_B: [number, number, number]
+  fov_rad: number
+}
+
 export interface TrackHeader {
   format: string
   version: number
@@ -33,12 +42,16 @@ export interface TrackHeader {
   period_s: number
   spacecraft: string[]
   stations: TrackStation[]
+  /** Optional: a track may omit it. */
+  cameras?: TrackCamera[]
 }
 
 export interface TrackSample {
   t: number
   pfix: number[]
   sun: number[]
+  /** Present only when the world's ephemeris has the Moon. */
+  moon?: number[]
   /** Per spacecraft, in header order: r (3), v (3), MRP (3). */
   sc: number[][]
   access: [number, number][]
@@ -143,6 +156,13 @@ export class Track {
   sun(t: number): Vec3 {
     const { a, b, f } = this.bracket(t)
     return [0, 1, 2].map((i) => a.sun[i] + (b.sun[i] - a.sun[i]) * f) as Vec3
+  }
+
+  /** The Moon relative to the central body at `t`, or null when the track has none. */
+  moon(t: number): Vec3 | null {
+    const { a, b, f } = this.bracket(t)
+    if (!a.moon || !b.moon) return null
+    return [0, 1, 2].map((i) => a.moon![i] + (b.moon![i] - a.moon![i]) * f) as Vec3
   }
 
   /** `[station, spacecraft]` pairs in view at the last sample at or before `t`. */
