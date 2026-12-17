@@ -233,6 +233,17 @@ class FrameMixin(VehicleBase):
             },
         )
 
+    def battery_charge(self) -> tuple[float, float] | None:
+        """Return the battery's stored charge and its present capacity in joules, or None."""
+        if self._power is None:
+            return None
+        status = self._power["battery"]()
+        capacity = float(status.storageCapacity)
+        if capacity <= 0.0:
+            declared = self._power["battery_declared"]
+            return float(declared.storedCharge_Init), float(declared.storageCapacity)
+        return float(status.storageLevel), capacity
+
     def battery_fraction(self) -> float | None:
         """Return the battery's stored charge as a fraction of its capacity, or None."""
         if self._power is None:

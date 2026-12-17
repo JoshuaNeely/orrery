@@ -237,8 +237,12 @@ class Instructor:
                 if speeds is None
                 else " wheels [" + " ".join(f"{s:+.1f}" for s in speeds) + "] rad/s"
             )
+            charge = body.battery_charge()
+            battery = "" if charge is None else f" battery {charge[0]:.0f}/{charge[1]:.0f} J"
+            fuel_kg = body.fuel_remaining_kg()
+            fuel = "" if fuel_kg is None else f" fuel {fuel_kg * 1e3:.3f} g"
             print(
                 f"fault watch t={sim_time_s:.1f} s {body.name}: {faults};"
-                f" |omega| {body.rate_norm():.5f} rad/s{wheels}",
+                f" |omega| {body.rate_norm():.5f} rad/s{wheels}{battery}{fuel}",
                 flush=True,
             )

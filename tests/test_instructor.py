@@ -287,3 +287,82 @@ def test_an_instructor_fault_at_a_tick_equals_the_same_fault_scheduled_there(
     assert result["digest"] == first, "an instructor fault and a scheduled one diverged"
     sources = [json.loads(line)["source"] for line in result["events"].read_text().splitlines()]
     assert sources == ["scenario", "instructor", "instructor"], sources
+
+
+_POWER = """
+[spacecraft.power]
+[spacecraft.power.battery]
+capacity_ws = 1800000.0
+initial_fraction = 0.6
+
+[spacecraft.power.loads]
+housekeeping_w = 60.0
+"""
+
+_BATTERY_DEGRADE = """
+[[events]]
+at = 5.0
+[events.action]
+kind = "fault"
+vehicle = "chief"
+component = "battery"
+fault = "degrade"
+value = 0.3
+
+[[events]]
+at = 10.0
+action = { kind = "clear", vehicle = "chief", component = "battery" }
+"""
+
+
+@needs_world
+def test_a_degraded_battery_loses_the_charge_above_its_fraction_until_cleared(
+    tmp_path: Path,
+) -> None:
+    """A degrade of 0.3 drops the charge to at most 30 % of 1.8 MJ; a clear lifts the cap."""
+    path = _scenario_with(tmp_path, _POWER + _BATTERY_DEGRADE)
+    _, _, healthy = _fly(path, 4.0)
+    _, _, degraded = _fly(path, 8.0)
+    _, _, cleared = _fly(path, 12.0)
+    before = healthy.track_bodies()[0].battery_charge()
+    during = degraded.track_bodies()[0].battery_charge()
+    assert before is not None and during is not None
+    assert before[0] > 0.55 * 1.8e6, f"charge {before[0]} J before the fault"
+    assert during[0] <= 0.3 * during[1], f"charge {during[0]} J above 30 % of {during[1]} J"
+    assert not cleared.track_bodies()[0].active_faults, "the battery fault outlived its clear"
+
+
+_THRUSTER_FAULTS = """
+[[events]]
+at = 2.0
+action = { kind = "fault", vehicle = "burn", component = "thr1", fault = "stuck_on" }
+
+[[events]]
+at = 4.0
+action = { kind = "clear", vehicle = "burn", component = "thr1" }
+
+[[events]]
+at = 6.0
+action = { kind = "fault", vehicle = "burn", component = "thr2", fault = "stuck_on" }
+
+[[events]]
+at = 6.0
+action = { kind = "fault", vehicle = "burn", component = "thr2", fault = "stuck_off" }
+"""
+
+
+@needs_world
+def test_a_stuck_on_thruster_burns_fuel_and_stuck_off_overrides_it(tmp_path: Path) -> None:
+    """A thruster stuck on for 2 s drains the tank; thr2 stuck on and off together burns nothing."""
+    fuel = fz.DEFAULT_SCENARIO.parent / "fuel.toml"
+    path = tmp_path / "fuel_faults.toml"
+    path.write_text(fuel.read_text(encoding="utf-8") + _THRUSTER_FAULTS, encoding="utf-8")
+    _, _, before = _fly(path, 1.5)
+    _, _, after_burn = _fly(path, 5.5)
+    _, _, after_override = _fly(path, 12.0)
+    full, burned, held = (
+        w.track_bodies()[0].fuel_remaining_kg() for w in (before, after_burn, after_override)
+    )
+    assert full is not None and burned is not None and held is not None
+    assert burned < full - 1e-3, f"thr1 stuck on for 2 s left {burned} kg of {full} kg"
+    assert held == pytest.approx(burned, abs=1e-9), f"stuck_off let thr2 burn: {burned} -> {held}"
