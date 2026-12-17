@@ -1,0 +1,91 @@
+# Fault-protection rules, one [[rule]] each, in actionpoint order.
+# A vehicle runs them when its scenario has a [fault_protection.<vehicle>] table, which
+# may override a rule's threshold, persistence or enabled flag:
+#
+#   [fault_protection.chief.wheel_overspeed]
+#   threshold = 150.0
+#
+#   [fault_protection.chief.command_loss]
+#   enabled = true
+#   threshold = 600.0
+#
+# Each watch becomes one LC watchpoint on FCS_MON_TLM; each rule becomes one LC
+# actionpoint that fails when its watches hold ("all" or "any") for `persistence`
+# consecutive frames, then starts its SC RTS. codegen/emit_tables.py writes the tables.
+#
+#   field        FCS/MonTlm entry the watch compares
+#   op           >, >=, <, <=, ==, !=
+#   value        comparison value; `scale` rows derive it from the scenario instead
+#   threshold    true: the rule's `threshold` override sets this watch's value
+#   rts          3 = SAFE on a fault, 4 = SAFE on command loss
+
+schema_version = 1
+
+[[rule]]
+name = "wheel_overspeed"
+description = "a wheel spins faster than the overspeed threshold [rad/s]"
+combine = "any"
+persistence = 1
+rts = 3
+enabled = true
+
+[[rule.watch]]
+field = "MaxWheelSpeed"
+op = ">"
+scale = "wheel_max_speed"
+fraction = 0.90
+value = 565.2
+threshold = true
+
+[[rule]]
+name = "pointing_error"
+description = "onboard control stays more than the threshold off its reference [deg]"
+combine = "all"
+persistence = 300
+rts = 3
+enabled = true
+
+[[rule.watch]]
+field = "AttErrorDeg"
+op = ">"
+value = 10.0
+threshold = true
+
+[[rule.watch]]
+field = "PointingEngaged"
+op = "=="
+value = 1
+
+[[rule]]
+name = "sensor_stale"
+description = "the body rate or the onboard state stops changing for the threshold [frames]"
+combine = "any"
+persistence = 1
+rts = 3
+enabled = true
+
+[[rule.watch]]
+field = "ImuFrozenFrames"
+op = ">"
+value = 5
+threshold = true
+
+[[rule.watch]]
+field = "OnboardAgeFrames"
+op = ">"
+value = 5
+threshold = true
+
+[[rule]]
+name = "command_loss"
+description = "no ground command accepted for the threshold [s]"
+combine = "any"
+persistence = 1
+rts = 4
+enabled = false
+
+[[rule.watch]]
+field = "CmdSilenceS"
+op = ">"
+value = 3600.0
+threshold = true

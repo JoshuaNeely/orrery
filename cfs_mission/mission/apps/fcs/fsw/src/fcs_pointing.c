@@ -100,6 +100,7 @@ void FCS_HandleSetPointing(const CFE_SB_Buffer_t *BufPtr)
     memcpy(FCS_AppData.PointingStagedParams, Cmd->Payload.Params, sizeof(FCS_AppData.PointingStagedParams));
     FCS_AppData.HkTlm.Payload.CommandCounter++;
     FCS_SetPointingState(FCS_POINTING_STAGED);
+    FCS_ClearSafe(ModeId);
     CFE_EVS_SendEvent(FCS_POINTING_STAGED_INF_EID, CFE_EVS_EventType_INFORMATION,
                       "pointing staged: mode %u (%s) with %u parameter values, applied at the next tick",
                       (unsigned int)ModeId, Mode->Name, (unsigned int)Count);
@@ -174,6 +175,9 @@ void FCS_IngestGuidance(const BskGuidanceState_Payload_t *State)
 
     FCS_AppData.GuidanceFramesReceived++;
     FCS_AppData.HkTlm.Payload.PointingMode = (uint8)State->ActiveMode;
+    FCS_AppData.GuidanceAttErrorDeg  = State->AttErrorDeg;
+    FCS_AppData.GuidanceRateErrorDps = State->RateErrorDps;
+    FCS_AppData.GuidanceEngaged      = (State->Engaged && State->ReferenceValid) ? 1 : 0;
     FCS_PointingAnswer(State);
     if (FCS_AppData.PointingStaged || FCS_AppData.PointingSentSeq != 0)
     {

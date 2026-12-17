@@ -113,14 +113,17 @@ def test_the_camera_authority_wakes_with_the_camera(
 ) -> None:
     """The cam app starts only when the scenario declares a camera for the vehicle.
 
-    Otherwise the table equals the all-parts table without cam.
+    Otherwise the table equals the all-parts table without cam and lc (no fault protection).
     """
     apps, parts = load_apps(), load_registry()
     table = _tokens(startup_table(apps, parts, SCENARIOS / scenario, vehicle))
     names = [record[1] for record in table]
     assert ("cam" in names) is woken
+    assert "lc" not in names
     union = [
-        record for record in _tokens(startup_table(apps, parts, None, None)) if record[1] != "cam"
+        record
+        for record in _tokens(startup_table(apps, parts, None, None))
+        if record[1] not in ("cam", "lc")
     ]
     without_cam = [record for record in table if record[1] != "cam"]
     assert without_cam == union
@@ -355,3 +358,27 @@ def test_write_stack_refuses_a_vehicle_the_world_never_wrote(tmp_path: Path) -> 
     """Scoping to a vehicle not in the scenario raises `StartupTableError`."""
     with pytest.raises(StartupTableError, match=r"no \[\[spacecraft\]\]"):
         write_tables(tmp_path, REAL_SCENARIO, ["ghost"])
+
+
+@pytest.mark.parametrize(
+    ("scenario", "started"),
+    [("fault_protection_overspeed.toml", True), ("lesson_wheel_failure.toml", False)],
+)
+def test_lc_starts_where_the_scenario_declares_fault_protection(
+    scenario: str, started: bool
+) -> None:
+    """The LC app starts, before SC, exactly when the scenario declares fault protection."""
+    apps, parts = load_apps(), load_registry()
+    names = [r[1] for r in _tokens(startup_table(apps, parts, SCENARIOS / scenario, "chief"))]
+    assert ("lc" in names) is started, names
+    if started:
+        assert names.index("lc") < names.index("sc"), names
+
+
+def test_an_unknown_when_is_refused(tmp_path: Path) -> None:
+    """A registry row whose ``when`` is not baseline, declared or fault_protection is refused."""
+    text = (REPO / "registry" / "apps.toml").read_text(encoding="utf-8")
+    bad = tmp_path / "apps.toml"
+    bad.write_text(text.replace('when = "fault_protection"', 'when = "sometimes"'), "utf-8")
+    with pytest.raises(StartupTableError, match="sometimes"):
+        load_apps(bad)

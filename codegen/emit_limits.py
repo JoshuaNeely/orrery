@@ -3,7 +3,8 @@
 Writes `cmd_tlm/<target>_tlm_limits.txt` beside the target's generated defs. The
 name sorts after `<target>_tlm_def.txt`, which COSMOS must load first. A limit
 names only items that exist in those defs. State colours are not written here:
-`codegen/eds2cosmos` emits them on the STATE lines (`state_colors`).
+`codegen/eds2cosmos` emits them on the STATE lines (`state_colors`), except the LC
+actionpoint items this module adds for a vehicle with fault protection.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from codegen.emit_screens import PLUGIN, REPO, DefItems, read_tlm_packets
+from sim import fault_protection as fp
 from sim.fleet import sat_target
 
 REGISTRY = REPO / "registry" / "limits.toml"
@@ -27,6 +29,12 @@ SCALES = ("wheel_max_speed", "fuel_mass")
 #: (packet, item) -> {state name: colour}
 StateColors = Mapping[tuple[str, str], Mapping[str, str]]
 Bounds = tuple[float, float, float, float]
+
+#: LC_HK_TLM's 2-bit actionpoint fields (lc_msgdefs.h LC_HKAR_*): state names by value.
+AP_FIELDS = {
+    "state": ("NOT_USED", "ACTIVE", "PASSIVE", "DISABLED"),
+    "result": ("PASS", "FAIL", "ERROR", "STALE"),
+}
 
 
 class LimitsError(ValueError):
@@ -179,6 +187,40 @@ def limits_text(
     return "\n".join(lines) + "\n"
 
 
+def actionpoint_colors(path: Path = REGISTRY) -> dict[str, dict[str, str]]:
+    """The registry's ``[actionpoint]`` colours, per field; raises LimitsError."""
+    table = tomllib.loads(path.read_text(encoding="utf-8")).get("actionpoint", {})
+    out: dict[str, dict[str, str]] = {}
+    for field, names in AP_FIELDS.items():
+        colors = {str(k): str(v).upper() for k, v in dict(table.get(field, {})).items()}
+        if sorted(colors) != sorted(names) or not set(colors.values()) <= set(COLORS):
+            raise LimitsError(f"[actionpoint] {field} must colour {names} with {COLORS}")
+        out[field] = colors
+    return out
+
+
+def actionpoint_text(target: str, rules: list[fp.Rule], colors: dict[str, dict[str, str]]) -> str:
+    """LC_HK_TLM items AP<n>_<RULE>_STATE and _RESULT, unpacked from APRESULTS, coloured."""
+    lines = [
+        "",
+        "# LC actionpoints of this vehicle's fault-protection rules.",
+        f"SELECT_TELEMETRY {target} LC_HK_TLM",
+    ]
+    for rule in rules:
+        offsets = dict(zip(AP_FIELDS, fp.ap_result_bits(rule.number), strict=True))
+        for field, names in AP_FIELDS.items():
+            item = f"AP{rule.number}_{rule.name.upper()}_{field.upper()}"
+            lines.append(
+                f'  ITEM {item} {offsets[field]} 2 UINT "LC actionpoint {rule.number}'
+                f' ({rule.name}) {field}"'
+            )
+            lines += [
+                f"    STATE {name} {value} {colors[field][name]}"
+                for value, name in enumerate(names)
+            ]
+    return "\n".join(lines) + "\n"
+
+
 def limits_file(plugin: Path, target: str) -> Path:
     """Where a target's generated limits live."""
     return plugin / "targets" / target / "cmd_tlm" / f"{target.lower()}_tlm_limits.txt"
@@ -201,6 +243,9 @@ def render_scenario(
             raise LimitsError(f"{vehicle}: no generated defs at {defs_dir}; run regen_defs.sh")
         limits = resolve(rules, scenario_scales(craft))
         text = limits_text(target, vehicle, shown, limits, read_tlm_packets(defs_dir))
+        protection = fp.vehicle_rules(doc, vehicle)
+        if protection:
+            text += actionpoint_text(target, protection, actionpoint_colors(registry))
         out[limits_file(plugin, target)] = text
     return out
 

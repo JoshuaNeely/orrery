@@ -6,6 +6,8 @@
  * Gains and limits come from the FCS.Gains and FCS.Limits tables (fcs_tbl.h).
  * SET_POINTING chooses the reference the onboard controller follows; fcs checks
  * it against the vehicle's mode catalogue and supervises the slew (fcs_pointing.c).
+ * fcs keeps only checks that act on the frame showing the fault (wheel trip, stall
+ * watchdog); LC rules on FCS_MON_TLM carry the rest and command SAFE through SC.
  */
 
 #ifndef FCS_APP_H
@@ -148,6 +150,16 @@ typedef struct
     double PointingOffSinceS; /* sim time the attitude left the reference  */
     uint32 GuidanceFramesReceived;
     uint32 GuidanceBadLen;
+    double GuidanceAttErrorDeg;  /* latest GuidanceState errors, for the monitor */
+    double GuidanceRateErrorDps;
+    uint8  GuidanceEngaged;      /* 1 while onboard control follows a valid reference */
+
+    /* Fault-protection monitor inputs (FCS_MON_TLM). */
+    double MonPrevOmega[FCS_AXES]; /* body rate of the previous frame          */
+    uint32 ImuFrozenFrames;        /* consecutive frames with that rate        */
+    uint32 GsAccepted;             /* gs_tcp's accepted-command count          */
+    double CmdLastAcceptS;         /* sim time that count last moved           */
+    uint32 MonPublishFailCount;
 
     FcsHkTlm_t HkTlm;
 } FCS_AppData_t;
@@ -156,6 +168,7 @@ extern FCS_AppData_t FCS_AppData;
 
 void FCS_AppMain(void);
 
+void FCS_ClearSafe(uint8 ModeId);
 void FCS_HandleSetPointing(const CFE_SB_Buffer_t *BufPtr);
 void FCS_EgressPointing(const BskSensorFrame_Payload_t *Sensor);
 void FCS_IngestGuidance(const BskGuidanceState_Payload_t *State);

@@ -46,6 +46,9 @@ TABLES: dict[str, dict] = {
 VEHICLES = ["chief", "deputy"]
 MODES: dict[str, dict] = {
 }
+SAFE_MODE = None
+ACTIONPOINTS: dict[str, dict] = {
+}
 # end generated
 TIMEOUT_S = 60.0
 CFE_MAGIC, CFE_SUBTYPE_TBL, CFE_FS_HDR_BYTES = 0x63464531, 8, 64

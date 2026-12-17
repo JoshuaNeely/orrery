@@ -2,7 +2,8 @@
 # codegen/emit_startup.py and the parts registry's fsw_apps decide which run.
 #
 #   when          "baseline": runs on every vehicle; "declared": runs only when a
-#                 mounted part lists this app in its fsw_apps
+#                 mounted part lists this app in its fsw_apps; "fault_protection": runs
+#                 when the scenario has [fault_protection.<vehicle>]
 #   eds_packages  EDS packages the app owns; scopes each vehicle's ground dictionary
 #   requires      apps that must also run on the same bus
 #   shipped_with  "core": built into every image regardless of scenario
@@ -105,6 +106,19 @@ priority = 70
 stack = 131072
 when = "baseline"
 eds_packages = ["CF"]
+
+# LC watches FCS_MON_TLM and asks SC to start a fault response; it starts before SC,
+# whose boot RTS activates it.
+[[app]]
+name = "lc"
+class = "CFE_APP"
+entry = "LC_AppMain"
+short = "LC"
+priority = 70
+stack = 131072
+when = "fault_protection"
+eds_packages = ["LC"]
+requires = ["sc"]
 
 # SC starts last, after every app it commands. bsk_link sends it one wakeup per
 # frame, so whole-second ATS tags fire on frame boundaries.

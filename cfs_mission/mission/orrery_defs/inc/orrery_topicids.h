@@ -64,4 +64,11 @@
  * A wrong value means the ATS never runs. */
 #define ORRERY_SC_WAKEUP_TOPICID 171
 
+/* FCS fault-protection monitor, one per frame on a vehicle with fault protection. */
+#define CFE_MISSION_FCS_MON_TLM_TOPICID 229
+
+/* LC's actionpoint sample request (lc's upstream topic): fcs sends it after each
+ * monitor packet. LC housekeeping is ground-polled. */
+#define ORRERY_LC_SAMPLE_AP_TOPICID 166
+
 #endif /* ORRERY_TOPICIDS_H */

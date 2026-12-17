@@ -45,6 +45,9 @@ MODES: dict[str, dict] = {
     "nadir": {"id": 3, "params": []},
     "track_deputy": {"id": 4, "params": [["target", "vehicle"]]},
 }
+SAFE_MODE = 'sun_safe'
+ACTIONPOINTS: dict[str, dict] = {
+}
 # end generated
 TIMEOUT_S = 30.0
 POLL_S = 1.0

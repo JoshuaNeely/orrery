@@ -1,6 +1,7 @@
 """`eds2cosmos --scope-scenario` limits a COSMOS dictionary to the apps a scenario starts.
 
-A vehicle with a camera gets the shipped dictionary unchanged; one without gets no CAM commands.
+A vehicle with a camera and fault protection gets the shipped dictionary unchanged; one
+without a camera gets no CAM commands, and one without fault protection no LC packets.
 """
 
 from __future__ import annotations
@@ -31,8 +32,8 @@ def _packets() -> tuple[Packet, ...]:
     return tuple(mission_packets(build_eds(CFS, MISSION_DEFS).packets()))
 
 
-def _scope(scenario: str, vehicle: str) -> tuple[str, str]:
-    woken = woken_app_names(SCENARIOS / scenario, vehicle)
+def _scope(scenario: str, vehicle: str, extra: frozenset[str] = frozenset()) -> tuple[str, str]:
+    woken = woken_app_names(SCENARIOS / scenario, vehicle) | extra
     return emit_cosmos(scope_packets(list(_packets()), woken), target=f"SAT_{vehicle.upper()}")
 
 
@@ -40,8 +41,8 @@ def _scope(scenario: str, vehicle: str) -> tuple[str, str]:
 
 
 def test_a_declared_camera_scopes_to_exactly_the_shipped_dictionary() -> None:
-    """Scoping a camera-equipped vehicle reproduces the committed COSMOS definitions exactly."""
-    cmd_text, tlm_text = _scope("camera_ops.toml", "chief")
+    """A camera-equipped vehicle that also runs LC reproduces the committed COSMOS definitions."""
+    cmd_text, tlm_text = _scope("camera_ops.toml", "chief", frozenset({"lc"}))
     assert cmd_text == (SHIPPED / "sat_chief_cmd_def.txt").read_text(encoding="utf-8")
     assert tlm_text == (SHIPPED / "sat_chief_tlm_def.txt").read_text(encoding="utf-8")
 
@@ -49,22 +50,34 @@ def test_a_declared_camera_scopes_to_exactly_the_shipped_dictionary() -> None:
 # --- vehicle without a camera --------------------------------------------------
 
 CAM_COMMANDS = ("CAM_CMD", "CAM_SET_CONFIG", "CAM_SEND_HK")
+LC_COMMANDS = (
+    "LC_CMD",
+    "LC_RESET_AP_STATS",
+    "LC_RESET_WP_STATS",
+    "LC_SET_AP_PERM_OFF",
+    "LC_SET_AP_STATE",
+    "LC_SET_LC_STATE",
+    "LC_SAMPLE_AP",
+    "LC_SEND_HK",
+)
 
 
 def test_the_undeclared_vehicle_loses_exactly_the_camera_authority() -> None:
-    """A vehicle without a camera loses exactly CAM's three commands and its HK packet.
+    """A vehicle without a camera or LC loses exactly their commands and HK packets.
 
     Generic bsk_link frames such as CamState stay defined.
     """
     catalog_cmd, catalog_tlm = emit_cosmos(list(_packets()))
     bare_cmd, bare_tlm = _scope("chief.toml", "chief")
-    for name in CAM_COMMANDS:
+    for name in CAM_COMMANDS + LC_COMMANDS:
         assert f"COMMAND SAT_CHIEF {name} " in catalog_cmd
         assert f"COMMAND SAT_CHIEF {name} " not in bare_cmd
     assert "TELEMETRY SAT_CHIEF CAM_HK_TLM " in catalog_tlm
     assert "TELEMETRY SAT_CHIEF CAM_HK_TLM " not in bare_tlm
-    assert catalog_cmd.count("\nCOMMAND ") - bare_cmd.count("\nCOMMAND ") == 3
-    assert catalog_tlm.count("\nTELEMETRY ") - bare_tlm.count("\nTELEMETRY ") == 1
+    assert "TELEMETRY SAT_CHIEF LC_HK_TLM " not in bare_tlm
+    lost = len(CAM_COMMANDS) + len(LC_COMMANDS)
+    assert catalog_cmd.count("\nCOMMAND ") - bare_cmd.count("\nCOMMAND ") == lost
+    assert catalog_tlm.count("\nTELEMETRY ") - bare_tlm.count("\nTELEMETRY ") == 2
     assert "TELEMETRY SAT_CHIEF BSK_LINK_CAM_STATE_TLM " in bare_tlm
     assert "TELEMETRY SAT_CHIEF CAM_HK_TLM " in _scope("camera_record.toml", "chief")[1]
 

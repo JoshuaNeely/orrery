@@ -47,6 +47,14 @@
         </ConstraintSet>
       </ContainerDataType>
 
+      <!-- Enter SAFE: stop the rate loop and, on a vehicle with a sun_safe mode, hand the wheels to
+           onboard control in that mode. Fault-protection RTSs send it. -->
+      <ContainerDataType name="SafeCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="4" />
+        </ConstraintSet>
+      </ContainerDataType>
+
       <!-- Argument-bearing commands get their own MsgId: the function-code pattern drops argument
            fields in codegen. -->
 
@@ -280,6 +288,30 @@
         </EntryList>
       </ContainerDataType>
 
+      <!-- Values LC watches, sent once per frame on a vehicle with fault protection. Four-byte
+           fields only: LC compares 32-bit integers and single floats. -->
+      <ContainerDataType name="MonTlm_Payload" shortDescription="fcs fault-protection monitor">
+        <EntryList>
+          <Entry name="Frame" type="BASE_TYPES/uint32" shortDescription="sensor frame these values belong to (low 32 bits)" />
+          <Entry name="FcsMode" type="BASE_TYPES/uint32" shortDescription="0 disabled, 1 enabled, 2 safe" />
+          <Entry name="WheelCount" type="BASE_TYPES/uint32" shortDescription="installed wheels" />
+          <Entry name="MaxWheelSpeed" type="BASE_TYPES/float" shortDescription="fastest wheel |speed| [rad/s]" />
+          <Entry name="AttErrorDeg" type="BASE_TYPES/float" shortDescription="attitude error against the pointing reference [deg]" />
+          <Entry name="RateErrorDps" type="BASE_TYPES/float" shortDescription="rate error against the pointing reference [deg/s]" />
+          <Entry name="PointingEngaged" type="BASE_TYPES/uint32" shortDescription="1 while onboard control follows a valid reference" />
+          <Entry name="PointingState" type="BASE_TYPES/uint32" shortDescription="FCS_HK_TLM POINTING_STATE" />
+          <Entry name="ImuFrozenFrames" type="BASE_TYPES/uint32" shortDescription="consecutive frames with an unchanged body rate" />
+          <Entry name="OnboardAgeFrames" type="BASE_TYPES/uint32" shortDescription="frames since the last onboard state" />
+          <Entry name="CmdSilenceS" type="BASE_TYPES/float" shortDescription="sim time since gs_tcp last accepted a ground command [s]" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="MonTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="MonTlm_Payload" />
+        </EntryList>
+      </ContainerDataType>
+
     </DataTypeSet>
 
     <ComponentSet>
@@ -335,6 +367,11 @@
               <GenericTypeMap name="TelemetryDataType" type="HkTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="MON_TLM" shortDescription="Fault-protection monitor, one per frame" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="MonTlm" />
+            </GenericTypeMapSet>
+          </Interface>
         </RequiredInterfaceSet>
         <Implementation>
           <VariableSet>
@@ -346,6 +383,7 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CfdpDownTopicId" initialValue="${CFE_MISSION/FCS_CFDP_DOWN_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="BurnTopicId" initialValue="${CFE_MISSION/FCS_BURN_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="HkTlmTopicId" initialValue="${CFE_MISSION/FCS_HK_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="MonTlmTopicId" initialValue="${CFE_MISSION/FCS_MON_TLM_TOPICID}" />
           </VariableSet>
           <ParameterMapSet>
             <ParameterMap interface="CMD" parameter="TopicId" variableRef="CmdTopicId" />
@@ -356,6 +394,7 @@
             <ParameterMap interface="CFDP_DOWN" parameter="TopicId" variableRef="CfdpDownTopicId" />
             <ParameterMap interface="BURN" parameter="TopicId" variableRef="BurnTopicId" />
             <ParameterMap interface="HK_TLM" parameter="TopicId" variableRef="HkTlmTopicId" />
+            <ParameterMap interface="MON_TLM" parameter="TopicId" variableRef="MonTlmTopicId" />
           </ParameterMapSet>
         </Implementation>
       </Component>

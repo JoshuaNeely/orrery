@@ -185,6 +185,7 @@
     <Define name="FCS_CFDP_DOWN_TOPICID"              value="${CFE_MISSION/TELECOMMAND_BASE_TOPICID} + 214" />
     <Define name="FCS_BURN_TOPICID"                   value="${CFE_MISSION/TELECOMMAND_BASE_TOPICID} + 215" />
     <Define name="FCS_HK_TLM_TOPICID"                 value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 202" />
+    <Define name="FCS_MON_TLM_TOPICID"                value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 229" />
     <Define name="BSK_LINK_STEP_ACK_TLM_TOPICID"      value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 203" />
     <!-- Installed-equipment report for obc_hk. Bus-internal: codegen/eds2cosmos excludes it from the downlink. -->
     <Define name="BSK_LINK_EQUIPMENT_STATE_TLM_TOPICID"     value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 217" />

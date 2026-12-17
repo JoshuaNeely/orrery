@@ -3,7 +3,8 @@
 Every template names `TARGET = "SAT_CHIEF"` once; the copy in
 `targets/<TARGET>/procedures/` names its own target. A template may hold one
 block between `# begin generated` and `# end generated`, which is rewritten
-with the vehicle's CFDP route, FCS table layouts and defaults, and pointing modes.
+with the vehicle's CFDP route, FCS table layouts and defaults, pointing modes, the
+mode SAFE selects, and its fault-protection actionpoints.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import tomllib
 from pathlib import Path
 
 from codegen.emit_screens import PLUGIN, REPO
+from sim import fault_protection as fp
 from sim.fleet import sat_target
 from sim.fsw_tables import TABLES, scenario_defaults
 from sim.pointing_modes import catalogue
@@ -33,7 +35,7 @@ class ProcedureError(ValueError):
 
 
 def generated_block(scenario: Path, vehicle: str, slot: int) -> str:
-    """The per-vehicle block: CFDP route, table layouts and defaults, and pointing modes."""
+    """The per-vehicle block: CFDP route, tables, pointing modes, SAFE mode, actionpoints."""
     defaults = scenario_defaults(scenario, vehicle)
     tables = {
         name: {
@@ -62,6 +64,14 @@ def generated_block(scenario: Path, vehicle: str, slot: int) -> str:
     for mode in catalogue(config, vehicle):
         params = [[name, kind] for name, kind in mode.params]
         lines.append(f'    "{mode.name}": {{"id": {mode.id}, "params": {json.dumps(params)}}},')
+    lines.append("}")
+    safe = fp.safe_mode_id(config, vehicle)
+    names = {mode.id: mode.name for mode in catalogue(config, vehicle)}
+    lines.append(f"SAFE_MODE = {names.get(safe)!r}")
+    lines.append("ACTIONPOINTS: dict[str, dict] = {")
+    for rule in fp.scenario_rules(scenario, vehicle) or []:
+        entry = f'{{"number": {rule.number}, "enabled": {rule.enabled}}}'
+        lines.append(f"    {json.dumps(rule.name)}: {entry},")
     lines.append("}")
     return "\n".join(lines) + "\n"
 

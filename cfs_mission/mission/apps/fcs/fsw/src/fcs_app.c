@@ -10,19 +10,52 @@
 #include "fcs_app.h"
 #include "fcs_events.h"
 #include "fcs_version.h"
+#include "orrery_tables.h"
 
 FCS_AppData_t FCS_AppData;
 
 /* --------------------------------------------------------------------------
  */
 
-/** Latch SAFE from ENABLED; a trip cancels staged authority commands. */
+/**
+ * Latch SAFE; a trip cancels staged authority commands. With a sun_safe mode the
+ * wheels go to onboard control in that mode on the next frame.
+ */
 static void FCS_TripToSafe(void)
 {
     FCS_AppData.Mode               = FCS_MODE_SAFE;
     FCS_AppData.ModeTrips++;
     FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_SAFE;
     FCS_AppData.PendingAuthValid   = 0;
+#if ORRERY_FCS_SAFE_MODE_ID != 0
+    FCS_AppData.PointingStaged          = 1;
+    FCS_AppData.PointingStagedMode      = ORRERY_FCS_SAFE_MODE_ID;
+    FCS_AppData.PointingStagedCount     = 0;
+    memset(FCS_AppData.PointingStagedParams, 0, sizeof(FCS_AppData.PointingStagedParams));
+    FCS_AppData.HkTlm.Payload.PointingState = FCS_POINTING_STAGED;
+    FCS_AppData.PendingControlMode      = FCS_CONTROL_MODE_POINTING;
+    FCS_AppData.PendingControlModeOwner = FCS_OWNER_ONBOARD;
+    FCS_AppData.PendingControlModeFrame = FCS_AppData.LastFrameNumber + 1;
+    FCS_AppData.PendingControlModeValid = 1;
+    CFE_EVS_SendEvent(FCS_SAFE_POINTING_INF_EID, CFE_EVS_EventType_INFORMATION,
+                      "SAFE: onboard control takes the wheels in pointing mode %u from frame %llu",
+                      (unsigned int)ORRERY_FCS_SAFE_MODE_ID,
+                      (unsigned long long)FCS_AppData.PendingControlModeFrame);
+#endif
+}
+
+/** End SAFE for a ground pointing command: the rate loop stays off, onboard control points. */
+void FCS_ClearSafe(uint8 ModeId)
+{
+    if (FCS_AppData.Mode != FCS_MODE_SAFE)
+    {
+        return;
+    }
+    FCS_AppData.Mode               = FCS_MODE_DISABLED;
+    FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_DISABLED;
+    CFE_EVS_SendEvent(FCS_SAFE_CLEAR_INF_EID, CFE_EVS_EventType_INFORMATION,
+                      "SAFE->DISABLED by ground pointing command: onboard control follows mode %u",
+                      (unsigned int)ModeId);
 }
 
 /* --------------------------------------------------------------------------
@@ -428,6 +461,87 @@ static void FCS_StepAck(const BskSensorFrame_Payload_t *Sensor)
 /* --------------------------------------------------------------------------
  */
 
+#if ORRERY_FAULT_PROTECTION
+/** Publish this frame's FCS_MON_TLM, then ask LC to sample every actionpoint against it. */
+static void FCS_SendMonitor(const BskSensorFrame_Payload_t *Sensor)
+{
+    FcsMonTlm_t           Mon;
+    OrreryLcSampleApCmd_t Sample;
+    CFE_Status_t          Status;
+
+    memset(&Mon, 0, sizeof(Mon));
+    CFE_MSG_Init(CFE_MSG_PTR(Mon.TelemetryHeader), CFE_SB_ValueToMsgId(FCS_MON_TLM_MID), sizeof(Mon));
+    Mon.Payload.Frame           = (uint32)Sensor->Frame;
+    Mon.Payload.FcsMode         = (uint32)FCS_AppData.Mode;
+    Mon.Payload.WheelCount      = FCS_AppData.OnboardWheelCount;
+    Mon.Payload.MaxWheelSpeed   = (float)FCS_WorstWheelAbs();
+    Mon.Payload.AttErrorDeg     = (float)FCS_AppData.GuidanceAttErrorDeg;
+    Mon.Payload.RateErrorDps    = (float)FCS_AppData.GuidanceRateErrorDps;
+    Mon.Payload.PointingEngaged = FCS_AppData.GuidanceEngaged;
+    Mon.Payload.PointingState   = FCS_AppData.HkTlm.Payload.PointingState;
+    Mon.Payload.ImuFrozenFrames = FCS_AppData.ImuFrozenFrames;
+    if (FCS_AppData.OnboardFramesReceived != 0 && Sensor->Frame >= FCS_AppData.OnboardFrame)
+    {
+        Mon.Payload.OnboardAgeFrames = (uint32)(Sensor->Frame - FCS_AppData.OnboardFrame);
+    }
+    Mon.Payload.CmdSilenceS = (float)(Sensor->SimTimeS - FCS_AppData.CmdLastAcceptS);
+
+    CFE_SB_TimeStampMsg(CFE_MSG_PTR(Mon.TelemetryHeader));
+    Status = CFE_SB_TransmitMsg(CFE_MSG_PTR(Mon.TelemetryHeader), true);
+    if (Status == CFE_SUCCESS)
+    {
+        memset(&Sample, 0, sizeof(Sample));
+        CFE_MSG_Init(CFE_MSG_PTR(Sample.CommandHeader), CFE_SB_ValueToMsgId(ORRERY_LC_SAMPLE_AP_MID),
+                     sizeof(Sample));
+        Sample.Payload.StartIndex = 0xFFFF; /* LC_ALL_ACTIONPOINTS */
+        Sample.Payload.EndIndex   = 0xFFFF;
+        Sample.Payload.UpdateAge  = 1;
+        Status = CFE_SB_TransmitMsg(CFE_MSG_PTR(Sample.CommandHeader), true);
+    }
+    if (Status != CFE_SUCCESS)
+    {
+        if (FCS_AppData.MonPublishFailCount == 0)
+        {
+            CFE_EVS_SendEvent(FCS_MON_ERR_EID, CFE_EVS_EventType_ERROR,
+                              "fault-protection monitor publish rejected: 0x%08X", (unsigned int)Status);
+        }
+        FCS_AppData.MonPublishFailCount++;
+    }
+}
+#endif
+
+/** Count frames whose body rate repeats the previous one exactly: a held IMU reading. */
+static void FCS_TrackImu(const BskSensorFrame_Payload_t *Sensor)
+{
+    if (FCS_AppData.SensorFramesReceived > 1 &&
+        memcmp(FCS_AppData.MonPrevOmega, Sensor->OmegaBnB, sizeof(FCS_AppData.MonPrevOmega)) == 0)
+    {
+        FCS_AppData.ImuFrozenFrames++;
+    }
+    else
+    {
+        FCS_AppData.ImuFrozenFrames = 0;
+    }
+    memcpy(FCS_AppData.MonPrevOmega, Sensor->OmegaBnB, sizeof(FCS_AppData.MonPrevOmega));
+    if (FCS_AppData.SensorFramesReceived == 1)
+    {
+        FCS_AppData.CmdLastAcceptS = Sensor->SimTimeS; /* command silence counts from the first frame */
+    }
+}
+
+/** Note when gs_tcp's accepted-command count moves, for the command-loss monitor. */
+static void FCS_IngestGroundCount(const GsTcpVccTlm_t *Vcc)
+{
+    if (Vcc->Payload.Accepted != FCS_AppData.GsAccepted)
+    {
+        FCS_AppData.GsAccepted     = Vcc->Payload.Accepted;
+        FCS_AppData.CmdLastAcceptS = FCS_AppData.LastSimTimeS;
+    }
+}
+
+/* --------------------------------------------------------------------------
+ */
+
 /** Enter ENABLED, refused while SAFE and the wheels are still at the limit. */
 static bool FCS_EnterEnabled(void)
 {
@@ -491,6 +605,7 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
         /* Reset the stall watchdog to the new run. */
         FCS_AppData.StallLastFrame     = Sensor->Frame;
         FCS_AppData.SensorSilenceBeats = 0;
+        FCS_AppData.ImuFrozenFrames    = 0;
         if (FCS_AppData.BurnActive)
         {
             /* A burn is timed in the old run's sim time: close it. */
@@ -507,6 +622,7 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
 
     FCS_AppData.SensorFramesReceived++;
     FCS_AppData.LastSimTimeS = Sensor->SimTimeS;
+    FCS_TrackImu(Sensor);
 
     /* Apply staged ENABLE/DISABLE before the supervisor check, so it is
      * supervised and actuates on this frame. A staged ENABLE can still be refused. */
@@ -595,8 +711,11 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
         }
     }
 
-    /* Burn after torque; the ack goes last. */
+    /* Burn after torque, then the monitor; the ack goes last. */
     FCS_EgressBurnFrame(Sensor);
+#if ORRERY_FAULT_PROTECTION
+    FCS_SendMonitor(Sensor);
+#endif
 
     /* Ack in every mode so the lockstep driver keeps stepping. */
     FCS_StepAck(Sensor);
@@ -925,6 +1044,23 @@ static void FCS_HandleCmd(const CFE_SB_Buffer_t *BufPtr)
             FCS_EnterDisabled();
             break;
 
+        case 4: /* SAFE */
+            FCS_AppData.HkTlm.Payload.CommandCounter++;
+            if (FCS_AppData.Mode == FCS_MODE_SAFE)
+            {
+                CFE_EVS_SendEvent(FCS_SAFE_CMD_ERR_EID, CFE_EVS_EventType_ERROR,
+                                  "SAFE commanded at frame %llu: already SAFE",
+                                  (unsigned long long)FCS_AppData.LastFrameNumber);
+                break;
+            }
+            CFE_EVS_SendEvent(FCS_SAFE_CMD_ERR_EID, CFE_EVS_EventType_ERROR,
+                              "SAFE commanded (t=%.1fs frame=%llu): %s->SAFE, torque stopped, ground recovery "
+                              "required",
+                              FCS_AppData.LastSimTimeS, (unsigned long long)FCS_AppData.LastFrameNumber,
+                              FCS_ModeName(FCS_AppData.Mode));
+            FCS_TripToSafe();
+            break;
+
         case 3: /* BURNSTOP */
             /* Refused when no burn is open. */
             if (!FCS_AppData.BurnActive)
@@ -991,6 +1127,7 @@ static int32 FCS_AppInit(void)
         {FCS_CFDP_DOWN_MID, "file downlink request"},
         {FCS_BURN_MID, "burn quota request"},
         {FCS_SEND_HK_MID, "housekeeping request"},
+        {GS_TCP_VCC_TLM_MID, "ground command count"},
     };
 
     for (size_t i = 0; i < sizeof(Subscriptions) / sizeof(Subscriptions[0]); ++i)
@@ -1019,6 +1156,16 @@ static int32 FCS_AppInit(void)
                       "FCS App Initialized. Version %u.%u.%u, mode DISABLED, Kp=%+.3g %+.3g %+.3g", FCS_APP_VERSION,
                       FCS_APP_REV_MAJOR, FCS_APP_REV_MINOR, FCS_AppData.Gains.Kp[0], FCS_AppData.Gains.Kp[1],
                       FCS_AppData.Gains.Kp[2]);
+#if ORRERY_FCS_SAFE_MODE_ID != 0
+    CFE_EVS_SendEvent(FCS_SAFE_PLAN_INF_EID, CFE_EVS_EventType_INFORMATION,
+                      "SAFE hands the wheels to onboard control in pointing mode %u (sun_safe)%s",
+                      (unsigned int)ORRERY_FCS_SAFE_MODE_ID,
+                      ORRERY_FAULT_PROTECTION ? "; LC fault protection samples every frame" : "");
+#else
+    CFE_EVS_SendEvent(FCS_SAFE_PLAN_INF_EID, CFE_EVS_EventType_INFORMATION,
+                      "SAFE stops torque only: this vehicle has no sun_safe mode under onboard control%s",
+                      ORRERY_FAULT_PROTECTION ? "; LC fault protection samples every frame" : "");
+#endif
 
     return CFE_SUCCESS;
 }
@@ -1143,6 +1290,13 @@ void FCS_AppMain(void)
 
                 case FCS_SEND_HK_MID:
                     FCS_SendHk();
+                    break;
+
+                case GS_TCP_VCC_TLM_MID:
+                    if (Size == sizeof(GsTcpVccTlm_t))
+                    {
+                        FCS_IngestGroundCount((const GsTcpVccTlm_t *)BufPtr);
+                    }
                     break;
 
                 default:

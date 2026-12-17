@@ -3,8 +3,9 @@
 The header defines one macro per table field (``ORRERY_FCS_GAINS_KP``); the apps'
 table sources (``fsw/tables/*.c``) include it and the build turns them into the
 default images. It also holds the spacecraft's pointing-mode catalogue, which fcs
-checks SET_POINTING against. With no scenario the header holds the spec defaults
-and no modes.
+checks SET_POINTING against, the mode SAFE selects, and the fault-protection LC tables
+and SC RTSs (``sim/fault_protection.py``). With no scenario the header holds the spec
+defaults, no modes and no fault protection.
 
     python -m codegen.emit_tables [--scenario S --vehicle V] [--out PATH]
 """
@@ -21,6 +22,7 @@ from typing import cast
 from bskforge import ConfigError
 from pydantic import ValidationError
 
+from sim import fault_protection as fp
 from sim.fsw_tables import TABLES, TableError, Values, scenario_defaults
 from sim.pointing_modes import SLOTS, PointingError, PointingMode, catalogue
 from sim.scenario_events import load_config
@@ -72,8 +74,81 @@ def render_modes(modes: Sequence[PointingMode]) -> list[str]:
     return lines
 
 
-def render(values: Mapping[str, Values], source: str, modes: Sequence[PointingMode] = ()) -> str:
-    """The header text for ``values`` (per table) and ``modes``, naming where they came from."""
+def _per_line(items: Sequence[str], width: int) -> list[str]:
+    return [", ".join(items[i : i + width]) + ", \\" for i in range(0, len(items), width)]
+
+
+def _c_value(watch: fp.Watch) -> str:
+    if watch.ctype == "f32":
+        return f"Float32, {float(watch.value)!r}f"
+    return f"Unsigned32, {int(watch.value)}u"
+
+
+def render_fault_protection(rules: Sequence[fp.Rule] | None, safe_mode: int) -> list[str]:
+    """The SAFE mode id, LC watchpoint and actionpoint rows, and the four SC RTS images."""
+    rules = rules or []
+    watches = {w.number: w for rule in rules for w in rule.watches}
+    kinds = {"f32": "LC_DATA_WATCH_FLOAT_LE", "u32": "LC_DATA_WATCH_UDWORD_LE"}
+    wp = [
+        f"ORRERY_LC_WP({kinds[w.ctype]}, {fp.OPERATOR_MACROS[w.op]}, {w.field}, {_c_value(w)})"
+        for _, w in sorted(watches.items())
+    ]
+    ap = []
+    for rule in rules:
+        state = "LC_APSTATE_ACTIVE" if rule.enabled else "LC_APSTATE_DISABLED"
+        rpn = ", ".join(
+            {
+                fp.LC_RPN_AND: "LC_RPN_AND",
+                fp.LC_RPN_OR: "LC_RPN_OR",
+                fp.LC_RPN_EQUAL: "LC_RPN_EQUAL",
+            }.get(term, f"{term}u")
+            for term in rule.rpn()
+        )
+        ap.append(
+            f"ORRERY_LC_AP({state}, {rule.rts}u, {rule.persistence}u, "
+            f'{fp.AP_EVENT_BASE + rule.number}u, "{rule.event_text}", {rpn})'
+        )
+    lines = [
+        "/* Fault protection: 1 when the scenario declares [fault_protection.<vehicle>]. */",
+        f"#define ORRERY_FAULT_PROTECTION {1 if rules else 0}",
+        "/* The pointing mode SAFE hands to onboard control (sun_safe); 0 for none. */",
+        f"#define ORRERY_FCS_SAFE_MODE_ID {safe_mode}u",
+        "",
+        "/* LC watchpoints on FCS_MON_TLM: (data type, operator, monitor field, member, value). */",
+        "#define ORRERY_LC_WATCHPOINTS \\",
+    ]
+    lines += [f"    {row}, \\" for row in wp]
+    lines += [
+        "    " + row
+        for row in _per_line(["ORRERY_LC_WP_UNUSED"] * (fp.LC_MAX_WATCHPOINTS - len(wp)), 4)
+    ]
+    lines += [
+        "",
+        "",
+        "/* LC actionpoints: (state, RTS, consecutive fails, event id, text, equation...). */",
+        "#define ORRERY_LC_ACTIONPOINTS \\",
+    ]
+    lines += [f"    {row}, \\" for row in ap]
+    lines += [
+        "    " + row
+        for row in _per_line(["ORRERY_LC_AP_UNUSED"] * (fp.LC_MAX_ACTIONPOINTS - len(ap)), 4)
+    ]
+    lines += ["", "", "/* SC RTS images: 1 and 2 at boot, 3 and 4 the fault responses. */"]
+    for number, image in fp.rts_images().items():
+        body = ", ".join(f"0x{b:02X}u" for b in image)
+        lines.append(f"#define ORRERY_SC_RTS{number}_BYTES {{{body}}}")
+    lines.append("")
+    return lines
+
+
+def render(
+    values: Mapping[str, Values],
+    source: str,
+    modes: Sequence[PointingMode] = (),
+    rules: Sequence[fp.Rule] | None = None,
+    safe_mode: int = 0,
+) -> str:
+    """The header text for ``values`` (per table), ``modes`` and fault protection."""
     lines = [
         f"/* {_GENERATED}",
         " *",
@@ -90,6 +165,7 @@ def render(values: Mapping[str, Values], source: str, modes: Sequence[PointingMo
             lines.append(f"#define {macro(name, field.name)} {literal}")
         lines.append("")
     lines += render_modes(modes)
+    lines += render_fault_protection(rules, safe_mode)
     lines.append("#endif /* ORRERY_TABLES_H */")
     return "\n".join(lines) + "\n"
 
@@ -100,9 +176,11 @@ def vehicle_header(scenario: Path, vehicle: str) -> str:
     try:
         config, _ = load_config(scenario)
         modes = catalogue(config, vehicle)
-    except (ConfigError, ValidationError, PointingError) as exc:
+        rules = fp.scenario_rules(scenario, vehicle)
+    except (ConfigError, ValidationError, PointingError, fp.FaultProtectionError) as exc:
         raise TableError(f"{scenario.name} {vehicle}: {exc}") from exc
-    return render(values, f"{vehicle} in {scenario.name}", modes)
+    safe = fp.safe_mode_id(config, vehicle)
+    return render(values, f"{vehicle} in {scenario.name}", modes, rules, safe)
 
 
 def default_header() -> str:

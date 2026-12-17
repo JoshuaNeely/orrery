@@ -85,9 +85,13 @@ install() {
     # cmake install never prunes, so clear old app modules first.
     rm -f "$INSTALL_DEST"/exe/cpu*/cf/*.so
     DESTDIR="$INSTALL_DEST" cmake --build "$BUILD_DIR" --target mission-install
-    # Remove upstream sc's sample ATS/RTS tables (RTS 1 autostarts); sequences
-    # come from the ground.
-    rm -f "$INSTALL_DEST"/exe/cpu*/cf/sc_ats1.tbl "$INSTALL_DEST"/exe/cpu*/cf/sc_rts00[1-4].tbl
+    # ATSs come from the ground. The RTS images are fault protection's (RTS 1 and 2
+    # autostart), so a CPU without lc gets none.
+    local cf
+    for cf in "$INSTALL_DEST"/exe/cpu*/cf; do
+        rm -f "$cf/sc_ats1.tbl"
+        [ -e "$cf/lc.so" ] || rm -f "$cf"/sc_rts00[1-4].tbl
+    done
     prune_orphan_apps
 }
 

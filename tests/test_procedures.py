@@ -82,7 +82,13 @@ class FakeCosmos:
         return mod
 
 
-def run(fake: FakeCosmos, name: str, monkeypatch: pytest.MonkeyPatch, cfdp: bool = True) -> None:
+def run(
+    fake: FakeCosmos,
+    name: str,
+    monkeypatch: pytest.MonkeyPatch,
+    cfdp: bool = True,
+    targets: Path = TARGETS,
+) -> None:
     """Run one generated procedure with the fakes in place of COSMOS."""
     bucket = types.ModuleType("openc3.utilities.bucket")
 
@@ -99,7 +105,7 @@ def run(fake: FakeCosmos, name: str, monkeypatch: pytest.MonkeyPatch, cfdp: bool
         monkeypatch.setitem(sys.modules, "cfdp", client)
     else:
         monkeypatch.setitem(sys.modules, "cfdp", None)
-    runpy.run_path(str(TARGETS / fake.target / "procedures" / name))
+    runpy.run_path(str(targets / fake.target / "procedures" / name))
 
 
 def fcs(**values: Any) -> dict[str, Any]:  # noqa: ANN401 - telemetry is any type
@@ -144,29 +150,57 @@ def test_every_target_has_every_procedure_naming_itself() -> None:
             assert f'TARGET = "{target}"\n' in text, f"{target}/{name} names another target"
 
 
-def test_safe_mode_entry_stops_the_burn_then_disables(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Entry sends BurnStopCmd while burning, then DisableCmd, and checks both took."""
-    fake = FakeCosmos("SAT_CHIEF", fcs(BURN_STATE="BURNING"))
+def test_safe_mode_entry_stops_the_burn_then_commands_safe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Entry sends BurnStopCmd while burning, then SafeCmd, and checks both took."""
+    fake = FakeCosmos("SAT_DEPUTY", fcs(BURN_STATE="BURNING"))
 
     def vehicle(packet: str, params: dict) -> None:
         if params.get("FUNCCODE") == "BurnStopCmd":
             fake.values["FCS_HK_TLM BURN_STATE"] = "IDLE"
-        if params.get("FUNCCODE") == "DisableCmd":
-            fake.values["FCS_HK_TLM MODE"] = "DISABLED"
+        if params.get("FUNCCODE") == "SafeCmd":
+            fake.values["FCS_HK_TLM MODE"] = "SAFE"
 
     fake.on_cmd = vehicle
     run(fake, "safe_mode_entry.py", monkeypatch)
     assert fake.sent == [
         ("FCS_CMD", {"FUNCCODE": "BurnStopCmd"}),
-        ("FCS_CMD", {"FUNCCODE": "DisableCmd"}),
+        ("FCS_CMD", {"FUNCCODE": "SafeCmd"}),
     ]
+
+
+def test_safe_mode_entry_waits_for_the_safe_pointing_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a vehicle with sun_safe under onboard control, entry checks POINTING_MODE names it."""
+    fake = FakeCosmos("SAT_CHIEF", fcs(POINTING_MODE=0))
+
+    def vehicle(_packet: str, params: dict) -> None:
+        if params.get("FUNCCODE") == "SafeCmd":
+            fake.values.update({"FCS_HK_TLM MODE": "SAFE", "FCS_HK_TLM POINTING_MODE": 1})
+
+    fake.on_cmd = vehicle
+    run(fake, "safe_mode_entry.py", monkeypatch)
+    assert fake.sent == [("FCS_CMD", {"FUNCCODE": "SafeCmd"})]
+
+
+def test_recovery_with_a_safe_mode_is_a_ground_pointing_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In SAFE with sun_safe, recovery sends SET_POINTING and passes on MODE DISABLED."""
+    fake = FakeCosmos("SAT_CHIEF", fcs(MODE="SAFE", POINTING_ACCEPTED=4, POINTING_MODE=1))
+
+    def vehicle(packet: str, _params: dict) -> None:
+        if packet == "FCS_SET_POINTING":
+            fake.values.update({"FCS_HK_TLM MODE": "DISABLED", "FCS_HK_TLM POINTING_ACCEPTED": 5})
+
+    fake.on_cmd = vehicle
+    run(fake, "safe_mode_recovery.py", monkeypatch)
+    assert fake.sent == [("FCS_SET_POINTING", {"MODE_ID": 1, "PARAM_COUNT": 0})]
 
 
 def test_recovery_refuses_while_a_wheel_is_at_the_trip_point(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Recovery sends no ENABLE while a wheel is at WHEEL_LIMIT, and says how to clear it."""
-    fake = FakeCosmos("SAT_CHIEF", fcs(MODE="SAFE", WHEEL_LIMIT=100.0, WHEEL_SPEEDS_2=-100.5))
+    fake = FakeCosmos("SAT_DEPUTY", fcs(MODE="SAFE", WHEEL_LIMIT=100.0, WHEEL_SPEEDS_2=-100.5))
     with pytest.raises(RuntimeError, match="fcs_table_load"):
         run(fake, "safe_mode_recovery.py", monkeypatch)
     assert fake.sent == []
@@ -303,3 +337,84 @@ def test_table_defaults_are_the_vehicles_build_defaults() -> None:
     exec(block, namespace)
     for name, table in namespace["TABLES"].items():
         assert table["defaults"] == scenario_defaults(scenario, "chief")[name]
+
+
+# --- fault protection (LC) ------------------------------------------------------
+
+FP_SCENARIO = REPO / "sim" / "scenarios" / "fault_protection_overspeed.toml"
+
+
+class FakeLc:
+    """LC as the procedures see it: housekeeping on request, actionpoint states by number."""
+
+    def __init__(self, fake: FakeCosmos, states: dict[int, str], results: dict[int, str]) -> None:
+        """Hold the vehicle's actionpoint states and results; LC_SEND_HK publishes them."""
+        self.fake, self.states, self.results = fake, states, results
+        self.names = {0: "WHEEL_OVERSPEED", 1: "POINTING_ERROR", 2: "SENSOR_STALE"}
+        self.names[3] = "COMMAND_LOSS"
+        fake.values.update({"LC_HK_TLM RECEIVED_COUNT": 0, "LC_HK_TLM CMD_ERR_COUNT": 0})
+        fake.values.update({"LC_HK_TLM CURRENT_LCSTATE": 1, "LC_HK_TLM RTSEXEC_COUNT": 1})
+        self.publish()
+
+    def publish(self) -> None:
+        """Write the current states into LC_HK_TLM and count the packet."""
+        values = self.fake.values
+        values["LC_HK_TLM RECEIVED_COUNT"] += 1
+        for number, name in self.names.items():
+            values[f"LC_HK_TLM AP{number}_{name}_STATE"] = self.states[number]
+            values[f"LC_HK_TLM AP{number}_{name}_RESULT"] = self.results[number]
+
+    def __call__(self, packet: str, params: dict) -> None:
+        """React to an LC command as LC does."""
+        if packet == "LC_SET_AP_STATE":
+            self.states[params["APNUMBER"]] = {1: "ACTIVE", 3: "DISABLED"}[params["NEW_APSTATE"]]
+        elif packet == "LC_SEND_HK":
+            self.publish()
+        elif packet == "FCS_SET_POINTING":
+            self.fake.values.update({"FCS_HK_TLM MODE": "DISABLED"})
+            self.fake.values["FCS_HK_TLM POINTING_ACCEPTED"] += 1
+
+
+@pytest.fixture
+def fp_targets(tmp_path: Path) -> Path:
+    """The procedures generated for the fault-protection scenario, under ``tmp_path``."""
+    for path, text in emit_procedures.render_scenario(FP_SCENARIO, plugin=tmp_path).items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return tmp_path / "targets"
+
+
+def test_recovery_rearms_only_the_actionpoints_that_cleared(
+    monkeypatch: pytest.MonkeyPatch, fp_targets: Path
+) -> None:
+    """A fired actionpoint whose result is PASS goes ACTIVE; one still failing stays PASSIVE."""
+    fake = FakeCosmos("SAT_CHIEF", fcs(MODE="SAFE", POINTING_ACCEPTED=0, POINTING_MODE=1))
+    states = {0: "PASSIVE", 1: "PASSIVE", 2: "ACTIVE", 3: "DISABLED"}
+    lc = FakeLc(fake, states, {0: "FAIL", 1: "PASS", 2: "PASS", 3: "PASS"})
+    fake.on_cmd = lc
+    run(fake, "safe_mode_recovery.py", monkeypatch, targets=fp_targets)
+    assert ("LC_SET_AP_STATE", {"APNUMBER": 1, "NEW_APSTATE": 1}) in fake.sent
+    assert states == {0: "PASSIVE", 1: "ACTIVE", 2: "ACTIVE", 3: "DISABLED"}
+
+
+def test_lc_control_enables_one_rule(monkeypatch: pytest.MonkeyPatch, fp_targets: Path) -> None:
+    """LC_ACTION=enable LC_RULE=command_loss sets only that actionpoint ACTIVE."""
+    fake = FakeCosmos("SAT_CHIEF", fcs())
+    states = {0: "ACTIVE", 1: "ACTIVE", 2: "ACTIVE", 3: "DISABLED"}
+    fake.on_cmd = FakeLc(fake, states, dict.fromkeys(range(4), "PASS"))
+    monkeypatch.setenv("LC_ACTION", "enable")
+    monkeypatch.setenv("LC_RULE", "command_loss")
+    run(fake, "lc_control.py", monkeypatch, targets=fp_targets)
+    sets = [params for packet, params in fake.sent if packet == "LC_SET_AP_STATE"]
+    assert sets == [{"APNUMBER": 3, "NEW_APSTATE": 1}]
+    assert states[3] == "ACTIVE"
+
+
+def test_lc_control_refuses_a_vehicle_without_fault_protection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The shipped SAT_CHIEF procedure (pair_ops, no fault protection) refuses to run."""
+    fake = FakeCosmos("SAT_CHIEF", fcs())
+    with pytest.raises(RuntimeError, match="no fault protection"):
+        run(fake, "lc_control.py", monkeypatch)
+    assert fake.sent == []

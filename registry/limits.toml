@@ -14,6 +14,7 @@
 #               slowest declared wheel [rad/s]) or "fuel_mass" (fuel loaded in
 #               the vehicle's tanks [kg])
 #     fraction  bounds as fractions of `scale`, used when the vehicle declares it
+#   [actionpoint]  colours of the LC actionpoint state and result items
 
 schema_version = 1
 
@@ -187,3 +188,24 @@ default = [-1.0, -1.0, 0.5, 90.0]
 packet = "FCS_HK_TLM"
 item = "POINTING_STATE"
 colors = { IDLE = "GREEN", STAGED = "GREEN", SLEWING = "YELLOW", CONVERGED = "GREEN", NOT_CONVERGING = "RED" }
+
+# --- fault protection (LC) -------------------------------------------------------
+# LC state: ACTIVE (1) is green, PASSIVE (2) yellow, DISABLED (3) red. An RTS that
+# LC started marks a fault response: yellow from 1.
+
+[[limit]]
+packet = "LC_HK_TLM"
+items = ["CURRENT_LCSTATE"]
+default = [0.5, 0.5, 1.5, 2.5]
+
+[[limit]]
+packet = "LC_HK_TLM"
+items = ["RTSEXEC_COUNT", "CMD_ERR_COUNT"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+# Each fault-protection rule's actionpoint gets LC_HK_TLM items AP<n>_<RULE>_STATE
+# and _RESULT (codegen/emit_limits.py), coloured here. A PASSIVE actionpoint has
+# fired and waits for safe_mode_recovery or lc_control to re-arm it.
+[actionpoint]
+state = { NOT_USED = "YELLOW", ACTIVE = "GREEN", PASSIVE = "RED", DISABLED = "YELLOW" }
+result = { PASS = "GREEN", FAIL = "RED", ERROR = "RED", STALE = "YELLOW" }

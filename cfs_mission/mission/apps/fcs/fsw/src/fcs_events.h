@@ -39,5 +39,10 @@
 #define FCS_POINTING_SIM_ERR_EID    41 /* the simulation refused the request, or it never left */
 #define FCS_SLEW_DONE_INF_EID       42 /* attitude and rate error within FCS.Limits */
 #define FCS_SLEW_SLOW_ERR_EID       43 /* off the reference past FCS.Limits SlewTimeoutS */
+#define FCS_SAFE_CMD_ERR_EID        44 /* SAFE commanded (fault-protection RTS or ground) */
+#define FCS_SAFE_POINTING_INF_EID   45 /* SAFE hands the wheels to onboard control in sun_safe */
+#define FCS_SAFE_CLEAR_INF_EID      46 /* a ground pointing command ends SAFE */
+#define FCS_SAFE_PLAN_INF_EID       47 /* at startup: what SAFE does on this vehicle */
+#define FCS_MON_ERR_EID             48 /* monitor or actionpoint sample publish rejected (reported 1x) */
 
 #endif /* FCS_EVENTS_H */

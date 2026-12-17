@@ -1,0 +1,239 @@
+# fault_protection_overspeed: LC catches a wheel overspeed during detumble and SC puts the
+# chief in SAFE. FCS damps the initial rate on the wheels; the wheel_overspeed rule's
+# threshold is low enough that the stored momentum crosses it. Its RTS commands FCS
+# SAFE, which hands the wheels to onboard control in sun_safe. Recovery is a ground
+# pointing command (the safe_mode_recovery procedure) and re-arming LC (lc_control).
+#
+#   uv run python -m control run fault_protection_overspeed
+
+# [[events]] and [fault_protection] belong to orrery; bskforge skips them.
+external_sections = ["events", "fault_protection"]
+
+[simulation]
+name = "fault protection: wheel overspeed"
+duration = 400.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+epoch = "2026-09-22 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+[[world.gravities]]
+name = "moon"
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[world.sun]
+position = [-1.501336e11, 3.251692e9, 1.410326e9]
+
+[environment]
+
+[environment.magnetic_field]
+type = "centered_dipole"
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+
+[spacecraft.hub]
+mass = 300.0
+
+[spacecraft.hub.inertia]
+ixx = 750.0
+iyy = 620.0
+izz = 540.0
+
+[spacecraft.orbit]
+type = "rv"
+
+[spacecraft.orbit.rv]
+position = [7.0e6, 0.0, 0.0]
+# m/s, not km/s: circular at r = 7000 km is sqrt(mu/r) = 7546 m/s.
+velocity = [0.0, 7546.1, 0.0]
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.05, -0.08, 0.11]
+omega_BN_B = [0.05, -0.04, 0.03]
+
+# --- power: battery, array and loads (no effect on the trajectory) -----------
+
+[spacecraft.power]
+[spacecraft.power.battery]
+capacity_ws = 1800000.0                 # J (500 W-h)
+initial_fraction = 0.6
+
+[spacecraft.power.array]
+nHat_B = [1.0, 0.0, 0.0]
+area_m2 = 2.0
+efficiency = 0.28
+
+[spacecraft.power.loads]
+housekeeping_w = 60.0
+wheels = true
+
+# --- actuators: three orthogonal reaction wheels -----------------------------
+# Capacity J*omega_max = 0.2 * 628 = 125 N m s per axis; detumbling this rate
+# stores about 37 N m s.
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 0.2
+
+[[spacecraft.effectors.wheels]]
+direction_B = [1.0, 0.0, 0.0]
+max_speed = 628.0      # rad/s (6000 rpm)
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 1.0, 0.0]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.0, 1.0]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+# --- sensors -----------------------------------------------------------------
+# Gyro bias matches sim/detumble_scenario.GYRO_BIAS_RADS; bskforge seeds noise
+# from each ModelTag, so runs are deterministic.
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "starTracker"
+name = "st"
+sigma_SB = [0.0, 0.0, 0.0]
+white_noise = 1.0e-4
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css1"
+boresight_B = [1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css2"
+boresight_B = [-1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css3"
+boresight_B = [0.0, 1.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css4"
+boresight_B = [0.0, -1.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "magnetometer"
+name = "mag"
+noise_sigma = 1.0e-8
+
+# GNSS receiver: publishes NavState (0x08CF). Without it, no NavState is sent.
+[[spacecraft.sensors]]
+type = "gpsReceiver"
+name = "gnss"
+
+# --- onboard pointing ------------------------------------------------------------
+# A declared controller starts in charge of the wheels; the timeline hands them to
+# the ground (FCS rate damping) at once and back to the controller after the
+# recovery. A mode chooses the reference the controller follows.
+
+[spacecraft.fsw]
+default_mode = "sun_safe"
+
+[[spacecraft.fsw.modes]]
+name = "sun_safe"
+
+[spacecraft.fsw.modes.guidance]
+type = "sunSafePoint"
+sun_axis_B = [1.0, 0.0, 0.0]
+
+[[spacecraft.fsw.modes]]
+name = "inertial_hold"
+
+[spacecraft.fsw.modes.guidance]
+type = "inertial3D"
+sigma_R0N = [0.0, 0.0, 0.0]
+
+[[spacecraft.fsw.modes]]
+name = "nadir"
+
+[spacecraft.fsw.modes.guidance]
+type = "hillPoint"
+
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+# Stiffer than pair_ops: the wheels carry the detumble momentum, which slows a soft loop.
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 20.0
+p = 80.0
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- fault protection ----------------------------------------------------------
+# Every registry rule runs; the overspeed threshold sits below the detumble's peak.
+
+[fault_protection.chief.wheel_overspeed]
+threshold = 150.0
+
+# --- timeline ------------------------------------------------------------------
+
+[[events]]
+id = "wheels-ground"
+at = 0.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_SET_CONTROL_MODE"
+
+[events.action.args]
+ControlMode = "POINTING"
+Mode = "DISABLE"  # the ground (FCS rate damping) drives the wheels
+
+[[events]]
+id = "fcs-enable"
+at = 2.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_CMD"
+fc = 1

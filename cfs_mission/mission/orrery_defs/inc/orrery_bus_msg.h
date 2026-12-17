@@ -731,4 +731,43 @@ typedef struct
 
 _Static_assert(sizeof(GsTcpVccTlm_Payload_t) == 41, "VccTlm payload drift vs gs_tcp.xml");
 
+/* FCS/MonTlm: the values LC watches. Field order mirrors fcs.xml. */
+typedef struct
+{
+    uint32 Frame;            /* sensor frame (low 32 bits)                    */
+    uint32 FcsMode;          /* 0 disabled, 1 enabled, 2 safe                 */
+    uint32 WheelCount;       /* installed wheels                              */
+    float  MaxWheelSpeed;    /* fastest wheel |speed| [rad/s]                 */
+    float  AttErrorDeg;      /* attitude error against the reference [deg]    */
+    float  RateErrorDps;     /* rate error against the reference [deg/s]      */
+    uint32 PointingEngaged;  /* 1 while onboard control follows a reference   */
+    uint32 PointingState;    /* FCS_POINTING_* state                          */
+    uint32 ImuFrozenFrames;  /* consecutive frames with an unchanged body rate */
+    uint32 OnboardAgeFrames; /* frames since the last onboard state           */
+    float  CmdSilenceS;      /* sim time since a ground command was accepted [s] */
+} __attribute__((packed)) FcsMon_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TelemetryHeader;
+    FcsMon_Payload_t          Payload;
+} FcsMonTlm_t;
+
+_Static_assert(sizeof(FcsMon_Payload_t) == 44, "MonTlm payload drift vs fcs.xml");
+
+/* LC_SAMPLE_AP, mirrored from lc's LC_SampleAPCmd_t so fcs builds without lc headers. */
+typedef struct
+{
+    uint16 StartIndex;
+    uint16 EndIndex;
+    uint16 UpdateAge;
+    uint16 Padding;
+} OrreryLcSampleAp_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_CommandHeader_t    CommandHeader;
+    OrreryLcSampleAp_Payload_t Payload;
+} OrreryLcSampleApCmd_t;
+
 #endif /* ORRERY_BUS_MSG_H */

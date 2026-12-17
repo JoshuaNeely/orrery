@@ -29,6 +29,7 @@ static const RsMidEntry_t ORRERY_MID_TABLE[] = {
     {0x080D, "CFE_SB_ALLSUBS_TLM"},
     {0x080E, "CFE_SB_ONESUB_TLM"},
     {0x0810, "CFE_ES_MEMSTATS_TLM"},
+    {0x08A7, "LC_HK_TLM"},
     {0x08AA, "SC_HK_TLM"},
     {0x08B3, "CF_EOT_TLM"},
     {0x08C8, "BSK_LINK_SENSOR_FRAME_TLM"},
@@ -56,8 +57,9 @@ static const RsMidEntry_t ORRERY_MID_TABLE[] = {
     {0x08E2, "BSK_LINK_AUTHORITY_STATE_TLM"},
     {0x08E3, "BSK_LINK_GUIDANCE_STATE_TLM"},
     {0x08E4, "BSK_LINK_POINTING_COMMAND_TLM"},
+    {0x08E5, "FCS_MON_TLM"},
 };
 
-#define ORRERY_MID_COUNT 42
+#define ORRERY_MID_COUNT 44
 
 #endif /* RS_MID_TABLE_H */

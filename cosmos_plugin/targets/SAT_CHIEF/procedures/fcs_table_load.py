@@ -50,6 +50,9 @@ MODES: dict[str, dict] = {
     "nadir": {"id": 3, "params": []},
     "track_deputy": {"id": 4, "params": [["target", "vehicle"]]},
 }
+SAFE_MODE = 'sun_safe'
+ACTIONPOINTS: dict[str, dict] = {
+}
 # end generated
 TIMEOUT_S = 60.0
 CFE_MAGIC, CFE_SUBTYPE_TBL, CFE_FS_HDR_BYTES = 0x63464531, 8, 64

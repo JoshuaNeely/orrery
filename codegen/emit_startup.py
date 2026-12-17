@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from sim.fault_protection import declared as fault_protection_declared
 from sim.fleet import scenario_vehicles
 from sim.parts import REPO, Part, load_registry, vehicle_mounted_types
 
@@ -35,6 +36,10 @@ APPS_REGISTRY = REPO / "registry" / "apps.toml"
 # ES startup format delimiters: field, record and file end; refused inside fields.
 _ES_RESERVED = (",", ";", "!")
 _ES_CLASSES = ("CFE_APP", "CFE_TASK", "CFE_LIB", "CFE_DRIVER")
+
+
+#: The registry's ``when`` values.
+WHEN = ("baseline", "declared", "fault_protection")
 
 
 class StartupTableError(ValueError):
@@ -55,6 +60,8 @@ class AppRow:
     load: int
     baseline: bool
     requires: tuple[str, ...] = ()
+    # "fault_protection": selected when the scenario declares [fault_protection.<vehicle>].
+    when: str = "baseline"
     # EDS packages included in ground defs when this app is selected (eds2cosmos --scope-scenario).
     eds_packages: tuple[str, ...] = ()
     # Built by the core or per-CPU lists, never by the build fragment (codegen/emit_applist).
@@ -92,6 +99,7 @@ def load_apps(path: Path = APPS_REGISTRY, parts: list[Part] | None = None) -> li
             load=int(row.get("load", 0)),
             baseline=str(row["when"]) == "baseline",
             requires=tuple(row.get("requires", ())),
+            when=str(row["when"]),
             eds_packages=tuple(row.get("eds_packages", ())),
             core_shipped=str(row.get("shipped_with", "mission")) == "core",
         )
@@ -99,6 +107,9 @@ def load_apps(path: Path = APPS_REGISTRY, parts: list[Part] | None = None) -> li
     ]
     if not rows:
         raise StartupTableError(f"{path}: no [[app]] rows - an empty inventory wakes nothing")
+    for row in rows:
+        if row.when not in WHEN:
+            raise StartupTableError(f"app {row.name!r}: when {row.when!r} is not one of {WHEN}")
     for row in rows:
         if row.class_name not in _ES_CLASSES:
             raise StartupTableError(
@@ -120,7 +131,7 @@ def load_apps(path: Path = APPS_REGISTRY, parts: list[Part] | None = None) -> li
         for want in row.requires:
             if want not in by_name:
                 raise StartupTableError(f"app {row.name!r} requires {want!r}: not in the inventory")
-    declared = [row.name for row in rows if not row.baseline]
+    declared = [row.name for row in rows if row.when == "declared"]
     brought = {
         app for part in (parts if parts is not None else load_registry()) for app in part.fsw_apps
     }
@@ -161,7 +172,12 @@ def select_apps(
         if not any(spacecraft.get("name") == vehicle for spacecraft in doc.get("spacecraft", [])):
             raise StartupTableError(f"{scenario.name}: no [[spacecraft]] named {vehicle!r}")
         woken = declared_apps(parts, mounted)
-        selected = [row for row in apps if row.baseline or row.name in woken]
+        protected = fault_protection_declared(doc, vehicle)
+        selected = [
+            row
+            for row in apps
+            if row.baseline or row.name in woken or (row.when == "fault_protection" and protected)
+        ]
     names = {row.name for row in selected}
     for row in selected:
         missing = [want for want in row.requires if want not in names]

@@ -1,16 +1,30 @@
-"""Safe-mode recovery: return FCS from SAFE or DISABLED to ENABLED, once the trip cause is gone.
+"""Safe-mode recovery: end SAFE from the ground and re-arm fault protection.
 
-FCS refuses ENABLE in SAFE while a wheel is at FCS.Limits WheelLimit, so the
-procedure checks every wheel against WHEEL_LIMIT first and stops with the
-options when one is still there. It then sends FCS_CMD EnableCmd and checks the
-mode stays ENABLED for HOLD_S seconds.
+Environment (Script Runner "Environment"):
+  RECOVERY_MODE   pointing mode to command when the vehicle has a SAFE_MODE
+                  (default: SAFE_MODE); parameters stay as they are
+
+With a SAFE_MODE, onboard control holds the vehicle in SAFE: the procedure sends
+FCS_SET_POINTING, which FCS accepts as the ground taking charge, and waits for MODE
+DISABLED with onboard control pointing. Without one, it checks every wheel
+against WHEEL_LIMIT (FCS refuses ENABLE while one is there), sends FCS_CMD EnableCmd
+and checks the mode stays ENABLED for HOLD_S seconds. It then re-arms every fired
+(PASSIVE) actionpoint whose condition has cleared and names the ones that fail.
 """
+
+import os
 
 from openc3.script import cmd, tlm, wait, wait_check  # ty: ignore[missing-module-member]
 
 TARGET = "SAT_CHIEF"
+# begin generated: per-vehicle CFDP route, tables, pointing modes, SAFE mode, actionpoints
+SAFE_MODE = None
+MODES: dict[str, dict] = {}
+ACTIONPOINTS: dict[str, dict] = {}
+# end generated
 TIMEOUT_S = 30.0
 HOLD_S = 10.0
+LC_APSTATE_ACTIVE = 1
 
 
 def say(msg: str) -> None:
@@ -18,13 +32,21 @@ def say(msg: str) -> None:
     print(f"[{TARGET}] {msg}", flush=True)
 
 
-def main() -> None:
+def point(name: str) -> None:
+    """Send SET_POINTING for ``name`` with its current parameters and wait for SAFE to end."""
+    if name not in MODES:
+        raise RuntimeError(f"RECOVERY_MODE {name!r} is not one of {sorted(MODES)}")
+    accepted = int(tlm(f"{TARGET} FCS_HK_TLM POINTING_ACCEPTED"))
+    args = {"MODE_ID": MODES[name]["id"], "PARAM_COUNT": 0}
+    cmd(TARGET, "FCS_SET_POINTING", args)
+    wait_check(f"{TARGET} FCS_HK_TLM POINTING_ACCEPTED > {accepted}", TIMEOUT_S)
+    wait_check(f"{TARGET} FCS_HK_TLM MODE == 'DISABLED'", TIMEOUT_S)
+    wait_check(f"{TARGET} FCS_HK_TLM POINTING_MODE == {MODES[name]['id']}", TIMEOUT_S)
+    say(f"SAFE ended: ground commanded {name}, onboard control points, FCS rate loop DISABLED")
+
+
+def enable() -> None:
     """Check the trip cause is clear, enable control and watch it hold."""
-    mode = tlm(f"{TARGET} FCS_HK_TLM MODE")
-    say(f"FCS mode {mode}")
-    if mode == "ENABLED":
-        say("control already ENABLED: nothing to recover")
-        return
     limit = float(tlm(f"{TARGET} FCS_HK_TLM WHEEL_LIMIT"))
     wheels = int(tlm(f"{TARGET} FCS_HK_TLM WHEEL_COUNT"))
     speeds = [float(tlm(f"{TARGET} FCS_HK_TLM WHEEL_SPEEDS_{i}")) for i in range(wheels)]
@@ -43,6 +65,47 @@ def main() -> None:
     wait(HOLD_S)
     wait_check(f"{TARGET} FCS_HK_TLM MODE == 'ENABLED'", 1.0)
     say(f"recovered: FCS ENABLED and held for {HOLD_S:g} s")
+
+
+def lc_hk() -> None:
+    """Request LC housekeeping (no timer sends it) and wait for the fresh packet."""
+    count = int(tlm(f"{TARGET} LC_HK_TLM RECEIVED_COUNT"))
+    cmd(TARGET, "LC_SEND_HK")
+    wait_check(f"{TARGET} LC_HK_TLM RECEIVED_COUNT > {count}", TIMEOUT_S)
+
+
+def rearm() -> None:
+    """Set each fired actionpoint ACTIVE once its condition passes; name the rest."""
+    if not ACTIONPOINTS:
+        return
+    lc_hk()
+    for name, ap in ACTIONPOINTS.items():
+        item = f"AP{ap['number']}_{name.upper()}"
+        state = tlm(f"{TARGET} LC_HK_TLM {item}_STATE")
+        if state != "PASSIVE":
+            continue
+        result = tlm(f"{TARGET} LC_HK_TLM {item}_RESULT")
+        if result != "PASS":
+            say(f"{name}: {result}, left PASSIVE; re-arm it with lc_control once it passes")
+            continue
+        cmd(TARGET, "LC_SET_AP_STATE", {"APNUMBER": ap["number"], "NEW_APSTATE": LC_APSTATE_ACTIVE})
+        lc_hk()
+        if tlm(f"{TARGET} LC_HK_TLM {item}_STATE") != "ACTIVE":
+            raise RuntimeError(f"{name}: LC did not re-arm actionpoint {ap['number']}")
+        say(f"{name}: re-armed")
+
+
+def main() -> None:
+    """End SAFE the way this vehicle allows, then re-arm fault protection."""
+    mode = tlm(f"{TARGET} FCS_HK_TLM MODE")
+    say(f"FCS mode {mode}")
+    if mode == "ENABLED":
+        say("control already ENABLED: nothing to recover")
+    elif SAFE_MODE is not None and mode == "SAFE":
+        point(os.environ.get("RECOVERY_MODE", "") or SAFE_MODE)
+    else:
+        enable()
+    rearm()
 
 
 main()

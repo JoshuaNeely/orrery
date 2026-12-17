@@ -41,6 +41,9 @@ TABLES: dict[str, dict] = {
 VEHICLES = ["chief", "deputy"]
 MODES: dict[str, dict] = {
 }
+SAFE_MODE = None
+ACTIONPOINTS: dict[str, dict] = {
+}
 # end generated
 TIMEOUT_S = 30.0
 POLL_S = 1.0

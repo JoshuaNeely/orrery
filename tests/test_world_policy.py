@@ -40,6 +40,7 @@ GRANDFATHERED = frozenset(
 KERNELS_BODIES = {
     "hinge_probe.toml": ["earth", "moon", "sun"],
     "downlink_probe.toml": ["earth", "moon", "sun"],
+    "fault_protection_overspeed.toml": ["earth", "moon", "sun"],
     "lunar_pair.toml": ["earth", "moon", "sun"],
     "lesson_wheel_failure.toml": ["earth", "moon", "sun"],
     "lesson_wheel_failure_pyramid.toml": ["earth", "moon", "sun"],

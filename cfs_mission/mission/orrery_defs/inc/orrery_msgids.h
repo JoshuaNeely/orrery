@@ -100,4 +100,10 @@
 /** \brief SC wakeup (bsk_link -> sc, one per sensor frame) */
 #define ORRERY_SC_WAKEUP_MID (SAMPLE_CPU1_CMD_MID_BASE + ORRERY_SC_WAKEUP_TOPICID)
 
+/** \brief FCS fault-protection monitor (fcs -> lc, one per sensor frame) */
+#define FCS_MON_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_FCS_MON_TLM_TOPICID)
+
+/** \brief LC actionpoint sample request (fcs -> lc, after each monitor packet) */
+#define ORRERY_LC_SAMPLE_AP_MID (SAMPLE_CPU1_CMD_MID_BASE + ORRERY_LC_SAMPLE_AP_TOPICID)
+
 #endif /* ORRERY_MSGIDS_H */
