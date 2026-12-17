@@ -41,8 +41,9 @@ TOPIC_TRUTH_CONTACT = b"TRUTH_CONTACT"
 TOPIC_TRUTH_LINK = b"TRUTH_LINK"
 #: The world's order to a link emulator, every tick and on pause and resume.
 TOPIC_LINK_ORDER = b"LINK_ORDER"
-#: ``LINK_ORDER``: mode index in ``MODES``, 1 while the run is paused, resyncs ordered so far.
-LINK_ORDER_FMT = "<QQQ"
+#: ``LINK_ORDER``: mode index in ``MODES``, 1 while the run is paused, resyncs ordered so far,
+#: and the world's sim time.
+LINK_ORDER_FMT = "<QQQd"
 #: ``BSK_LINK/ContactState``, as the world packs it.
 CONTACT_FMT = "<dQQddddddQ"
 #: ``BSK_LINK/LinkState`` field order.
@@ -100,17 +101,18 @@ def link_open(mode: str, access_seen: bool, in_contact: bool) -> tuple[bool, boo
     return channel and mode != "uplink-loss", channel and mode != "downlink-loss"
 
 
-def pack_link_order(mode: str, held: bool, resyncs: int = 0) -> bytes:
+def pack_link_order(mode: str, held: bool, resyncs: int = 0, sim_time_s: float = 0.0) -> bytes:
     """Encode the world's ``LINK_ORDER`` for one spacecraft."""
-    return struct.pack(LINK_ORDER_FMT, MODES.index(mode), int(held), resyncs)
+    return struct.pack(LINK_ORDER_FMT, MODES.index(mode), int(held), resyncs, sim_time_s)
 
 
-def read_link_order(payload: bytes) -> tuple[str, bool, int] | None:
-    """Return (mode, held, resyncs) from a ``LINK_ORDER``, or None when it is malformed."""
+def read_link_order(payload: bytes) -> tuple[str, bool, int, float] | None:
+    """Return (mode, held, resyncs, sim time) from a ``LINK_ORDER``, or None when malformed."""
     if len(payload) != struct.calcsize(LINK_ORDER_FMT):
         return None
-    index, held, resyncs = struct.unpack(LINK_ORDER_FMT, payload)
-    return (MODES[index] if index < len(MODES) else "enforce", bool(held), int(resyncs))
+    index, held, resyncs, sim_time_s = struct.unpack(LINK_ORDER_FMT, payload)
+    mode = MODES[index] if index < len(MODES) else "enforce"
+    return (mode, bool(held), int(resyncs), float(sim_time_s))
 
 
 def resync_msgid() -> int:
@@ -305,7 +307,8 @@ class LinkEmulator:
         if order is None:
             self._log(f"refusing a link order of {len(payload)} B")
             return
-        mode, held, resyncs = order
+        mode, held, resyncs, sim_time_s = order
+        self.result_sim_time_s = sim_time_s
         if mode != self.mode:
             self._log(f"mode {self.mode} -> {mode} after sim {self.result_sim_time_s:.1f} s")
             self.mode = mode

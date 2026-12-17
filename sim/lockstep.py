@@ -521,7 +521,9 @@ class LockstepDriver:
         return self.link_resyncs[index]
 
     def _link_order(self, index: int) -> bytes:
-        return pack_link_order(self.link_modes[index], self.paused, self.link_resyncs[index])
+        return pack_link_order(
+            self.link_modes[index], self.paused, self.link_resyncs[index], self.sim_time_s
+        )
 
     def publish_link_orders(self) -> None:
         """Send every channel's link emulator its link mode and whether the run is paused."""

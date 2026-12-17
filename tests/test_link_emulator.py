@@ -69,9 +69,14 @@ def test_each_mode_opens_the_directions_it_names() -> None:
 
 def test_a_link_order_round_trips_and_refuses_a_bad_length() -> None:
     """The world's order carries the mode, the pause and the resyncs; unknown modes enforce."""
-    assert read_link_order(pack_link_order("outage", True)) == ("outage", True, 0)
-    assert read_link_order(pack_link_order("enforce", False, 3)) == ("enforce", False, 3)
-    assert read_link_order(struct.pack("<QQQ", 99, 0, 0)) == ("enforce", False, 0)
+    assert read_link_order(pack_link_order("outage", True)) == ("outage", True, 0, 0.0)
+    assert read_link_order(pack_link_order("enforce", False, 3, 42.5)) == (
+        "enforce",
+        False,
+        3,
+        42.5,
+    )
+    assert read_link_order(struct.pack("<QQQd", 99, 0, 0, 0.0)) == ("enforce", False, 0, 0.0)
     assert read_link_order(b"\x00" * 3) is None
 
 
@@ -169,7 +174,7 @@ class _Bench:
         self.t += 1.0
         before = self.emulator.rows_seen
         self.world.send_multipart(
-            [TOPIC_LINK_ORDER, pack_link_order(self.mode, False, self.resyncs)]
+            [TOPIC_LINK_ORDER, pack_link_order(self.mode, False, self.resyncs, self.t)]
         )
         self.world.send_multipart([TOPIC_TRUTH_CONTACT, _access(self.t, dark_code)])
         deadline = time.monotonic() + 5
@@ -184,7 +189,7 @@ class _Bench:
     def hold(self, held: bool) -> None:
         """Send the order a pause or resume sends between ticks, and wait for it to apply."""
         self.world.send_multipart(
-            [TOPIC_LINK_ORDER, pack_link_order(self.mode, held, self.resyncs)]
+            [TOPIC_LINK_ORDER, pack_link_order(self.mode, held, self.resyncs, self.t)]
         )
         deadline = time.monotonic() + 5
         while self.emulator.held != held and time.monotonic() < deadline:
@@ -421,3 +426,18 @@ def test_ground_commands_wait_for_the_radio(tmp_path: Path, free_ports: FreePort
         ground.close()
         gs_down.close()
         gs_up.close()
+
+
+def test_a_link_order_alone_dates_the_link_log(
+    bench: _Bench, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Without access rows, the order's sim time dates each mode change and closure."""
+    bench.set_mode("outage")
+    bench.t = 41.0
+    bench.hold(False)
+    deadline = time.monotonic() + 5
+    while bench.emulator.mode != "outage" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    out = capsys.readouterr().out
+    assert "mode enforce -> outage after sim 41.0 s" in out, out
+    assert "uplink CLOSED at sim 41.0 s" in out, out
