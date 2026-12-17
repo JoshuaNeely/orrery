@@ -80,7 +80,7 @@ omega_BN_B = [0.0, 0.0, 0.0]
 [[spacecraft.disturbances]]
 type = "gravityGradient"
 
-# The bus is a 1 m^2 plate through the centre of mass; a 2 m^2 panel sits 1 m out on +X.
+# The bus is a 1 m^2 plate through the centre of mass; a 1 m^2 panel sits 0.5 m out on +X.
 # Drag on the panel's offset centre of pressure is the drag torque.
 [[spacecraft.disturbances]]
 type = "drag"
@@ -97,14 +97,14 @@ normal_B = [0.0, -1.0, 0.0]
 location_B = [0.0, 0.0, 0.0]
 
 [[spacecraft.disturbances.facets]]
-area = 2.0
+area = 1.0
 normal_B = [0.0, 1.0, 0.0]
-location_B = [1.0, 0.0, 0.0]
+location_B = [0.5, 0.0, 0.0]
 
 [[spacecraft.disturbances.facets]]
-area = 2.0
+area = 1.0
 normal_B = [0.0, -1.0, 0.0]
-location_B = [1.0, 0.0, 0.0]
+location_B = [0.5, 0.0, 0.0]
 
 # --- actuators: three orthogonal wheels and three magnetorquer rods -------------
 # One wheel holds Js * max_speed = 0.01 * 300 = 3 N m s.
