@@ -39,7 +39,9 @@ Docker or Kubernetes API.
 Every service except `console` and `control` runs an agent (`services/`): a
 small stdlib HTTP server that starts, supervises and stops that service's
 processes and reports their state and logs. Agents hold no run history;
-`control` does. All images build from `docker/` with `docker compose build`.
+`control` does. All images build from `docker/` with `docker compose build`. Every
+service image carries the EdsLib library compiled from the mission EDS, so an EDS change
+needs the full `docker compose build`, not only the firmware image.
 
 ## Flight slots
 

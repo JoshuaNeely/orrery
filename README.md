@@ -22,7 +22,7 @@ New to scenarios? Start with [docs/your_first_mission.md](docs/your_first_missio
 ```bash
 git clone https://github.com/stephen-ritter/orrery && cd orrery
 
-docker compose build                       # build the images (once, and after source changes)
+docker compose build                       # build the images (once, and after source or EDS changes)
 docker compose up -d                       # start the services
 open http://localhost:8470                 # the console: edit, fly and watch scenarios
 
@@ -38,6 +38,16 @@ Optional ground station:
 scripts/cosmos_stack.sh    # fetch COSMOS at the cosmos.lock pin, start it, load the
                            # orrery plugin; then open http://localhost:2900
 docker compose -f compose.yml -f compose.cosmos.yml up -d   # let runs install their targets
+```
+
+For development, `scripts/compose.sh` runs `docker compose` with every overlay a
+workstation needs: `compose.dev.yml`, and `compose.cosmos.yml` whenever COSMOS's
+network exists. Without `compose.cosmos.yml` control cannot reach COSMOS, so runs
+neither install their targets nor update the CFDP engines.
+
+```bash
+scripts/compose.sh up -d   # docker compose -f compose.yml -f compose.dev.yml -f compose.cosmos.yml up -d
+scripts/compose.sh build   # after flight-software or EDS changes
 ```
 
 ## How a launch works

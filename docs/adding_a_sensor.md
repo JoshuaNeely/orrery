@@ -149,6 +149,9 @@ bash edslink/build.sh all                # computes real container sizes and che
 
 Put the size `edslink/build.sh` prints into `container_bytes`.
 
+Every service image carries the EdsLib library built from the EDS, so before flying run
+the full `docker compose build` (`scripts/compose.sh build`), not only the firmware image.
+
 If you edit a row and skip `emit_frames`, the flight software aborts at boot
 with `EQUIPMENT ABORT` (below): the firmware and the simulation were built from
 different registries.
