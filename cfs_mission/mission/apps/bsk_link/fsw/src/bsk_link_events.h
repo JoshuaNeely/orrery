@@ -47,5 +47,6 @@
 #define BSK_LINK_CONTROL_MODE_INF_EID               42 /* control mode change forwarded      */
 #define BSK_LINK_AUTHORITY_STATE_INF_EID  43 /* basilisk effector authority table   */
 #define BSK_LINK_SUN_ASPECT_INF_EID      33 /* basilisk sun aspect                  */
+#define BSK_LINK_SIM_FAULT_EID           45 /* instructor fault deleted an app      */
 
 #endif /* BSK_LINK_EVENTS_H */

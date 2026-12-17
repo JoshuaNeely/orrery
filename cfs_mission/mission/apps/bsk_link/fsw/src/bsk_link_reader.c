@@ -63,6 +63,40 @@ bool BSK_Link_EgressFrame(const void *Payload, size_t Size, const char *TopicTex
 }
 
 /**
+ * Delete the app an instructor SIM_FAULT frame names, as that app crashing; ground restarts it. */
+static void BSK_Link_SimFault(const void *Data, size_t Size)
+{
+    char           Name[BSK_LINK_SIM_FAULT_NAME_BYTES + 1];
+    CFE_ES_AppId_t AppId;
+    CFE_Status_t   Status;
+
+    if (Size == 0 || Size > BSK_LINK_SIM_FAULT_NAME_BYTES)
+    {
+        BSK_LinkAppData.MalformedMsgCount++;
+        return;
+    }
+    memset(Name, 0, sizeof(Name));
+    memcpy(Name, Data, Size);
+
+    Status = CFE_ES_GetAppIDByName(&AppId, Name);
+    if (Status == CFE_SUCCESS)
+    {
+        Status = CFE_ES_DeleteApp(AppId);
+    }
+    if (Status == CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(BSK_LINK_SIM_FAULT_EID, CFE_EVS_EventType_ERROR,
+                          "instructor fault: app %s deleted", Name);
+    }
+    else
+    {
+        CFE_EVS_SendEvent(BSK_LINK_SIM_FAULT_EID, CFE_EVS_EventType_ERROR,
+                          "instructor fault: app %s not deleted, status 0x%08lX", Name,
+                          (unsigned long)Status);
+    }
+}
+
+/**
  * Receive one multipart [topic, payload] frame from the feed, if one is queued, and dispatch it. */
 static void BSK_Link_DrainOneFrame(void)
 {
@@ -199,6 +233,10 @@ static void BSK_Link_DrainOneFrame(void)
                               BSK_LinkAppData.OmegaBnB[0], BSK_LinkAppData.OmegaBnB[1], BSK_LinkAppData.OmegaBnB[2],
                               (unsigned long)BSK_LinkAppData.SensorMsgCount);
         }
+    }
+    else if (strcmp(TopicText, BSK_LINK_SIM_FAULT_TOPIC) == 0)
+    {
+        BSK_Link_SimFault(zmq_msg_data(&Body), zmq_msg_size(&Body));
     }
     else if (strcmp(TopicText, BSK_LINK_IMG_TOPIC) == 0)
     {

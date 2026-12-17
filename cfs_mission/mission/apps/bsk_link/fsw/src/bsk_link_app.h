@@ -39,6 +39,10 @@
 /** ZMQ topic of a control mode change (egress); each frame is applied exactly once. */
 #define BSK_LINK_CONTROL_MODE_TOPIC "MODE"
 
+/** Instructor app fault (ingress): the payload names the cFS app to delete, NUL-padded. */
+#define BSK_LINK_SIM_FAULT_TOPIC      "SIM_FAULT"
+#define BSK_LINK_SIM_FAULT_NAME_BYTES 20
+
 /* Image bytes arrive on their own sensor-feed topic, sliced into chunks. */
 #define BSK_LINK_IMG_TOPIC      "IMG"
 #define BSK_LINK_IMG_SLICE_MAX  16384
