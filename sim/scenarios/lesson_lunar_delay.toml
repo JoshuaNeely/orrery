@@ -1,0 +1,345 @@
+# lesson_lunar_delay: operate a spacecraft at lunar distance, where every command takes a
+# light time of about 1.28 s to arrive and its echo as long again to come back.
+#
+# chief coasts 384,400 km from Earth in view of a station at 35 N 175 E. The link emulator
+# holds every frame for the one-way light time the world computes from the slant range, so
+# a command lands on the first tick at least 1.28 s after it leaves and its effect shows up
+# in telemetry about 2.6 s after it was sent. Commands sent back to back fly together and
+# arrive in order. CF and the ground CFDP engine stretch their ACK and NAK timers by twice
+# the round trip, so the recorder playback completes class 2 without spurious retries.
+#
+# Mid-pass the instructor routes the link through a slower relay (a fixed 5 s one-way
+# delay), then restores it, then turns the delay off: a command sent under each arrives
+# that much later.
+#
+#   uv run python -m control run lesson_lunar_delay
+#   uv run python -m control delay chief --fixed 5    (or --scale 0, or neither to reset)
+
+# [[events]], [[objectives]], [pdu] and [recorder] belong to orrery.
+external_sections = ["events", "objectives", "pdu", "recorder"]
+
+[simulation]
+name = "lesson: commanding across the light time"
+duration = 300.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+# The Sun lies near inertial +X at this epoch, the spacecraft's direction from Earth.
+epoch = "2027-03-21 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[world.sun]
+position = [1.489e11, 1.0e9, 4.0e8]
+
+[environment]
+
+# --- ground station -----------------------------------------------------------------
+# About 54 deg elevation at the start, falling slowly as the Earth turns.
+[[ground_station]]
+name = "dsn"
+lat = 35.0
+long = 175.0
+elevation = 0.0
+min_elevation = 10.0
+
+# --- spacecraft ----------------------------------------------------------------------
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+ground_stations = ["dsn"]
+
+[spacecraft.hub]
+mass = 300.0
+
+[spacecraft.hub.inertia]
+ixx = 750.0
+iyy = 620.0
+izz = 540.0
+
+# Circular at the Moon's mean distance: |v| = sqrt(mu/r) = 1018.3 m/s.
+[spacecraft.orbit]
+type = "rv"
+
+[spacecraft.orbit.rv]
+position = [3.844e8, 0.0, 0.0]
+velocity = [0.0, 1018.3, 0.0]
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+# --- power ---------------------------------------------------------------------------
+
+[spacecraft.power]
+
+[spacecraft.power.battery]
+capacity_ws = 1800000.0                 # J (500 W-h)
+initial_fraction = 0.8
+
+[spacecraft.power.array]
+nHat_B = [1.0, 0.0, 0.0]
+area_m2 = 2.0
+efficiency = 0.28
+
+[spacecraft.power.loads]
+housekeeping_w = 60.0
+wheels = true
+
+[[spacecraft.power.loads.devices]]
+name = "radio"
+power_w = 20.0
+
+
+# --- actuators: four reaction wheels in a pyramid ------------------------------------
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 0.2
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.816497, 0.0, 0.577350]
+max_speed = 628.0      # rad/s (6000 rpm)
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.816497, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [-0.816497, 0.0, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, -0.816497, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+# --- sensors -------------------------------------------------------------------------
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "starTracker"
+name = "st"
+sigma_SB = [0.0, 0.0, 0.0]
+white_noise = 1.0e-4
+
+# --- onboard pointing ------------------------------------------------------------------
+[spacecraft.fsw]
+default_mode = "track_site"
+
+[[spacecraft.fsw.modes]]
+name = "track_site"
+
+[spacecraft.fsw.modes.guidance]
+type = "locationPointing"
+target_latlon = [35.0, 175.0, 0.0]
+point_axis_B = [0.0, 0.0, 1.0]
+scan_axis_B = [1.0, 0.0, 0.0]
+
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 20.0
+p = 80.0
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- power distribution ---------------------------------------------------------------
+[pdu.chief]
+bus_voltage_full_v = 28.0
+bus_voltage_empty_v = 22.0
+shed_enable = false
+
+[[pdu.chief.switch]]
+name = "obc"
+kind = "housekeeping"
+essential = true
+
+[[pdu.chief.switch]]
+name = "radio"
+kind = "transponder"
+device = "radio"
+essential = true
+
+[[pdu.chief.switch]]
+name = "wheels"
+kind = "wheels"
+
+# --- recorder: housekeeping for the playback ---------------------------------------------
+[recorder.chief]
+
+[[recorder.chief.file]]
+name = "hk"
+packets = ["OBC_SUMMARY_TLM", "EPS_HK_TLM", "FCS_HK_TLM"]
+every = 2
+max_bytes = 65536
+max_age_s = 120
+
+# --- timeline -------------------------------------------------------------------------------
+[[events]]
+id = "start"
+at = 0.0
+
+[events.action]
+kind = "note"
+text = "one-way light time about 1.28 s: each command lands two ticks after it is sent"
+
+[[events]]
+id = "close-recorder"
+at = 20.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "DS_CMD"
+fc = 18  # CLOSE_ALL: every open file moves to /cf/down/
+
+[[events]]
+id = "playback"
+at = 24.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "CF_CMD"
+fc = 3  # PlaybackDirCmd
+
+[events.action.args]
+cfdp_class = 1   # class 2
+keep = 0
+chan_num = 0
+priority = 1
+dest_id = 23
+src_filename = "/cf/down/"
+dst_filename = "rec/"
+
+# Two commands sent a second apart are in flight together and land in order.
+[[events]]
+id = "noop-1"
+at = 100.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_CMD"
+fc = 0  # NoopCmd
+
+[[events]]
+id = "noop-2"
+at = 101.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_CMD"
+fc = 0  # NoopCmd
+
+[[events]]
+id = "relay"
+at = 150.0
+
+[events.action]
+kind = "delay"
+vehicle = "chief"
+fixed_s = 5.0
+
+[[events]]
+id = "noop-relay"
+at = 152.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_CMD"
+fc = 0  # NoopCmd
+
+[[events]]
+id = "relay-over"
+at = 200.0
+
+[events.action]
+kind = "delay"
+vehicle = "chief"
+
+[[events]]
+id = "no-delay"
+at = 240.0
+
+[events.action]
+kind = "delay"
+vehicle = "chief"
+scale = 0.0
+
+[[events]]
+id = "noop-instant"
+at = 242.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_CMD"
+fc = 0  # NoopCmd
+
+[[events]]
+id = "light-time-back"
+at = 260.0
+
+[events.action]
+kind = "delay"
+vehicle = "chief"
+
+# --- objectives --------------------------------------------------------------------------
+[[objectives]]
+id = "recorder-played-back"
+description = "Housekeeping recorded before the playback reaches the ground over class 2"
+kind = "downlink"
+at_least = 1
+source_prefix = "/cf/down/"
+required = true
+
+[[objectives]]
+id = "no-rejects"
+description = "The spacecraft accepts every command, in order, across the light time"
+kind = "commands"
+rejected_at_most = 0
+required = true
+
+[[objectives]]
+id = "battery-floor"
+description = "Battery state of charge never below 55 %"
+kind = "limit"
+quantity = "battery_percent"
+at_least = 55.0

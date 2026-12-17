@@ -292,6 +292,27 @@ signal. `LINK_STATE_TLM` reports the rate, queued bytes, dropped frames and
 utilisation, and `gs_tcp`'s `GS_TCP.Filter` table, loadable from the ground,
 sends each telemetry packet one in N or not at all.
 
+Every frame and PDU that passes is in flight for the one-way delay: the light time
+over the slant range to the best station, which the world puts in each access row
+(`LightTimeS`), or the instructor's override. When a whole frame leaves its sender
+the emulator stamps it to arrive at that tick's sim time plus the delay, never
+before the frame ahead of it in its direction, and releases it on the first tick
+whose sim time reaches it; frames already in flight arrive whatever the link does
+meanwhile. The downlink order is open check, transmitter buffer, then flight. A
+pause freezes frames in flight and the pace scales them, since only ticks release
+them. `LINK_STATE_TLM` reports the delay, the frames in flight each way and the
+next uplink arrival; at the start of a tick that reaches an uplink arrival the
+world orders the release, waits for the emulator to confirm it and gives `gs_tcp`
+a second, so the command lands on the same frame in every run. Scenario uplinks,
+COSMOS and procedures share the queue; the truth stream is never delayed. `python
+-m control delay <vehicle> --fixed <s> | --scale <k>` (a `delay` inject or
+`[[events]]` action; neither option restores the light time, `--scale 0` turns the
+delay off) overrides it from the next tick, and the console's space-link panel shows
+the delay in force. CF's and the COSMOS CFDP engine's ACK, NAK and inactivity timers
+grow by twice the longest round trip the scenario's orbits allow
+(`sim/light_time.py`), which makes the round trip a firmware input. The link log
+names each command's send and arrival times.
+
 ## A run
 
 1. **Plan.** `control` validates the scenario, refuses it if it needs more slots

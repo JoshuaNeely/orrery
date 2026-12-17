@@ -55,6 +55,7 @@ KERNELS_BODIES = {
     "power_link_drill.toml": ["earth", "sun"],
     "lesson_payload_ops.toml": ["earth", "sun"],
     "module_telemetry.toml": ["earth", "sun"],
+    "lesson_lunar_delay.toml": ["earth", "sun"],
 }
 
 
