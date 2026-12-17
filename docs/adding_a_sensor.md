@@ -39,9 +39,10 @@ Rules:
 ## Five constraints
 
 1. **The hardware must be a named type in bskforge's schema.** Hardware bskforge
-   cannot model needs an upstream bskforge change first. bskforge refuses
-   unknown types, and `sim/fleet_policy.py` loads every scenario through its
-   audited profile, which also refuses raw `params` tables, with the fix.
+   cannot model needs an upstream bskforge change first, because the parts
+   registry, the equipment manifest and the truth check key on its type. A
+   module that only changes the simulation can fly sooner as a
+   `[[spacecraft.modules]]` entry, but flight software sees none of its data.
 2. **Sizes are computed.** `container_bytes` must equal what the EDS database
    computes; `bash edslink/build.sh all` prints the real size and rejects a
    mismatch. Fix the XML, not the number.

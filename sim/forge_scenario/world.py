@@ -10,12 +10,12 @@ from typing import Any
 
 import numpy as np
 from bskforge import ScenarioRunner
+from bskforge.loader import load_scenario
 from bskforge.schema.sensors import CameraConfig
 
 from sim.detumble_scenario import GYRO_BIAS_RADS, GYRO_NOISE_SIGMA_RADS, KP_RADS
 from sim.eds_link import ControlModeCommand
 from sim.fleet import scenario_vehicles
-from sim.fleet_policy import load_fleet
 from sim.forge_scenario.body import ForgeBody
 from sim.forge_scenario.common import DEFAULT_SCENARIO, ForgeError
 from sim.forge_scenario.effectors import MODE_GROUPS
@@ -114,7 +114,7 @@ class _ForgeWorld:
 
         Every refusal happens before anything is built.
         """
-        config = load_fleet(scenario_path)
+        config = load_scenario(scenario_path)
         check_count(config)
         for sc_cfg in config.spacecraft:
             _reject_fsw(sc_cfg, scenario_path)
@@ -328,7 +328,6 @@ class ForgeScenario(_ForgeWorld):
         """Load the TOML, build and initialize the simulation.
 
         Raises:
-            FleetPolicyError: the TOML violates the fleet load policy.
             ForgeError: more than one spacecraft (use ``ForgeFleet``), a disallowed FSW
                 section, or a ``--control-period`` that disagrees with ``[simulation.dt] fsw``.
         """
@@ -460,7 +459,6 @@ class ForgeFleet(_ForgeWorld):
         """Load the multi-vehicle TOML, build every body, initialize once.
 
         Raises:
-            FleetPolicyError: the TOML violates the fleet load policy.
             ForgeError: an empty fleet, a disallowed FSW section, a ``--control-period``
                 that disagrees with ``[simulation.dt] fsw``, or vehicle order differing
                 between the raw TOML and the validated config.

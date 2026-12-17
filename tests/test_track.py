@@ -206,10 +206,11 @@ def test_a_camera_boresight_is_its_z_axis_in_the_body_frame(
 
 def test_a_world_lists_its_rendered_cameras_on_their_spacecraft() -> None:
     """pair_cam mounts camera 1 on chief, looking along chief's body +z."""
-    from sim.fleet_policy import load_fleet
+    from bskforge.loader import load_scenario
+
     from sim.forge_scenario.world import _ForgeWorld
 
-    config = load_fleet(Path(__file__).parents[1] / "sim" / "scenarios" / "pair_cam.toml")
+    config = load_scenario(Path(__file__).parents[1] / "sim" / "scenarios" / "pair_cam.toml")
     world = SimpleNamespace(config=config)
     cameras = _ForgeWorld._track_cameras(world, {"chief": 0, "deputy": 1})  # ty: ignore[invalid-argument-type]
     assert [(c.name, c.spacecraft) for c in cameras] == [("camera 1", 0)], cameras

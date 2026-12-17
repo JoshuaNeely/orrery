@@ -2966,6 +2966,85 @@
    "type": "object",
    "x-summary": "Uniform hub mass: ``quantity = \"mass\"``."
   },
+  "ModuleConfig": {
+   "additionalProperties": false,
+   "description": "One Basilisk module instance.\n\nAttributes:\n    module: Import path to the class, e.g.\n        ``\"Basilisk.ExternalModules.torqueFilter.TorqueFilter\"``.\n    name: Unique name; the module's ModelTag (prefixed by its spacecraft's\n        name inside ``[[spacecraft.modules]]``).\n    task: Task the module runs on.\n    priority: Model priority on that task (higher runs earlier).\n    settings: Attributes set on the module before the simulation starts.\n    inputs: The module's input message -> the ``\"tag.outMsgName\"`` it reads.\n    outputs: The module's output message -> the ``\"tag.inMsgName\"`` readers\n        that read it instead of their current source.\n    record: Output messages recorded as ``<tag>.<message>`` streams.",
+   "properties": {
+    "module": {
+     "title": "Module",
+     "type": "string",
+     "x-doc": "Import path to the class, e.g. ``\"Basilisk.ExternalModules.torqueFilter.TorqueFilter\"``."
+    },
+    "name": {
+     "title": "Name",
+     "type": "string",
+     "x-doc": "Unique name; the module's ModelTag (prefixed by its spacecraft's name inside ``[[spacecraft.modules]]``)."
+    },
+    "task": {
+     "default": "dynamics",
+     "enum": [
+      "dynamics",
+      "fsw"
+     ],
+     "title": "Task",
+     "type": "string",
+     "x-doc": "Task the module runs on."
+    },
+    "priority": {
+     "default": -1,
+     "title": "Priority",
+     "type": "integer",
+     "x-doc": "Model priority on that task (higher runs earlier)."
+    },
+    "settings": {
+     "additionalProperties": true,
+     "title": "Settings",
+     "type": "object",
+     "x-doc": "Attributes set on the module before the simulation starts."
+    },
+    "inputs": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "title": "Inputs",
+     "type": "object",
+     "x-doc": "The module's input message -> the ``\"tag.outMsgName\"`` it reads."
+    },
+    "outputs": {
+     "additionalProperties": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      ]
+     },
+     "title": "Outputs",
+     "type": "object",
+     "x-doc": "The module's output message -> the ``\"tag.inMsgName\"`` readers that read it instead of their current source."
+    },
+    "record": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Record",
+     "type": "array",
+     "x-doc": "Output messages recorded as ``<tag>.<message>`` streams."
+    }
+   },
+   "required": [
+    "module",
+    "name"
+   ],
+   "title": "ModuleConfig",
+   "type": "object",
+   "x-summary": "One Basilisk module instance."
+  },
   "MonteCarloSection": {
    "additionalProperties": false,
    "description": "``[monte_carlo]``: repeat the scenario with dispersed initial states.\n\nUsed only by the ``mc`` command. Run ``k`` reseeds the process RNG with\n``10 * k``, so campaigns are reproducible.\n\nAttributes:\n    threads: Parallel worker processes; 1 runs inline.\n    archive_dir: Per-run archive directory; defaults to the logging\n        directory with a ``montecarlo`` suffix.",
@@ -3980,7 +4059,7 @@
   },
   "SpacecraftSection": {
    "additionalProperties": false,
-   "description": "``[[spacecraft]]``: one complete space vehicle.\n\nAttributes:\n    name: Unique vehicle name (used as Basilisk ModelTag prefix).\n    hub: Rigid-body hub.\n    orbit: Translational initial state.\n    attitude: Rotational initial state.\n    sensors: Sensor payload list.\n    css_constellations: CSS groups feeding sunline estimators.\n    effectors: Control effector list.\n    hinge: Hinged appendages, each a flexible structure element.\n    disturbances: Environmental disturbance effectors.\n    fsw: Flight-software stack.\n    environment: Per-vehicle override of the global ``[environment]``.\n    logging: Recorder switches for this vehicle.\n    viz: Per-vehicle scene appearance hints.\n    ground_stations: ``[[ground_station]]`` names to compute access for.\n    link: RF links to ground stations, one per station.\n    power: Electrical system; absent builds no power modules.\n    thermal: Thermal nodes and gauges; absent builds no thermal modules.",
+   "description": "``[[spacecraft]]``: one complete space vehicle.\n\nAttributes:\n    name: Unique vehicle name (used as Basilisk ModelTag prefix).\n    hub: Rigid-body hub.\n    orbit: Translational initial state.\n    attitude: Rotational initial state.\n    sensors: Sensor payload list.\n    css_constellations: CSS groups feeding sunline estimators.\n    effectors: Control effector list.\n    hinge: Hinged appendages, each a flexible structure element.\n    disturbances: Environmental disturbance effectors.\n    fsw: Flight-software stack.\n    environment: Per-vehicle override of the global ``[environment]``.\n    logging: Recorder switches for this vehicle.\n    viz: Per-vehicle scene appearance hints.\n    ground_stations: ``[[ground_station]]`` names to compute access for.\n    link: RF links to ground stations, one per station.\n    power: Electrical system; absent builds no power modules.\n    thermal: Thermal nodes and gauges; absent builds no thermal modules.\n    modules: Basilisk modules named by class, owned by this vehicle.",
    "properties": {
     "name": {
      "title": "Name",
@@ -4215,6 +4294,14 @@
      "title": "Link",
      "type": "array",
      "x-doc": "RF links to ground stations, one per station."
+    },
+    "modules": {
+     "items": {
+      "$ref": "#/$defs/ModuleConfig"
+     },
+     "title": "Modules",
+     "type": "array",
+     "x-doc": "Basilisk modules named by class, owned by this vehicle."
     }
    },
    "required": [
@@ -5621,6 +5708,13 @@
     }
    ],
    "default": null
+  },
+  "modules": {
+   "items": {
+    "$ref": "#/$defs/ModuleConfig"
+   },
+   "title": "Modules",
+   "type": "array"
   }
  },
  "title": "ScenarioConfig",
