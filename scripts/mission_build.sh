@@ -34,12 +34,11 @@ if ! "$RUNTIME" image inspect "$CFS_IMAGE" >/dev/null 2>&1; then
     exit 1
 fi
 
-# bsk_link includes the generated store header; write the default one if absent.
-[ -f "$REPO/cfs_mission/mission/orrery_defs/inc/orrery_store.h" ] ||
-    (cd "$REPO" && uv run python -m codegen.emit_store >/dev/null)
-# The default table images include the generated table defaults; same rule.
-[ -f "$REPO/cfs_mission/mission/orrery_defs/inc/orrery_tables.h" ] ||
-    (cd "$REPO" && uv run python -m codegen.emit_tables >/dev/null)
+# A checkout build compiles the no-scenario store and table headers. Regenerate them every
+# time so a registry or table schema change reaches the build; an unchanged header is not
+# rewritten. Scenario builds go through the firmware service, which writes its own.
+(cd "$REPO" && uv run python -m codegen.emit_store >/dev/null)
+(cd "$REPO" && uv run python -m codegen.emit_tables >/dev/null)
 
 # ORRERY_VEHICLE=chief builds mission/build-chief; unset builds the all-parts mission/build.
 RUN_ARGS=()

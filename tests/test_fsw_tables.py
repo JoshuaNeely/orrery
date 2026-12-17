@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from codegen.emit_tables import default_header, macro, vehicle_header
+from codegen.emit_tables import main as emit_tables
 from control.plan import plan_scenario
 from sim.fsw_tables import (
     DUMP_DESCRIPTION,
@@ -213,3 +214,14 @@ def test_the_cli_builds_and_shows_an_image(
     values.write_text("[FCS.Gains]\nKp = [25.0, -1.0, 25.0]\n", encoding="utf-8")
     assert main(["build", str(values), "--out", str(tmp_path)]) == 1
     assert "Kp[1]: -1 outside (0, 2000]" in capsys.readouterr().err
+
+
+def test_emit_tables_leaves_an_unchanged_header_untouched(tmp_path: Path) -> None:
+    """Regenerating the same header keeps its mtime; a stale one is rewritten."""
+    out = tmp_path / "orrery_tables.h"
+    out.write_text("stale\n", encoding="utf-8")
+    assert emit_tables(["--out", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == default_header()
+    first = out.stat().st_mtime_ns
+    assert emit_tables(["--out", str(out)]) == 0
+    assert out.stat().st_mtime_ns == first, "an identical header was rewritten"

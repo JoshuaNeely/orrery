@@ -83,3 +83,11 @@ def test_the_union_default_claims_no_recorder() -> None:
     header = render([], None)
     assert '{"", "", 0ULL, 0U}' in header
     assert "no vehicle claims a recorder" in header
+
+
+def test_an_unchanged_store_header_is_not_rewritten(tmp_path: Path) -> None:
+    """Writing the same header twice keeps its mtime, so make does not rebuild bsk_link."""
+    out = write_header(None, tmp_path / "orrery_store.h")
+    first = out.stat().st_mtime_ns
+    write_header(None, out)
+    assert out.stat().st_mtime_ns == first, "an identical header was rewritten"

@@ -536,7 +536,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"emit_tables: {exc}", file=sys.stderr)
         return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(text, encoding="utf-8")
+    # An unchanged header keeps its mtime, so make does not rebuild the table images.
+    if not args.out.is_file() or args.out.read_text(encoding="utf-8") != text:
+        args.out.write_text(text, encoding="utf-8")
     print(args.out)
     return 0
 

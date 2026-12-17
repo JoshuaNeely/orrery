@@ -16,8 +16,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from bskforge.schema.fsw import runtime_parameters
-
 #: ``Params`` slots in ``FCS_SET_POINTING`` and ``BSK_LINK/PointingCommand``.
 SLOTS = 6
 #: Mode name length the firmware's catalogue holds, terminator included.
@@ -132,6 +130,9 @@ def _slots(params: Mapping[str, str], vehicles: int) -> tuple[Slot, ...]:
 
 def catalogue(config: Any, vehicle: str) -> list[PointingMode]:  # noqa: ANN401 - bskforge ScenarioConfig
     """Return ``vehicle``'s modes in id order; empty when it declares none."""
+    # Imported here so the no-scenario table header builds against any bskforge release.
+    from bskforge.schema.fsw import runtime_parameters
+
     craft = next((sc for sc in config.spacecraft if sc.name == vehicle), None)
     if craft is None:
         raise PointingError(f"the scenario has no spacecraft {vehicle!r}")

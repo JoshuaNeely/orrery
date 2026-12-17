@@ -160,8 +160,11 @@ def render(rows: list[tuple[str, str, int, int]], scenario: str | None) -> str:
 def write_header(scenario: Path | None, path: Path = OUT) -> Path:
     """Write the header for one scenario, or the empty default for None."""
     rows = store_rows(scenario) if scenario is not None else []
+    text = render(rows, scenario.name if scenario is not None else None)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render(rows, scenario.name if scenario is not None else None), encoding="utf-8")
+    # An unchanged header keeps its mtime, so make does not rebuild bsk_link.
+    if not path.is_file() or path.read_text(encoding="utf-8") != text:
+        path.write_text(text, encoding="utf-8")
     return path
 
 
