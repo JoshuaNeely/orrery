@@ -24,6 +24,7 @@ class FrameMixin(VehicleBase):
 
     _wheel_sub: Any
     _num_wheels: int
+    _wheel_h_axes: np.ndarray | None
     _contact_pairs: list[tuple[str, Any]]
     _contact_rf: dict[str, tuple[Any, float | None, Any, list[tuple[float, float]]]]
     _transponder_rng: np.random.Generator
@@ -484,6 +485,13 @@ class FrameMixin(VehicleBase):
             return None
         speeds = np.asarray(self._wheel_sub().wheelSpeeds, dtype=float).reshape(-1)
         return speeds[: self._num_wheels]
+
+    def wheel_momentum_b(self) -> np.ndarray | None:
+        """Total wheel angular momentum in the body frame [N m s], or None without wheels."""
+        speeds = self.wheel_speeds
+        if speeds is None or self._wheel_h_axes is None:
+            return None
+        return self._wheel_h_axes @ speeds
 
     def onboard_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
         """Pack one ``OnboardState``: wheel speeds, star-tracker quaternion, CSS cosines, field.

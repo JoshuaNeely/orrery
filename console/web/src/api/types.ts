@@ -369,6 +369,10 @@ export interface DebriefSeries {
   battery_percent: (number | null)[]
   fcs_mode: (number | null)[]
   pointing_mode: (string | null)[]
+  /** Norm of the total wheel momentum in the body frame [N m s]; absent from older records. */
+  momentum_nms?: (number | null)[]
+  /** `[start, end]` of each run of samples with fcs unloading the wheels. */
+  unload_spans?: [number, number][]
 }
 
 export interface DebriefLimit {

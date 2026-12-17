@@ -63,6 +63,7 @@ class EffectorMixin(VehicleBase):
     _wheel_sub: Any
     _num_wheels: int
     _wheel_alloc: "np.ndarray | None"
+    _wheel_h_axes: "np.ndarray | None"
     _burn_msg: Any
     _thruster_dirs: np.ndarray | None
     _thruster_umax: np.ndarray | None
@@ -139,6 +140,8 @@ class EffectorMixin(VehicleBase):
         self._wheel_sub = None
         self._num_wheels = 0
         self._wheel_alloc: np.ndarray | None = None
+        # Columns Js * gsHat per wheel: wheel momentum in the body frame is this times speed.
+        self._wheel_h_axes = None
         if bundle.rw is not None:
             restore_effector_order(ctx.sim, bundle.rw.effector)
             self._motor_msg = messaging.ArrayMotorTorqueMsg()
@@ -149,6 +152,10 @@ class EffectorMixin(VehicleBase):
             self._num_wheels = len(rw_cfg.wheels) if rw_cfg is not None else 0
             if rw_cfg is not None:
                 self._wheel_alloc = wheel_allocation([w.direction_B for w in rw_cfg.wheels])
+                axes = [np.asarray(w.direction_B, dtype=float) for w in rw_cfg.wheels]
+                self._wheel_h_axes = (
+                    rw_cfg.inertia * np.array([a / np.linalg.norm(a) for a in axes]).T
+                )
 
         # Thrusters take THRArrayOnTimeCmdMsgPayload (on-time per thruster per period); this
         # body writes it from burn commands, using the factory's device geometry.

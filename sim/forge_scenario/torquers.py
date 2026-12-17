@@ -37,6 +37,7 @@ class TorquerMixin(VehicleBase):
     _rod_applied: np.ndarray
     _rod_saturated: int
     _dipole_pending: DipoleCommand | None
+    _rod_from_fcs: bool
     _torquer_stats: dict[str, int]
 
     def _wire_torquers(
@@ -52,6 +53,7 @@ class TorquerMixin(VehicleBase):
         self._rod_applied = np.zeros(len(bars))
         self._rod_saturated = 0
         self._dipole_pending = None
+        self._rod_from_fcs = False
         self._torquer_stats = {
             "frames": 0,
             "applied": 0,
@@ -115,6 +117,7 @@ class TorquerMixin(VehicleBase):
             return
         count = len(self._rod_max)
         wanted = np.zeros(count)
+        from_fcs = False
         if self._authority.get("torquers") == "onboard" and self._torquer_source is not None:
             raw = np.asarray(self._torquer_source.read().mtbDipoleCmds, dtype=float)
             wanted[:] = raw[:count]
@@ -122,6 +125,7 @@ class TorquerMixin(VehicleBase):
             values = np.asarray(self._dipole_pending.dipoles[:count], dtype=float)
             wanted[: len(values)] = values
             self._torquer_stats["applied"] += 1
+            from_fcs = True
         self._dipole_pending = None
         faults, _ = self._rod_faults()
         for index, fault in faults.items():
@@ -139,6 +143,7 @@ class TorquerMixin(VehicleBase):
         if self._rod_saturated:
             self._torquer_stats["saturated_ticks"] += 1
         self._rod_applied = clamped
+        self._rod_from_fcs = from_fcs and bool(np.any(clamped != 0.0))
         payload = messaging.MTBCmdMsgPayload()
         payload.mtbDipoleCmds = clamped.tolist()
         self._dipole_msg.write(payload)
@@ -161,6 +166,11 @@ class TorquerMixin(VehicleBase):
                 "FaultedMask": faulted,
             },
         )
+
+    @property
+    def fcs_torquing(self) -> bool:
+        """True when the rods applied a nonzero dipole from an fcs frame on the last tick."""
+        return self._rod_from_fcs
 
     @property
     def torquer_dipoles(self) -> list[float]:

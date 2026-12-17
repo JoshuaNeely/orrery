@@ -19,7 +19,7 @@ const fake = {
 }
 vi.mock('echarts/core', () => ({ use: vi.fn(), init: vi.fn(() => fake) }))
 vi.mock('echarts/charts', () => ({ LineChart: {} }))
-vi.mock('echarts/components', () => ({ GridComponent: {}, MarkLineComponent: {}, TooltipComponent: {} }))
+vi.mock('echarts/components', () => ({ GridComponent: {}, MarkAreaComponent: {}, MarkLineComponent: {}, TooltipComponent: {} }))
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 
 const { api } = await import('@/api/client')
@@ -90,6 +90,22 @@ describe('debrief helpers', () => {
     expect(panels[2].lines.map((l) => l.data[2][1])).toEqual([30, -3, 0])
     expect(panels[2].limits.map((l) => l.value).sort((a, b) => a - b)).toEqual([-95, -80, 80, 95])
     expect(panels[3].limits.map((l) => l.value).sort((a, b) => a - b)).toEqual([15, 30])
+  })
+
+  it('plots the wheel momentum after the wheels, shading each unload span', () => {
+    const panels = plotPanels({ ...SERIES, momentum_nms: [0.9, 0.6, 0.3], unload_spans: [[0.5, 2]] }, {})
+    expect(panels.map((p) => p.key)).toEqual(['attitude', 'rate', 'wheels', 'momentum', 'battery'])
+    const momentum = panels[3]
+    expect(momentum.lines[0].data).toEqual([
+      [0, 0.9],
+      [1, 0.6],
+      [2, 0.3],
+    ])
+    expect(momentum.bands).toEqual([{ from: 0.5, to: 2, label: 'unloading' }])
+  })
+
+  it('leaves the momentum panel out of a record without momentum samples', () => {
+    expect(plotPanels(SERIES, {}).some((p) => p.key === 'momentum')).toBe(false)
   })
 
   it('falls back to the fastest wheel when the samples carry no wheel list', () => {

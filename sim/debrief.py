@@ -421,8 +421,27 @@ def _attitude_deg(row: dict[str, Any]) -> float | None:
     return math.degrees(_angle_gap_rad(_mrp_to_quat(tuple(sigma)), _mrp_to_quat((0.0, 0.0, 0.0))))
 
 
+def unload_spans(times: list[float], rows: list[dict[str, Any]]) -> list[list[float]]:
+    """Return ``[start, end]`` of every run of samples with the wheels unloading, unthinned."""
+    spans: list[list[float]] = []
+    start: float | None = None
+    for t, row in zip(times, rows, strict=True):
+        active = bool(_field(row, "momentum.unloading"))
+        if active and start is None:
+            start = t
+        elif not active and start is not None:
+            spans.append([round(start, 6), round(t, 6)])
+            start = None
+    if start is not None:
+        spans.append([round(start, 6), round(times[-1], 6)])
+    return spans
+
+
 def vehicle_series(times: list[float], rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Return the plotted quantities of one spacecraft, thinned to ``SERIES_MAX`` points."""
+    """Return the plotted quantities of one spacecraft, thinned to ``SERIES_MAX`` points.
+
+    ``unload_spans`` is taken from every sample, so a short unload is never thinned away.
+    """
     keep = _thin(len(times))
     picked = [rows[i] for i in keep]
     has_pointing = any(r.get("pointing_error_deg") is not None for r in rows)
@@ -442,6 +461,8 @@ def vehicle_series(times: list[float], rows: list[dict[str, Any]]) -> dict[str, 
         "storage_fill_percent": [_field(r, "payload.storage_fill_percent") for r in picked],
         "downlink_utilisation": [_field(r, "downlink.utilisation") for r in picked],
         "downlink_rate_bps": [_field(r, "downlink.rate_bps") for r in picked],
+        "momentum_nms": [_field(r, "momentum.wheels_nms") for r in picked],
+        "unload_spans": unload_spans(times, rows),
     }
 
 

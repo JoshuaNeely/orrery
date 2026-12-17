@@ -12,7 +12,8 @@
                                      "storage_fill_percent": 12.5, "stored_bits": 250000.0,
                                      "failed_partition": null},
                          "downlink": {"rate_bps": 64000.0, "utilisation": 0.4,
-                                      "rate_dropped": 0, "queued_bytes": 0}}}
+                                      "rate_dropped": 0, "queued_bytes": 0},
+                         "momentum": {"wheels_nms": 0.84, "unloading": true}}}
 
 ``t`` is on the clock ``events.jsonl`` uses. ``omega`` (rad/s, body) and ``sigma`` (MRP) are
 truth; ``battery`` is the state of charge as a fraction, ``wheel_rads`` the fastest wheel
@@ -27,7 +28,9 @@ error to its reference, null without ``[[spacecraft.fsw.modes]]``.
 points at that target within ``max_error_deg``, and the storage fill, null without
 ``[payload.<vehicle>]``. ``downlink`` is the link emulator's rate cap in force, the share
 of it used over the last second and the telemetry frames it dropped, null before the
-emulator reports.
+emulator reports. ``momentum`` holds the norm of the total wheel momentum in the body frame
+[N m s] and whether the magnetorquers apply an fcs dipole outside DETUMBLE (fcs unloading
+the wheels), null without wheels.
 """
 
 from __future__ import annotations
@@ -44,6 +47,8 @@ if TYPE_CHECKING:
 
 FORMAT = "orrery-samples"
 VERSION = 1
+#: The step-ack FCS mode in which the magnetorquers run B-dot rather than unloading.
+FCS_MODE_DETUMBLE = 3
 #: The samples file name, in the world's workspace and in the flight record.
 SAMPLES_FILE = "samples.jsonl"
 
@@ -71,7 +76,17 @@ def body_sample(body: ForgeBody, fcs_mode: int | None) -> dict[str, Any]:
         "zones_c": {name: round(t, 3) for name, t in body.zone_temperatures().items()},
         "payload": payload_sample(body, pointing_error),
         "downlink": body.downlink_load,
+        "momentum": momentum_sample(body, fcs_mode),
     }
+
+
+def momentum_sample(body: ForgeBody, fcs_mode: int | None) -> dict[str, Any] | None:
+    """The wheels' total momentum and whether fcs is unloading them, or None without wheels."""
+    momentum = body.wheel_momentum_b()
+    if momentum is None:
+        return None
+    unloading = body.has_torquers and body.fcs_torquing and fcs_mode != FCS_MODE_DETUMBLE
+    return {"wheels_nms": round(float(np.linalg.norm(momentum)), 6), "unloading": unloading}
 
 
 def payload_sample(body: ForgeBody, pointing_error: float | None) -> dict[str, Any] | None:

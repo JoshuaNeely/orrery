@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { LineChart } from 'echarts/charts'
-import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/components'
+import { GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent } from 'echarts/components'
 import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { DebriefLimit, DebriefSeries, TimelineEntry } from '@/api/types'
 import { plotPanels, type Panel } from './plots'
 
-echarts.use([LineChart, GridComponent, MarkLineComponent, TooltipComponent, CanvasRenderer])
+echarts.use([LineChart, GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent, CanvasRenderer])
 
-/** Attitude error, rate, wheel speeds and battery of one spacecraft, marked with its events. */
+/** Attitude error, rate, wheels, momentum and battery of one spacecraft, marked with its events. */
 const props = defineProps<{
   series: DebriefSeries
   limits: Record<string, DebriefLimit>
@@ -26,6 +26,7 @@ const GRID_LINE = 'rgba(255, 255, 255, 0.06)'
 const SEVERITY_COLORS: Record<string, string> = { warning: '#f5b84a', critical: '#ff6b7a' }
 const WHEEL_COLORS = ['#8ab4ff', '#7ee787', '#ffb454', '#d2a8ff', '#ff7b72', '#79c0ff']
 const LIMIT_COLORS = { yellow: 'rgba(245, 184, 74, 0.6)', red: 'rgba(255, 107, 122, 0.7)' }
+const BAND_COLOR = 'rgba(126, 231, 135, 0.14)'
 
 const host = ref<HTMLElement | null>(null)
 const chart = shallowRef<echarts.ECharts | null>(null)
@@ -66,6 +67,15 @@ function option(): echarts.EChartsCoreOption {
                 symbol: 'none',
                 label: { show: false },
                 data: p.limits.map((l) => ({ yAxis: l.value, lineStyle: { color: LIMIT_COLORS[l.zone], type: 'dashed', width: 1 } })),
+              }
+            : undefined,
+        markArea:
+          k === 0 && p.bands?.length
+            ? {
+                silent: true,
+                itemStyle: { color: BAND_COLOR },
+                label: { show: false },
+                data: p.bands.map((b) => [{ name: b.label, xAxis: b.from }, { xAxis: b.to }]),
               }
             : undefined,
       })

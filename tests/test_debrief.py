@@ -215,6 +215,20 @@ def test_plotted_series_are_thinned_and_keep_the_last_sample() -> None:
     assert series["battery_percent"][0] == 50.0 and series["wheels_rads"] is None
 
 
+def test_unload_spans_cover_every_unloading_run_even_a_thinned_one() -> None:
+    """Each run of unloading samples is one span; a one-sample unload survives thinning."""
+    n = SERIES_MAX * 4
+    active = {*range(10, 20), 3 * SERIES_MAX + 1, *range(n - 5, n)}
+    rows = [{"momentum": {"wheels_nms": 0.01 * i, "unloading": i in active}} for i in range(n)]
+    series = vehicle_series([float(i) for i in range(n)], rows)
+    assert series["unload_spans"] == [
+        [10.0, 20.0],
+        [3.0 * SERIES_MAX + 1, 3.0 * SERIES_MAX + 2],
+        [n - 5.0, n - 1.0],
+    ], series["unload_spans"]
+    assert series["momentum_nms"][0] == 0.0 and len(series["momentum_nms"]) == len(series["t"])
+
+
 def test_a_flight_record_reads_as_one_ordered_timeline(tmp_path: Path) -> None:
     """Events, onboard lines and limit crossings merge in sim time order."""
     (tmp_path / "drill.toml").write_text(

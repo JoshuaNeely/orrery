@@ -11,6 +11,8 @@ export interface Panel {
   title: string
   lines: PanelLine[]
   limits: { value: number; zone: 'yellow' | 'red' }[]
+  /** Shaded time spans, labelled, such as wheel unloading. */
+  bands?: { from: number; to: number; label: string }[]
 }
 
 const pairs = (t: number[], values: (number | null)[]): [number, number | null][] =>
@@ -63,6 +65,15 @@ export function plotPanels(series: DebriefSeries, limits: Record<string, Debrief
       title: 'Fastest wheel (rad/s)',
       lines: [{ name: 'fastest wheel', data: pairs(t, series.wheel_rads) }],
       limits: limitLines(limits.wheel_rads, 1, true),
+    })
+  }
+  if (series.momentum_nms && sampled(series.momentum_nms)) {
+    out.push({
+      key: 'momentum',
+      title: 'Momentum (N m s)',
+      lines: [{ name: 'wheel momentum', data: pairs(t, series.momentum_nms) }],
+      limits: [],
+      bands: (series.unload_spans ?? []).map(([from, to]) => ({ from, to, label: 'unloading' })),
     })
   }
   if (sampled(series.battery_percent)) {

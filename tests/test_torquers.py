@@ -66,12 +66,14 @@ def test_a_ground_dipole_frame_applies_for_one_tick_clamped_to_the_rating(
     body.apply_dipoles(DipoleCommand(world.sim_time_s, world.frame, (3.0, -0.5, 0.0)))
     world.run_to(world.sim_time_s + 1.0)
     assert body.torquer_dipoles == [1.0, -0.5, 0.0]
+    assert body.fcs_torquing, "an applied fcs frame marks the tick as torquing"
     state = _state(body.torquer_state_bytes(world.sim_time_s, world.frame))
     assert state["Owner"] == 2 and state["RodCount"] == 3
     assert state["SaturatedMask"] == 0b001
     assert state["Applied"][:3] == [1.0, -0.5, 0.0]
     world.run_to(world.sim_time_s + 1.0)
     assert body.torquer_dipoles == [0.0, 0.0, 0.0], "a dipole frame must not latch"
+    assert not body.fcs_torquing, "a tick without a frame is not torquing"
 
 
 @NEEDS_EDS

@@ -491,6 +491,9 @@ def test_the_sample_recorder_writes_rows_the_grader_reads(tmp_path: Path) -> Non
         zone_temperatures=lambda: {"panel": 12.5},
         payload=None,
         downlink_load=None,
+        wheel_momentum_b=lambda: np.array([0.3, 0.0, -0.4]),
+        has_torquers=True,
+        fcs_torquing=True,
     )
     path = tmp_path / "samples.jsonl"
     recorder = SampleRecorder(path, [body], lambda: [1], 100.0)  # ty: ignore[invalid-argument-type]
@@ -505,6 +508,7 @@ def test_the_sample_recorder_writes_rows_the_grader_reads(tmp_path: Path) -> Non
     assert row["chief"]["pointing_mode"] == "nadir" and row["chief"]["pointing_error_deg"] == 2.5
     assert row["chief"]["pdu"] is None and row["chief"]["zones_c"] == {"panel": 12.5}
     assert row["chief"]["payload"] is None and row["chief"]["downlink"] is None
+    assert row["chief"]["momentum"] == {"wheels_nms": 0.5, "unloading": True}, row["chief"]
 
 
 def _fin(condition: int, delivery: int = 0) -> bytes:

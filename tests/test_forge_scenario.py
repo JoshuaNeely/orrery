@@ -237,6 +237,10 @@ def test_wheeled_sim_detumbles_through_the_wheels() -> None:
     assert ratio < dz.CONVERGENCE_RATIO, f"wheeled detumble only fell to {ratio:.3%}"
     assert speeds is not None and speeds.shape == (3,), "one speed per installed wheel"
     assert np.all(np.abs(speeds) > 10.0), f"wheels barely moved: {speeds}"
+    momentum = first.body.wheel_momentum_b()
+    assert momentum is not None and np.allclose(momentum, 0.2 * speeds), (
+        f"three orthogonal 0.2 kg m^2 wheels carry Js * speed each: {momentum} vs {speeds}"
+    )
 
     second = fz.ForgeScenario(ORRERY_TOML)
     second.run_to(120.0)
