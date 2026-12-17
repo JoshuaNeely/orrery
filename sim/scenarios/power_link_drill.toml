@@ -1,0 +1,319 @@
+# power_link_drill: switch the camera off and on, lose a command in an outage, and
+# switch the radio off. camera_ops's spacecraft and camera over a station directly
+# below, with a PDU: switch 1 obc, 2 radio, 3 camera.
+#
+#   20 s  EPS_SWITCH camera OFF: no camera frames until 40 s, when it switches back ON.
+#   50 s  link outage; the FCS NOOP sent at 55 s never arrives, but the station counts it.
+#   60 s  the link returns. Resync the ground command count (`control resync chief`, or
+#         contact_pass in Script Runner) before 90 s, or the FCS NOOP at 90 s is rejected
+#         onboard and the no-rejects objective fails.
+#  120 s  EPS_SWITCH radio OFF: the transponder loses power and the link drops both ways.
+#
+#   uv run python -m control run power_link_drill --pace 1
+
+# [[events]], [[objectives]] and [pdu] belong to orrery; bskforge skips them.
+external_sections = ["events", "objectives", "pdu"]
+
+[simulation]
+name = "power switch and command count drill"
+duration = 150.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+# The March equinox: the Sun lies near inertial +X, behind the spacecraft, and Greenwich
+# faces -X, so the point under the spacecraft is near longitude 180 deg.
+epoch = "2027-03-21 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[world.sun]
+position = [1.489e11, 1.0e9, 4.0e8]
+
+# --- ground station: under the spacecraft for the whole run ---------------------------
+[[ground_station]]
+name = "site"
+lat = 0.0
+long = 180.0
+elevation = 0.0
+min_elevation = 10.0
+
+[environment]
+
+[environment.magnetic_field]
+type = "centered_dipole"
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+ground_stations = ["site"]
+
+[spacecraft.hub]
+mass = 300.0
+
+[spacecraft.hub.inertia]
+ixx = 750.0
+iyy = 620.0
+izz = 540.0
+
+[spacecraft.orbit]
+type = "rv"
+
+[spacecraft.orbit.rv]
+position = [2.5e7, 0.0, 0.0]
+# m/s. The altitude keeps Earth's limb inside the camera frame.
+velocity = [0.0, 3993.0, 0.0]   # circular at r = 25 000 km: sqrt(mu/r)
+
+[spacecraft.attitude.initial]
+# Nadir-pointed: Earth on body +Z (the camera axis). sigma = -y * tan(90/4) is a
+# -90 deg pitch; MRPs scale with tan(theta/4).
+sigma_BN = [0.0, -0.41421356, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+# --- power: the radio and the camera each draw from their own switch ---------------------
+
+[spacecraft.power]
+
+[spacecraft.power.battery]
+capacity_ws = 1800000.0                 # J (500 W-h)
+initial_fraction = 0.8
+
+[spacecraft.power.array]
+nHat_B = [1.0, 0.0, 0.0]
+area_m2 = 2.0
+efficiency = 0.28
+
+[spacecraft.power.loads]
+housekeeping_w = 60.0
+wheels = true
+
+[[spacecraft.power.loads.devices]]
+name = "radio"
+power_w = 20.0
+
+[[spacecraft.power.loads.devices]]
+name = "camera"
+power_w = 10.0
+
+# --- actuators: three orthogonal reaction wheels -----------------------------
+# Capacity J*omega_max = 0.2 * 628 = 125 N m s per axis; detumbling this rate
+# stores about 37 N m s.
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 0.2
+
+[[spacecraft.effectors.wheels]]
+direction_B = [1.0, 0.0, 0.0]
+max_speed = 628.0      # rad/s (6000 rpm)
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 1.0, 0.0]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.0, 1.0]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+# --- sensors -----------------------------------------------------------------
+# Gyro bias matches sim/detumble_scenario.GYRO_BIAS_RADS; bskforge seeds noise
+# from each ModelTag, so runs are deterministic.
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "starTracker"
+name = "st"
+sigma_SB = [0.0, 0.0, 0.0]
+white_noise = 1.0e-4
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css1"
+boresight_B = [1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css2"
+boresight_B = [-1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css3"
+boresight_B = [0.0, 1.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css4"
+boresight_B = [0.0, -1.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "magnetometer"
+name = "mag"
+noise_sigma = 1.0e-8
+
+# GNSS receiver: publishes NavState (0x08CF). Without it, no NavState is sent.
+[[spacecraft.sensors]]
+type = "gpsReceiver"
+name = "gnss"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- rendered camera (CAM) -----------------------------------------------------
+# bskforge builds the camera and vizInterface; orrery's limb/horizon estimators
+# send only the resulting estimate to flight software as an OPNAV frame.
+
+[visualization]
+enabled = true
+no_display = true          # headless
+
+[[camera]]
+parent = "chief"
+camera_id = 1
+render_rate = 2.0          # s between frames
+resolution = [512, 512]
+field_of_view = 0.8726646  # 50 deg: the Earth disc spans ~29 deg at 25 000 km
+sky_box = "black"
+
+# --- power distribution ------------------------------------------------------------
+
+[pdu.chief]
+bus_voltage_full_v = 28.0
+bus_voltage_empty_v = 22.0
+shed_enable = false
+
+[[pdu.chief.switch]]
+name = "obc"
+kind = "housekeeping"
+essential = true
+
+[[pdu.chief.switch]]
+name = "radio"
+kind = "transponder"
+device = "radio"
+
+[[pdu.chief.switch]]
+name = "camera"
+kind = "camera"
+device = "camera"
+
+# --- timeline --------------------------------------------------------------------------
+
+[[events]]
+id = "camera-off"
+at = 20.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "EPS_SWITCH"
+
+[events.action.args]
+Switch = 3
+Action = "OFF"
+
+[[events]]
+id = "camera-on"
+at = 40.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "EPS_SWITCH"
+
+[events.action.args]
+Switch = 3
+Action = "ON"
+
+[[events]]
+id = "outage"
+at = 50.0
+
+[events.action]
+kind = "link"
+vehicle = "chief"
+mode = "outage"
+note = "10 s outage: the command sent in it is lost"
+
+[[events]]
+id = "lost-command"
+at = 55.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_CMD"
+fc = 0  # NoopCmd
+
+[[events]]
+id = "outage-over"
+at = 60.0
+
+[events.action]
+kind = "link"
+vehicle = "chief"
+mode = "enforce"
+
+[[events]]
+id = "after-pass"
+at = 90.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_CMD"
+fc = 0  # NoopCmd
+
+[[events]]
+id = "radio-off"
+at = 120.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "EPS_SWITCH"
+
+[events.action.args]
+Switch = 2
+Action = "OFF"
+
+# --- objectives --------------------------------------------------------------------------
+
+[[objectives]]
+id = "no-rejects"
+description = "The spacecraft rejects no ground command: the ground resyncs after the outage"
+kind = "commands"
+rejected_at_most = 0
+required = true

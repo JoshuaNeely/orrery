@@ -52,6 +52,7 @@ KERNELS_BODIES = {
     "lesson_power.toml": ["earth", "sun"],
     "momentum_unload.toml": ["earth", "sun"],
     "momentum_unload_drag.toml": ["earth", "sun"],
+    "power_link_drill.toml": ["earth", "sun"],
     "lesson_payload_ops.toml": ["earth", "sun"],
 }
 
