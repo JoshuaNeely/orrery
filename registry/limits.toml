@@ -23,12 +23,17 @@ schema_version = 1
 [[state]]
 packet = "FCS_HK_TLM"
 item = "MODE"
-colors = { DISABLED = "YELLOW", ENABLED = "GREEN", SAFE = "RED" }
+colors = { DISABLED = "YELLOW", ENABLED = "GREEN", SAFE = "RED", DETUMBLE = "YELLOW" }
 
 [[state]]
 packet = "OBC_HK_TLM"
 item = "FCS_MODE"
-colors = { DISABLED = "YELLOW", ENABLED = "GREEN", SAFE = "RED" }
+colors = { DISABLED = "YELLOW", ENABLED = "GREEN", SAFE = "RED", DETUMBLE = "YELLOW" }
+
+[[state]]
+packet = "FCS_HK_TLM"
+item = "UNLOAD_STATE"
+colors = { IDLE = "GREEN", UNLOADING = "YELLOW" }
 
 [[state]]
 packet = "OBC_HK_TLM"
@@ -144,8 +149,26 @@ default = [-1.0, -1.0, 0.5, 1.0e12]
 
 [[limit]]
 packet = "BSK_LINK_AUTHORITY_STATE_TLM"
-items = ["WHEELS_REFUSED", "NOZZLES_REFUSED", "REFUSED_NO_EFFECTOR"]
+items = ["WHEELS_REFUSED", "NOZZLES_REFUSED", "TORQUERS_REFUSED", "REFUSED_NO_EFFECTOR"]
 default = [-1.0, -1.0, 0.5, 1.0e12]
+
+# --- magnetorquers and body rate ----------------------------------------------
+# Yellow from 2 deg/s, red from 3 deg/s: the high_rate rule's default threshold.
+[[limit]]
+packet = "FCS_HK_TLM"
+items = ["BODY_RATE_DPS"]
+default = [-1.0, -1.0, 2.0, 3.0]
+
+# A rod clamped to its rated dipole is yellow; a faulted rod is red.
+[[limit]]
+packet = "BSK_LINK_TORQUER_STATE_TLM"
+items = ["SATURATED_MASK"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+[[limit]]
+packet = "BSK_LINK_TORQUER_STATE_TLM"
+items = ["FAULTED_MASK"]
+default = [-1.0, -1.0, 0.25, 0.5]
 
 [[limit]]
 packet = "CFE_TBL_HK_TLM"

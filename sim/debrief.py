@@ -38,7 +38,7 @@ LIMITED = (
     ("battery", "BSK_LINK_POWER_STATE_TLM", "BATTERY_LEVEL_FRAC", "battery", "fraction"),
     ("fuel_kg", "BSK_LINK_FUEL_STATE_TLM", "FUEL_REMAINING_KG", "fuel remaining", "kg"),
 )
-FCS_MODES = {0: "DISABLED", 1: "ENABLED", 2: "SAFE"}
+FCS_MODES = {0: "DISABLED", 1: "ENABLED", 2: "SAFE", 3: "DETUMBLE"}
 
 _EVS = re.compile(r"EVS Port\d+ \S+ \d+/\d+/(\w+) (\d+): (.*)$")
 _LINK_TIME = re.compile(r"at sim ([0-9.]+) s|\(sim ([0-9.]+) s")
@@ -85,6 +85,14 @@ ONBOARD: dict[tuple[str, int], Rule] = {
     ("FCS", 18): Rule("mode", "info", _message()),
     ("FCS", 21): Rule("mode", "info", _message()),
     ("FCS", 22): Rule("mode", "info", _message()),
+    ("FCS", 49): Rule("mode", "warning", _message()),
+    ("FCS", 50): Rule("reject", "warning", _message("FCS ")),
+    ("FCS", 51): Rule("mode", "info", _message()),
+    ("FCS", 52): Rule("momentum", "info", _message()),
+    ("FCS", 53): Rule("momentum", "info", _message()),
+    ("FCS", 54): Rule("reject", "warning", _message("FCS ")),
+    ("FCS", 55): Rule("momentum", "info", _message()),
+    ("FCS", 56): Rule("momentum", "critical", _message("FCS ")),
     ("LC", 28): Rule("protection", "info", _message("LC ")),
     ("LC", 33): Rule("protection", "info", _message("LC ")),
     ("LC", 58): Rule("protection", "warning", _message("LC ")),

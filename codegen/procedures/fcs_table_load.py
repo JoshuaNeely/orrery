@@ -1,7 +1,7 @@
 """FCS table load: build an FCS table image, upload it by CFDP, then load, validate and activate it.
 
 Environment (Script Runner "Environment"):
-  FCS_TABLE         FCS.Limits (default) or FCS.Gains
+  FCS_TABLE         FCS.Limits (default), FCS.Gains or FCS.Momentum
   FCS_TABLE_VALUES  JSON of the fields to change, e.g. {"WheelLimit": 400.0};
                     every other field takes the vehicle's build default
 The flight validator decides what is accepted: a refusal shows as CFE_TBL_HK_TLM

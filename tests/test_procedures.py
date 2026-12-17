@@ -371,7 +371,7 @@ class FakeLc:
         """Hold the vehicle's actionpoint states and results; LC_SEND_HK publishes them."""
         self.fake, self.states, self.results = fake, states, results
         self.names = {0: "WHEEL_OVERSPEED", 1: "POINTING_ERROR", 2: "SENSOR_STALE"}
-        self.names[3] = "COMMAND_LOSS"
+        self.names.update({3: "COMMAND_LOSS", 4: "HIGH_RATE", 5: "MOMENTUM_HIGH"})
         fake.values.update({"LC_HK_TLM RECEIVED_COUNT": 0, "LC_HK_TLM CMD_ERR_COUNT": 0})
         fake.values.update({"LC_HK_TLM CURRENT_LCSTATE": 1, "LC_HK_TLM RTSEXEC_COUNT": 1})
         self.publish()
@@ -409,19 +409,26 @@ def test_recovery_rearms_only_the_actionpoints_that_cleared(
 ) -> None:
     """A fired actionpoint whose result is PASS goes ACTIVE; one still failing stays PASSIVE."""
     fake = FakeCosmos("SAT_CHIEF", fcs(MODE="SAFE", POINTING_ACCEPTED=0, POINTING_MODE=1))
-    states = {0: "PASSIVE", 1: "PASSIVE", 2: "ACTIVE", 3: "DISABLED"}
-    lc = FakeLc(fake, states, {0: "FAIL", 1: "PASS", 2: "PASS", 3: "PASS"})
+    states = {0: "PASSIVE", 1: "PASSIVE", 2: "ACTIVE", 3: "DISABLED", 4: "DISABLED", 5: "DISABLED"}
+    lc = FakeLc(fake, states, {0: "FAIL", 1: "PASS", 2: "PASS", 3: "PASS", 4: "PASS", 5: "PASS"})
     fake.on_cmd = lc
     run(fake, "safe_mode_recovery.py", monkeypatch, targets=fp_targets)
     assert ("LC_SET_AP_STATE", {"APNUMBER": 1, "NEW_APSTATE": 1}) in fake.sent
-    assert states == {0: "PASSIVE", 1: "ACTIVE", 2: "ACTIVE", 3: "DISABLED"}
+    assert states == {
+        0: "PASSIVE",
+        1: "ACTIVE",
+        2: "ACTIVE",
+        3: "DISABLED",
+        4: "DISABLED",
+        5: "DISABLED",
+    }
 
 
 def test_lc_control_enables_one_rule(monkeypatch: pytest.MonkeyPatch, fp_targets: Path) -> None:
     """LC_ACTION=enable LC_RULE=command_loss sets only that actionpoint ACTIVE."""
     fake = FakeCosmos("SAT_CHIEF", fcs())
-    states = {0: "ACTIVE", 1: "ACTIVE", 2: "ACTIVE", 3: "DISABLED"}
-    fake.on_cmd = FakeLc(fake, states, dict.fromkeys(range(4), "PASS"))
+    states = {0: "ACTIVE", 1: "ACTIVE", 2: "ACTIVE", 3: "DISABLED", 4: "DISABLED", 5: "DISABLED"}
+    fake.on_cmd = FakeLc(fake, states, dict.fromkeys(range(6), "PASS"))
     monkeypatch.setenv("LC_ACTION", "enable")
     monkeypatch.setenv("LC_RULE", "command_loss")
     run(fake, "lc_control.py", monkeypatch, targets=fp_targets)

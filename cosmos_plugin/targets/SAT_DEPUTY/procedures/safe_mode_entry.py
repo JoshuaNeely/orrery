@@ -31,6 +31,13 @@ TABLES: dict[str, dict] = {
         "upload": "fcs_limits_up.tbl",
         "hk": "LIMITS",
     },
+    "FCS.Momentum": {
+        "layout": "<ddIIdd3d",
+        "fields": [["BdotGain", "f64", 1], ["DetumbleExitRateDps", "f64", 1], ["DetumbleExitFrames", "u32", 1], ["UnloadEnable", "u32", 1], ["UnloadGain", "f64", 1], ["UnloadStopNms", "f64", 1], ["UnloadTargetNms", "f64", 3]],
+        "defaults": {"BdotGain": 10000.0, "DetumbleExitRateDps": 0.5, "DetumbleExitFrames": 30, "UnloadEnable": 1, "UnloadGain": 0.01, "UnloadStopNms": 12.6, "UnloadTargetNms": [0.0, 0.0, 0.0]},
+        "upload": "fcs_momentum_up.tbl",
+        "hk": "MOMENTUM",
+    },
 }
 VEHICLES = ["chief", "deputy"]
 MODES: dict[str, dict] = {

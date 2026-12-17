@@ -3,7 +3,7 @@
 """FCS table load: build an FCS table image, upload it by CFDP, then load, validate and activate it.
 
 Environment (Script Runner "Environment"):
-  FCS_TABLE         FCS.Limits (default) or FCS.Gains
+  FCS_TABLE         FCS.Limits (default), FCS.Gains or FCS.Momentum
   FCS_TABLE_VALUES  JSON of the fields to change, e.g. {"WheelLimit": 400.0};
                     every other field takes the vehicle's build default
 The flight validator decides what is accepted: a refusal shows as CFE_TBL_HK_TLM
@@ -42,6 +42,13 @@ TABLES: dict[str, dict] = {
         "defaults": {"WheelLimit": 596.6, "SensorStallBeats": 2, "OnboardMaxAge": 5, "BurnMaxForceN": 100.0, "BurnMaxDurationS": 900.0, "SlewDoneDeg": 0.5, "SlewDoneRateDps": 0.05, "SlewTimeoutS": 300.0, "SlewRearmDeg": 0.5},
         "upload": "fcs_limits_up.tbl",
         "hk": "LIMITS",
+    },
+    "FCS.Momentum": {
+        "layout": "<ddIIdd3d",
+        "fields": [["BdotGain", "f64", 1], ["DetumbleExitRateDps", "f64", 1], ["DetumbleExitFrames", "u32", 1], ["UnloadEnable", "u32", 1], ["UnloadGain", "f64", 1], ["UnloadStopNms", "f64", 1], ["UnloadTargetNms", "f64", 3]],
+        "defaults": {"BdotGain": 10000.0, "DetumbleExitRateDps": 0.5, "DetumbleExitFrames": 30, "UnloadEnable": 1, "UnloadGain": 0.01, "UnloadStopNms": 12.6, "UnloadTargetNms": [0.0, 0.0, 0.0]},
+        "upload": "fcs_momentum_up.tbl",
+        "hk": "MOMENTUM",
     },
 }
 VEHICLES = ["chief", "deputy"]
