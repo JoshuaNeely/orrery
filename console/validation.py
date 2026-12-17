@@ -27,6 +27,10 @@ from console.tomledit import PathPart, path_lines
 from control.plan import VEHICLE_NAME
 from sim.faults import catalogue
 from sim.fleet import scenario_vehicles
+from sim.objectives import SECTION as OBJECTIVES_SECTION
+from sim.objectives import Objective, raw_objectives
+from sim.objectives import check as check_objectives
+from sim.objectives import parse as parse_objectives
 from sim.parts import load_registry, mount_rule_violations
 from sim.scenario_events import SECTION as EVENTS_SECTION
 from sim.scenario_events import ScenarioEvent
@@ -206,11 +210,29 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
                 )
             )
 
+    objectives: list[Objective] = []
+    try:
+        objectives = parse_objectives(raw_objectives(doc))
+    except ValidationError as exc:
+        schema_ok = False
+        for error in exc.errors():
+            path = doc_path((OBJECTIVES_SECTION, *error.get("loc", ())), doc)
+            report.diagnostics.append(
+                Diagnostic(
+                    "error", "schema", _schema_message(error, path, index, doc), path, locate(path)
+                )
+            )
+
     if schema_ok and config is not None:
         report.diagnostics.extend(_orrery_checks(text, doc, stem, scratch, locate))
         found = catalogue(list(config.spacecraft))
         for event_index, message in check_events(events, found):
             where: list[PathPart] = [EVENTS_SECTION, event_index]
+            report.diagnostics.append(Diagnostic("error", "orrery", message, where, locate(where)))
+        names = [sc.name for sc in config.spacecraft]
+        ids = {e.id for e in events if e.id is not None}
+        for objective_index, message in check_objectives(objectives, names, ids):
+            where = [OBJECTIVES_SECTION, objective_index]
             report.diagnostics.append(Diagnostic("error", "orrery", message, where, locate(where)))
     report.ok = not any(d.severity == "error" for d in report.diagnostics)
     return report

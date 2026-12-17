@@ -178,6 +178,26 @@ def test_events_validate_and_a_misnamed_target_is_located(client: TestClient) ->
     assert errors and errors[0]["path"][:2] == ["events", 0], errors
 
 
+def test_objectives_validate_and_a_bad_reference_is_located(client: TestClient) -> None:
+    """``[[objectives]]`` passes the editor's check; one naming a missing event is an error."""
+    text = client.get("/api/scenarios/examples/pair_cam").json()["text"]
+    objective = (
+        '\n[[objectives]]\nid = "calm"\ndescription = "Stay calm"\nvehicle = "chief"\n'
+        'kind = "limit"\nquantity = "rate_dps"\nat_most = 1.0\n'
+    )
+    report = client.post("/api/validate", json={"text": text + objective, "stem": "pair_cam"})
+    assert not [d for d in report.json()["diagnostics"] if d["severity"] == "error"], report.json()
+    bad = objective.replace("at_most = 1.0\n", 'at_most = 1.0\nafter_event = "kick"\n')
+    report = client.post("/api/validate", json={"text": text + bad, "stem": "pair_cam"}).json()
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert errors and "kick" in errors[0]["message"], errors
+    assert errors[0]["path"][:2] == ["objectives", 0], errors[0]
+    wrong = objective.replace('kind = "limit"', 'kind = "vibes"')
+    report = client.post("/api/validate", json={"text": text + wrong, "stem": "pair_cam"}).json()
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert errors and errors[0]["path"][:2] == ["objectives", 0], errors
+
+
 def test_a_launch_sends_control_the_saved_text_and_the_firmware_plan(
     client: TestClient, control: FakeControl
 ) -> None:

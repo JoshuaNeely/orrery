@@ -1,10 +1,10 @@
 """The scenario ``[[events]]`` timeline: instructor commands a lesson schedules in its file.
 
-``[[events]]`` belongs to orrery, not bskforge: every loader here takes it off the document
-before bskforge validates the rest. Each entry fires a single time, at a tick boundary,
-either at a simulated time (``at``) or on the first boundary where a condition on one
-spacecraft holds (``when``); its ``action`` is any run-control command and is logged with
-``source = "scenario"``.
+``[[events]]`` and ``[[objectives]]`` belong to orrery, not bskforge: every loader here
+takes them off the document before bskforge validates the rest. Each event fires a single
+time, at a tick boundary, either at a simulated time (``at``) or on the first boundary where
+a condition on one spacecraft holds (``when``); its ``action`` is any run-control command
+and is logged with ``source = "scenario"``. An ``id`` lets an objective refer to the event.
 
     [[events]]
     at = 60.0
@@ -29,6 +29,10 @@ from sim.faults import Catalogue, check_command
 
 #: The scenario section this module owns.
 SECTION = "events"
+#: Every scenario section orrery owns; bskforge never sees them.
+ORRERY_SECTIONS = (SECTION, "objectives")
+#: An event or objective id: lowercase letters, digits, ``_`` and ``-``.
+ID_PATTERN = r"^[a-z0-9][a-z0-9_-]*$"
 
 
 class _Strict(BaseModel):
@@ -168,11 +172,13 @@ class ScenarioEvent(_Strict):
     """One ``[[events]]`` entry: when it fires and what it does.
 
     Attributes:
+        id: Name an objective uses to refer to this event.
         at: Simulated seconds from the start of the run.
         when: Condition that fires it instead of a time.
         action: The run-control command it applies.
     """
 
+    id: str | None = Field(default=None, pattern=ID_PATTERN)
     at: float | None = Field(default=None, ge=0)
     when: EventCondition | None = None
     action: EventAction
@@ -192,8 +198,8 @@ EVENTS = TypeAdapter(list[ScenarioEvent])
 
 
 def split(doc: Mapping[str, Any]) -> tuple[dict[str, Any], list[Any]]:
-    """Return the document without ``[[events]]``, and the raw events."""
-    rest = {k: v for k, v in doc.items() if k != SECTION}
+    """Return the document without orrery's sections, and the raw events."""
+    rest = {k: v for k, v in doc.items() if k not in ORRERY_SECTIONS}
     raw = doc.get(SECTION, [])
     return rest, raw if isinstance(raw, list) else [raw]
 
@@ -206,7 +212,12 @@ def parse(raw: list[Any]) -> list[ScenarioEvent]:
 def check(events: list[ScenarioEvent], found: Catalogue) -> list[tuple[int, str]]:
     """Return (index, message) for every event whose target this scenario lacks."""
     problems: list[tuple[int, str]] = []
+    seen: set[str] = set()
     for index, event in enumerate(events):
+        if event.id is not None:
+            if event.id in seen:
+                problems.append((index, f"event id {event.id!r} is used twice"))
+            seen.add(event.id)
         if event.when is not None and event.when.vehicle not in found:
             problems.append(
                 (
@@ -228,7 +239,7 @@ def load_document(path: str | Path) -> dict[str, Any]:
 
 
 def load_config(path: str | Path) -> tuple[ScenarioConfig, list[ScenarioEvent]]:
-    """Load a scenario: the bskforge config without ``[[events]]``, and the events."""
+    """Load a scenario: the bskforge config without orrery's sections, and the events."""
     rest, raw = split(load_document(path))
     return validate_scenario(rest, source=str(path)), parse(raw)
 

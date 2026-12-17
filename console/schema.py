@@ -1,4 +1,4 @@
-"""The scenario JSON schema, from the installed bskforge plus orrery's ``[[events]]``.
+"""The scenario JSON schema: the installed bskforge's, ``[[events]]`` and ``[[objectives]]``.
 
 bskforge documents most fields only in each model's ``Attributes:`` docstring section;
 ``scenario_schema`` copies those lines onto the properties so the editor can show them.
@@ -15,6 +15,8 @@ from typing import Any
 from bskforge.schema import ScenarioConfig
 
 from console.tomledit import PathPart
+from sim.objectives import OBJECTIVES
+from sim.objectives import SECTION as OBJECTIVES_SECTION
 from sim.scenario_events import EVENTS, SECTION
 
 _ATTR_LINE = re.compile(r"^\s{4}(\w+):\s*(.*)$")
@@ -59,6 +61,16 @@ def scenario_schema() -> dict[str, Any]:
         **events,
         "title": "Events",
         "x-doc": "Instructor commands the run applies at a time or on a condition (orrery).",
+    }
+    objectives = OBJECTIVES.json_schema()
+    clash = set(objectives.get("$defs", {})) & set(schema["$defs"])
+    if clash:
+        raise RuntimeError(f"[[objectives]] models clash with others: {sorted(clash)}")
+    schema["$defs"].update(objectives.pop("$defs", {}))
+    schema["properties"][OBJECTIVES_SECTION] = {
+        **objectives,
+        "title": "Objectives",
+        "x-doc": "What the trainee must achieve; graded after the run (orrery).",
     }
     models = [schema, *schema.get("$defs", {}).values()]
     for model in models:
