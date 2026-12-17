@@ -21,6 +21,8 @@ from codegen.emit_applist import vehicle_apps
 from codegen.emit_startup import StartupTableError, load_apps
 from codegen.emit_store import StoreConfigError, store_rows
 from codegen.emit_store import render as render_store
+from codegen.emit_tables import vehicle_header
+from sim.fsw_tables import TableError
 from sim.parts import load_registry
 
 Status = Literal["current", "rebuild", "build", "blocked"]
@@ -116,7 +118,12 @@ class FirmwarePlanner:
                         VehiclePlan(name, "blocked", apps, None, None, ["store sizes are invalid"])
                     )
                     continue
-                vehicles.append(self._vehicle(name, apps, header, health is not None))
+                try:
+                    tables = vehicle_header(path, name)
+                except TableError as exc:
+                    vehicles.append(VehiclePlan(name, "blocked", apps, None, None, [str(exc)]))
+                    continue
+                vehicles.append(self._vehicle(name, apps, header, tables, health is not None))
         if len(names) > 1 and rows:
             notes.append(
                 "the store header lists every spacecraft's [[store]] rows, so a store change"
@@ -129,10 +136,17 @@ class FirmwarePlanner:
             notes=notes,
         )
 
-    def _vehicle(self, name: str, apps: list[str], header: str, reachable: bool) -> VehiclePlan:
+    def _vehicle(
+        self, name: str, apps: list[str], header: str, tables: str, reachable: bool
+    ) -> VehiclePlan:
         if not reachable:
             return VehiclePlan(name, "blocked", apps, None, None, ["no firmware service"])
-        body = {"vehicle": name, "applist": render_applist(apps, name), "store_header": header}
+        body = {
+            "vehicle": name,
+            "applist": render_applist(apps, name),
+            "store_header": header,
+            "tables_header": tables,
+        }
         try:
             response = self.client.post(f"{self.url}/stamps", json=body)
             response.raise_for_status()

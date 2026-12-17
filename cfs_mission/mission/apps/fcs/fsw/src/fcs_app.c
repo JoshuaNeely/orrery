@@ -11,27 +11,198 @@
 #include "fcs_events.h"
 #include "fcs_version.h"
 
-/* Default gains, matching KP_RADS in sim/detumble_scenario.py (closed-loop tau near 12 s). */
-static const double FCS_DEFAULT_KP[FCS_AXES] = {60.0, 50.0, 45.0};
-
 FCS_AppData_t FCS_AppData;
 
 /* --------------------------------------------------------------------------
  */
 
-/** Latch SAFE from ENABLED; a trip cancels staged gain and authority commands. */
+/** Latch SAFE from ENABLED; a trip cancels staged authority commands. */
 static void FCS_TripToSafe(void)
 {
     FCS_AppData.Mode               = FCS_MODE_SAFE;
     FCS_AppData.ModeTrips++;
     FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_SAFE;
-    FCS_AppData.PendingValid       = 0;
     FCS_AppData.PendingAuthValid   = 0;
 }
 
-/** Run the sensor-stall watchdog, then send housekeeping. */
+/* --------------------------------------------------------------------------
+ */
+
+/** Refuse a table value outside (Low, High], or [Low, High] when LowIncluded, naming the field. */
+static int32 FCS_TblReject(const char *Table, const char *Field, double Value, bool LowIncluded, double Low,
+                           double High)
+{
+    FCS_AppData.HkTlm.Payload.TableRejects++;
+    CFE_EVS_SendEvent(FCS_TBL_REJECT_ERR_EID, CFE_EVS_EventType_ERROR, "FCS.%s rejected: %s = %g, need %s%g, %g]",
+                      Table, Field, Value, LowIncluded ? "[" : "(", Low, High);
+    return CFE_STATUS_VALIDATION_FAILURE;
+}
+
+/** True when Value is finite and inside (Low, High]. */
+static bool FCS_InRange(double Value, double Low, double High)
+{
+    return isfinite(Value) && Value > Low && Value <= High;
+}
+
+/** Validation callback for FCS.Gains: every axis finite and 0 < Kp <= FCS_TBL_KP_MAX. */
+static int32 FCS_ValidateGains(void *TblPtr)
+{
+    const FCS_GainsTbl_t *Tbl = (const FCS_GainsTbl_t *)TblPtr;
+    static const char *const Names[FCS_AXES] = {"Kp[0]", "Kp[1]", "Kp[2]"};
+
+    for (uint8 Axis = 0; Axis < FCS_AXES; ++Axis)
+    {
+        if (!FCS_InRange(Tbl->Kp[Axis], 0.0, FCS_TBL_KP_MAX))
+        {
+            return FCS_TblReject("Gains", Names[Axis], Tbl->Kp[Axis], false, 0.0, FCS_TBL_KP_MAX);
+        }
+    }
+    return CFE_SUCCESS;
+}
+
+/** Validation callback for FCS.Limits: every field inside the ranges in fcs_tbl.h. */
+static int32 FCS_ValidateLimits(void *TblPtr)
+{
+    const FCS_LimitsTbl_t *Tbl = (const FCS_LimitsTbl_t *)TblPtr;
+
+    if (!FCS_InRange(Tbl->WheelLimit, 0.0, FCS_TBL_WHEEL_LIMIT_MAX))
+    {
+        return FCS_TblReject("Limits", "WheelLimit", Tbl->WheelLimit, false, 0.0, FCS_TBL_WHEEL_LIMIT_MAX);
+    }
+    if (Tbl->SensorStallBeats < FCS_TBL_STALL_BEATS_MIN || Tbl->SensorStallBeats > FCS_TBL_STALL_BEATS_MAX)
+    {
+        return FCS_TblReject("Limits", "SensorStallBeats", Tbl->SensorStallBeats, true, FCS_TBL_STALL_BEATS_MIN,
+                             FCS_TBL_STALL_BEATS_MAX);
+    }
+    if (Tbl->OnboardMaxAge > FCS_TBL_ONBOARD_AGE_MAX)
+    {
+        return FCS_TblReject("Limits", "OnboardMaxAge", Tbl->OnboardMaxAge, true, 0, FCS_TBL_ONBOARD_AGE_MAX);
+    }
+    if (!FCS_InRange(Tbl->BurnMaxForceN, 0.0, FCS_TBL_BURN_FORCE_MAX_N))
+    {
+        return FCS_TblReject("Limits", "BurnMaxForceN", Tbl->BurnMaxForceN, false, 0.0, FCS_TBL_BURN_FORCE_MAX_N);
+    }
+    if (!FCS_InRange(Tbl->BurnMaxDurationS, 0.0, FCS_TBL_BURN_DURATION_MAX_S))
+    {
+        return FCS_TblReject("Limits", "BurnMaxDurationS", Tbl->BurnMaxDurationS, false, 0.0,
+                             FCS_TBL_BURN_DURATION_MAX_S);
+    }
+    return CFE_SUCCESS;
+}
+
+/** Return the CRC table services holds for a table's active buffer, or 0 when unknown. */
+static uint32 FCS_TblCrc(const char *Name)
+{
+    CFE_TBL_Info_t Info;
+
+    if (CFE_TBL_GetInfo(&Info, Name) != CFE_SUCCESS)
+    {
+        return 0;
+    }
+    return Info.Crc;
+}
+
+/** Copy one table's active contents into the app's working copy and report it. */
+static void FCS_ApplyTable(uint8 Which, const void *Active, uint64 InForceFrame)
+{
+    if (Which == FCS_TBL_GAINS)
+    {
+        memcpy(&FCS_AppData.Gains, Active, sizeof(FCS_AppData.Gains));
+        memcpy(FCS_AppData.HkTlm.Payload.Kp, FCS_AppData.Gains.Kp, sizeof(FCS_AppData.HkTlm.Payload.Kp));
+        FCS_AppData.HkTlm.Payload.GainsCrc = FCS_TblCrc("FCS." FCS_GAINS_TBL_NAME);
+        FCS_AppData.HkTlm.Payload.GainsUpdates++;
+        CFE_EVS_SendEvent(FCS_TBL_UPDATE_INF_EID, CFE_EVS_EventType_INFORMATION,
+                          "FCS.Gains in force from frame %llu: Kp=%+.3g %+.3g %+.3g, CRC 0x%08X",
+                          (unsigned long long)InForceFrame, FCS_AppData.Gains.Kp[0],
+                          FCS_AppData.Gains.Kp[1], FCS_AppData.Gains.Kp[2],
+                          (unsigned int)FCS_AppData.HkTlm.Payload.GainsCrc);
+    }
+    else
+    {
+        memcpy(&FCS_AppData.Limits, Active, sizeof(FCS_AppData.Limits));
+        FCS_AppData.HkTlm.Payload.WheelLimit = FCS_AppData.Limits.WheelLimit;
+        FCS_AppData.HkTlm.Payload.LimitsCrc  = FCS_TblCrc("FCS." FCS_LIMITS_TBL_NAME);
+        FCS_AppData.HkTlm.Payload.LimitsUpdates++;
+        CFE_EVS_SendEvent(FCS_TBL_UPDATE_INF_EID, CFE_EVS_EventType_INFORMATION,
+                          "FCS.Limits in force from frame %llu: wheel %.1f rad/s, stall %u, age %u, "
+                          "burn %g N/%g s, CRC 0x%08X",
+                          (unsigned long long)InForceFrame, FCS_AppData.Limits.WheelLimit,
+                          (unsigned int)FCS_AppData.Limits.SensorStallBeats,
+                          (unsigned int)FCS_AppData.Limits.OnboardMaxAge, FCS_AppData.Limits.BurnMaxForceN,
+                          FCS_AppData.Limits.BurnMaxDurationS, (unsigned int)FCS_AppData.HkTlm.Payload.LimitsCrc);
+    }
+}
+
+/**
+ * Serve table services (validation, activation, dump) and pick up a newly active table,
+ * which the control step uses from InForceFrame. Force copies the active table even
+ * without an update notice.
+ */
+static void FCS_ManageTables(uint64 InForceFrame, bool Force)
+{
+    void        *Active;
+    CFE_Status_t Status;
+
+    for (uint8 Which = 0; Which < FCS_TBL_COUNT; ++Which)
+    {
+        CFE_TBL_Manage(FCS_AppData.TblHandles[Which]);
+        Status = CFE_TBL_GetAddress(&Active, FCS_AppData.TblHandles[Which]);
+        if (Status == CFE_TBL_INFO_UPDATED || (Force && Status == CFE_SUCCESS))
+        {
+            FCS_ApplyTable(Which, Active, InForceFrame);
+        }
+        else if (Status != CFE_SUCCESS)
+        {
+            CFE_EVS_SendEvent(FCS_TBL_MANAGE_ERR_EID, CFE_EVS_EventType_ERROR,
+                              "table %u address unavailable (0x%08X): last good copy kept", (unsigned int)Which,
+                              (unsigned int)Status);
+            continue;
+        }
+        CFE_TBL_ReleaseAddress(FCS_AppData.TblHandles[Which]);
+    }
+}
+
+/** Register both tables and load their default images; any failure stops the app. */
+static CFE_Status_t FCS_InitTables(void)
+{
+    static const struct
+    {
+        const char             *Name;
+        const char             *File;
+        size_t                  Size;
+        CFE_TBL_CallbackFuncPtr_t Validate;
+    } Tables[FCS_TBL_COUNT] = {
+        [FCS_TBL_GAINS]  = {FCS_GAINS_TBL_NAME, FCS_GAINS_TBL_FILE, sizeof(FCS_GainsTbl_t), FCS_ValidateGains},
+        [FCS_TBL_LIMITS] = {FCS_LIMITS_TBL_NAME, FCS_LIMITS_TBL_FILE, sizeof(FCS_LimitsTbl_t), FCS_ValidateLimits},
+    };
+    CFE_Status_t Status;
+
+    for (uint8 Which = 0; Which < FCS_TBL_COUNT; ++Which)
+    {
+        Status = CFE_TBL_Register(&FCS_AppData.TblHandles[Which], Tables[Which].Name, Tables[Which].Size,
+                                  CFE_TBL_OPT_DEFAULT, Tables[Which].Validate);
+        if (Status != CFE_SUCCESS)
+        {
+            CFE_EVS_SendEvent(FCS_TBL_INIT_ERR_EID, CFE_EVS_EventType_ERROR, "FCS.%s register failed: 0x%08X",
+                              Tables[Which].Name, (unsigned int)Status);
+            return Status;
+        }
+        Status = CFE_TBL_Load(FCS_AppData.TblHandles[Which], CFE_TBL_SRC_FILE, Tables[Which].File);
+        if (Status != CFE_SUCCESS)
+        {
+            CFE_EVS_SendEvent(FCS_TBL_INIT_ERR_EID, CFE_EVS_EventType_ERROR, "FCS.%s default %s not loaded: 0x%08X",
+                              Tables[Which].Name, Tables[Which].File, (unsigned int)Status);
+            return Status;
+        }
+    }
+    FCS_ManageTables(0, true);
+    return CFE_SUCCESS;
+}
+
+/** Serve table services, run the sensor-stall watchdog, then send housekeeping. */
 static void FCS_SendHk(void)
 {
+    FCS_ManageTables(FCS_AppData.LastFrameNumber + 1, false);
     if (FCS_AppData.SensorFramesReceived != 0)
     {
         if (FCS_AppData.LastFrameNumber == FCS_AppData.StallLastFrame)
@@ -43,7 +214,8 @@ static void FCS_SendHk(void)
             FCS_AppData.StallLastFrame       = FCS_AppData.LastFrameNumber;
             FCS_AppData.SensorSilenceBeats   = 0;
         }
-        if (FCS_AppData.SensorSilenceBeats >= FCS_SENSOR_STALL_BEATS && FCS_AppData.Mode == FCS_MODE_ENABLED)
+        if (FCS_AppData.SensorSilenceBeats >= FCS_AppData.Limits.SensorStallBeats &&
+            FCS_AppData.Mode == FCS_MODE_ENABLED)
         {
             FCS_TripToSafe();
             CFE_EVS_SendEvent(FCS_SENSOR_STALL_ERR_EID, CFE_EVS_EventType_ERROR,
@@ -79,7 +251,7 @@ static const char *FCS_ModeName(FCS_Mode_t Mode)
     }
 }
 
-/** True when the onboard snapshot is within FCS_ONBOARD_MAX_AGE frames of SensorFrame. */
+/** True when the onboard snapshot is within Limits.OnboardMaxAge frames of SensorFrame. */
 static bool FCS_OnboardFresh(uint64 SensorFrame)
 {
     if (FCS_AppData.OnboardFramesReceived == 0)
@@ -90,7 +262,7 @@ static bool FCS_OnboardFresh(uint64 SensorFrame)
     {
         return false; /* snapshot from a newer session */
     }
-    return (SensorFrame - FCS_AppData.OnboardFrame) <= FCS_ONBOARD_MAX_AGE;
+    return (SensorFrame - FCS_AppData.OnboardFrame) <= FCS_AppData.Limits.OnboardMaxAge;
 }
 
 /** Largest |wheel speed| in the current knowledge snapshot. */
@@ -111,7 +283,7 @@ static double FCS_WorstWheelAbs(void)
 
 static bool FCS_WheelsAtLimit(void)
 {
-    return FCS_WorstWheelAbs() >= FCS_AppData.WheelLimit;
+    return FCS_WorstWheelAbs() >= FCS_AppData.Limits.WheelLimit;
 }
 
 /* --------------------------------------------------------------------------
@@ -251,9 +423,9 @@ static bool FCS_EnterEnabled(void)
     {
         FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
         CFE_EVS_SendEvent(FCS_ENABLE_REJ_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "ENABLE refused in SAFE: wheel %+.1f rad/s still at limit %.1f; raise "
-                          "FCS_SET_WHEEL_LIMIT or manage momentum first",
-                          FCS_WorstWheelAbs(), FCS_AppData.WheelLimit);
+                          "ENABLE refused in SAFE: wheel %+.1f rad/s still at limit %.1f; load a higher "
+                          "FCS.Limits WheelLimit or manage momentum first",
+                          FCS_WorstWheelAbs(), FCS_AppData.Limits.WheelLimit);
         return false;
     }
     FCS_AppData.HkTlm.Payload.CommandCounter++;
@@ -263,8 +435,8 @@ static bool FCS_EnterEnabled(void)
     FCS_AppData.StallLastFrame     = FCS_AppData.LastFrameNumber;
     FCS_AppData.SensorSilenceBeats = 0;
     CFE_EVS_SendEvent(FCS_ENABLE_INF_EID, CFE_EVS_EventType_INFORMATION,
-                      "control loop ENABLED: torque = -Kp * omega, Kp=%+.3g %+.3g %+.3g", FCS_AppData.Kp[0],
-                      FCS_AppData.Kp[1], FCS_AppData.Kp[2]);
+                      "control loop ENABLED: torque = -Kp * omega, Kp=%+.3g %+.3g %+.3g", FCS_AppData.Gains.Kp[0],
+                      FCS_AppData.Gains.Kp[1], FCS_AppData.Gains.Kp[2]);
     return true;
 }
 
@@ -273,7 +445,6 @@ static void FCS_EnterDisabled(void)
     FCS_AppData.HkTlm.Payload.CommandCounter++;
     FCS_AppData.Mode               = FCS_MODE_DISABLED;
     FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_DISABLED;
-    FCS_AppData.PendingValid       = 0;
     CFE_EVS_SendEvent(FCS_DISABLE_INF_EID, CFE_EVS_EventType_INFORMATION,
                       "control loop DISABLED: sensor frames still ingested, no torque commanded");
 }
@@ -363,17 +534,8 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
         FCS_EgressControlModeFrame(Sensor, ControlModeAtApply, OwnerAtApply);
     }
 
-    /* Apply a staged gain from its stamped frame. */
-    if (FCS_AppData.PendingValid && Sensor->Frame >= FCS_AppData.PendingApplyFrame)
-    {
-        memcpy(FCS_AppData.Kp, FCS_AppData.PendingKp, sizeof(FCS_AppData.Kp));
-        memcpy(FCS_AppData.HkTlm.Payload.Kp, FCS_AppData.Kp, sizeof(FCS_AppData.Kp));
-        FCS_AppData.PendingValid = 0;
-        CFE_EVS_SendEvent(FCS_SET_GAIN_APPLY_INF_EID, CFE_EVS_EventType_INFORMATION,
-                          "staged gain in force from frame %llu: Kp=%+.3g %+.3g %+.3g",
-                          (unsigned long long)Sensor->Frame, FCS_AppData.Kp[0], FCS_AppData.Kp[1],
-                          FCS_AppData.Kp[2]);
-    }
+    /* A table committed since the last frame is in force from this one. */
+    FCS_ManageTables(Sensor->Frame, false);
 
     /* Supervisor first: no torque on the frame that shows a wheel at its limit. */
     if (FCS_AppData.Mode == FCS_MODE_ENABLED && FCS_OnboardFresh(Sensor->Frame) && FCS_WheelsAtLimit())
@@ -382,7 +544,7 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
         CFE_EVS_SendEvent(FCS_MODE_SAFE_ERR_EID, CFE_EVS_EventType_ERROR,
                           "wheel %+.1f rad/s at limit %.1f (t=%.1fs frame=%llu): ENABLED->SAFE, torque stopped, "
                           "ground recovery required",
-                          FCS_WorstWheelAbs(), FCS_AppData.WheelLimit, Sensor->SimTimeS,
+                          FCS_WorstWheelAbs(), FCS_AppData.Limits.WheelLimit, Sensor->SimTimeS,
                           (unsigned long long)Sensor->Frame);
     }
 
@@ -394,7 +556,7 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
         Torque.Payload.Frame    = Sensor->Frame;
         for (uint8 Axis = 0; Axis < FCS_AXES; ++Axis)
         {
-            Torque.Payload.TorqueSumB[Axis] = -FCS_AppData.Kp[Axis] * Sensor->OmegaBnB[Axis];
+            Torque.Payload.TorqueSumB[Axis] = -FCS_AppData.Gains.Kp[Axis] * Sensor->OmegaBnB[Axis];
             FCS_AppData.LastTorqueB[Axis]   = Torque.Payload.TorqueSumB[Axis];
         }
 
@@ -421,82 +583,6 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
 
     /* Ack in every mode so the lockstep driver keeps stepping. */
     FCS_StepAck(Sensor);
-}
-
-/* --------------------------------------------------------------------------
- */
-
-static void FCS_HandleSetGain(const CFE_SB_Buffer_t *BufPtr)
-{
-    const FcsSetGainCmd_t *Cmd = (const FcsSetGainCmd_t *)BufPtr;
-    size_t                 Size;
-    double                 Candidate[FCS_AXES];
-    uint64                 ApplyFrame = 0;
-    bool                   Acceptable = true;
-
-    CFE_MSG_GetSize(&BufPtr->Msg, &Size);
-    if (Size != sizeof(FcsSetGainCmd_t) && Size != sizeof(FcsSetGainCmd_t) - sizeof(uint64))
-    {
-        FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
-        CFE_EVS_SendEvent(FCS_CMD_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "SET_GAIN length %u, expected %u (or legacy %u): ignored", (unsigned int)Size,
-                          (unsigned int)sizeof(FcsSetGainCmd_t),
-                          (unsigned int)(sizeof(FcsSetGainCmd_t) - sizeof(uint64)));
-        return;
-    }
-
-    /* Accepts the 32-byte stamped payload or the 24-byte unstamped one; stamp 0
-     * means apply on arrival. */
-    if (Size == sizeof(FcsSetGainCmd_t))
-    {
-        ApplyFrame = Cmd->Payload.ApplyFrame;
-    }
-
-    for (uint8 Axis = 0; Axis < FCS_AXES; ++Axis)
-    {
-        Candidate[Axis] = Cmd->Payload.Kp[Axis];
-        /* Reject NaN/Inf and out-of-range gains. */
-        if (!isfinite(Candidate[Axis]) || Candidate[Axis] <= 0.0 || Candidate[Axis] > FCS_KP_MAX)
-        {
-            Acceptable = false;
-        }
-    }
-
-    if (!Acceptable)
-    {
-        FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
-        CFE_EVS_SendEvent(FCS_SET_GAIN_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "SET_GAIN rejected (%+.3g %+.3g %+.3g): need finite, 0 < Kp <= %g", Candidate[0],
-                          Candidate[1], Candidate[2], FCS_KP_MAX);
-        return;
-    }
-
-    if (ApplyFrame == 0 || ApplyFrame <= FCS_AppData.LastFrameNumber)
-    {
-        memcpy(FCS_AppData.Kp, Candidate, sizeof(FCS_AppData.Kp));
-        memcpy(FCS_AppData.HkTlm.Payload.Kp, FCS_AppData.Kp, sizeof(FCS_AppData.Kp));
-        FCS_AppData.PendingValid = 0;
-        FCS_AppData.HkTlm.Payload.CommandCounter++;
-        if (ApplyFrame != 0)
-        {
-            /* Late stamp: applied on arrival and reported as an error. */
-            CFE_EVS_SendEvent(FCS_SET_GAIN_LATE_ERR_EID, CFE_EVS_EventType_ERROR,
-                              "SET_GAIN apply frame %llu already past (last frame %llu): gain applied on arrival",
-                              (unsigned long long)ApplyFrame, (unsigned long long)FCS_AppData.LastFrameNumber);
-        }
-        CFE_EVS_SendEvent(FCS_SET_GAIN_INF_EID, CFE_EVS_EventType_INFORMATION, "gain set: Kp=%+.3g %+.3g %+.3g",
-                          FCS_AppData.Kp[0], FCS_AppData.Kp[1], FCS_AppData.Kp[2]);
-        return;
-    }
-
-    /* Stage for FCS_ControlStep; a later command restages. */
-    memcpy(FCS_AppData.PendingKp, Candidate, sizeof(FCS_AppData.PendingKp));
-    FCS_AppData.PendingApplyFrame = ApplyFrame;
-    FCS_AppData.PendingValid      = 1;
-    FCS_AppData.HkTlm.Payload.CommandCounter++;
-    CFE_EVS_SendEvent(FCS_SET_GAIN_INF_EID, CFE_EVS_EventType_INFORMATION,
-                      "gain staged: Kp=%+.3g %+.3g %+.3g applies from frame %llu", Candidate[0], Candidate[1],
-                      Candidate[2], (unsigned long long)ApplyFrame);
 }
 
 /* --------------------------------------------------------------------------
@@ -640,40 +726,6 @@ static void FCS_HandleSetAuthority(const CFE_SB_Buffer_t *BufPtr)
                       (Mode == 1) ? "ENABLED" : "DISABLED", (unsigned long long)ApplyFrame);
 }
 
-static void FCS_HandleSetWheelLimit(const CFE_SB_Buffer_t *BufPtr)
-{
-    const FcsSetWheelLimitCmd_t *Cmd = (const FcsSetWheelLimitCmd_t *)BufPtr;
-    size_t                       Size;
-    double                       Candidate;
-
-    CFE_MSG_GetSize(&BufPtr->Msg, &Size);
-    if (Size != sizeof(FcsSetWheelLimitCmd_t))
-    {
-        FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
-        CFE_EVS_SendEvent(FCS_CMD_ERR_EID, CFE_EVS_EventType_ERROR, "SET_WHEEL_LIMIT length %u, expected %u: ignored",
-                          (unsigned int)Size, (unsigned int)sizeof(FcsSetWheelLimitCmd_t));
-        return;
-    }
-
-    Candidate = Cmd->Payload.WheelLimit;
-    /* Reject NaN/Inf and out-of-range limits. */
-    if (!isfinite(Candidate) || Candidate <= 0.0 || Candidate > FCS_WHEEL_LIMIT_MAX)
-    {
-        FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
-        CFE_EVS_SendEvent(FCS_SET_LIMIT_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "SET_WHEEL_LIMIT rejected (%+.3g): need finite, 0 < limit <= %g rad/s", Candidate,
-                          FCS_WHEEL_LIMIT_MAX);
-        return;
-    }
-
-    FCS_AppData.WheelLimit               = Candidate;
-    FCS_AppData.HkTlm.Payload.WheelLimit = Candidate;
-    FCS_AppData.HkTlm.Payload.CommandCounter++;
-    CFE_EVS_SendEvent(FCS_SET_LIMIT_INF_EID, CFE_EVS_EventType_INFORMATION,
-                      "wheel trip threshold set: %.1f rad/s (supervisor active once onboard state flows)",
-                      Candidate);
-}
-
 /* --------------------------------------------------------------------------
  */
 
@@ -706,9 +758,9 @@ static void FCS_HandleBurn(const CFE_SB_Buffer_t *BufPtr)
         NormSq += Axis[i] * Axis[i];
     }
 
-    Acceptable = isfinite(Force) && Force > 0.0 && Force <= FCS_BURN_MAX_FORCE_N && isfinite(Duration) &&
-                 Duration > 0.0 && Duration <= FCS_BURN_MAX_DURATION_S && isfinite(Axis[0]) && isfinite(Axis[1]) &&
-                 isfinite(Axis[2]) && NormSq > 1e-18;
+    Acceptable = isfinite(Force) && Force > 0.0 && Force <= FCS_AppData.Limits.BurnMaxForceN && isfinite(Duration) &&
+                 Duration > 0.0 && Duration <= FCS_AppData.Limits.BurnMaxDurationS && isfinite(Axis[0]) &&
+                 isfinite(Axis[1]) && isfinite(Axis[2]) && NormSq > 1e-18;
     if (!Acceptable)
     {
         FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
@@ -716,7 +768,8 @@ static void FCS_HandleBurn(const CFE_SB_Buffer_t *BufPtr)
         CFE_EVS_SendEvent(FCS_BURN_REJ_ERR_EID, CFE_EVS_EventType_ERROR,
                           "BURN rejected (%.3g N along (%.3g %.3g %.3g) for %.3g s): need finite, 0 < F <= %g N, "
                           "0 < T <= %g s, non-degenerate axis",
-                          Force, Axis[0], Axis[1], Axis[2], Duration, FCS_BURN_MAX_FORCE_N, FCS_BURN_MAX_DURATION_S);
+                          Force, Axis[0], Axis[1], Axis[2], Duration, FCS_AppData.Limits.BurnMaxForceN,
+                          FCS_AppData.Limits.BurnMaxDurationS);
         return;
     }
 
@@ -889,9 +942,7 @@ static int32 FCS_AppInit(void)
     CFE_Status_t Status;
 
     memset(&FCS_AppData, 0, sizeof(FCS_AppData));
-    FCS_AppData.Mode       = FCS_MODE_DISABLED;
-    FCS_AppData.WheelLimit = FCS_WHEEL_LIMIT_DEFAULT;
-    memcpy(FCS_AppData.Kp, FCS_DEFAULT_KP, sizeof(FCS_AppData.Kp));
+    FCS_AppData.Mode = FCS_MODE_DISABLED;
 
     Status = CFE_EVS_Register(NULL, 0, CFE_EVS_EventFilter_BINARY);
     if (Status != CFE_SUCCESS)
@@ -916,8 +967,6 @@ static int32 FCS_AppInit(void)
         {BSK_LINK_SENSOR_FRAME_TLM_MID, "sensor frame"},
         {BSK_LINK_ONBOARD_STATE_TLM_MID, "onboard state"},
         {FCS_CMD_MID, "commands"},
-        {FCS_SET_GAIN_MID, "gain upload"},
-        {FCS_SET_WHEEL_LIMIT_MID, "wheel limit upload"},
         {FCS_SET_AUTHORITY_MID, "authority rule"},
         {FCS_SET_CONTROL_MODE_MID, "control-mode handover"},
         {FCS_CFDP_DOWN_MID, "file downlink request"},
@@ -936,16 +985,21 @@ static int32 FCS_AppInit(void)
         }
     }
 
-    /* Initialize HK once so the sequence count advances. */
+    /* Initialize HK once so the sequence count advances; the tables fill in their fields. */
     CFE_MSG_Init(CFE_MSG_PTR(FCS_AppData.HkTlm.TelemetryHeader), CFE_SB_ValueToMsgId(FCS_HK_TLM_MID),
                  sizeof(FCS_AppData.HkTlm));
     FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_AppData.Mode;
-    memcpy(FCS_AppData.HkTlm.Payload.Kp, FCS_AppData.Kp, sizeof(FCS_AppData.Kp));
-    FCS_AppData.HkTlm.Payload.WheelLimit = FCS_AppData.WheelLimit;
+
+    Status = FCS_InitTables();
+    if (Status != CFE_SUCCESS)
+    {
+        return Status;
+    }
 
     CFE_EVS_SendEvent(FCS_INIT_INF_EID, CFE_EVS_EventType_INFORMATION,
                       "FCS App Initialized. Version %u.%u.%u, mode DISABLED, Kp=%+.3g %+.3g %+.3g", FCS_APP_VERSION,
-                      FCS_APP_REV_MAJOR, FCS_APP_REV_MINOR, FCS_AppData.Kp[0], FCS_AppData.Kp[1], FCS_AppData.Kp[2]);
+                      FCS_APP_REV_MAJOR, FCS_APP_REV_MINOR, FCS_AppData.Gains.Kp[0], FCS_AppData.Gains.Kp[1],
+                      FCS_AppData.Gains.Kp[2]);
 
     return CFE_SUCCESS;
 }
@@ -1031,14 +1085,6 @@ void FCS_AppMain(void)
 
                 case FCS_CMD_MID:
                     FCS_HandleCmd(BufPtr);
-                    break;
-
-                case FCS_SET_GAIN_MID:
-                    FCS_HandleSetGain(BufPtr);
-                    break;
-
-                case FCS_SET_WHEEL_LIMIT_MID:
-                    FCS_HandleSetWheelLimit(BufPtr);
                     break;
 
                 case FCS_SET_AUTHORITY_MID:

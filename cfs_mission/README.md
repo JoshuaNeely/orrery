@@ -28,7 +28,7 @@ repo at `/work`, running as your host user.
 | `mission/orrery_defs/eds/` | the EDS message definitions: topic defines and one package per mission app (`bsk_link.xml`, `fcs.xml`, `obc.xml`, `cam.xml`), the source for both flight decoding and ground definitions |
 | `mission/apps/bsk_link/` | the Basilisk link: ZeroMQ plus the EdsLib database; decodes `BSK_LINK` frames by EDS name, moves them on and off the software bus, and runs the boot equipment handshake |
 | `mission/apps/gs_tcp/` | the ground link: telemetry on `:5050` (every MsgId in the generated table, outbound only), commands on `:5051` |
-| `mission/apps/fcs/` | flight control: rate damping, wheels and control modes; the ground commands ENABLE, DISABLE and gains |
+| `mission/apps/fcs/` | flight control: rate damping, wheels and control modes; the ground commands ENABLE and DISABLE and loads the `FCS.Gains` and `FCS.Limits` tables |
 | `mission/apps/obc_hk/` | onboard computer health and attitude telemetry |
 | `mission/apps/sc/` | NASA's stored command app: ATS tables of time-tagged commands executed onboard. Its sample tables are removed at install, `bsk_link` sends its wakeup once per sensor frame, and the ground builds every table (`sim/ats_compose.py`) |
 

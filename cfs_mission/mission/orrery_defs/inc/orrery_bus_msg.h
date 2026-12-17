@@ -147,30 +147,6 @@ typedef struct
     CFE_MSG_CommandHeader_t CommandHeader;
 } FcsDisableCmd_t;
 
-typedef struct
-{
-    double   Kp[3];       /* per-axis proportional gain [N m per rad/s]   */
-    uint64   ApplyFrame;  /* apply from sensor frames >= this; 0 = on arrival */
-} __attribute__((packed)) FcsSetGain_Payload_t;
-
-typedef struct
-{
-    CFE_MSG_CommandHeader_t CommandHeader;
-    FcsSetGain_Payload_t    Payload;
-} FcsSetGainCmd_t;
-
-/* FCS_SET_WHEEL_LIMIT: wheel-speed threshold for the safe-mode supervisor. */
-typedef struct
-{
-    double WheelLimit; /* per-wheel |speed| trip threshold [rad/s] */
-} __attribute__((packed)) FcsSetWheelLimit_Payload_t;
-
-typedef struct
-{
-    CFE_MSG_CommandHeader_t    CommandHeader;
-    FcsSetWheelLimit_Payload_t Payload;
-} FcsSetWheelLimitCmd_t;
-
 /* FCS_SET_AUTHORITY: enter Mode starting at sensor frame ApplyFrame, so the switch
  * lands on a known frame rather than on arrival. ENABLE/DISABLE remain on-arrival forms. */
 typedef struct
@@ -285,6 +261,13 @@ typedef struct
     double LastBurnForceN;
     uint64 LastBurnId;
     double LastBurnAxisB[3];
+    /* Which tables are in force: CRC of each active buffer and updates since boot. */
+    uint32 GainsCrc;
+    uint32 LimitsCrc;
+    uint32 GainsUpdates;
+    uint32 LimitsUpdates;
+    uint32 TableRejects;          /* table images the validators refused */
+    uint8  TablePad[4];           /* explicit EDS pad to an 8-byte end   */
 } __attribute__((packed)) FcsHkTlm_Payload_t;
 
 typedef struct
@@ -627,12 +610,8 @@ _Static_assert(sizeof(BskPowerState_Payload_t) == 56, "PowerState payload drift 
 _Static_assert(sizeof(BskTorqueCmd_Payload_t) == 40, "TorqueCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskStepAck_Payload_t) == 24, "StepAck payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskEquipmentState_Payload_t) == 52, "EquipmentState payload drift vs bsk_link.xml");
-_Static_assert(sizeof(FcsSetGain_Payload_t) == 32, "SetGain payload drift vs fcs.xml");
-/* SetGain without ApplyFrame, applied on arrival; see FCS_HandleSetGain. */
-#define FCS_SET_GAIN_LEGACY_LEN 24
-_Static_assert(sizeof(FcsSetWheelLimit_Payload_t) == 8, "SetWheelLimit payload drift vs fcs.xml");
 _Static_assert(sizeof(FcsSetAuthority_Payload_t) == 16, "SetAuthority payload drift vs fcs.xml");
-_Static_assert(sizeof(FcsHkTlm_Payload_t) == 184, "FCS HK payload drift vs fcs.xml");
+_Static_assert(sizeof(FcsHkTlm_Payload_t) == 208, "FCS HK payload drift vs fcs.xml");
 _Static_assert(sizeof(ObcHk_Payload_t) == 143, "OBC HK payload drift vs obc.xml");
 _Static_assert(sizeof(CamSetConfig_Payload_t) == 16, "SetConfig payload drift vs cam.xml");
 _Static_assert(sizeof(CamHkTlm_Payload_t) == 48, "CAM HK payload drift vs cam.xml");

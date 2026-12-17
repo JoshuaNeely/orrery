@@ -8,5 +8,10 @@ add_cfe_app(fcs
 target_link_libraries(fcs m)
 # cf_msgids.h expands into CF's fsw/inc.
 target_include_directories(fcs PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/fsw/inc
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../cFS/apps/cf/fsw/inc
 )
+
+# Default table images; orrery_tables.h holds the vehicle's values (codegen/emit_tables.py).
+add_cfe_tables(fcs.gains fsw/tables/fcs_gains.c)
+add_cfe_tables(fcs.limits fsw/tables/fcs_limits.c)

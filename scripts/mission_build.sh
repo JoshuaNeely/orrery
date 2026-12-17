@@ -37,6 +37,9 @@ fi
 # bsk_link includes the generated store header; write the default one if absent.
 [ -f "$REPO/cfs_mission/mission/orrery_defs/inc/orrery_store.h" ] ||
     (cd "$REPO" && uv run python -m codegen.emit_store >/dev/null)
+# The default table images include the generated table defaults; same rule.
+[ -f "$REPO/cfs_mission/mission/orrery_defs/inc/orrery_tables.h" ] ||
+    (cd "$REPO" && uv run python -m codegen.emit_tables >/dev/null)
 
 # ORRERY_VEHICLE=chief builds mission/build-chief; unset builds the all-parts mission/build.
 RUN_ARGS=()

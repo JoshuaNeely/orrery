@@ -3,6 +3,7 @@
  * every sensor frame, runs the burn quota and the wheel/stall supervisor, and
  * acks every processed frame with BSK_LINK_STEP_ACK_TLM for the lockstep driver.
  * The loop starts DISABLED; ground enables it over the uplink (see fcs.xml).
+ * Gains and limits come from the FCS.Gains and FCS.Limits tables (fcs_tbl.h).
  */
 
 #ifndef FCS_APP_H
@@ -11,6 +12,7 @@
 #include "cfe.h"
 #include "orrery_bus_msg.h"
 #include "orrery_msgids.h"
+#include "fcs_tbl.h"
 
 /** Command/data pipe depth (1 Hz sensor frames + a handful of commands). */
 #define FCS_PIPE_DEPTH 8
@@ -21,22 +23,10 @@
 /** Number of control axes. */
 #define FCS_AXES 3
 
-/** Gain sanity bound for SET_GAIN uploads (N m per rad/s). */
-#define FCS_KP_MAX 2000.0
-
-/** Wheel-supervisor trip threshold (95% of the 628 rad/s wheel spec) and upload bound, rad/s. */
-#define FCS_WHEEL_LIMIT_DEFAULT 596.6
-#define FCS_WHEEL_LIMIT_MAX     10000.0
-
-/** Knowledge staleness bound, in sensor frames. */
-#define FCS_ONBOARD_MAX_AGE 5
-
-/** Housekeeping wakes without a new sensor frame before the stall trip; two tolerates one late wake. */
-#define FCS_SENSOR_STALL_BEATS 2
-
-/** FCS_BURN argument bounds. */
-#define FCS_BURN_MAX_FORCE_N    100.0
-#define FCS_BURN_MAX_DURATION_S 900.0
+/** Registered tables, in handle order. */
+#define FCS_TBL_GAINS  0
+#define FCS_TBL_LIMITS 1
+#define FCS_TBL_COUNT  2
 
 /** Half-tick tolerance (s) so float rounding cannot close a burn quota one frame early. */
 #define FCS_BURN_CLOSE_GUARD_S 0.05
@@ -62,13 +52,11 @@ typedef struct
     CFE_SB_PipeId_t Pipe;
 
     FCS_Mode_t Mode;
-    double     Kp[FCS_AXES];
 
-    /* Frame-stamped SET_GAIN, applied when the sensor watermark reaches
-     * PendingApplyFrame. DISABLE or a SAFE trip clears it. */
-    double PendingKp[FCS_AXES];
-    uint64 PendingApplyFrame;
-    uint8  PendingValid;
+    /* Copies of the active tables, refreshed when table services report an update. */
+    CFE_TBL_Handle_t TblHandles[FCS_TBL_COUNT];
+    FCS_GainsTbl_t   Gains;
+    FCS_LimitsTbl_t  Limits;
 
     /* Frame-stamped ENABLE/DISABLE, applied on PendingAuthFrame. */
     uint8  PendingMode;      /* FCS_Mode_t to enter */
@@ -98,9 +86,8 @@ typedef struct
     double LastSimTimeS;
     double LastTorqueB[FCS_AXES];
 
-    /* Supervisor: latest onboard snapshot and its threshold. OnboardFrame is
-     * the sensor-frame watermark of that snapshot (age in frames). */
-    double WheelLimit;
+    /* Supervisor: latest onboard snapshot. OnboardFrame is the sensor-frame
+     * watermark of that snapshot (age in frames). */
     uint32 OnboardFramesReceived;
     uint32 OnboardBadLen;
     uint64 OnboardFrame;

@@ -9,10 +9,12 @@ from __future__ import annotations
 import math
 import re
 import struct
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from codegen.eds2cosmos import build_eds, command_dictionary, mission_packets
 from codegen.eds_model import Leaf, Packet, Padding
+from sim.fsw_tables import table_file
 from sim.ground_probe import CFS, MISSION_DEFS
 
 # Table limits from the mission's EDS config (orrery_defs/eds/config.xml)
@@ -27,16 +29,6 @@ APPEND_BUFF_BYTES = 4000 * 2
 # suffix. CFE_TBL commands take the qualified name with the "SC." prefix.
 APPEND_TABLE_NAME = "SC.APPEND_TBL"
 ATS_TAG_FRAC_SCALE = 65536  # units of the fraction half: 1/65536 s per count
-
-# CFE table image header
-_CFE_MAGIC = 0x63464531  # 'cFE1'
-_CFE_SUBTYPE_TBL = 8
-_CFE_HDR_LEN = 64
-_CFE_SPACECRAFT_ID = 66  # mission spacecraft ID, as elf2cfetbl writes it
-_CFE_PROCESSOR_ID = 1
-_DESC_BYTES = 32
-_TBL_NAME_BYTES = 40
-_IMAGE_HDR_BYTES = 116  # FS header(64) + Reserved + Offset + NumBytes + Name(40)
 
 
 class AtsComposeError(Exception):
@@ -76,7 +68,7 @@ def _payload_leaves(packet: Packet) -> list[Leaf | Padding]:
 
 
 def _pack_items(
-    items: list[Leaf | Padding], name: str, args: dict[str, float | int] | None
+    items: list[Leaf | Padding], name: str, args: Mapping[str, float | int | str] | None
 ) -> bytes:
     """Encode payload items in EDS order: kwargs per leaf, padding zeroed."""
     if not items:
@@ -122,9 +114,19 @@ def _is_padding(item: Leaf | Padding) -> bool:
     return base in {"Padding", "Pad"}
 
 
-def _encode_leaf(leaf: Leaf, value: float | int | bool) -> bytes:
+def _encode_leaf(leaf: Leaf, value: float | int | bool | str) -> bytes:
     """Encode one leaf value little-endian, refusing values that do not fit."""
     suffix = leaf.name.rsplit(".", 1)[-1]
+    if leaf.cbase == "string":
+        width = leaf.bits // 8
+        if not isinstance(value, str):
+            raise AtsComposeError(f"{suffix}: needs text, got {value!r}")
+        raw = value.encode()
+        if len(raw) >= width:
+            raise AtsComposeError(f"{suffix}: {value!r} does not fit in {width} B with its NUL")
+        return raw.ljust(width, b"\0")
+    if isinstance(value, str):
+        raise AtsComposeError(f"{suffix}: needs a number, got {value!r}")
     if leaf.cbase == "float":
         fmt = {32: "f", 64: "d"}.get(leaf.bits)
         if fmt is None:
@@ -148,7 +150,7 @@ def _encode_leaf(leaf: Leaf, value: float | int | bool) -> bytes:
 
 def build_command(
     name: str,
-    args: dict[str, float | int] | None = None,
+    args: Mapping[str, float | int | str] | None = None,
     *,
     seq: int = 0,
     rows: dict[tuple[int, int], tuple[str, int]] | None = None,
@@ -156,7 +158,7 @@ def build_command(
 ) -> bytes:
     """Build the full command image (header, FC, checksum, payload) for a dictionary name.
 
-    Names are "FCS_CMD.EnableCmd" for FC-dispatched commands, "FCS_SET_GAIN" for packets.
+    Names are "FCS_CMD.EnableCmd" for FC-dispatched commands, "FCS_BURN" for packets.
     """
     if rows is None or by_name is None:
         rows, by_name = load_dictionary()
@@ -241,7 +243,12 @@ class AtsSequence:
         self.entries.append((time_s, image))
 
     def add_command(
-        self, time_s: float, name: str, args: dict[str, float | int] | None = None, *, seq: int = 0
+        self,
+        time_s: float,
+        name: str,
+        args: Mapping[str, float | int | str] | None = None,
+        *,
+        seq: int = 0,
     ) -> None:
         """Compose the named command at time_s and append it (composer-checked)."""
         self.add(time_s, build_command(name, args, seq=seq))
@@ -282,23 +289,7 @@ class AtsSequence:
             raise AtsComposeError("sequence leaves no room for the terminating entry")
         body += b"\x00" * (self.buffer_bytes - len(body))
 
-        desc = description.encode()[:_DESC_BYTES].ljust(_DESC_BYTES, b"\x00")
-        name = self.table_name.encode()[:_TBL_NAME_BYTES].ljust(_TBL_NAME_BYTES, b"\x00")
-        head = struct.pack(
-            ">8I",
-            _CFE_MAGIC,
-            _CFE_SUBTYPE_TBL,
-            _CFE_HDR_LEN,
-            _CFE_SPACECRAFT_ID,
-            _CFE_PROCESSOR_ID,
-            0,  # ApplicationID
-            0,  # TimeSeconds
-            0,  # TimeSubSeconds
-        )
-        head += desc
-        assert len(head) == _CFE_HDR_LEN, "FS header drifted from the measured image"
-        tbl = struct.pack(">3I", 0, 0, self.buffer_bytes) + name
-        return head + tbl + body
+        return table_file(self.table_name, bytes(body), description)
 
 
 def pack_tag(time_s: float) -> int:

@@ -23,7 +23,9 @@ class FakeFirmware:
         self.scripts = scripts
         self.polls: dict[str, int] = {}
 
-    async def build(self, vehicle: str, applist: str, store_header: str) -> dict[str, Any]:
+    async def build(
+        self, vehicle: str, applist: str, store_header: str, tables_header: str
+    ) -> dict[str, Any]:
         """Start a vehicle's job at its first scripted state."""
         self.polls[vehicle] = 0
         return self._job(vehicle)
@@ -44,7 +46,7 @@ class FakeFirmware:
 
 
 def _plan(*names: str) -> RunPlan:
-    vehicles = [VehiclePlan(n, i, ports(i), [], "", "") for i, n in enumerate(names)]
+    vehicles = [VehiclePlan(n, i, ports(i), [], "", "", "") for i, n in enumerate(names)]
     return RunPlan("s", vehicles, "", 0, {})
 
 

@@ -6,8 +6,11 @@
     BSK_LINK_TORQUE_COMMAND_TLM. Payload bytes are target-native little-endian.
 
     Supervisor: fcs trips ENABLED -> SAFE when any |wheel speed| in BSK_LINK_ONBOARD_STATE_TLM reaches
-    the SET_WHEEL_LIMIT threshold. Torque stops, step acks continue, and ENABLE is refused until the
+    the FCS.Limits WheelLimit. Torque stops, step acks continue, and ENABLE is refused until the
     wheels are back under the limit. Without onboard state the supervisor never trips.
+
+    Tables: FCS.Gains (GainsTable) and FCS.Limits (LimitsTable), loaded, validated, activated and
+    dumped with the CFE_TBL commands. The validators' bounds are in fcs_tbl.h.
 -->
 <PackageFile xmlns="http://www.ccsds.org/schema/sois/seds">
   <Package name="FCS" shortDescription="Orrery flight control (rate damping)">
@@ -45,21 +48,23 @@
       </ContainerDataType>
 
       <!-- Argument-bearing commands get their own MsgId: the function-code pattern drops argument
-           fields in codegen. ApplyFrame applies the gains from that sensor frame on, so the result does
-           not depend on arrival timing; 0 applies on arrival. -->
-      <ContainerDataType name="SetGainCmd" baseType="CFE_HDR/CommandHeader">
-      </ContainerDataType>
+           fields in codegen. -->
 
-      <ContainerDataType name="SetGainPayload" shortDescription="fcs gain parameters">
+      <!-- FCS.Gains: rate-damping gain, torque = -Kp * omega. -->
+      <ContainerDataType name="GainsTable" shortDescription="fcs rate-damping gains table">
         <EntryList>
-          <Entry name="Kp" type="BSK_LINK/Vector3" shortDescription="per-axis proportional gain [N m per rad/s]" />
-          <Entry name="ApplyFrame" type="BASE_TYPES/uint64" shortDescription="apply from sensor frames >= this; 0 = on arrival" />
+          <Entry name="Kp" type="BSK_LINK/Vector3" shortDescription="per-axis proportional gain [N m per rad/s]; 0 &lt; Kp &lt;= 2000" />
         </EntryList>
       </ContainerDataType>
 
-      <ContainerDataType name="SetGainPkt" baseType="SetGainCmd">
+      <!-- FCS.Limits: supervisor trip points and burn caps. -->
+      <ContainerDataType name="LimitsTable" shortDescription="fcs supervisor limits table">
         <EntryList>
-          <Entry name="Payload" type="SetGainPayload" />
+          <Entry name="WheelLimit" type="BSK_LINK/float64" shortDescription="per-wheel |speed| that trips ENABLED -> SAFE [rad/s]" />
+          <Entry name="SensorStallBeats" type="BASE_TYPES/uint32" shortDescription="housekeeping wakes without a new sensor frame before SAFE" />
+          <Entry name="OnboardMaxAge" type="BASE_TYPES/uint32" shortDescription="sensor frames an onboard snapshot stays usable" />
+          <Entry name="BurnMaxForceN" type="BSK_LINK/float64" shortDescription="largest BURN force accepted [N]" />
+          <Entry name="BurnMaxDurationS" type="BSK_LINK/float64" shortDescription="longest BURN duration accepted [s]" />
         </EntryList>
       </ContainerDataType>
 
@@ -115,22 +120,6 @@
       <ContainerDataType name="SetControlModePkt" baseType="SetControlModeCmd">
         <EntryList>
           <Entry name="Payload" type="SetControlModePayload" />
-        </EntryList>
-      </ContainerDataType>
-
-      <!-- Wheel-speed threshold at which the supervisor trips ENABLED -> SAFE. To recover, raise it and ENABLE. -->
-      <ContainerDataType name="SetWheelLimitCmd" baseType="CFE_HDR/CommandHeader">
-      </ContainerDataType>
-
-      <ContainerDataType name="SetWheelLimitPayload" shortDescription="fcs wheel supervisor threshold">
-        <EntryList>
-          <Entry name="WheelLimit" type="BSK_LINK/float64" shortDescription="per-wheel |speed| trip threshold [rad/s]" />
-        </EntryList>
-      </ContainerDataType>
-
-      <ContainerDataType name="SetWheelLimitPkt" baseType="SetWheelLimitCmd">
-        <EntryList>
-          <Entry name="Payload" type="SetWheelLimitPayload" />
         </EntryList>
       </ContainerDataType>
 
@@ -234,6 +223,13 @@
           <Entry name="LastBurnForceN" type="BSK_LINK/float64" shortDescription="force of the last accepted burn [N]" />
           <Entry name="LastBurnId" type="BASE_TYPES/uint64" shortDescription="ordinal of the last accepted burn (1-based)" />
           <Entry name="LastBurnAxisB" type="BSK_LINK/Vector3" shortDescription="unit axis of the last accepted burn, body frame" />
+          <!-- Which tables are in force: the CRC table services computed for each active buffer. -->
+          <Entry name="GainsCrc" type="BASE_TYPES/uint32" shortDescription="CRC of the active FCS.Gains table" />
+          <Entry name="LimitsCrc" type="BASE_TYPES/uint32" shortDescription="CRC of the active FCS.Limits table" />
+          <Entry name="GainsUpdates" type="BASE_TYPES/uint32" shortDescription="FCS.Gains tables put in force since boot, the default load included" />
+          <Entry name="LimitsUpdates" type="BASE_TYPES/uint32" shortDescription="FCS.Limits tables put in force since boot, the default load included" />
+          <Entry name="TableRejects" type="BASE_TYPES/uint32" shortDescription="table images the validators refused" />
+          <Entry name="TablePad" type="BASE_TYPES/uint8" arraySize="4" shortDescription="explicit alignment filler" />
         </EntryList>
       </ContainerDataType>
 
@@ -248,6 +244,16 @@
     <ComponentSet>
       <Component name="Application">
         <RequiredInterfaceSet>
+          <Interface name="Gains" shortDescription="rate-damping gains table" type="CFE_TBL/Table">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TableDataType" type="GainsTable" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="Limits" shortDescription="supervisor limits table" type="CFE_TBL/Table">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TableDataType" type="LimitsTable" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="CMD" shortDescription="Software bus telecommand interface" type="CFE_SB/Telecommand">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelecommandDataType" type="CommandBase" />
@@ -256,16 +262,6 @@
           <Interface name="SEND_HK" shortDescription="Send housekeeping command interface" type="CFE_SB/Telecommand">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelecommandDataType" type="SendHkCmd" />
-            </GenericTypeMapSet>
-          </Interface>
-          <Interface name="SET_GAIN" shortDescription="Set rate-damping gain command interface" type="CFE_SB/Telecommand">
-            <GenericTypeMapSet>
-              <GenericTypeMap name="TelecommandDataType" type="SetGainPkt" />
-            </GenericTypeMapSet>
-          </Interface>
-          <Interface name="SET_WHEEL_LIMIT" shortDescription="Set wheel supervisor trip threshold command interface" type="CFE_SB/Telecommand">
-            <GenericTypeMapSet>
-              <GenericTypeMap name="TelecommandDataType" type="SetWheelLimitPkt" />
             </GenericTypeMapSet>
           </Interface>
           <Interface name="SET_AUTHORITY" shortDescription="Frame-stamped ENABLE/DISABLE command interface" type="CFE_SB/Telecommand">
@@ -298,8 +294,6 @@
           <VariableSet>
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CmdTopicId" initialValue="${CFE_MISSION/FCS_CMD_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SendHkTopicId" initialValue="${CFE_MISSION/FCS_SEND_HK_TOPICID}" />
-            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetGainTopicId" initialValue="${CFE_MISSION/FCS_SET_GAIN_TOPICID}" />
-            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetWheelLimitTopicId" initialValue="${CFE_MISSION/FCS_SET_WHEEL_LIMIT_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetAuthorityTopicId" initialValue="${CFE_MISSION/FCS_SET_AUTHORITY_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SetControlModeTopicId" initialValue="${CFE_MISSION/FCS_SET_CONTROL_MODE_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CfdpDownTopicId" initialValue="${CFE_MISSION/FCS_CFDP_DOWN_TOPICID}" />
@@ -309,8 +303,6 @@
           <ParameterMapSet>
             <ParameterMap interface="CMD" parameter="TopicId" variableRef="CmdTopicId" />
             <ParameterMap interface="SEND_HK" parameter="TopicId" variableRef="SendHkTopicId" />
-            <ParameterMap interface="SET_GAIN" parameter="TopicId" variableRef="SetGainTopicId" />
-            <ParameterMap interface="SET_WHEEL_LIMIT" parameter="TopicId" variableRef="SetWheelLimitTopicId" />
             <ParameterMap interface="SET_AUTHORITY" parameter="TopicId" variableRef="SetAuthorityTopicId" />
             <ParameterMap interface="SET_CONTROL_MODE" parameter="TopicId" variableRef="SetControlModeTopicId" />
             <ParameterMap interface="CFDP_DOWN" parameter="TopicId" variableRef="CfdpDownTopicId" />

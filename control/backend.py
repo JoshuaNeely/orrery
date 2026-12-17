@@ -335,7 +335,7 @@ class ServicesBackend:
         progress: Callable[[str, BuildState], None],
     ) -> str:
         try:
-            job = await self.firmware.build(v.name, v.applist, store_header)
+            job = await self.firmware.build(v.name, v.applist, store_header, v.tables_header)
         except Exception:
             progress(v.name, "failed")
             raise

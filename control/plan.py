@@ -1,8 +1,9 @@
 """Plan a run: everything each service needs, derived from the scenario file alone.
 
 Spacecraft *n* (block order) flies in flight slot *n* with port block *n*
-(``sim/fleet.py``). Its build inputs are its app-list fragment and the scenario's
-store header; its startup table boots exactly the apps its parts need.
+(``sim/fleet.py``). Its build inputs are its app-list fragment, the scenario's
+store header and its table defaults; its startup table boots exactly the apps its
+parts need.
 """
 
 from __future__ import annotations
@@ -18,8 +19,10 @@ from codegen.emit_applist import vehicle_apps
 from codegen.emit_startup import AppRow, StartupTableError, load_apps, startup_table
 from codegen.emit_store import StoreConfigError, store_rows
 from codegen.emit_store import render as render_store
+from codegen.emit_tables import vehicle_header
 from sim.faults import catalogue
 from sim.fleet import Ports, scenario_vehicles
+from sim.fsw_tables import TableError
 from sim.parts import Part, load_registry
 from sim.scenario_events import check as check_events
 from sim.scenario_events import parse as parse_events
@@ -36,7 +39,7 @@ WORLD_OPTIONS: dict[str, dict[str, str]] = {
 
 
 class PlanError(ValueError):
-    """The scenario cannot fly: a bad spacecraft name, an app a part needs, or store sizes."""
+    """The scenario cannot fly: a bad spacecraft name, a missing app, store sizes or tables."""
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,7 @@ class VehiclePlan:
     ports: Ports
     apps: list[str]
     applist: str
+    tables_header: str
     startup_table: str
 
     def core_env(self, world_host: str) -> dict[str, str]:
@@ -127,12 +131,17 @@ def _vehicle(
         table = startup_table(registry, parts, path, name)
     except StartupTableError as exc:
         raise PlanError(str(exc)) from exc
+    try:
+        tables_header = vehicle_header(path, name)
+    except TableError as exc:
+        raise PlanError(f"table defaults: {exc}") from exc
     return VehiclePlan(
         name=name,
         slot=slot,
         ports=ports,
         apps=apps,
         applist=render_applist(apps, name),
+        tables_header=tables_header,
         startup_table=table,
     )
 

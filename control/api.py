@@ -459,7 +459,9 @@ async def _plan_json(
                 "downlink": v.ports.downlink,
                 "uplink": v.ports.uplink,
                 "apps": v.apps,
-                "firmware": await services.firmware.stamp(v.name, v.applist, plan.store_header),
+                "firmware": await services.firmware.stamp(
+                    v.name, v.applist, plan.store_header, v.tables_header
+                ),
             }
         )
     return {"stem": plan.stem, "cameras": plan.cameras, "vehicles": vehicles}

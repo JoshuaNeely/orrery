@@ -43,6 +43,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from codegen.eds2cosmos import build_eds  # noqa: E402
+from codegen.eds_model import Leaf  # noqa: E402
 from control.cli import Client, CliError  # noqa: E402
 from sim import gcc_link, mission_stages  # noqa: E402
 from sim.cam_probe import set_config as cam_set_config  # noqa: E402
@@ -221,6 +222,23 @@ class Mission:
             return None
         return ScHk(self._sc_pkt, self.pkts["SC_HK_TLM"]).ats
 
+    def fcs_value(self, field: str) -> int | float | None:
+        """One scalar FCS_HK_TLM field from the latest packet, or None before any arrived."""
+        if self._fcs_pkt is None:
+            return None
+        hk = self.pkts["FCS_HK_TLM"]
+        leaf = next(i for i in hk.items if isinstance(i, Leaf) and i.name.endswith(f".{field}"))
+        if leaf.cbase == "float":
+            return wire_float(self._fcs_pkt, hk.byte_offset(f".{field}"))
+        return int(hk.wire_get(self._fcs_pkt, f".{field}"))
+
+    def fcs_vector(self, field: str) -> list[float]:
+        """A 3-element float FCS_HK_TLM field from the latest packet, or [] before any arrived."""
+        if self._fcs_pkt is None:
+            return []
+        hk = self.pkts["FCS_HK_TLM"]
+        return [wire_float(self._fcs_pkt, hk.byte_offset(f".{field}_{i}")) for i in range(3)]
+
     def fcs_kp(self) -> tuple[float, float, float] | None:
         """The gain fcs reports in its HK; usable after the rate has damped out."""
         if self._fcs_pkt is None:
@@ -272,6 +290,17 @@ class Mission:
     def bucket(self, *args: str) -> str:
         """Run a command in the ground station's file storage container."""
         return sh(self.runtime, "exec", BUCKET, *args).stdout
+
+    def bucket_bytes(self, name: str) -> bytes:
+        """The bytes of a downlinked file in the ground station's file storage."""
+        proc = subprocess.run(
+            [self.runtime, "exec", BUCKET, "cat", f"{BUCKET_DIR}/{name}"],
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise ValueError(f"no {name} on the ground: {proc.stderr.decode().strip()}")
+        return proc.stdout
 
     def request(self, src: str, dst: str) -> dict[str, object]:
         """Request a file downlink; return the FSW end-of-transfer status and the ground's.
@@ -691,6 +720,8 @@ FEATURES = [
     ("boot identity", f_boot_identity),
     # Before "command check", which enables the controller: this check expects no torque yet.
     ("attitude control", mission_stages.f_attitude),
+    # Before "command check": the trip drill needs the loop attitude control enabled.
+    ("table management", mission_stages.f_tables),
     ("command check", f_command_check),
     ("commanded imaging", f_commanded_imaging),
     ("store inventory", f_store_inventory),

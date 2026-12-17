@@ -30,12 +30,6 @@
 /** \brief fcs housekeeping request (scheduler) */
 #define FCS_SEND_HK_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_SEND_HK_TOPICID)
 
-/** \brief fcs gain upload with payload (ground only) */
-#define FCS_SET_GAIN_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_SET_GAIN_TOPICID)
-
-/** \brief fcs wheel supervisor threshold with payload (ground only) */
-#define FCS_SET_WHEEL_LIMIT_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_SET_WHEEL_LIMIT_TOPICID)
-
 /** \brief fcs ENABLE/DISABLE applied from a given frame (ground only) */
 #define FCS_SET_AUTHORITY_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_FCS_SET_AUTHORITY_TOPICID)
 

@@ -86,6 +86,9 @@ build, and an end-to-end mission (`scripts/mission.sh`, about five minutes).
   unmodified `sc` app) run onboard on the simulation clock with whole-second
   time tags; the ground builds the tables against the EDS dictionary, the
   spacecraft rejects malformed ones, and entries already in the past are skipped.
+- **Tunable flight software.** FCS gains and supervisor limits are cFE tables
+  with per-spacecraft defaults from the scenario; operators load, validate,
+  activate and dump them from COSMOS (`docs/architecture.md`).
 - **Fuel-limited thrust.** Thrusters are allocated per tick; a declared tank
   drains as they fire, and the simulation reduces or withholds thrust the
   remaining fuel cannot cover. The spacecraft has no fuel sensor; fuel is
@@ -211,12 +214,13 @@ report (`state/mission/bundle.json`). It takes about 4.5 minutes.
 | Feature | Evidence |
 | --- | --- |
 | `boot identity` | boot markers, sensor frames on the link, camera housekeeping |
-| `attitude control` | no torque before enable, torque after; gains inferred from 24 frames |
+| `attitude control` | no torque before enable, torque after; an `FCS.Gains` table loaded from the ground changes the torque from the frame FCS names |
+| `table management` | a bad `FCS.Limits` image refused naming its field, a dump that reads back the active gains, a lower `WheelLimit` that trips the loop |
 | `command check` | accepted commands, both rejection modes, a resync, then an obeyed command |
 | `commanded imaging` | trigger pulses and recorded frames; both counters moved |
 | `store inventory` | the manifest's file count matches the spacecraft's counters |
 | `file downlink` | one frame downlinked: size, `txn_stat=0`, and a hash taken onboard before the request |
-| `scheduled actions` | an ATS uploaded, loaded, validated, activated and run, applying a gain the ground never commanded |
+| `scheduled actions` | an ATS uploaded, loaded, validated, activated and run, activating a gain table at its scheduled time |
 | `comms recovery` | link cut and restored; the next request succeeds without a restart |
 | `scope` | declared equipment versus what the console names and the link carries |
 | `reboot recovery` | a new boot stamp, counted commands, camera answering again |

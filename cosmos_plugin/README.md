@@ -9,7 +9,8 @@ Targets, one pair per spacecraft:
   edit them by hand. Key packets: `BSK_LINK_SENSOR_FRAME_TLM` (what the
   spacecraft senses), `BSK_LINK_TORQUE_COMMAND_TLM` (what `fcs` commands) and
   `FCS_HK_TLM` (mode, gains, counters); key commands: `FCS_CMD`
-  (NOOP/ENABLE/DISABLE) and `FCS_SET_GAIN`. Truth never appears here:
+  (NOOP/ENABLE/DISABLE) and the `CFE_TBL_CMD` commands that load FCS tables.
+  Truth never appears here:
   `TruthState` has no TopicId, so it cannot exist inside cFS.
 - `TRUTH_<NAME>`: simulation truth from the truth gateway, telemetry only,
   generated from `BSK_LINK/TruthState`.

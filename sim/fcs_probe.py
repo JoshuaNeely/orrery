@@ -26,13 +26,10 @@ MISSION_DEFS = REPO / "cfs_mission/mission/orrery_defs/eds"
 FCS_APP = "FCS"
 FCS_FC_ENABLE = 1
 EVS_FCS_ENABLE_EID = 3  # fcs_events.h FCS_ENABLE_INF_EID
-EVS_FCS_SET_GAIN_EID = 5  # fcs_events.h FCS_SET_GAIN_INF_EID
-EVS_FCS_SET_GAIN_APPLY_EID = 24  # staged gain took effect on its stamped frame
-EVS_FCS_SET_GAIN_LATE_EID = 25  # stamped gain arrived after its frame (a bug to fail on)
 EVS_FCS_SET_AUTH_APPLY_EID = 27  # staged authority took effect on its stamped frame
 EVS_FCS_SET_AUTH_LATE_EID = 28  # stamped authority arrived after its frame (fail)
 EVS_FCS_SET_AUTH_REJ_EID = 29  # staged ENABLE refused at its frame (fail)
-NEW_KP = (25.0, 25.0, 25.0)
+DEFAULT_KP = (60.0, 50.0, 45.0)  # the FCS.Gains default (sim/fsw_tables.py)
 
 ECHO_ENDPOINT = ports(0).echo_dial
 
@@ -192,25 +189,11 @@ def main(argv: list[str] | None = None) -> int:
         "sequence on its own launch time, which inherits the previous vehicle's "
         "test duration jitter - an absolute frame makes the trajectory repeat)",
     )
-    ap.add_argument(
-        "--gain-frame",
-        type=int,
-        default=0,
-        help="stamp SET_GAIN with this ABSOLUTE sim frame: the client sends with "
-        "one frame of lead and the spacecraft enters the gain on the sensor frame at "
-        "or past the stamp (the lessons: unanchored, the send rode the 7.8 s "
-        "FCS_HK poll PHASE - a container-boot artifact; unstamped, arrival "
-        "decided whether the retune rode that frame's torque or the next "
-        "frame's - a coin binary layout biases. Either re-rolled a frozen "
-        "digest with the physics untouched; 0 keeps the legacy HK-gated "
-        "on-arrival form so historical baselines stand)",
-    )
     args = ap.parse_args(argv)
     block = ports(args.instance)
     eds = build_eds(CFS, MISSION_DEFS)
     pkts = {p.name: p for p in eds.packets()}
     fcs_cmd = pkts["FCS_CMD"]
-    fcs_gain = pkts["FCS_SET_GAIN"]
     fcs_auth = pkts["FCS_SET_AUTHORITY"]
     default_kp = pkts["FCS_HK_TLM"]  # only for byte offsets; values are live
     del default_kp
@@ -218,17 +201,13 @@ def main(argv: list[str] | None = None) -> int:
     client = GroundClient(tlm_port=block.downlink, cmd_port=block.uplink)
     log = FrameLog(pkts)
     echo = EchoWatcher(block.echo_dial)
-    print(f"connected; FCS_CMD=0x{fcs_cmd.msgid:04X} SET_GAIN=0x{fcs_gain.msgid:04X}")
+    print(f"connected; FCS_CMD=0x{fcs_cmd.msgid:04X}")
 
     ok = False
     reason = "deadline expired"
     stage = "sense"
     enable_evt_seen = False
     sent_enable_at: float | None = None
-    sent_gain_at: float | None = None
-
-    gain_seen = False
-    gain_ack_frame = 0
     deadline = time.monotonic() + 180.0
 
     try:
@@ -331,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
                 live = {f: t for f, t in log.torque_by_frame.items() if any(t)}
                 if len(live) < 6:
                     continue
-                default_kp_axes = (60.0, 50.0, 45.0)  # fcs_app.c FCS_DEFAULT_KP
+                default_kp_axes = DEFAULT_KP
                 first_live = min(live)
                 # Frames before the enable carry no torque; frames from it on carry -Kp*omega.
                 for frame, torque in log.torque_by_frame.items():
@@ -386,80 +365,28 @@ def main(argv: list[str] | None = None) -> int:
                         raise AssertionError(
                             f"frame {frame}: echo {applied} != bus torque {torque}"
                         )
-                # With --gain-frame, SET_GAIN goes one frame early and applies on the stamped frame.
-                anchored = bool(args.gain_frame)
-                anchor_ready = anchored and log.max_frame >= args.gain_frame - 1
-                if anchor_ready:
-                    drift = log.max_frame - (args.gain_frame - 1)
-                    if drift > 2:
-                        raise AssertionError(
-                            f"gain-frame anchor missed: first frame at trigger was "
-                            f"{log.max_frame}, asked >= {args.gain_frame - 1} - the client "
-                            "started too late and its digest would not repeat"
-                        )
-                if anchor_ready or (hk and hk.torque_issued >= 5):
-                    if hk:
-                        print(
-                            f"rule verified on {len(live)} frames exactly, "
-                            f"FCS issued {hk.torque_issued}, sim applied {echo.applied_nonzero}"
-                        )
-                    else:
-                        print(
-                            f"rule verified on {len(live)} frames exactly, "
-                            f"sim applied {echo.applied_nonzero}"
-                        )
-                    stage = "retune"
-                    if anchor_ready:
-                        payload = struct.pack("<3dQ", *NEW_KP, args.gain_frame)
-                        print(
-                            f"SET_GAIN staged: downlink {log.max_frame}, "
-                            f"applies from frame {args.gain_frame}"
-                        )
-                    else:
-                        payload = struct.pack("<3d", *NEW_KP)  # unstamped form: applies on arrival
-                    client.send_packet(build_cmd(fcs_gain.msgid, 0, payload))
-                    sent_gain_at = time.monotonic()
-                    print(f"uplinked FCS SET_GAIN Kp={NEW_KP}")
-                continue
-
-            if stage == "retune":
-                # A stamped SET_GAIN must report APPLIED (EID 24); LATE (EID 25) fails the run.
-                for app, eid, _text in log.evs_events:
-                    if app == FCS_APP and eid == EVS_FCS_SET_GAIN_LATE_EID:
-                        raise AssertionError(
-                            "stamped SET_GAIN arrived after its frame - the client sent "
-                            "too late and the retune flew arrival-timed physics again"
-                        )
-                if hk and all(abs(k - want) < 1e-9 for k, want in zip(hk.kp, NEW_KP, strict=True)):
-                    gain_seen = True
-                want_eid = EVS_FCS_SET_GAIN_APPLY_EID if args.gain_frame else EVS_FCS_SET_GAIN_EID
-                gain_seen = gain_seen or any(
-                    app == FCS_APP and eid == want_eid for app, eid, _ in log.evs_events
-                )
-                if gain_seen and len(log.torque_by_frame) >= 12:
-                    gain_ack_frame = max(log.torque_by_frame)
-                    if args.gain_frame:
-                        # Every frame from the stamped frame on must carry the new gain.
-                        gain_ack_frame = args.gain_frame - 1
+                if hk and hk.torque_issued >= 5:
+                    print(
+                        f"rule verified on {len(live)} frames exactly, "
+                        f"FCS issued {hk.torque_issued}, sim applied {echo.applied_nonzero}"
+                    )
                     stage = "decay"
                 continue
 
             if stage == "decay":
                 if len(log.sensor_omega) < 25:
                     continue
-                # frames after the retune must follow the NEW gain, exactly
+                # every frame follows the default gain, exactly
                 for frame, torque in log.torque_by_frame.items():
-                    if frame <= gain_ack_frame:
-                        continue
                     omega = log.sensor_omega.get(frame)
                     if omega is None:
                         continue
                     for axis in range(3):
-                        expected = -NEW_KP[axis] * omega[axis]
+                        expected = -DEFAULT_KP[axis] * omega[axis]
                         if abs(torque[axis] - expected) > 1e-6 * max(1.0, abs(expected)):
                             detail = f"{torque[axis]:+.6f} != {expected:+.6f}"
                             raise AssertionError(
-                                f"frame {frame} axis {axis} kept the old gain: {detail}"
+                                f"frame {frame} axis {axis} left the default gain: {detail}"
                             )
                 norms = [
                     math.sqrt(sum(v * v for v in w)) for _, w in sorted(log.sensor_omega.items())
@@ -479,8 +406,6 @@ def main(argv: list[str] | None = None) -> int:
         reason = f"stuck in stage {stage!r}"
         if sent_enable_at is not None:
             reason += f" (ENABLE sent {time.monotonic() - sent_enable_at:.0f}s ago)"
-        if sent_gain_at is not None:
-            reason += f" (SET_GAIN sent {time.monotonic() - sent_gain_at:.0f}s ago)"
         print(f"events seen: {[f'{a}/{e}' for a, e, _ in log.evs_events][-8:]}")
     print("CLOSED LOOP OK" if ok else f"CLOSED LOOP FAILED: {reason}")
     return 0 if ok else 1

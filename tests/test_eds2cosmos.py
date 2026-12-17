@@ -244,9 +244,7 @@ def test_command_dictionary_is_the_schedulable_rule(packets: list[Packet]) -> No
     assert rows[(0x18C8, 1)] == ("FCS_CMD.EnableCmd", 0)
     assert rows[(0x18C8, 2)] == ("FCS_CMD.DisableCmd", 0)
     assert rows[(0x18C8, 3)] == ("FCS_CMD.BurnStopCmd", 0)
-    # Payload packets contribute one row at FC 0: Kp trio plus frame stamp.
-    assert rows[(0x18CA, 0)] == ("FCS_SET_GAIN", 32)
-    # Burn: force, duration, 3-axis.
+    # Payload packets contribute one row at FC 0. Burn: force, duration, 3-axis.
     assert rows[(0x18D7, 0)] == ("FCS_BURN", 40)
     # Authority: mode byte, alignment pad, frame stamp.
     assert rows[(0x18D8, 0)] == ("FCS_SET_AUTHORITY", 16)
@@ -318,7 +316,7 @@ def test_custom_app_packets(packets: list[Packet]) -> None:
     assert _pkt(packets, "BSK_LINK_EQUIPMENT_STATE_TLM").msgid == 0x08D9
     assert _pkt(packets, "FCS_CMD").msgid == 0x18C8
     assert _pkt(packets, "FCS_SEND_HK").msgid == 0x18C9
-    assert _pkt(packets, "FCS_SET_GAIN").msgid == 0x18CA
+    assert not [p.name for p in packets if p.name in ("FCS_SET_GAIN", "FCS_SET_WHEEL_LIMIT")]
     assert _pkt(packets, "FCS_CMD").function_codes == {
         "NoopCmd": 0,
         "EnableCmd": 1,
@@ -332,20 +330,21 @@ def test_truth_never_a_bus_packet(packets: list[Packet]) -> None:
     assert not any("TRUTH" in p.name for p in packets)
 
 
-def test_set_gain_carries_its_payload(packets: list[Packet]) -> None:
-    """FCS_SET_GAIN carries Kp and ApplyFrame fields in its own packet.
+def test_fcs_tables_are_declared_in_the_eds(eds: Eds) -> None:
+    """FCS/GainsTable and FCS/LimitsTable flatten to the fields sim/fsw_tables.py packs."""
+    from sim.fsw_tables import TABLES
 
-    The generator drops payload fields behind function-code subtypes, hence a separate MsgId.
-    """
-    gain = _pkt(packets, "FCS_SET_GAIN")
-    names = [item.name for item in gain.items]
-    assert any(n.endswith(".Kp_0") for n in names)
-    assert any(n.endswith(".Kp_1") for n in names)
-    assert any(n.endswith(".Kp_2") for n in names)
-    assert any(n.endswith(".ApplyFrame") for n in names)
-    assert gain.total_bytes() == 40  # 8 B command header + 24 B Kp + 8 B stamp
-    cmd_text, _ = emit_cosmos(packets)
-    assert "APPEND_PARAMETER KP_0 64 FLOAT" in cmd_text
+    for spec in TABLES.values():
+        leaves = [item for item in eds.leaf(spec.eds_type, "T") if isinstance(item, Leaf)]
+        names = [leaf.name.removeprefix("T.") for leaf in leaves]
+        want = [
+            f"{field.name}_{i}" if field.count > 1 else field.name
+            for field in spec.fields
+            for i in range(field.count)
+        ]
+        assert names == want, f"{spec.eds_type} flattens to {names}, the spec packs {want}"
+        assert sum(leaf.bits for leaf in leaves) == 8 * spec.size
+        assert not any(leaf.big_endian for leaf in leaves), f"{spec.eds_type} must be little-endian"
 
 
 def test_set_authority_carries_its_rule(packets: list[Packet]) -> None:
@@ -357,15 +356,6 @@ def test_set_authority_carries_its_rule(packets: list[Packet]) -> None:
     assert auth.total_bytes() == 24  # 8 B header + 1 B mode + 7 B pad + 8 B stamp
     cmd_text, _ = emit_cosmos(packets)
     assert "APPEND_PARAMETER MODE 8 UINT" in cmd_text
-
-
-def test_wheel_limit_command_is_a_real_payload_packet(packets: list[Packet]) -> None:
-    """FCS_SET_WHEEL_LIMIT carries one f64 in its own packet."""
-    limit = _pkt(packets, "FCS_SET_WHEEL_LIMIT")
-    assert any(item.name.endswith(".WheelLimit") for item in limit.items)
-    assert limit.total_bytes() == 16  # 8 B command header + 8 B threshold
-    cmd_text, _ = emit_cosmos(packets)
-    assert "APPEND_PARAMETER WHEEL_LIMIT 64 FLOAT" in cmd_text
 
 
 def test_bus_struct_header_matches_model(packets: list[Packet]) -> None:
@@ -485,7 +475,7 @@ def test_topicids_header_mirrors_xml() -> None:
             f"topic {name}: XML {value} != C header {c_topics.get(name)}"
         )
     # Update this count when adding a topic.
-    assert len(xml_topics) == len(c_topics) == 42
+    assert len(xml_topics) == len(c_topics) == 40
     assert not [n for n in c_topics if n.startswith("SPS")]
 
 
@@ -545,7 +535,7 @@ def test_downlink_table_streams_the_control_loop(packets: list[Packet]) -> None:
     assert '{0x08C8, "BSK_LINK_SENSOR_FRAME_TLM"}' in text
     assert '{0x08C9, "BSK_LINK_TORQUE_COMMAND_TLM"}' in text
     assert '{0x08CA, "FCS_HK_TLM"}' in text
-    assert "FCS_CMD" not in text and "FCS_SET_GAIN" not in text
+    assert "FCS_CMD" not in text and "FCS_BURN" not in text
 
 
 def test_step_ack_never_reaches_ground(packets: list[Packet]) -> None:

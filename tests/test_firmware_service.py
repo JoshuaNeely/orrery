@@ -19,6 +19,7 @@ import pytest
 
 from codegen.emit_applist import render as render_applist
 from codegen.emit_store import render as render_store
+from codegen.emit_tables import default_header
 from services.agent import Request
 from services.firmware import (
     Builder,
@@ -74,8 +75,13 @@ def _guard_hash(repo: Path, vehicle: str, generated: dict[str, str]) -> str:
     return result.stdout.strip()
 
 
-def _inputs(apps: list[str]) -> dict[str, str]:
-    return generated_inputs("chief", render_applist(apps, "chief"), render_store([], "pair.toml"))
+def _inputs(apps: list[str], tables: str | None = None) -> dict[str, str]:
+    return generated_inputs(
+        "chief",
+        render_applist(apps, "chief"),
+        render_store([], "pair.toml"),
+        default_header() if tables is None else tables,
+    )
 
 
 @pytest.mark.parametrize("apps", [["fcs"], ["fcs", "cam"], []])
@@ -114,6 +120,18 @@ def test_the_stamp_follows_a_source_edit(tmp_path: Path) -> None:
     assert source.stamp(_inputs(["fcs"])) == before
     (repo / "cfs_mission" / "mission" / "apps" / "fcs" / "fcs.c").write_text("int x;\n", "utf-8")
     assert source.stamp(_inputs(["fcs"])) != before
+
+
+def test_the_table_defaults_move_the_stamp(tmp_path: Path) -> None:
+    """Two spacecraft whose table defaults differ get different stamps, and the guard agrees."""
+    repo = _scratch_tree(tmp_path, git=True)
+    source = Source(repo)
+    other = default_header().replace("596.6", "500.0")
+    assert other != default_header()
+    assert source.stamp(_inputs(["fcs"], other)) != source.stamp(_inputs(["fcs"]))
+    assert _guard_hash(repo, "chief", _inputs(["fcs"], other)) == source.stamp(
+        _inputs(["fcs"], other)
+    )
 
 
 def test_the_applist_names_its_apps() -> None:
@@ -156,6 +174,7 @@ def test_the_api_answers_stamps_and_serves_stored_builds(tmp_path: Path) -> None
         "vehicle": "chief",
         "applist": render_applist(["fcs"], "chief"),
         "store_header": render_store([], "pair.toml"),
+        "tables_header": default_header(),
     }
 
     def call(method: str, path: str, payload: object = None) -> tuple[int, object]:

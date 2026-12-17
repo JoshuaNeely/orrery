@@ -48,7 +48,7 @@ GYRO_BIAS_RADS = np.array([2.0e-5, -1.5e-5, 1.0e-5])
 GYRO_NOISE_SIGMA_RADS = 1.0e-4
 
 # Standalone rate damping: torque = -Kp * omega_measured, tau about I/Kp = 12 s.
-# Kp must stay below I for a stable 1 Hz update. Matches fcs_app's FCS_DEFAULT_KP.
+# Kp must stay below I for a stable 1 Hz update. Matches the FCS.Gains default.
 KP_RADS = np.array([60.0, 50.0, 45.0])
 
 # Detumble acceptance: rate norm below this fraction of the initial tumble.

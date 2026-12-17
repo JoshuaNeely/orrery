@@ -3,7 +3,7 @@
 Composes an ATS image (sim/ats_compose), uploads it to /cf over CFDP (sim/cf_put),
 loads it with CFE_TBL LOAD/VALIDATE/ACTIVATE and starts it with SC START_ATS. Checks:
 a malformed image is refused at VALIDATE, a past entry is skipped, no torque precedes
-the ENABLE frame, the ENABLE-to-SET_GAIN effect spacing equals the schedule spacing,
+the ENABLE frame, the ENABLE-to-DISABLE effect spacing equals the schedule spacing,
 and FCS refuses an unknown function code at fire time. ATS tags are absolute sim seconds.
 """
 
@@ -27,14 +27,13 @@ from sim.ground_probe import CFS, MISSION_DEFS, GroundClient, build_cmd
 
 T_NOOP = 1  # already past when the ATS starts, so SC skips it
 T_ENABLE = 60  # sim second the scheduled FCS ENABLE is due at
-T_GAIN = 95  # sim second the scheduled FCS SET_GAIN is due at
+T_DISABLE = 95  # sim second the scheduled FCS DISABLE is due at
 T_BOGUS = 120  # well-formed command that FCS refuses at fire time
 BOGUS_FC = 200  # no such FCS function code exists
-NEW_KP = (25.0, 25.0, 25.0)
-DEFAULT_KP = (60.0, 50.0, 45.0)  # FCS_DEFAULT_KP in fcs_app.c
+DEFAULT_KP = (60.0, 50.0, 45.0)  # the FCS.Gains default (sim/fsw_tables.py)
 
 ATS_NAME = "SC.ATS_TBL1"
-ATS_ENTRIES = 4  # past NOOP, ENABLE, SET_GAIN, unknown FC
+ATS_ENTRIES = 4  # past NOOP, ENABLE, DISABLE, unknown FC
 ATS_FIRES = ATS_ENTRIES - 1  # the past entry is skipped, never sent
 # SC_ATS_SKIPPED_ROWS_INF_EID from orrery's sc_events.h patch (tests/test_sc_skip_event.py).
 EID_SC_ATS_SKIPPED = 140
@@ -71,6 +70,12 @@ def tbl_validate(tbl_cmd: Packet, name: str) -> bytes:
 def tbl_activate(tbl_cmd: Packet, name: str) -> bytes:
     """CFE_TBL ACTIVATE: TableName[40], the fully qualified SC.ATS_TBL1."""
     return build_cmd(tbl_cmd.msgid, 5, name.encode().ljust(40, b"\x00"))
+
+
+def tbl_dump(tbl_cmd: Packet, name: str, filename: str, active: bool = True) -> bytes:
+    """CFE_TBL DUMP: BufferSelect u16 (1 = active) + TableName[40] + DumpFilename[64]."""
+    payload = struct.pack("<H", int(active)) + name.encode().ljust(40, b"\x00")
+    return build_cmd(tbl_cmd.msgid, 3, payload + filename.encode().ljust(64, b"\x00"))
 
 
 def tbl_abort(tbl_cmd: Packet, name: str) -> bytes:
@@ -315,8 +320,7 @@ def main(argv: list[str] | None = None) -> int:
                 seq = AtsSequence()
                 seq.add_command(T_NOOP, "FCS_CMD.NoopCmd")  # past at START: skipped
                 seq.add_command(T_ENABLE, "FCS_CMD.EnableCmd")
-                gains = {"Kp_0": NEW_KP[0], "Kp_1": NEW_KP[1], "Kp_2": NEW_KP[2]}
-                seq.add_command(T_GAIN, "FCS_SET_GAIN", gains)
+                seq.add_command(T_DISABLE, "FCS_CMD.DisableCmd")
                 seq.add(T_BOGUS, build_cmd(fcs_cmd.msgid, BOGUS_FC))  # raw: unknown function code
 
                 images = (
@@ -340,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
                     break
                 print(
                     f"ATS uplinked into /cf at sim t~{log.max_frame}: "
-                    f"T={T_NOOP} (past -> skip), {T_ENABLE}, {T_GAIN}, {T_BOGUS} (bogus FC); "
+                    f"T={T_NOOP} (past -> skip), {T_ENABLE}, {T_DISABLE}, {T_BOGUS} (bogus FC); "
                     "malformed table offered first"
                 )
                 climb("load-bad")
@@ -505,40 +509,27 @@ def _verify(
     if missing:
         return f"frames without a torque answer: {missing[:5]}"
 
-    # Exactly one gain set must fit each frame's torque; the new gains must start
-    # T_GAIN - T_ENABLE frames after torque onset.
-    def _fits(frame: int, kp: tuple[float, float, float]) -> bool:
-        """True when that frame's torque is exactly -kp . omega for the given gains."""
+    # Every torque is -Kp * omega with the default gains, and the last one comes
+    # T_DISABLE - T_ENABLE frames after torque onset.
+    for frame in frames:
         omega = log.sensor_omega.get(frame)
         if omega is None:
-            return False
-        return all(
-            abs(tau - (-k * w)) <= 1e-9
-            for tau, k, w in zip(log.torque_by_frame[frame], kp, omega, strict=True)
-        )
-
-    switch: int | None = None
-    for frame in frames:
-        equipment_default = _fits(frame, DEFAULT_KP)
-        equipment_new = _fits(frame, NEW_KP)
-        if not equipment_default and not equipment_new:
-            omega = log.sensor_omega.get(frame)
-            return f"frame {frame}: torque matches neither gain rule (omega={omega})"
-        if equipment_default and equipment_new:
-            return f"frame {frame}: torque ambiguous between gains (model drift?)"
-        if equipment_new and switch is None:
-            switch = frame
-    if switch is None:
-        return "the scheduled SET_GAIN never took effect on the torque stream"
-    if switch - frames[0] != T_GAIN - T_ENABLE:
+            continue
+        torque = log.torque_by_frame[frame]
+        if not all(
+            abs(tau - (-k * w)) <= 1e-9 for tau, k, w in zip(torque, DEFAULT_KP, omega, strict=True)
+        ):
+            return f"frame {frame}: torque is not -Kp * omega with the default gains"
+    stop = frames[-1] + 1
+    if stop - frames[0] != T_DISABLE - T_ENABLE:
         return (
-            f"effect spacing {switch - frames[0]} != schedule spacing {T_GAIN - T_ENABLE} "
+            f"effect spacing {stop - frames[0]} != schedule spacing {T_DISABLE - T_ENABLE} "
             "(fires are frame-exact; effects must keep the distance)"
         )
 
-    # FCS accepted ENABLE and SET_GAIN and refused FC 200 once.
+    # FCS accepted ENABLE and DISABLE and refused FC 200 once.
     counters = [
-        (fcs_ctr.command, 2, "FCS CommandCounter (ENABLE + SET_GAIN; the NOOP was skipped)"),
+        (fcs_ctr.command, 2, "FCS CommandCounter (ENABLE + DISABLE; the NOOP was skipped)"),
         (fcs_ctr.error, 1, "FCS CommandErrorCounter (the FC-200 refusal at the fire)"),
     ]
     for got, want, label in counters:
@@ -550,8 +541,8 @@ def _verify(
     print(f"fcs counters: command={fcs_ctr.command} error={fcs_ctr.error}; {sc_last}")
     print(
         f"table refused before it could fly: malformed ATS -> SC verify error; torque onset "
-        f"{frames[0]} (fire+{onset}), gain effect {switch} "
-        f"(spacing {switch - frames[0]} == schedule spacing {T_GAIN - T_ENABLE})"
+        f"{frames[0]} (fire+{onset}), torque stops at {stop} "
+        f"(spacing {stop - frames[0]} == schedule spacing {T_DISABLE - T_ENABLE})"
     )
     return None
 

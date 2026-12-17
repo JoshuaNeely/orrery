@@ -1,10 +1,11 @@
 """The firmware service: build a spacecraft's flight software on request and serve it by stamp.
 
-A request carries the spacecraft name and its generated inputs (app-list fragment
-and store header). The stamp is ``scripts/firmware.sh``'s provenance hash over the
-tracked ``cfs_mission/`` sources plus those inputs, so a request whose stamp is in
-the store builds nothing. Builds run one at a time in a per-spacecraft tree, and the
-store keeps a clean install of each (``exe/``) plus a tarball the flight slots fetch.
+A request carries the spacecraft name and its generated inputs (app-list fragment,
+store header and table defaults header). The stamp is ``scripts/firmware.sh``'s
+provenance hash over the tracked ``cfs_mission/`` sources plus those inputs, so a
+request whose stamp is in the store builds nothing. Builds run one at a time in a
+per-spacecraft tree, and the store keeps a clean install of each (``exe/``) plus a
+tarball the flight slots fetch.
 
     python -m services.firmware          (environment: see Settings)
 """
@@ -43,6 +44,7 @@ log = logging.getLogger("orrery.firmware")
 
 DEFS = "cfs_mission/mission/orrery_defs"
 STORE_HEADER = f"{DEFS}/inc/orrery_store.h"
+TABLES_HEADER = f"{DEFS}/inc/orrery_tables.h"
 GIT = ("git", "-c", "safe.directory=*")
 VEHICLE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 STAMP = re.compile(r"^[0-9a-f]{64}$")
@@ -54,6 +56,7 @@ BUILD_DIR = re.compile(r"^build(-.*)?$")
 UNTRACKED_FILES = (
     re.compile(r"^cfs_mission/mission/last_build\.log$"),
     re.compile(r"^cfs_mission/mission/orrery_defs/inc/orrery_store\.h$"),
+    re.compile(r"^cfs_mission/mission/orrery_defs/inc/orrery_tables\.h$"),
     re.compile(r"^cfs_mission/mission/orrery_defs/mission_applist.*\.cmake$"),
 )
 _APPLIST = re.compile(r"^set\(ORRERY_SCENARIO_APPLIST (.*)\)$", re.MULTILINE)
@@ -68,12 +71,15 @@ def fragment_name(vehicle: str) -> str:
     return f"mission_applist_{vehicle}.cmake"
 
 
-def generated_inputs(vehicle: str, applist: str, store_header: str) -> dict[str, str]:
+def generated_inputs(
+    vehicle: str, applist: str, store_header: str, tables_header: str
+) -> dict[str, str]:
     """Return the generated stamp inputs, keyed by the path ``firmware.sh`` hashes them under."""
     fragment = fragment_name(vehicle)
     return {
         f"{DEFS}/{fragment}": applist,
         STORE_HEADER: store_header,
+        TABLES_HEADER: tables_header,
         f"cfs_mission/mission/build-{vehicle}/orrery_applist_choice": f"{fragment}\n",
     }
 
@@ -230,6 +236,7 @@ class Job:
     stamp: str
     applist: str
     store_header: str
+    tables_header: str
     state: str = "queued"  # queued, building, ready, failed
     error: str | None = None
     created: float = field(default_factory=time.time)
@@ -291,9 +298,11 @@ class Builder:
 
     # ---- requests ----------------------------------------------------------------
 
-    def describe_inputs(self, vehicle: str, applist: str, store_header: str) -> dict[str, Any]:
+    def describe_inputs(
+        self, vehicle: str, applist: str, store_header: str, tables_header: str
+    ) -> dict[str, Any]:
         """Return the stamp a request has and whether the store already holds it."""
-        stamp = self.source.stamp(generated_inputs(vehicle, applist, store_header))
+        stamp = self.source.stamp(generated_inputs(vehicle, applist, store_header, tables_header))
         last = self.store.latest(vehicle)
         return {
             "vehicle": vehicle,
@@ -303,14 +312,14 @@ class Builder:
             "last": None if last is None else {"stamp": last["stamp"], "apps": last["apps"]},
         }
 
-    def request(self, vehicle: str, applist: str, store_header: str) -> Job:
+    def request(self, vehicle: str, applist: str, store_header: str, tables_header: str) -> Job:
         """Return the job for these inputs: a finished one when stored, else a queued build."""
-        stamp = self.source.stamp(generated_inputs(vehicle, applist, store_header))
+        stamp = self.source.stamp(generated_inputs(vehicle, applist, store_header, tables_header))
         with self._lock:
             for job in self.jobs.values():
                 if job.stamp == stamp and job.state in ("queued", "building"):
                     return job
-            job = Job(uuid.uuid4().hex[:12], vehicle, stamp, applist, store_header)
+            job = Job(uuid.uuid4().hex[:12], vehicle, stamp, applist, store_header, tables_header)
             self.jobs[job.id] = job
             if self.store.entry(stamp) is not None:
                 job.state, job.finished = "ready", time.time()
@@ -352,7 +361,8 @@ class Builder:
         src = self.settings.source
         fragment = src / DEFS / fragment_name(job.vehicle)
         header = src / STORE_HEADER
-        saved = header.read_bytes() if header.is_file() else None
+        tables = src / TABLES_HEADER
+        saved = {path: path.read_bytes() if path.is_file() else None for path in (header, tables)}
         tree = self.settings.work / "builds" / job.vehicle
         staged = self.settings.work / "store" / f".staging-{job.id}"
         env = {
@@ -370,7 +380,10 @@ class Builder:
             fragment.write_text(job.applist, encoding="utf-8")
             header.parent.mkdir(parents=True, exist_ok=True)
             header.write_text(job.store_header, encoding="utf-8")
-            built = self.source.stamp(generated_inputs(job.vehicle, job.applist, job.store_header))
+            tables.write_text(job.tables_header, encoding="utf-8")
+            built = self.source.stamp(
+                generated_inputs(job.vehicle, job.applist, job.store_header, job.tables_header)
+            )
             if built != job.stamp:
                 raise FirmwareError(f"the source changed under the request ({built[:12]})")
             self._step(job, "prep", env)
@@ -391,10 +404,11 @@ class Builder:
             )
         finally:
             fragment.unlink(missing_ok=True)
-            if saved is None:
-                header.unlink(missing_ok=True)
-            else:
-                header.write_bytes(saved)
+            for path, content in saved.items():
+                if content is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(content)
             shutil.rmtree(staged, ignore_errors=True)
 
     def job(self, job_id: str) -> Job:
@@ -405,12 +419,17 @@ class Builder:
         return job
 
 
-def _inputs(request: Request) -> tuple[str, str, str]:
+def _inputs(request: Request) -> tuple[str, str, str, str]:
     body = request.json()
     vehicle = require(body, "vehicle", str)
     if not VEHICLE.match(vehicle):
         raise HttpError(HTTPStatus.BAD_REQUEST, f"'{vehicle}' is not a spacecraft name")
-    return vehicle, require(body, "applist", str), require(body, "store_header", str)
+    return (
+        vehicle,
+        require(body, "applist", str),
+        require(body, "store_header", str),
+        require(body, "tables_header", str),
+    )
 
 
 def build_server(builder: Builder) -> Server:

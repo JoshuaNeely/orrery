@@ -53,7 +53,8 @@ cfs_checkout() {
 
 # Files the stamp covers: tracked files under cfs_mission/ except *.md and cfs.lock
 # (its commit is hashed separately), plus the generated app-list fragment, store
-# header and app-list marker. tests/test_firmware_guard.py pins this set.
+# header, table defaults header and app-list marker. tests/test_firmware_guard.py
+# pins this set.
 provenance_inputs() {
     # NUL-separated so paths may contain spaces.
     (
@@ -73,6 +74,10 @@ provenance_inputs() {
             # Generated store sizes, compiled into bsk_link.
             if [ -f cfs_mission/mission/orrery_defs/inc/orrery_store.h ]; then
                 printf 'cfs_mission/mission/orrery_defs/inc/orrery_store.h\0'
+            fi
+            # Generated table defaults, built into the default table images.
+            if [ -f cfs_mission/mission/orrery_defs/inc/orrery_tables.h ]; then
+                printf 'cfs_mission/mission/orrery_defs/inc/orrery_tables.h\0'
             fi
             # The app-list choice cmake read for this build.
             if [ -f "${FIRMWARE_DIR#"$REPO"/}/orrery_applist_choice" ]; then

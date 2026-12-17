@@ -70,14 +70,28 @@ class Firmware:
         """Return the service's health answer."""
         return await _call(self.client, "GET", f"{self.url}/health", timeout=5)
 
-    async def stamp(self, vehicle: str, applist: str, store_header: str) -> dict[str, Any]:
+    async def stamp(
+        self, vehicle: str, applist: str, store_header: str, tables_header: str
+    ) -> dict[str, Any]:
         """Return the stamp these inputs have and whether the store holds it."""
-        body = {"vehicle": vehicle, "applist": applist, "store_header": store_header}
+        body = {
+            "vehicle": vehicle,
+            "applist": applist,
+            "store_header": store_header,
+            "tables_header": tables_header,
+        }
         return await _call(self.client, "POST", f"{self.url}/stamps", json=body)
 
-    async def build(self, vehicle: str, applist: str, store_header: str) -> dict[str, Any]:
+    async def build(
+        self, vehicle: str, applist: str, store_header: str, tables_header: str
+    ) -> dict[str, Any]:
         """Request a build; the answer is ready at once when the store has it."""
-        body = {"vehicle": vehicle, "applist": applist, "store_header": store_header}
+        body = {
+            "vehicle": vehicle,
+            "applist": applist,
+            "store_header": store_header,
+            "tables_header": tables_header,
+        }
         return await _call(self.client, "POST", f"{self.url}/builds", json=body)
 
     async def job(self, job_id: str) -> dict[str, Any]:

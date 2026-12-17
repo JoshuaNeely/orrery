@@ -96,7 +96,7 @@ scheduler watchdog (`ENABLED->SAFE`, latched, cleared from the ground).
 
 Physics may depend on the frame, never on arrival time. A command applied on
 arrival takes effect on whichever wake runs first, which code layout can change.
-`FCS_SET_GAIN`, `FCS_SET_AUTHORITY` (the stamped form of ENABLE/DISABLE) and
+`FCS_SET_AUTHORITY` (the stamped form of ENABLE/DISABLE) and
 `FCS_SET_CONTROL_MODE` carry `ApplyFrame`; FCS applies them on the first sensor frame at
 or past that frame. An early command waits; a late one is applied and logged as
 late. `ApplyFrame = 0`, or the unstamped length, keeps on-arrival behaviour.

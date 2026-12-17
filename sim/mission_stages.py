@@ -1,31 +1,40 @@
-"""Mission stages that wait on simulation time: attitude control and scheduled actions.
+"""Mission stages that wait on simulation time: attitude control, tables, scheduled actions.
 
-Both check observed effects (torque telemetry, FSW events), not command acceptance.
+Each checks observed effects (torque telemetry, FSW events, dumped files), not command
+acceptance.
 """
 
 from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sim.ats_compose import AtsSequence, build_command
+from sim.ats_compose import AtsSequence
 from sim.cf_put import is_good
 from sim.cf_put import put as cf_put
 from sim.command_count import FCS_ENABLE_FC
+from sim.fsw_tables import GAINS, LIMITS, Values, build_image, read_file
 from sim.ground_probe import build_cmd
+from sim.scheduled_flight import tbl_abort, tbl_activate, tbl_dump, tbl_load, tbl_validate
 
 if TYPE_CHECKING:
     from sim.mission import Mission
 
-# FCS_DEFAULT_KP in fcs_app.c.
+# The FCS.Gains default (sim/fsw_tables.py).
 DEFAULT_KP = (60.0, 50.0, 45.0)
-# Gains commanded directly and by the ATS; they differ so a scheduled change is
+# Gains activated by the ground and by the ATS; they differ so a scheduled change is
 # distinguishable from the direct one.
 GROUNDED_KP = (11.0, 12.0, 13.0)
 SCHEDULED_KP = (21.0, 22.0, 23.0)
 ATS_IMAGE = "/cf/sc_mission.ats"
 ATS_NAME = "SC.ATS_TBL1"
+GAINS_IMAGE = "/cf/fcs_gains_ground.tbl"
+LIMITS_IMAGE = "/cf/fcs_limits_ground.tbl"
+GAINS_DUMP = "/cf/fcs_gains_dump.tbl"
+#: Seconds allowed for a table step's event; table services answer within a few seconds.
+TABLE_WAIT_S = 35.0
 #: Margin in seconds after an ATS entry is due, and between the two entries.
 ATS_FIRE_GRACE_S = 20
 
@@ -60,8 +69,61 @@ def kp_in_words(v: tuple[float, ...]) -> str:
 
 
 def narrates_gain(text: str, want: tuple[float, ...]) -> bool:
-    """Whether an FSW event reports gain ``want`` as staged or applied."""
-    return ("staged gain in force" in text or "gain set" in text) and (kp_in_words(want) in text)
+    """Whether an FSW event reports an FCS.Gains table with gain ``want`` in force."""
+    return "FCS.Gains in force" in text and f"Kp={kp_in_words(want)}" in text
+
+
+def in_force_frame(text: str) -> int:
+    """The frame an ``FCS.<table> in force from frame N`` event names, or -1."""
+    found = re.search(r"in force from frame (\d+)", text)
+    return int(found.group(1)) if found else -1
+
+
+def wait_for(m: Mission, seconds: float, *needles: str) -> str:
+    """Collect telemetry until a new event contains any of ``needles``; return its text or ""."""
+    mark = len(m.log.evs_events)
+    deadline = time.monotonic() + seconds
+    while True:
+        for _n, _e, text in m.log.evs_events[mark:]:
+            if any(needle in text for needle in needles):
+                return text
+        if time.monotonic() >= deadline:
+            return ""
+        m.watch_telemetry(min(1.0, max(0.0, deadline - time.monotonic())))
+
+
+def load_table(
+    m: Mission, name: str, values: Values, dest: str, *, checked: bool = True
+) -> tuple[list[str], str]:
+    """Upload a table image over CFDP, LOAD it and VALIDATE it; return steps and the verdict.
+
+    The verdict is the validation event text, or "" when none arrived.
+    """
+    image = build_image(name, values, checked=checked, description="mission ground load")
+    local = m.out / Path(dest).name
+    local.write_bytes(image)
+    result = cf_put(local, dest)
+    if not is_good(result):
+        return [f"put:{str(result.get('condition_code')).lower()}"], ""
+    tbl_cmd = m.pkts["CFE_TBL_CMD"]
+    words = ["put:ok"]
+    m.send(tbl_load(tbl_cmd, dest))
+    loaded = wait_for(m, TABLE_WAIT_S, "Successful load into working buffer", "already in progress")
+    words.append(f"load:{'ok' if 'Successful' in loaded else 'SILENT' if not loaded else 'busy'}")
+    if "Successful" not in loaded:
+        return words, ""
+    m.send(tbl_validate(tbl_cmd, name))
+    verdict = wait_for(m, TABLE_WAIT_S, f"validation successful for Inactive '{name}'", "rejected:")
+    words.append(
+        f"validate:{'ok' if 'successful' in verdict else 'refused' if verdict else 'SILENT'}"
+    )
+    return words, verdict
+
+
+def activate_table(m: Mission, name: str) -> str:
+    """ACTIVATE a validated table; return the app's ``in force`` event text, or ""."""
+    m.send(tbl_activate(m.pkts["CFE_TBL_CMD"], name))
+    return wait_for(m, TABLE_WAIT_S, f"{name} in force")
 
 
 def say_kp(v: tuple[float, ...]) -> str:
@@ -96,32 +158,17 @@ def f_attitude(m: Mission) -> None:
     m.watch_telemetry(4)
     born = [g for _f, g in measured(m) if fits(g, DEFAULT_KP)]
 
-    # The uplink can take longer than the requested frame, so the check uses the frame
-    # the FSW reports the gain took effect on, not the requested one.
     rows_before = measured(m)
-    apply_at = (max(f for f, _g in rows_before) if rows_before else 0) + 8
-    m.send(
-        build_command(
-            "FCS_SET_GAIN",
-            {
-                "Kp_0": GROUNDED_KP[0],
-                "Kp_1": GROUNDED_KP[1],
-                "Kp_2": GROUNDED_KP[2],
-                "ApplyFrame": apply_at,
-            },
-        )
-    )
-    m.watch_telemetry(18)
+    crc_before, updates_before = m.fcs_value("GainsCrc"), m.fcs_value("GainsUpdates")
+    steps, verdict = load_table(m, GAINS.name, {"Kp": list(GROUNDED_KP)}, GAINS_IMAGE)
+    said = activate_table(m, GAINS.name) if "successful" in verdict else ""
+    if said:
+        steps.append("activate:ok")
+    force_at = in_force_frame(said)
+    m.watch_telemetry(10)
+    m.ask_hk()
+    m.watch_telemetry(4)
     rows = measured(m)
-    words = [t for _n, _e, t in m.log.evs_events if narrates_gain(t, GROUNDED_KP)]
-    said = words[-1] if words else ""
-    # The frame number may be in a separate event, so search every event.
-    frames_said = [
-        int(n)
-        for t in (_t for _n, _e, _t in m.log.evs_events)
-        for n in re.findall(r"frame (\d+)", t)
-    ]
-    force_at = max(frames_said) if frames_said else -1
     earlier = [g for f, g in rows if f < force_at]
     later = [g for f, g in rows if f >= force_at]
     held = bool(earlier) and all(fits(g, DEFAULT_KP) for g in earlier)
@@ -129,7 +176,13 @@ def f_attitude(m: Mission) -> None:
     # Implied gains vanish once the rate damps out, so the HK gain is what confirms it.
     declared = m.fcs_kp()
     took = declared is not None and fits(declared, GROUNDED_KP)
-    # A safe-mode trip cancels the staged gain; report it so the failure is explained.
+    crc_after, updates_after = m.fcs_value("GainsCrc"), m.fcs_value("GainsUpdates")
+    identified = (
+        crc_after is not None
+        and crc_after != crc_before
+        and updates_before is not None
+        and updates_after == updates_before + 1
+    )
     trips = [t for _n, _e, t in m.log.evs_events if "ENABLED->SAFE" in t]
     tripped = trips[-1] if trips else ""
 
@@ -139,31 +192,114 @@ def f_attitude(m: Mission) -> None:
         and bool(born)
         and held
         and took
-        and bool(said)
+        and narrates_gain(said, GROUNDED_KP)
+        and identified
         and force_at > (rows_before[-1][0] if rows_before else 0)
     )
     m.record(
         "attitude control",
         ok,
         f"torque rows {before_rows} before authority, {after_rows} after enabling; loop ran "
-        f"Kp {say_kp(DEFAULT_KP)} ({len(born)} frames agree); asked for Kp "
-        f"{say_kp(GROUNDED_KP)} at frame {apply_at}: {len(earlier)} frames held the default "
-        f"before the spacecraft's frame {force_at}, and it now declares "
-        f"{say_kp(declared) if declared else 'nothing'} ({len(moved)} inferred frames agree); "
-        f"spacecraft: {tripped or (said or 'silent')}",
+        f"Kp {say_kp(DEFAULT_KP)} ({len(born)} frames agree); FCS.Gains Kp "
+        f"{say_kp(GROUNDED_KP)} {' '.join(steps)}: {len(earlier)} frames held the default "
+        f"before frame {force_at}, HK declares {say_kp(declared) if declared else 'nothing'} "
+        f"({len(moved)} inferred frames agree), GainsCrc 0x{crc_before or 0:08X} -> "
+        f"0x{crc_after or 0:08X}, GainsUpdates {updates_before} -> {updates_after}; "
+        f"spacecraft: {tripped or said or verdict or 'silent'}",
         ""
         if ok
         else f"rows={before_rows}->{after_rows} born_default={len(born)} held_old={held} "
-        f"({len(earlier)} frames) force_at={force_at} asked_at={apply_at} took={took} "
-        f"declared={say_kp(declared) if declared else 'none'} said={bool(said)}"
+        f"({len(earlier)} frames) force_at={force_at} took={took} identified={identified} "
+        f"steps={steps} declared={say_kp(declared) if declared else 'none'}"
         f"{f'; supervisor trip: {tripped}' if tripped else ''}; newest measurement frame "
         f"{rows[-1][0] if rows else '-'} ran {say_kp(rows[-1][1]) if rows else 'nothing'} "
         f"(max sensor frame {m.log.max_frame})",
     )
 
 
-#: FCS commands in the scheduled sequence: a NOOP and a SET_GAIN.
-SEQUENCE_FCS_COMMANDS = 2
+def f_tables(m: Mission) -> None:
+    """Check FCS table management: a refused image, a dump, and a limit that moves the trip.
+
+    * a Limits image with a negative WheelLimit fails VALIDATE, naming the field and value;
+    * a DUMP of the active FCS.Gains, downlinked over CFDP, decodes to the gains HK reports;
+    * a WheelLimit below the wheels' speed trips the enabled loop to SAFE, and the default
+      limits plus ENABLE recover it.
+    """
+    tbl_cmd = m.pkts["CFE_TBL_CMD"]
+    m.ask_hk()
+    m.watch_telemetry(4)
+    rejects_before = m.fcs_value("TableRejects")
+    bad = {**LIMITS.defaults(), "WheelLimit": -5.0}
+    bad_steps, refusal = load_table(m, LIMITS.name, bad, LIMITS_IMAGE, checked=False)
+    m.send(tbl_abort(tbl_cmd, LIMITS.name))
+    wait_for(m, TABLE_WAIT_S, "Table Load Aborted", "No load started")
+    named = "FCS.Limits rejected: WheelLimit = -5" in refusal
+
+    m.send(tbl_dump(tbl_cmd, GAINS.name, GAINS_DUMP))
+    dumped = wait_for(m, TABLE_WAIT_S, "Successfully dumped", "Error")
+    ground_name = f"{m.prefix}fcs_gains_dump.tbl"
+    transfer = m.request(GAINS_DUMP, ground_name) if "Successfully" in dumped else {}
+    dump_values: dict[str, object] = {}
+    try:
+        dump_values = dict(read_file(m.bucket_bytes(ground_name)).values)
+    except ValueError as exc:
+        dump_values = {"error": str(exc)}
+    m.ask_hk()
+    m.watch_telemetry(4)
+    declared = m.fcs_kp()
+    dump_kp = dump_values.get("Kp")
+    dump_ok = isinstance(dump_kp, list) and declared is not None and fits(tuple(dump_kp), declared)
+
+    speeds = [abs(v) for v in m.fcs_vector("WheelSpeeds")]
+    worst = max(speeds) if speeds else 0.0
+    limit = round(worst / 2, 1)
+    trip_steps: list[str] = []
+    tripped = recovered = ""
+    restore = {**LIMITS.defaults(), "WheelLimit": m.fcs_value("WheelLimit") or 596.6}
+    if limit >= 1.0 and m.fcs_value("Mode") == 1:
+        trip_steps, verdict = load_table(
+            m, LIMITS.name, {**restore, "WheelLimit": limit}, LIMITS_IMAGE
+        )
+        if "successful" in verdict and activate_table(m, LIMITS.name):
+            trip_steps.append("activate:ok")
+            tripped = wait_for(m, 15.0, "ENABLED->SAFE")
+        load_table(m, LIMITS.name, restore, LIMITS_IMAGE)
+        if activate_table(m, LIMITS.name):
+            m.send(build_cmd(m.pkts["FCS_CMD"].msgid, FCS_ENABLE_FC))
+            recovered = wait_for(m, 15.0, "control loop ENABLED", "ENABLE refused")
+    m.ask_hk()
+    m.watch_telemetry(4)
+    rejects_after = m.fcs_value("TableRejects")
+    trip_ok = (
+        f"at limit {limit:.1f}" in tripped and "ENABLED" in recovered and "refused" not in recovered
+    )
+
+    ok = (
+        named
+        and rejects_before is not None
+        and rejects_after is not None
+        and rejects_after > rejects_before
+        and dump_ok
+        and trip_ok
+    )
+    m.record(
+        "table management",
+        ok,
+        f"bad Limits image {' '.join(bad_steps)}: {refusal or 'no verdict'}; TableRejects "
+        f"{rejects_before} -> {rejects_after}; dump {dumped or 'silent'}, downlinked "
+        f"{transfer.get('ground', 'not sent')}, holds Kp {dump_kp} (HK "
+        f"{say_kp(declared) if declared else 'nothing'}); WheelLimit {limit} under the worst "
+        f"wheel {worst:.1f} rad/s {' '.join(trip_steps)}: {tripped or 'no trip'}; "
+        f"recovery: {recovered or 'none'}",
+        ""
+        if ok
+        else f"named={named} dump_ok={dump_ok} dump={dump_values} trip_ok={trip_ok} "
+        f"mode={m.fcs_value('Mode')} worst_wheel={worst:.1f}",
+    )
+
+
+#: FCS commands in the scheduled sequence: a NOOP (its other entry is a table activation).
+SEQUENCE_FCS_COMMANDS = 1
 
 
 def sequence_commands(before: int, after: int, ground_noops: int) -> int:
@@ -177,32 +313,21 @@ def sequence_commands(before: int, after: int, ground_noops: int) -> int:
 def f_scheduled_actions(m: Mission) -> None:
     """Upload an ATS table over CFDP, start it, and check its commands execute unattended.
 
-    Passes when the table loads, validates, activates and starts, the fcs command counter
-    moves by both sequence commands beyond the ground's own polls, and FSW reports the
-    scheduled gain. A
-    calibration upload with already-expired entries first measures how many frames an
-    upload takes, so the real entries are scheduled after the table arrives. Times are
-    in simulation frames, which FSW MET follows.
+    The sequence holds an FCS NOOP and a CFE_TBL ACTIVATE of an FCS.Gains image the ground
+    loaded and validated first. Passes when the ATS loads, validates, activates and starts,
+    the fcs command counter moves by the NOOP beyond the ground's own polls, and FSW reports
+    the scheduled gain in force. A calibration upload with already-expired entries first
+    measures how many frames an upload takes, so the real entries are scheduled after the
+    table arrives. Times are in simulation frames, which FSW MET follows.
     """
-    from sim.scheduled_flight import sc_start_ats, tbl_activate, tbl_load, tbl_validate
+    from sim.scheduled_flight import sc_start_ats
 
-    def build(noop_at: float, gain_at: float | None, frame_now: int) -> bytes:
-        """Build an ATS image: a NOOP and an optional SET_GAIN at absolute MET times."""
+    def build(noop_at: float, gain_at: float | None) -> bytes:
+        """Build an ATS image: a NOOP and an optional FCS.Gains ACTIVATE at absolute MET times."""
         seq = AtsSequence()
         seq.add_command(noop_at, "FCS_CMD.NoopCmd")
         if gain_at is not None:
-            seq.add_command(
-                gain_at,
-                "FCS_SET_GAIN",
-                {
-                    "Kp_0": SCHEDULED_KP[0],
-                    "Kp_1": SCHEDULED_KP[1],
-                    "Kp_2": SCHEDULED_KP[2],
-                    # MET and frame number are not exactly convertible, so stamp a few
-                    # frames ahead.
-                    "ApplyFrame": frame_now + 10,
-                },
-            )
+            seq.add_command(gain_at, "CFE_TBL_CMD.ActivateCmd", {"TableName": GAINS.name})
         return seq.image()
 
     def run_steps(image: bytes) -> tuple[list[str], int, str, int]:
@@ -251,7 +376,7 @@ def f_scheduled_actions(m: Mission) -> None:
         return
 
     # Calibration upload: entries already expired, so FSW skips them; measures upload cost.
-    cal_steps, _read, _skip, cal_cost_raw = run_steps(build(1.0, None, m.log.max_frame))
+    cal_steps, _read, _skip, cal_cost_raw = run_steps(build(1.0, None))
     cal_cost = max(cal_cost_raw, 0)
     if not any("start:ok" in w for w in cal_steps):
         m.record(
@@ -263,11 +388,22 @@ def f_scheduled_actions(m: Mission) -> None:
         )
         return
 
+    # The scheduled ACTIVATE commits a table the ground has already validated.
+    staged, verdict = load_table(m, GAINS.name, {"Kp": list(SCHEDULED_KP)}, GAINS_IMAGE)
+    if "successful" not in verdict:
+        m.record(
+            "scheduled actions",
+            False,
+            f"the FCS.Gains image the sequence activates never validated: {' '.join(staged)}",
+            verdict or "table services said nothing about the load",
+        )
+        return
+
     # Schedule entries twice the measured upload cost ahead.
     base = m.log.max_frame
     noop_at = base + 2 * cal_cost + ATS_FIRE_GRACE_S
     gain_at = noop_at + ATS_FIRE_GRACE_S
-    step_words, _read2, skipped, chain_cost = run_steps(build(noop_at, gain_at, base))
+    step_words, _read2, skipped, chain_cost = run_steps(build(noop_at, gain_at))
     landed = m.hash_in_spacecraft(ATS_IMAGE)
 
     moved_by, gain_rows, sequence_words, ran = 0, [], [], False
@@ -277,7 +413,7 @@ def f_scheduled_actions(m: Mission) -> None:
     if any("start:ok" in w for w in step_words):
         # Baselines are read above, before the entries can run.
         ran, _took = m.wait_event(
-            chain_cost + 4 * ATS_FIRE_GRACE_S, f"Kp={kp_in_words(SCHEDULED_KP)}"
+            chain_cost + 4 * ATS_FIRE_GRACE_S, f"Kp={kp_in_words(SCHEDULED_KP)}, CRC"
         )
         # Wait for the ATS to finish before reading the counters.
         m.wait_event(2 * ATS_FIRE_GRACE_S + 15.0, "Execution Completed")
@@ -304,7 +440,7 @@ def f_scheduled_actions(m: Mission) -> None:
         and moved_by >= SEQUENCE_FCS_COMMANDS
         and bool(sequence_words)
     )
-    image_bytes = len(build(noop_at, gain_at, m.log.max_frame))
+    image_bytes = len(build(noop_at, gain_at))
     report = (
         f"the sequencer's own counter moved by {ats_by}"
         if ats_by is not None
@@ -337,5 +473,6 @@ def f_scheduled_actions(m: Mission) -> None:
 
 STAGES = {
     "attitude control": f_attitude,
+    "table management": f_tables,
     "scheduled actions": f_scheduled_actions,
 }

@@ -94,8 +94,9 @@ activating an ATS table takes a variable number of frames, so stamp entries a
 few frames ahead of the current frame. Run the sequence twice: the first pass
 measures the upload delay (its entries are skipped with
 `All ATS commands were skipped, ATS stopped`), the second is scheduled past it.
-An entry that arrives late is applied anyway and logged as
-`gain applied on arrival`; treat both outcomes as answers.
+A table ACTIVATE that arrives late still commits; FCS names the frame it is in
+force from (`FCS.Gains in force from frame N`), so read the frame rather than
+assume it.
 
 Measure against something that persists. A converged attitude loop drives the
 rate to zero, so a gain check reads `FCS_HK_TLM.Kp` rather than estimating it

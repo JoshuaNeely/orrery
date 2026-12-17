@@ -28,7 +28,8 @@ def test_dictionary_covers_the_sequence(dictionary: tuple[dict, dict]) -> None:
     """Each sequence command appears in the dictionary at its true subtype payload length."""
     rows, _by_name = dictionary
     assert rows[(0x18C8, 1)] == ("FCS_CMD.EnableCmd", 0)
-    assert rows[(0x18CA, 0)] == ("FCS_SET_GAIN", 32)  # Kp trio + frame stamp
+    assert rows[(0x18D7, 0)] == ("FCS_BURN", 40)  # force, duration, axis
+    assert rows[(0x1804, 5)] == ("CFE_TBL_CMD.ActivateCmd", 40)  # table name
     assert rows[(0x18D8, 0)] == ("FCS_SET_AUTHORITY", 16)  # mode + pad + frame stamp
     # SC subcommands use the subtype length: sc_dispatch validates exact struct sizes.
     assert rows[(0x18A9, 2)] == ("SC_CMD.StartAtsCmd", 4)
@@ -78,16 +79,30 @@ def test_unknown_command_refused(dictionary: tuple[dict, dict]) -> None:
         build_command("NOPE_CMD", rows=rows, by_name=by_name)
 
 
-def test_gain_pack_is_the_wire_rule(dictionary: tuple[dict, dict]) -> None:
-    """SET_GAIN packs three little-endian doubles, a default frame stamp, and a valid checksum."""
+def test_burn_pack_is_the_wire_rule(dictionary: tuple[dict, dict]) -> None:
+    """BURN packs five little-endian doubles and a valid checksum."""
     rows, by_name = dictionary
-    gain = {"Kp_0": 1.5, "Kp_1": 0.25, "Kp_2": 20.0}
-    image = build_command("FCS_SET_GAIN", gain, rows=rows, by_name=by_name)
-    assert len(image) == 8 + 32
-    assert image[:2] == (0x18CA).to_bytes(2, "big")
+    burn = {"ForceN": 1.5, "DurationS": 0.25, "AxisB_0": 1.0, "AxisB_1": 0.0, "AxisB_2": 20.0}
+    image = build_command("FCS_BURN", burn, rows=rows, by_name=by_name)
+    assert len(image) == 8 + 40
+    assert image[:2] == (0x18D7).to_bytes(2, "big")
     assert image[6] == 0  # function code
     assert image[7] == cfs_checksum(image[:7] + b"\x00" + image[8:])
-    assert image[8:] == struct.pack("<3dQ", 1.5, 0.25, 20.0, 0)  # target-native, as FCS parses it
+    assert image[8:] == struct.pack("<5d", 1.5, 0.25, 1.0, 0.0, 20.0)  # target-native
+
+
+def test_table_activate_packs_its_name(dictionary: tuple[dict, dict]) -> None:
+    """CFE_TBL ACTIVATE packs the table name NUL-padded to its 40 B field; longer is refused."""
+    rows, by_name = dictionary
+    args = {"TableName": "FCS.Gains"}
+    image = build_command("CFE_TBL_CMD.ActivateCmd", args, rows=rows, by_name=by_name)
+    assert len(image) == 8 + 40
+    assert image[6] == 5  # CFE_TBL_ACTIVATE_CC
+    assert image[8:] == b"FCS.Gains".ljust(40, b"\0")
+    with pytest.raises(AtsComposeError, match="does not fit"):
+        build_command(
+            "CFE_TBL_CMD.ActivateCmd", {"TableName": "X" * 40}, rows=rows, by_name=by_name
+        )
 
 
 def test_authority_pack_is_the_wire_rule(dictionary: tuple[dict, dict]) -> None:
@@ -104,17 +119,20 @@ def test_authority_pack_is_the_wire_rule(dictionary: tuple[dict, dict]) -> None:
 def test_bad_arguments_refused(dictionary: tuple[dict, dict]) -> None:
     """Missing, extra, and non-numeric arguments are refused before any wire image is built."""
     rows, by_name = dictionary
+    axis = {"AxisB_0": 1.0, "AxisB_1": 0.0, "AxisB_2": 0.0}
     with pytest.raises(AtsComposeError, match="missing argument"):
-        build_command("FCS_SET_GAIN", {"Kp_0": 1.0, "Kp_1": 2.0}, rows=rows, by_name=by_name)
+        build_command("FCS_BURN", {"ForceN": 1.0, **axis}, rows=rows, by_name=by_name)
     with pytest.raises(AtsComposeError, match="not in the EDS"):
-        bad = {"Kp_0": 1.0, "Kp_1": 2.0, "Kp_2": 3.0, "Kp_9": 4.0}
-        build_command("FCS_SET_GAIN", bad, rows=rows, by_name=by_name)
+        bad = {"ForceN": 1.0, "DurationS": 2.0, **axis, "AxisB_9": 4.0}
+        build_command("FCS_BURN", bad, rows=rows, by_name=by_name)
     with pytest.raises(AtsComposeError, match="takes no arguments"):
-        build_command("FCS_CMD.EnableCmd", {"Kp_0": 1.0}, rows=rows, by_name=by_name)
+        build_command("FCS_CMD.EnableCmd", {"ForceN": 1.0}, rows=rows, by_name=by_name)
     with pytest.raises(AtsComposeError, match="is not a float"):
-        build_command(
-            "FCS_SET_WHEEL_LIMIT", {"WheelLimit": cast("float", "fast")}, rows=rows, by_name=by_name
-        )
+        fast = {"ForceN": cast("float", 1j), "DurationS": 2.0, **axis}
+        build_command("FCS_BURN", fast, rows=rows, by_name=by_name)
+    with pytest.raises(AtsComposeError, match="needs a number"):
+        text = {"ForceN": cast("float", "fast"), "DurationS": 2.0, **axis}
+        build_command("FCS_BURN", text, rows=rows, by_name=by_name)
 
 
 def test_tag_rule(dictionary: tuple[dict, dict]) -> None:
@@ -166,7 +184,7 @@ def test_image_is_a_cfe_table_file() -> None:
     """The composed image is a CFE table file: header, entries, terminator."""
     seq = AtsSequence()
     seq.add_command(40, "FCS_CMD.EnableCmd")
-    seq.add_command(70, "FCS_SET_GAIN", {"Kp_0": 2.0, "Kp_1": 0.5, "Kp_2": 30.0})
+    seq.add_command(70, "CFE_TBL_CMD.ActivateCmd", {"TableName": "FCS.Gains"})
     img = seq.image()
 
     # A LOAD's NumBytes must equal the registered buffer size exactly.
@@ -190,11 +208,11 @@ def test_image_is_a_cfe_table_file() -> None:
     off2 = 116 + 16
     secs2, num2, frac2 = struct.unpack_from("<IHH", img, off2)
     assert (num2, secs2, frac2) == (2, 70, 0)
-    gain = img[off2 + 8 : off2 + 8 + 32]  # the full wire image, header first
-    assert gain[:2] == (0x18CA).to_bytes(2, "big") and gain[6] == 0
-    assert struct.unpack_from("<3d", gain, 8) == (2.0, 0.5, 30.0)  # payload past the header
+    activate = img[off2 + 8 : off2 + 8 + 48]  # the full wire image, header first
+    assert activate[:2] == (0x1804).to_bytes(2, "big") and activate[6] == 5
+    assert activate[8:17] == b"FCS.Gains"  # payload past the header
 
     # the walk terminator: zeros from the last entry to the buffer end
-    end = off2 + 8 + 32
+    end = off2 + 8 + 48
     tail = b"\x00" * (116 + ATS_BUFF_BYTES - end)
     assert img[end : 116 + ATS_BUFF_BYTES] == tail

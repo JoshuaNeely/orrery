@@ -70,6 +70,31 @@ that has flown. A flight slot downloads `GET /firmware/<stamp>.tar.gz`, unpacks 
 into a fresh workspace, adds the spacecraft's startup table and starts the core.
 A new workspace per run is what empties the onboard store between flights.
 
+### Tuning FCS with tables
+
+FCS reads its configuration from two cFE tables: `FCS.Gains` (`Kp`) and
+`FCS.Limits` (`WheelLimit`, `SensorStallBeats`, `OnboardMaxAge`,
+`BurnMaxForceN`, `BurnMaxDurationS`). Each build carries default images computed
+from the scenario (`python -m sim.fsw_tables defaults --scenario S --vehicle V`
+prints them), and they are inputs to the provenance stamp. To change a value in
+flight:
+
+1. Write the fields to change in TOML, e.g. `[FCS.Limits]` and
+   `WheelLimit = 400.0`, then `python -m sim.fsw_tables build retune.toml --out
+   out/`. The build refuses any value the flight validator would refuse.
+2. Upload: `python -m sim.cf_put --put out/fcs_limits.tbl /cf/fcs_limits_new.tbl`.
+3. In COSMOS send `CFE_TBL_LOAD` with that path, then `CFE_TBL_VALIDATE`
+   (`ACTIVE_TABLE_FLAG` 0 for the loaded image, `TABLE_NAME` `FCS.Limits`). A
+   refusal names the field and value (`FCS.Limits rejected: WheelLimit = ...`);
+   clear it with `CFE_TBL_ABORT_LOAD`.
+4. `CFE_TBL_ACTIVATE`. FCS reports `FCS.Limits in force from frame N` and
+   `FCS_HK_TLM` shows the new `LIMITS_CRC` and `LIMITS_UPDATES`.
+5. To read back the active values, send `CFE_TBL_DUMP` (`ACTIVE_TABLE_FLAG` 1)
+   to a `/cf` path, downlink it with `FCS_CFDP_DOWN`, and run
+   `python -m sim.fsw_tables show FILE`.
+
+A processor reset reloads the default images.
+
 ## Networking
 
 Services find each other by name (`world`, `link`, `render`, `fsw-0`, …). The world binds
