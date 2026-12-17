@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 def _context(tmp_path: Path, lines: list[tuple[str, str]]) -> RunContext:
     record = RunRecord(
-        "r1", "pair_ops", "pair_ops", None, "now", "planning", RunOptions(None), [], []
+        "r1", "pair_ops", "pair_ops", None, "now", "preparing", RunOptions(None), [], []
     )
     shutil.copy(REPO / "sim/scenarios/pair_ops.toml", tmp_path / "pair_ops.toml")
     settings = Settings(tmp_path, "", "", "", "", (), "", "", "", "", 0)
