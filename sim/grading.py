@@ -111,10 +111,28 @@ def load_evidence(flight_dir: Path, vehicles: list[str], event_ids: list[str | N
 
 
 def _series(
-    evidence: Evidence, vehicle: str, quantity: str, target: tuple[float, float, float]
+    evidence: Evidence,
+    vehicle: str,
+    quantity: str,
+    target: tuple[float, float, float],
+    in_mode: str | None = None,
 ) -> list[float | None]:
-    """Return one quantity at every sample, None where the spacecraft lacks it."""
+    """Return one quantity at every sample, None where the spacecraft lacks it.
+
+    With ``in_mode``, a sample taken in another pointing mode is None too.
+    """
     rows = evidence.samples.get(vehicle, [])
+    values = _quantity(rows, quantity, target)
+    if in_mode is None:
+        return values
+    return [
+        v if r.get("pointing_mode") == in_mode else None for r, v in zip(rows, values, strict=True)
+    ]
+
+
+def _quantity(
+    rows: list[dict[str, Any]], quantity: str, target: tuple[float, float, float]
+) -> list[float | None]:
     if quantity == "rate_dps":
         return [
             math.degrees(math.sqrt(sum(w * w for w in r["omega"]))) if "omega" in r else None
@@ -222,7 +240,9 @@ def _limit(objective: LimitObjective, vehicle: str, evidence: Evidence) -> dict[
     if isinstance(window, str):
         return _result(objective, vehicle, "no data", unit=unit, target=target, evidence=[window])
     start, stop = window
-    values = _series(evidence, vehicle, objective.quantity, objective.target_sigma_BN)
+    values = _series(
+        evidence, vehicle, objective.quantity, objective.target_sigma_BN, objective.in_mode
+    )
     seen = _in_window(evidence, values, start, stop)
     if not seen:
         why = f"{vehicle} has no {objective.quantity} between {_fmt(start)} and {_fmt(stop)} s"
@@ -259,7 +279,9 @@ def _hold(objective: HoldObjective, vehicle: str, evidence: Evidence) -> dict[st
     if isinstance(window, str):
         return _result(objective, vehicle, "no data", unit="s", target=target, evidence=[window])
     start, stop = window
-    values = _series(evidence, vehicle, objective.quantity, objective.target_sigma_BN)
+    values = _series(
+        evidence, vehicle, objective.quantity, objective.target_sigma_BN, objective.in_mode
+    )
     seen = _in_window(evidence, values, start, stop)
     if not seen:
         why = f"{vehicle} has no {objective.quantity} between {_fmt(start)} and {_fmt(stop)} s"
@@ -313,7 +335,9 @@ def _recover(objective: RecoverObjective, vehicle: str, evidence: Evidence) -> d
             else f"event {objective.after_event!r} never fired"
         )
         return _result(objective, vehicle, "no data", unit="s", target=target, evidence=[why])
-    values = _series(evidence, vehicle, objective.quantity, objective.target_sigma_BN)
+    values = _series(
+        evidence, vehicle, objective.quantity, objective.target_sigma_BN, objective.in_mode
+    )
     after = _in_window(evidence, values, fired, evidence.end_s)
     if not after:
         why = f"{vehicle} has no {objective.quantity} after t={_fmt(fired)} s"

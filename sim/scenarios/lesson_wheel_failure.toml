@@ -13,7 +13,7 @@ external_sections = ["events", "objectives"]
 
 [simulation]
 name = "lesson: reaction wheel failure"
-duration = 800.0
+duration = 720.0
 
 [simulation.dt]
 dynamics = 0.1
@@ -390,6 +390,7 @@ id = "hold"
 description = "Onboard control holds the commanded attitude within 1 deg within 250 s"
 kind = "recover"
 quantity = "pointing_error_deg"
+in_mode = "inertial_hold"
 below = 1.0
 within_s = 250.0
 after_event = "wheels-onboard"
@@ -400,6 +401,7 @@ id = "nadir"
 description = "Slew to nadir and hold it within 1 deg within 250 s of the command"
 kind = "recover"
 quantity = "pointing_error_deg"
+in_mode = "nadir"
 below = 1.0
 within_s = 250.0
 after_event = "point-nadir"

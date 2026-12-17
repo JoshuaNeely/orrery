@@ -6303,7 +6303,7 @@
     },
     "HoldObjective": {
       "additionalProperties": false,
-      "description": "A quantity stays under a threshold for long enough: ``kind = \"hold\"``.\n\nAttributes:\n    quantity: What is held.\n    below: Threshold, in the quantity's unit.\n    for_s: Simulated seconds it must stay below.\n    accumulate: ``continuous`` needs one unbroken stretch; ``cumulative`` adds them up.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.",
+      "description": "A quantity stays under a threshold for long enough: ``kind = \"hold\"``.\n\nAttributes:\n    quantity: What is held.\n    below: Threshold, in the quantity's unit.\n    for_s: Simulated seconds it must stay below.\n    accumulate: ``continuous`` needs one unbroken stretch; ``cumulative`` adds them up.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
       "properties": {
         "id": {
           "pattern": "^[a-z0-9][a-z0-9_-]*$",
@@ -6439,6 +6439,19 @@
           "title": "Target Sigma Bn",
           "type": "array",
           "x-doc": "Attitude the error is measured from (MRP); inertial by default."
+        },
+        "in_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "In Mode",
+          "x-doc": "Count only samples taken in this pointing mode."
         }
       },
       "required": [
@@ -6454,7 +6467,7 @@
     },
     "LimitObjective": {
       "additionalProperties": false,
-      "description": "A quantity stays within a bound for the whole window: ``kind = \"limit\"``.\n\nAttributes:\n    quantity: What is bounded.\n    at_most: Upper bound, in the quantity's unit.\n    at_least: Lower bound, in the quantity's unit.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.",
+      "description": "A quantity stays within a bound for the whole window: ``kind = \"limit\"``.\n\nAttributes:\n    quantity: What is bounded.\n    at_most: Upper bound, in the quantity's unit.\n    at_least: Lower bound, in the quantity's unit.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
       "properties": {
         "id": {
           "pattern": "^[a-z0-9][a-z0-9_-]*$",
@@ -6595,6 +6608,19 @@
           "title": "Target Sigma Bn",
           "type": "array",
           "x-doc": "Attitude the error is measured from (MRP); inertial by default."
+        },
+        "in_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "In Mode",
+          "x-doc": "Count only samples taken in this pointing mode."
         }
       },
       "required": [
@@ -6608,7 +6634,7 @@
     },
     "RecoverObjective": {
       "additionalProperties": false,
-      "description": "A quantity is back under a threshold soon enough after an event: ``kind = \"recover\"``.\n\nAttributes:\n    quantity: What must recover.\n    below: Threshold, in the quantity's unit.\n    within_s: Simulated seconds allowed after the event fires.\n    after_event: The ``[[events]]`` id the clock starts from.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.",
+      "description": "A quantity is back under a threshold soon enough after an event: ``kind = \"recover\"``.\n\nAttributes:\n    quantity: What must recover.\n    below: Threshold, in the quantity's unit.\n    within_s: Simulated seconds allowed after the event fires.\n    after_event: The ``[[events]]`` id the clock starts from.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
       "properties": {
         "id": {
           "pattern": "^[a-z0-9][a-z0-9_-]*$",
@@ -6701,6 +6727,19 @@
           "title": "Target Sigma Bn",
           "type": "array",
           "x-doc": "Attitude the error is measured from (MRP); inertial by default."
+        },
+        "in_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "In Mode",
+          "x-doc": "Count only samples taken in this pointing mode."
         }
       },
       "required": [

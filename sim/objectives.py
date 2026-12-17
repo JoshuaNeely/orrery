@@ -101,6 +101,7 @@ class LimitObjective(_Windowed):
         at_most: Upper bound, in the quantity's unit.
         at_least: Lower bound, in the quantity's unit.
         target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.
+        in_mode: Count only samples taken in this pointing mode.
     """
 
     kind: Literal["limit"] = "limit"
@@ -108,6 +109,7 @@ class LimitObjective(_Windowed):
     at_most: float | None = None
     at_least: float | None = None
     target_sigma_BN: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    in_mode: str | None = None
 
     @model_validator(mode="after")
     def _one_bound(self) -> LimitObjective:
@@ -125,6 +127,7 @@ class HoldObjective(_Windowed):
         for_s: Simulated seconds it must stay below.
         accumulate: ``continuous`` needs one unbroken stretch; ``cumulative`` adds them up.
         target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.
+        in_mode: Count only samples taken in this pointing mode.
     """
 
     kind: Literal["hold"] = "hold"
@@ -133,6 +136,7 @@ class HoldObjective(_Windowed):
     for_s: float = Field(gt=0)
     accumulate: Literal["continuous", "cumulative"] = "continuous"
     target_sigma_BN: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    in_mode: str | None = None
 
 
 class RecoverObjective(_Objective):
@@ -144,6 +148,7 @@ class RecoverObjective(_Objective):
         within_s: Simulated seconds allowed after the event fires.
         after_event: The ``[[events]]`` id the clock starts from.
         target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.
+        in_mode: Count only samples taken in this pointing mode.
     """
 
     kind: Literal["recover"] = "recover"
@@ -152,6 +157,7 @@ class RecoverObjective(_Objective):
     within_s: float = Field(gt=0)
     after_event: str = Field(pattern=ID_PATTERN)
     target_sigma_BN: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    in_mode: str | None = None
 
 
 class SafeModeObjective(_Objective):

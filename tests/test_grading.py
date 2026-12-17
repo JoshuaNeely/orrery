@@ -59,6 +59,7 @@ def _record(
     fuel: list[float | None] | None = None,
     onboard: list[str] | None = None,
     link: list[str] | None = None,
+    pointing: list[tuple[str, float]] | None = None,
 ) -> Path:
     """Write a flight record with one sample per second, the kick event firing at t=10 s."""
     out = tmp_path / "flight"
@@ -75,6 +76,8 @@ def _record(
             "fuel_kg": None if fuel is None else fuel[i],
             "wheel_rads": 10.0,
             "fcs_mode": None if modes is None else modes[i],
+            "pointing_mode": None if pointing is None else pointing[i][0],
+            "pointing_error_deg": None if pointing is None else pointing[i][1],
         }
         lines.append(json.dumps({"t": float(i), "chief": sample}))
     (out / "samples.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -245,6 +248,25 @@ def test_attitude_error_is_measured_from_the_target(tmp_path: Path) -> None:
     out = _record(tmp_path, _objective(**fields, at_most=5.0), [1.0, 3.0, 2.0])
     result = _only(grade_flight(out))
     assert result["status"] == "met" and result["measured"] == pytest.approx(3.0)
+
+
+def test_a_pointing_recovery_counts_only_samples_in_its_mode(tmp_path: Path) -> None:
+    """The old mode's small error before the switch at t=12 s does not count as recovered."""
+    pointing = [("inertial_hold", 0.2)] * 12 + [("nadir", 30.0)] * 4 + [("nadir", 0.5)] * 4
+    fields = {
+        "id": "n",
+        "description": "d",
+        "kind": "recover",
+        "quantity": "pointing_error_deg",
+        "below": 1.0,
+        "within_s": 20.0,
+        "after_event": "kick",
+    }
+    out = _record(tmp_path, _objective(**fields, in_mode="nadir"), [0.1] * 20, pointing=pointing)
+    result = _only(grade_flight(out))
+    assert result["status"] == "met" and result["measured"] == 6.0, result
+    (out / "drill.toml").write_text(SCENARIO + _objective(**fields), "utf-8")
+    assert _only(grade_flight(out))["measured"] == 0.0
 
 
 def test_battery_floor_and_fuel_used(tmp_path: Path) -> None:
