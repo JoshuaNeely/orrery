@@ -191,6 +191,32 @@ it for local development; `compose.gpu.yml` gives `render` the host GPU.
 its core, without access to any container. A restart keeps the slot's
 workspace, so the onboard store and the CDS survive it.
 
+### Limits and procedures
+
+COSMOS limits are generated, never written by hand. `registry/limits.toml` holds
+every rule: state colours for enumerated items (FCS `MODE` `SAFE` is red) and
+numeric bounds `[red_low, yellow_low, yellow_high, red_high]` for the rest. A
+rule with a `scale` follows the scenario where physics sets the limit: wheel
+speeds are fractions of the slowest wheel's `max_speed` (red is where FCS trips to
+SAFE) and fuel is a fraction of the loaded `fuel_mass`; a vehicle that declares
+neither takes the rule's `default`. Error and refusal counters go yellow at their
+first count.
+
+`scripts/regen_defs.sh [scenario ...]` writes the colours into the STATE lines
+of `<target>_tlm_def.txt` and the bounds into `<target>_tlm_limits.txt` beside it,
+one per vehicle; the last scenario naming a vehicle wins. To change a limit, edit
+the registry row (or the scenario), run `scripts/regen_defs.sh`, bump
+`GEM_VERSION` in `scripts/cosmos_stack.sh` and reload the plugin.
+
+The same run writes each vehicle's Script Runner procedures into
+`targets/<target>/procedures/` from the templates in `codegen/procedures/`:
+`safe_mode_entry`, `safe_mode_recovery`, `wheel_check`, `contact_pass` (run at
+AOS: resyncs the ground command count, proves a NOOP, lists out-of-limits items)
+and `fcs_table_load` (builds, uploads, loads, validates and activates an FCS table;
+`FCS_TABLE` and `FCS_TABLE_VALUES` in the script environment pick the table and
+fields). `python -m sim.run_procedure SAT_CHIEF contact_pass` runs one without
+the browser.
+
 ## Kubernetes
 
 Each service maps to a Deployment and a Service; the flight computers map to a

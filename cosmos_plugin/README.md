@@ -15,7 +15,11 @@ Targets, one pair per spacecraft:
 - `TRUTH_<NAME>`: simulation truth from the truth gateway, telemetry only,
   generated from `BSK_LINK/TruthState`.
 
-`scripts/regen_defs.sh` regenerates the definitions for a scenario's spacecraft.
+`scripts/regen_defs.sh` regenerates the definitions for a scenario's spacecraft,
+with each target's limits (`cmd_tlm/<target>_tlm_limits.txt`, from
+`registry/limits.toml`) and its Script Runner procedures (`procedures/`, from
+`codegen/procedures/`). docs/architecture.md, "Limits and procedures", says
+where the values come from and how to change them.
 
 Interfaces (`plugin.txt`):
 
