@@ -835,7 +835,6 @@ void GS_TCP_AppMain(void)
     int              Rows;
     int              EvtRows;
     int              TlmRows;
-    int              WaitIdx   = 0;    /* pipe that gets this pass's blocking read */
     int              HotRows;
     uint32           SpanPeakMs   = 0;  /* longest in-pass span, idle wait included  */
     uint32           AwayPeakMs  = 0;  /* longest span with the pipe NOT in hand    */
@@ -887,19 +886,14 @@ void GS_TCP_AppMain(void)
             }
             First = false;
 
-            /* Drain all three pipes, then service the sockets. The blocking read
-             * rotates between pipes; the others are polled. */
-            int Wait = WaitIdx;
-            WaitIdx = (WaitIdx + 1) % GS_TCP_PIPE_COUNT;
-
-            EvtRows = GS_TCP_ServicePipe(GS_TCP_AppData.EvtPipe,
-                                         Wait == 0 ? GS_TCP_SB_TIMEOUT : CFE_SB_POLL, &Empties,
-                                         &OddStops, false);
-            HotRows = GS_TCP_ServicePipe(GS_TCP_AppData.HotPipe,
-                                         Wait == 1 ? GS_TCP_SB_TIMEOUT : CFE_SB_POLL, &Empties,
+            /* Drain all three pipes, then service the sockets. Only the hot pipe, which
+             * fills every frame, blocks: a wait on a quiet pipe lets a fast world
+             * overflow the hot one. */
+            HotRows = GS_TCP_ServicePipe(GS_TCP_AppData.HotPipe, GS_TCP_SB_TIMEOUT, &Empties,
                                          &OddStops, true);
-            TlmRows = GS_TCP_ServicePipe(GS_TCP_AppData.TlmPipe,
-                                         Wait == 2 ? GS_TCP_SB_TIMEOUT : CFE_SB_POLL, &Empties,
+            EvtRows = GS_TCP_ServicePipe(GS_TCP_AppData.EvtPipe, CFE_SB_POLL, &Empties,
+                                         &OddStops, false);
+            TlmRows = GS_TCP_ServicePipe(GS_TCP_AppData.TlmPipe, CFE_SB_POLL, &Empties,
                                          &OddStops, true);
 
             Rows = EvtRows;
