@@ -78,6 +78,8 @@ typedef struct
 
     /* Per switch: held off by shedding, frames below its threshold, frame of the last command. */
     bool   HeldShed[EPS_TBL_SWITCHES];
+    /* The undervoltage cutoff opened a held switch (EPS.Shed CutoffRestore). */
+    bool   HeldByCutoff[EPS_TBL_SWITCHES];
     uint32 BelowFrames[EPS_TBL_SWITCHES];
     uint64 SentFrame[EPS_TBL_SWITCHES];
     bool   RequestRefusalReported[EPS_TBL_SWITCHES];

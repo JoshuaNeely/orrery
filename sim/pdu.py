@@ -125,6 +125,9 @@ class Pdu(_Strict):
         bus_voltage_empty_v: Bus voltage at zero charge [V].
         cutoff_release: State of charge at which the undervoltage cutoff releases [0-1].
         shed_enable: EPS load shedding on at boot.
+        cutoff_restore: With shedding off, EPS closes a switch the undervoltage cutoff opened
+            once the charge passes its ``restore_above``; otherwise such a switch waits for a
+            ground command. With shedding on, the cutoff's switches are restored either way.
         arm_timeout_s: Seconds an EPS arm stays valid for opening an essential switch.
         switch: The switches, in telemetry order.
     """
@@ -133,6 +136,7 @@ class Pdu(_Strict):
     bus_voltage_empty_v: float = Field(default=6.0, gt=0.0)
     cutoff_release: float = Field(default=0.1, gt=0.0, le=1.0)
     shed_enable: bool = True
+    cutoff_restore: bool = False
     arm_timeout_s: float = Field(default=10.0, gt=0.0, le=600.0)
     switch: list[Switch] = Field(min_length=1, max_length=MAX_SWITCHES)
 

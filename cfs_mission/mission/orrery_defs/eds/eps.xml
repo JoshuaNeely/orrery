@@ -110,6 +110,7 @@
           <Entry name="ShedEnable" type="BASE_TYPES/uint32" shortDescription="1 = onboard load shedding on at boot" />
           <Entry name="ShedPersistFrames" type="BASE_TYPES/uint32" shortDescription="frames the charge stays below a threshold before the switch is shed" />
           <Entry name="ShedPriority" type="BASE_TYPES/uint32" arraySize="8" shortDescription="shed order, 1 first; 0 never" />
+          <Entry name="CutoffRestore" type="BASE_TYPES/uint32" shortDescription="1 = with shedding off, close a switch the cutoff opened above its restore threshold" />
         </EntryList>
       </ContainerDataType>
 

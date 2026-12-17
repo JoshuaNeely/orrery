@@ -134,6 +134,7 @@ def test_eps_and_thermal_tables_take_the_pdu_section() -> None:
     assert shed["ShedPriority"] == [0, 0, 0, 2, 1, 0, 0, 0]
     assert shed["ShedBelowSoc"] == [0.0, 0.0, 0.0, 0.08, 0.3, 0.0, 0.0, 0.0]
     assert shed["RestoreAboveSoc"] == [0.0, 0.0, 0.0, 0.3, 0.6, 0.0, 0.0, 0.0]
+    assert shed["CutoffRestore"] == 0, "cutoff recovery stays with the ground by default"
     assert values[SETPOINTS.name] == {
         "LowC": [0.0, 0.0, 0.0, 0.0],
         "HighC": [8.0, 0.0, 0.0, 0.0],
@@ -141,6 +142,19 @@ def test_eps_and_thermal_tables_take_the_pdu_section() -> None:
         "GaugeId": [1, 0, 0, 0],
         "Control": [1, 0, 0, 0],
     }
+
+
+def test_cutoff_restore_sets_the_eps_table_option(tmp_path: Path) -> None:
+    """``cutoff_restore = true`` sets EPS.Shed CutoffRestore; a value past 1 is refused."""
+    path = tmp_path / "restore.toml"
+    text = LESSON.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace("shed_enable = true", "shed_enable = false\ncutoff_restore = true"),
+        encoding="utf-8",
+    )
+    shed = scenario_defaults(path, "chief")[SHED.name]
+    assert (shed["ShedEnable"], shed["CutoffRestore"]) == (0, 1), shed
+    assert SHED.problems({**SHED.defaults(), "CutoffRestore": 2}), "CutoffRestore takes 0 or 1"
 
 
 def test_a_restore_at_or_under_its_shed_threshold_is_refused() -> None:

@@ -267,6 +267,7 @@ SHED = TableSpec(
         Field(
             "ShedPriority", "u32", (0,) * SWITCH_SLOTS, 0, SWITCH_SLOTS, "order", SWITCH_SLOTS, True
         ),
+        Field("CutoffRestore", "u32", 0, 0, 1, "0 or 1", low_included=True),
     ),
     check=_shed_rules,
 )
@@ -415,6 +416,7 @@ def _pdu_defaults(
     shed = values[SHED.name]
     shed["ArmTimeoutS"] = pdu.arm_timeout_s
     shed["ShedEnable"] = int(pdu.shed_enable)
+    shed["CutoffRestore"] = int(pdu.cutoff_restore)
     pad = SWITCH_SLOTS - len(pdu.switch)
     shed["ShedPriority"] = [s.shed_priority for s in pdu.switch] + [0] * pad
     shed["ShedBelowSoc"] = [s.shed_below for s in pdu.switch] + [0.0] * pad

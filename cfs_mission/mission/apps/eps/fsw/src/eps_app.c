@@ -39,11 +39,14 @@ static int32 EPS_ValidateShed(void *TblPtr)
     const EPS_ShedTbl_t *Tbl = (const EPS_ShedTbl_t *)TblPtr;
 
     if (!(Tbl->ArmTimeoutS > 0.0 && Tbl->ArmTimeoutS <= EPS_TBL_ARM_TIMEOUT_MAX_S) || Tbl->ShedEnable > 1 ||
-        Tbl->ShedPersistFrames < EPS_TBL_PERSIST_MIN || Tbl->ShedPersistFrames > EPS_TBL_PERSIST_MAX)
+        Tbl->CutoffRestore > 1 || Tbl->ShedPersistFrames < EPS_TBL_PERSIST_MIN ||
+        Tbl->ShedPersistFrames > EPS_TBL_PERSIST_MAX)
     {
         CFE_EVS_SendEvent(EPS_TBL_REJECT_EID, CFE_EVS_EventType_ERROR,
-                          "Shed refused: ArmTimeoutS %.1f, ShedEnable %lu or ShedPersistFrames %lu out of range",
-                          Tbl->ArmTimeoutS, (unsigned long)Tbl->ShedEnable, (unsigned long)Tbl->ShedPersistFrames);
+                          "Shed refused: ArmTimeoutS %.1f, ShedEnable %lu, CutoffRestore %lu or ShedPersistFrames "
+                          "%lu out of range",
+                          Tbl->ArmTimeoutS, (unsigned long)Tbl->ShedEnable, (unsigned long)Tbl->CutoffRestore,
+                          (unsigned long)Tbl->ShedPersistFrames);
         return CFE_STATUS_VALIDATION_FAILURE;
     }
     for (uint32 Slot = 0; Slot < EPS_TBL_SWITCHES; ++Slot)
@@ -164,6 +167,7 @@ static void EPS_ShedOne(double Soc)
         return;
     }
     EPS_AppData.HeldShed[Pick]        = true;
+    EPS_AppData.HeldByCutoff[Pick]    = false;
     EPS_AppData.BelowFrames[Pick] = 0;
     EPS_AppData.HkTlm.Payload.ShedEvents++;
     EPS_Send(Pick, false, ORRERY_PDU_SOURCE_SHED, EPS_AppData.Pdu.Frame);
@@ -172,8 +176,9 @@ static void EPS_ShedOne(double Soc)
                       EPS_AppData.Shed.ShedBelowSoc[Pick] * 100.0, (unsigned long)EPS_AppData.Shed.ShedPriority[Pick]);
 }
 
-/** Close the most important shed switch whose restore threshold the charge has passed. */
-static void EPS_RestoreOne(double Soc)
+/** Close the most important held switch whose restore threshold the charge has passed;
+ * with CutoffOnly, only a switch the undervoltage cutoff opened. */
+static void EPS_RestoreOne(double Soc, bool CutoffOnly)
 {
     uint32 Pick = EPS_TBL_SWITCHES;
 
@@ -181,7 +186,8 @@ static void EPS_RestoreOne(double Soc)
     {
         double Above = EPS_AppData.Shed.RestoreAboveSoc[Slot];
 
-        if (!EPS_AppData.HeldShed[Slot] || Above <= 0.0 || Soc <= Above || EPS_IsOn(Slot) || EPS_Pending(Slot))
+        if (!EPS_AppData.HeldShed[Slot] || (CutoffOnly && !EPS_AppData.HeldByCutoff[Slot]) || Above <= 0.0 ||
+            Soc <= Above || EPS_IsOn(Slot) || EPS_Pending(Slot))
         {
             continue;
         }
@@ -194,7 +200,8 @@ static void EPS_RestoreOne(double Soc)
     {
         return;
     }
-    EPS_AppData.HeldShed[Pick] = false;
+    EPS_AppData.HeldShed[Pick]     = false;
+    EPS_AppData.HeldByCutoff[Pick] = false;
     EPS_AppData.HkTlm.Payload.RestoreEvents++;
     EPS_Send(Pick, true, ORRERY_PDU_SOURCE_RESTORE, EPS_AppData.Pdu.Frame);
     CFE_EVS_SendEvent(EPS_RESTORE_INF_EID, CFE_EVS_EventType_INFORMATION,
@@ -224,16 +231,20 @@ static void EPS_PduFrame(const BskPduState_Payload_t *Pdu)
     else if (Pdu->Undervoltage == 0 && WasCutoff)
     {
         CFE_EVS_SendEvent(EPS_CUTOFF_INF_EID, CFE_EVS_EventType_INFORMATION,
-                          "undervoltage cutoff released at %.1f%% charge; opened switches wait for a command",
-                          Soc * 100.0);
+                          "undervoltage cutoff released at %.1f%% charge; opened switches %s", Soc * 100.0,
+                          EPS_AppData.Shed.ShedEnable != 0 || EPS_AppData.Shed.CutoffRestore != 0
+                              ? "close at their restore thresholds"
+                              : "wait for a command");
     }
 
-    /* A switch the cutoff opened rejoins the shed set, so its restore threshold brings it back. */
+    /* A switch the cutoff opened rejoins the shed set, so its restore threshold brings it back
+     * while shedding is on, or with shedding off when CutoffRestore is set. */
     for (uint32 Slot = 0; Slot < Count; ++Slot)
     {
         if ((Pdu->TrippedMask & (1ull << Slot)) != 0 && EPS_AppData.Shed.RestoreAboveSoc[Slot] > 0.0)
         {
-            EPS_AppData.HeldShed[Slot] = true;
+            EPS_AppData.HeldShed[Slot]     = true;
+            EPS_AppData.HeldByCutoff[Slot] = true;
         }
     }
 
@@ -247,7 +258,11 @@ static void EPS_PduFrame(const BskPduState_Payload_t *Pdu)
     if (EPS_AppData.Shed.ShedEnable != 0 && Pdu->Undervoltage == 0)
     {
         EPS_ShedOne(Soc);
-        EPS_RestoreOne(Soc);
+        EPS_RestoreOne(Soc, false);
+    }
+    else if (EPS_AppData.Shed.CutoffRestore != 0 && Pdu->Undervoltage == 0)
+    {
+        EPS_RestoreOne(Soc, true);
     }
 
     Hk->Undervoltage = Pdu->Undervoltage != 0 ? 1u : 0u;
@@ -346,7 +361,8 @@ static void EPS_HandleSwitch(const CFE_SB_Buffer_t *BufPtr, size_t Size)
                 }
                 Hk->ArmedSwitch = 0;
             }
-            EPS_AppData.HeldShed[Slot] = false;
+            EPS_AppData.HeldShed[Slot]     = false;
+            EPS_AppData.HeldByCutoff[Slot] = false;
             EPS_Send(Slot, false, ORRERY_PDU_SOURCE_GROUND, EPS_AppData.Pdu.Frame);
             break;
 
@@ -357,6 +373,7 @@ static void EPS_HandleSwitch(const CFE_SB_Buffer_t *BufPtr, size_t Size)
                 return;
             }
             EPS_AppData.HeldShed[Slot]        = false;
+            EPS_AppData.HeldByCutoff[Slot]    = false;
             EPS_AppData.BelowFrames[Slot] = 0;
             EPS_Send(Slot, true, ORRERY_PDU_SOURCE_GROUND, EPS_AppData.Pdu.Frame);
             break;

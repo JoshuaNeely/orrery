@@ -28,8 +28,9 @@ typedef struct
     uint32 ShedEnable;                        /* 1 = load shedding on at boot                  */
     uint32 ShedPersistFrames;                 /* frames below a threshold before the shed      */
     uint32 ShedPriority[EPS_TBL_SWITCHES];    /* 1 sheds first; 0 never                        */
+    uint32 CutoffRestore;                     /* 1 = restore cutoff-opened switches unshed     */
 } __attribute__((packed)) EPS_ShedTbl_t;
 
-_Static_assert(sizeof(EPS_ShedTbl_t) == 176, "Shed table drift vs eps.xml");
+_Static_assert(sizeof(EPS_ShedTbl_t) == 180, "Shed table drift vs eps.xml");
 
 #endif /* EPS_TBL_H */

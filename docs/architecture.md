@@ -208,15 +208,18 @@ publishes `BSK_LINK_PDU_STATE_TLM` every frame and applies switch commands at
 tick boundaries: a command stamped with frame F lands at the boundary after
 frame F + 1, so the same decisions replay on the same ticks. When the battery is
 empty and the bus draws more than the array gives, the undervoltage cutoff opens
-every non-essential switch; it releases at `cutoff_release` charge and the opened
-switches stay open until commanded.
+every non-essential switch; it releases at `cutoff_release` charge.
 
 The vehicle then runs two apps. `eps` owns the PDU: it sends the ground's
 `EPS_SWITCH` commands (an essential switch needs `ARM` first; the flight
 computer's switch never opens), sheds loads in `EPS.Shed` priority order when the
 charge stays below a switch's threshold, closes them above its restore
-threshold, and reports the bus in `EPS_HK_TLM`. Load shedding belongs to `eps`,
-not LC: it is a table-driven power rule, and one owner means a shed load cannot
+threshold, and reports the bus in `EPS_HK_TLM`. A switch the cutoff opened joins the shed
+set while shedding is on, so its restore threshold closes it. With shedding off it waits for
+a ground command unless `EPS.Shed` `CutoffRestore` (the scenario's `cutoff_restore`,
+default off) is set: autonomous recovery after an undervoltage event is a per-mission
+choice, and the default leaves it to the ground. Load shedding belongs to `eps`, not LC:
+it is a table-driven power rule, and one owner means a shed load cannot
 be closed by a thermostat behind its back. `thermal` runs one thermostat per
 `THERMAL.Setpoints` heater on the zone's gauge and asks `eps` to switch it;
 `eps` refuses to close a heater it holds shed. The `load_shed`, `power_up` and
