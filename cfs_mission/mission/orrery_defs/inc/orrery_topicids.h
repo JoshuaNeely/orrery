@@ -60,6 +60,20 @@
 /* Magnetorquers: the per-tick dipole frame fcs sends to the simulation. */
 #define CFE_MISSION_BSK_LINK_DIPOLE_COMMAND_TLM_TOPICID 231
 
+/* Power distribution: the switch command eps sends to the simulation. */
+#define CFE_MISSION_BSK_LINK_PDU_COMMAND_TLM_TOPICID 234
+
+/* eps: load switching and shedding; thermal: heater thermostats. */
+#define CFE_MISSION_EPS_CMD_TOPICID 225
+#define CFE_MISSION_EPS_SEND_HK_TOPICID 226
+#define CFE_MISSION_EPS_SWITCH_TOPICID 227
+#define CFE_MISSION_EPS_SWITCH_REQ_TOPICID 230
+#define CFE_MISSION_EPS_HK_TLM_TOPICID 235
+#define CFE_MISSION_THERMAL_CMD_TOPICID 228
+#define CFE_MISSION_THERMAL_SEND_HK_TOPICID 229
+#define CFE_MISSION_THERMAL_SET_CONTROL_TOPICID 231
+#define CFE_MISSION_THERMAL_HK_TLM_TOPICID 236
+
 /* cFS TIME command topic (TELECOMMAND_BASE_TOPICID + 5); bsk_link sets MET through it. */
 #define ORRERY_TIME_CMD_TOPICID 5
 

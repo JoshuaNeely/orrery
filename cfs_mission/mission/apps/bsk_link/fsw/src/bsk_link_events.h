@@ -52,5 +52,7 @@
 #define BSK_LINK_POINTING_INF_EID        47 /* pointing request forwarded           */
 #define BSK_LINK_TORQUER_STATE_INF_EID   48 /* basilisk magnetorquer state          */
 #define BSK_LINK_DIPOLE_INF_EID          49 /* dipole frame forwarded to the sim    */
+#define BSK_LINK_PDU_STATE_INF_EID       50 /* basilisk power distribution state    */
+#define BSK_LINK_PDU_COMMAND_INF_EID     51 /* PDU switch command forwarded         */
 
 #endif /* BSK_LINK_EVENTS_H */

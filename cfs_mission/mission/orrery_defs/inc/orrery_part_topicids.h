@@ -54,8 +54,12 @@
 /* part: torquers - magnetorquers (applied dipole per rod, saturation and faults) */
 #define CFE_MISSION_BSK_LINK_TORQUER_STATE_TLM_TOPICID 232
 
+/* part: pdu - power distribution (switch positions and currents, undervoltage cutoff, bus voltage) */
+#define CFE_MISSION_BSK_LINK_PDU_STATE_TLM_TOPICID 233
+
 /* wire array sizes */
 #define CFE_MISSION_BSK_LINK_MAX_WHEELS 6
 #define CFE_MISSION_BSK_LINK_MAX_TORQUERS 6
+#define CFE_MISSION_BSK_LINK_MAX_SWITCHES 8
 
 #endif /* ORRERY_PART_TOPICIDS_H */

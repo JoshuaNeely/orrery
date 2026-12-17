@@ -224,6 +224,45 @@ void BSK_Link_ForwardPointing(const CFE_SB_Buffer_t *BufPtr)
  */
 
 /**
+ * Forward one PDU switch command to the sim; the sim applies it once, at the tick boundary its
+ * frame stamp names. */
+void BSK_Link_ForwardPdu(const CFE_SB_Buffer_t *BufPtr)
+{
+    const CFE_MSG_Message_t *Msg    = &BufPtr->Msg;
+    size_t                   MsgLen = 0;
+    BskPduCmd_Payload_t      Body;
+
+    BSK_LinkAppData.PduRecvCount++;
+
+    CFE_MSG_GetSize(Msg, &MsgLen);
+    if (MsgLen != sizeof(BskPduCmdTlm_t))
+    {
+        BSK_LinkAppData.PduDropCount++;
+        return;
+    }
+    memcpy(&Body, (const uint8 *)Msg + sizeof(CFE_MSG_TelemetryHeader_t), sizeof(Body));
+
+    if (BSK_Link_EgressFrame(&Body, sizeof(Body), BSK_LINK_PDU_TOPIC))
+    {
+        BSK_LinkAppData.PduFwdCount++;
+        CFE_EVS_SendEvent(BSK_LINK_PDU_COMMAND_INF_EID, CFE_EVS_EventType_INFORMATION,
+                          "PDU command forwarded: switch %llu %s, frame %llu, source %llu",
+                          (unsigned long long)Body.Switch, Body.State ? "ON" : "OFF",
+                          (unsigned long long)Body.Frame, (unsigned long long)Body.Source);
+    }
+    else
+    {
+        CFE_EVS_SendEvent(BSK_LINK_EGRESS_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "PDU command dropped: no egress capacity (%s); switch %llu not switched",
+                          BSK_Link_CmdEndpoint(), (unsigned long long)Body.Switch);
+        BSK_LinkAppData.PduDropCount++;
+    }
+}
+
+/* --------------------------------------------------------------------------
+ */
+
+/**
  * Forward one per-tick dipole frame to the sim; each frame drives the rods for one tick. */
 void BSK_Link_ForwardDipole(const CFE_SB_Buffer_t *BufPtr)
 {

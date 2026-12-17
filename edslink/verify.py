@@ -112,7 +112,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
     ),
     # Power state; 56 B, matching orrery_bus_msg.h. Loads are negative per Basilisk's convention.
     "PowerState": (
-        "<dQ" + "ddddd",
+        "<dQ" + "dddddd",
         {
             "SimTimeS": 913.25,
             "Frame": 913,
@@ -121,6 +121,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "ArrayW": 160.75,
             "HousekeepingW": -12.0,
             "WheelsW": -5.25,
+            "DevicesW": -18.5,
         },
     ),
     # Star tracker quaternion, scalar first; 48 B per the registry row.
@@ -296,6 +297,31 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "SaturatedMask": 2,
             "FaultedMask": 4,
         },
+    ),
+    # PDU: switches 0 and 2 on, switch 1 opened by the cutoff, switch 3 stuck.
+    "PduState": (
+        "<dQQQQQQQddd8dQQ",
+        {
+            "SimTimeS": 1200.0,
+            "Frame": 1200,
+            "SwitchCount": 4,
+            "OnMask": 5,
+            "TrippedMask": 2,
+            "FaultedMask": 8,
+            "Undervoltage": 1,
+            "CutoffTrips": 1,
+            "BusVoltageV": 6.0,
+            "SocFrac": 0.0,
+            "NetPowerW": -3.5,
+            "SwitchCurrentA": (1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0),
+            "CommandsApplied": 7,
+            "CommandsRefused": 2,
+        },
+    ),
+    # eps sheds switch 3, decided on frame 640.
+    "PduCommand": (
+        "<dQQQQ",
+        {"SimTimeS": 640.0, "Frame": 640, "Switch": 3, "State": 0, "Source": 2},
     ),
     # Control mode change applied by the simulation.
     "ControlModeCommand": (

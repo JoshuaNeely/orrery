@@ -68,6 +68,12 @@
         </DimensionList>
       </ArrayDataType>
 
+      <ArrayDataType dataTypeRef="float64" name="SwitchVector" shortDescription="one value per PDU switch slot, in scenario order">
+        <DimensionList>
+          <Dimension size="${CFE_MISSION/BSK_LINK_MAX_SWITCHES}" />
+        </DimensionList>
+      </ArrayDataType>
+
       <ArrayDataType dataTypeRef="float64" name="Vector4" shortDescription="four-component double vector">
         <DimensionList>
           <Dimension size="4" />
@@ -146,6 +152,7 @@
           <Entry name="ArrayW" type="float64" shortDescription="panel output [W]; 0.0 in shadow or off-sun" />
           <Entry name="HousekeepingW" type="float64" shortDescription="constant bus load [W]; negative = demand" />
           <Entry name="WheelsW" type="float64" shortDescription="wheel loads summed [W]; negative = demand, 0.0 with no wheel loads" />
+          <Entry name="DevicesW" type="float64" shortDescription="named device loads summed [W]; negative = demand, 0.0 with none on" />
         </EntryList>
       </ContainerDataType>
 
@@ -225,6 +232,7 @@
               <State name="LINK" value="0" />
               <State name="BELOW HORIZON" value="1" />
               <State name="BELOW MARGIN" value="2" />
+              <State name="NO TRANSPONDER" value="3" />
             </States>
           </Entry>
         </EntryList>
@@ -625,6 +633,71 @@
         </EntryList>
       </ContainerDataType>
 
+      <!-- The simulated power distribution unit: switch positions, the current through each
+           switch at the bus voltage, and the undervoltage cutoff, which opens every non-essential
+           switch when the battery is empty and the bus draws more than the array gives. eps and
+           thermal subscribe. -->
+      <ContainerDataType name="PduState" shortDescription="Power distribution: switch positions and currents, undervoltage cutoff, bus voltage">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
+          <Entry name="SwitchCount" type="uint64" shortDescription="fitted switches (filled slots)" />
+          <Entry name="OnMask" type="uint64" shortDescription="bit n set: switch n is closed" />
+          <Entry name="TrippedMask" type="uint64" shortDescription="bit n set: the undervoltage cutoff opened switch n and nothing has closed it since" />
+          <Entry name="FaultedMask" type="uint64" shortDescription="bit n set: switch n carries an injected fault" />
+          <Entry name="Undervoltage" type="uint64" shortDescription="the undervoltage cutoff holds the non-essential switches open">
+            <States>
+              <State name="NORMAL" value="0" />
+              <State name="CUTOFF" value="1" />
+            </States>
+          </Entry>
+          <Entry name="CutoffTrips" type="uint64" shortDescription="undervoltage cutoffs since t=0" />
+          <Entry name="BusVoltageV" type="float64" shortDescription="bus voltage from the state of charge [V]" />
+          <Entry name="SocFrac" type="float64" shortDescription="battery state of charge [-]" />
+          <Entry name="NetPowerW" type="float64" shortDescription="battery net power [W]; positive = charging" />
+          <Entry name="SwitchCurrentA" type="SwitchVector" shortDescription="current through each switch on the last step [A]" />
+          <Entry name="CommandsApplied" type="uint64" shortDescription="switch commands the PDU carried out" />
+          <Entry name="CommandsRefused" type="uint64" shortDescription="switch commands refused: unknown switch, the flight computer's feed, the cutoff, a stuck switch" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="PduStateTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="PduState" />
+        </EntryList>
+      </ContainerDataType>
+
+      <!-- cFS -> Basilisk: open or close one PDU switch, sent by eps. Frame is the newest sensor
+           frame eps had seen; the simulation applies the command at the tick boundary after that
+           frame's successor, so the tick does not depend on which barrier carried it. -->
+      <ContainerDataType name="PduCommand" shortDescription="Open or close one PDU switch">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time of the newest sensor frame eps had seen [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="that sensor frame" />
+          <Entry name="Switch" type="uint64" shortDescription="switch slot, 1-based" />
+          <Entry name="State" type="uint64" shortDescription="position to take">
+            <States>
+              <State name="OFF" value="0" />
+              <State name="ON" value="1" />
+            </States>
+          </Entry>
+          <Entry name="Source" type="uint64" shortDescription="who asked">
+            <States>
+              <State name="GROUND" value="1" />
+              <State name="SHED" value="2" />
+              <State name="RESTORE" value="3" />
+              <State name="THERMOSTAT" value="4" />
+            </States>
+          </Entry>
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="PduCommandTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="PduCommand" />
+        </EntryList>
+      </ContainerDataType>
+
       <!-- The active pointing mode and how well the controller follows it, from Basilisk's tracking
            error. fcs decides convergence from it against FCS.Limits. -->
       <ContainerDataType name="GuidanceState" shortDescription="Active pointing mode, attitude and rate error, reference and actuator health">
@@ -957,6 +1030,16 @@
               <GenericTypeMap name="TelemetryDataType" type="TorquerStateTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="PDU_STATE_TLM" shortDescription="Software bus ingested power distribution state (switches, cutoff, bus voltage)" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="PduStateTlm" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="PDU_COMMAND_TLM" shortDescription="Software bus PDU switch command from eps for basilisk" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="PduCommandTlm" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="GUIDANCE_STATE_TLM" shortDescription="Software bus ingested pointing mode and tracking error" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="GuidanceStateTlm" />
@@ -1004,6 +1087,8 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="GuidanceStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_GUIDANCE_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="DipoleCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_DIPOLE_COMMAND_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TorquerStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_TORQUER_STATE_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="PduStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_PDU_STATE_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="PduCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_PDU_COMMAND_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="EquipmentStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_EQUIPMENT_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSetTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SET_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSyncTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SYNC_TOPICID}" />
@@ -1033,6 +1118,8 @@
             <ParameterMap interface="GUIDANCE_STATE_TLM" parameter="TopicId" variableRef="GuidanceStateTlmTopicId" />
             <ParameterMap interface="DIPOLE_COMMAND_TLM" parameter="TopicId" variableRef="DipoleCommandTlmTopicId" />
             <ParameterMap interface="TORQUER_STATE_TLM" parameter="TopicId" variableRef="TorquerStateTlmTopicId" />
+            <ParameterMap interface="PDU_STATE_TLM" parameter="TopicId" variableRef="PduStateTlmTopicId" />
+            <ParameterMap interface="PDU_COMMAND_TLM" parameter="TopicId" variableRef="PduCommandTlmTopicId" />
             <ParameterMap interface="EQUIPMENT_STATE_TLM" parameter="TopicId" variableRef="EquipmentStateTlmTopicId" />
             <ParameterMap interface="TIME_SET" parameter="TopicId" variableRef="TimeSetTopicId" />
             <ParameterMap interface="TIME_SYNC" parameter="TopicId" variableRef="TimeSyncTopicId" />

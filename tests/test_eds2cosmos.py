@@ -460,7 +460,7 @@ def test_topicids_header_mirrors_xml() -> None:
     xml_topics = {
         f"{pkg}_{topic}": int(value)
         for pkg, topic, value in re.findall(
-            r'Define name="(BSK_LINK|FCS|OBC|CAM|GS_TCP|TICK_SCH)_(\w+)_TOPICID"'
+            r'Define name="(BSK_LINK|FCS|OBC|CAM|EPS|THERMAL|GS_TCP|TICK_SCH)_(\w+)_TOPICID"'
             r'\s+value="\$\{CFE_MISSION/\w+\} \+ (\d+)"',
             xml,
         )
@@ -478,7 +478,7 @@ def test_topicids_header_mirrors_xml() -> None:
             f"topic {name}: XML {value} != C header {c_topics.get(name)}"
         )
     # Update this count when adding a topic.
-    assert len(xml_topics) == len(c_topics) == 49
+    assert len(xml_topics) == len(c_topics) == 60
     assert not [n for n in c_topics if n.startswith("SPS")]
 
 
@@ -627,6 +627,7 @@ def test_seds_states_reach_the_generated_def(eds: Eds) -> None:
         0: "LINK",
         1: "BELOW HORIZON",
         2: "BELOW MARGIN",
+        3: "NO TRANSPONDER",
     }
 
     text = emit_cosmos_truth(

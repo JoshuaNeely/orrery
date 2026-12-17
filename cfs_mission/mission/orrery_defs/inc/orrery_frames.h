@@ -13,8 +13,8 @@
 
 #include "cfe.h"
 #include "orrery_msgids.h"
-#define BSK_LINK_FRAME_ROWS 15
-#define BSK_LINK_FRAME_MAX_PAYLOAD 160
+#define BSK_LINK_FRAME_ROWS 16
+#define BSK_LINK_FRAME_MAX_PAYLOAD 168
 #define BSK_LINK_EQUIPMENT_ID_SLOTS 4
 
 /* Equipment handshake: the digest of this table's SEMANTICS (row order,
@@ -23,7 +23,7 @@
  * EquipmentManifest; a mismatch means one side is stale, which no size check
  * can see (a stale binary is perfectly self-consistent). Rebuild:
  * uv run python -m codegen.emit_frames, then cfs_mission/build.sh. */
-#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0x656fe9e9u
+#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0xa7e20b95u
 
 typedef struct
 {
@@ -80,7 +80,7 @@ static const BskLink_WorldFrameDef_t BskLink_WorldFrames[BSK_LINK_FRAME_ROWS] = 
       /* id */ NULL, -1 },
     /* name: power - electrical budget (battery, solar array and loads, on the bus) */
     { "POWERSTATE", "BSK_LINK/PowerState", BSK_LINK_POWER_STATE_TLM_MID,
-      /* evs */ 56, 34 /* BSK_LINK_POWER_STATE_INF_EID */,
+      /* evs */ 64, 34 /* BSK_LINK_POWER_STATE_INF_EID */,
       "electrical budget",
       /* id */ NULL, -1 },
     /* name: thermal - temperature gauge (one thermometer's report of one node, in Celsius) */
@@ -112,6 +112,11 @@ static const BskLink_WorldFrameDef_t BskLink_WorldFrames[BSK_LINK_FRAME_ROWS] = 
     { "TORQUERSTATE", "BSK_LINK/TorquerState", BSK_LINK_TORQUER_STATE_TLM_MID,
       /* evs */ 96, 48 /* BSK_LINK_TORQUER_STATE_INF_EID */,
       "magnetorquer state",
+      /* id */ NULL, -1 },
+    /* name: pdu - power distribution (switch positions and currents, undervoltage cutoff, bus voltage) */
+    { "PDUSTATE", "BSK_LINK/PduState", BSK_LINK_PDU_STATE_TLM_MID,
+      /* evs */ 168, 50 /* BSK_LINK_PDU_STATE_INF_EID */,
+      "power distribution",
       /* id */ NULL, -1 },
 };
 

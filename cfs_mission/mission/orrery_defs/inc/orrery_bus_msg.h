@@ -29,6 +29,12 @@ typedef struct
 /* Magnetorquer slots in DipoleCommand, TorquerState and FCS HK (registry wire size). */
 #define ORRERY_MAX_TORQUERS CFE_MISSION_BSK_LINK_MAX_TORQUERS
 
+/* PDU switch slots in PduState and EPS housekeeping (registry wire size). */
+#define ORRERY_MAX_SWITCHES CFE_MISSION_BSK_LINK_MAX_SWITCHES
+
+/* Heater slots in THERMAL.Setpoints and THERMAL housekeeping. */
+#define ORRERY_MAX_HEATERS 4
+
 /* BSK_LINK/OnboardState: wheel, star tracker, CSS and magnetometer readings. */
 typedef struct
 {
@@ -455,6 +461,115 @@ typedef struct
     BskDipoleCmd_Payload_t    Payload;
 } BskDipoleCmdTlm_t;
 
+/* BSK_LINK/ThermalState: one temperature gauge's report. */
+typedef struct
+{
+    double SimTimeS; /* sim time [s]                   */
+    uint64 Frame;    /* sim frame counter              */
+    uint64 GaugeId;  /* 1-based gauge index            */
+    double TempC;    /* the gauge's report [deg C]     */
+} __attribute__((packed)) BskThermalState_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TelemetryHeader;
+    BskThermalState_Payload_t Payload;
+} BskThermalStateTlm_t;
+
+/* BSK_LINK/PduState: switch positions and currents, the undervoltage cutoff, bus voltage. */
+typedef struct
+{
+    double SimTimeS;
+    uint64 Frame;
+    uint64 SwitchCount;
+    uint64 OnMask;      /* bit n: switch n closed                       */
+    uint64 TrippedMask; /* bit n: opened by the undervoltage cutoff     */
+    uint64 FaultedMask; /* bit n: switch n carries an injected fault    */
+    uint64 Undervoltage;
+    uint64 CutoffTrips;
+    double BusVoltageV;
+    double SocFrac;
+    double NetPowerW;
+    double SwitchCurrentA[ORRERY_MAX_SWITCHES];
+    uint64 CommandsApplied;
+    uint64 CommandsRefused;
+} __attribute__((packed)) BskPduState_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TelemetryHeader;
+    BskPduState_Payload_t     Payload;
+} BskPduStateTlm_t;
+
+/* BSK_LINK/PduCommand: open or close one switch (eps -> bsk_link -> sim). */
+#define ORRERY_PDU_SOURCE_GROUND     1u
+#define ORRERY_PDU_SOURCE_SHED       2u
+#define ORRERY_PDU_SOURCE_RESTORE    3u
+#define ORRERY_PDU_SOURCE_THERMOSTAT 4u
+
+typedef struct
+{
+    double SimTimeS; /* sim time of the newest sensor frame eps had seen [s] */
+    uint64 Frame;    /* that frame                                           */
+    uint64 Switch;   /* 1-based slot                                         */
+    uint64 State;    /* 0 off, 1 on                                          */
+    uint64 Source;   /* ORRERY_PDU_SOURCE_*                                  */
+} __attribute__((packed)) BskPduCmd_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TelemetryHeader;
+    BskPduCmd_Payload_t       Payload;
+} BskPduCmdTlm_t;
+
+/* EPS_SWITCH: the ground's switch command. Action 0 off, 1 on, 2 arm an essential switch. */
+#define EPS_ACTION_OFF 0u
+#define EPS_ACTION_ON  1u
+#define EPS_ACTION_ARM 2u
+
+typedef struct
+{
+    uint8 Switch; /* 1-based slot */
+    uint8 Action;
+    uint8 Pad[6];
+} __attribute__((packed)) EpsSwitch_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_CommandHeader_t CommandHeader;
+    EpsSwitch_Payload_t     Payload;
+} EpsSwitchCmd_t;
+
+/* EPS_SWITCH_REQ: an onboard app asks eps to move a switch. */
+typedef struct
+{
+    uint8  Switch;    /* 1-based slot                            */
+    uint8  State;     /* 0 off, 1 on                             */
+    uint8  Requester; /* ORRERY_PDU_SOURCE_*                     */
+    uint8  Pad[5];
+    uint64 Frame;     /* sensor frame the request was decided on */
+} __attribute__((packed)) EpsSwitchReq_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_CommandHeader_t CommandHeader;
+    EpsSwitchReq_Payload_t  Payload;
+} EpsSwitchReqCmd_t;
+
+/* THERMAL_SET_CONTROL: put one heater under its thermostat (AUTO) or the ground (MANUAL). */
+typedef struct
+{
+    uint8 Heater;  /* 1-based slot          */
+    uint8 Control; /* 0 manual, 1 auto      */
+    uint8 Pad[6];
+} __attribute__((packed)) ThermalSetControl_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_CommandHeader_t     CommandHeader;
+    ThermalSetControl_Payload_t Payload;
+} ThermalSetControlCmd_t;
+
 /* Time-sync ground commands (bsk_link). In FOLLOW each sensor frame sets MET and TIME SET is refused;
  * in FREEZE the frame leaves the clock alone and TIME SET is accepted, forward only. */
 typedef struct
@@ -719,6 +834,12 @@ _Static_assert(sizeof(FcsSetPointing_Payload_t) == 56, "SetPointing payload drif
 _Static_assert(sizeof(BskPointingCmd_Payload_t) == 88, "PointingCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskGuidanceState_Payload_t) == 88, "GuidanceState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskDipoleCmd_Payload_t) == 72, "DipoleCommand payload drift vs bsk_link.xml");
+_Static_assert(sizeof(BskThermalState_Payload_t) == 32, "ThermalState payload drift vs bsk_link.xml");
+_Static_assert(sizeof(BskPduState_Payload_t) == 168, "PduState payload drift vs bsk_link.xml");
+_Static_assert(sizeof(BskPduCmd_Payload_t) == 40, "PduCommand payload drift vs bsk_link.xml");
+_Static_assert(sizeof(EpsSwitch_Payload_t) == 8, "EPS Switch payload drift vs eps.xml");
+_Static_assert(sizeof(EpsSwitchReq_Payload_t) == 16, "EPS SwitchReq payload drift vs eps.xml");
+_Static_assert(sizeof(ThermalSetControl_Payload_t) == 8, "THERMAL SetControl payload drift vs thermal.xml");
 _Static_assert(sizeof(BskCamStorage_Payload_t) == 96, "CamStorage payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskCamState_Payload_t) == 64, "CamState payload drift vs bsk_link.xml row");
 _Static_assert(sizeof(BskImageChunkHeader_t) == 24, "IMG chunk header drift vs sim framing");

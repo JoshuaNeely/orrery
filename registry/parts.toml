@@ -274,7 +274,7 @@ stream_slot = 9
 presence = "sim_power"
 provider = "power_state"
 eds_container = "BSK_LINK/PowerState"
-container_bytes = 56                   # Basilisk sign convention: loads negative, fields sum to battery net
+container_bytes = 64                   # Basilisk sign convention: loads negative, fields sum to battery net
 topic_offset = 220
 topic_name = "BSK_LINK_POWER_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_POWER_STATE_TLM"
@@ -426,3 +426,28 @@ subscribers = []
 
 [part.wire_sizes]
 BSK_LINK_MAX_TORQUERS = 6
+
+[[part]]
+name = "pdu"
+display = "power distribution (switch positions and currents, undervoltage cutoff, bus voltage)"
+implemented = true
+# No bskforge_type: present when the scenario declares [pdu.<vehicle>].
+zmq_topic = "PDUSTATE"
+stream_slot = 16
+presence = "sim_pdu"
+provider = "pdu_state"
+eds_container = "BSK_LINK/PduState"
+container_bytes = 168                  # SwitchCurrentA holds BSK_LINK_MAX_SWITCHES, SwitchCount filled
+topic_offset = 233
+topic_name = "BSK_LINK_PDU_STATE_TLM_TOPICID"
+mid_name = "BSK_LINK_PDU_STATE_TLM"
+evs_info = "BSK_LINK_PDU_STATE_INF_EID"
+evs_info_id = 50
+evs_label = "power distribution"
+consumer = "bsk_link"
+subscribers = ["eps", "thermal"]
+# No [part.declared]: switch positions are simulation state. tests/test_pdu.py checks
+# switching, the cutoff and the heaters against the battery and thermal modules.
+
+[part.wire_sizes]
+BSK_LINK_MAX_SWITCHES = 8
