@@ -231,10 +231,10 @@ def test_open_torquers_apply_no_dipole(world: fz.ForgeScenario) -> None:
 def test_unpowered_wheels_spin_down_without_a_kick(world: fz.ForgeScenario) -> None:
     """With the wheels switch open every wheel slows toward rest and none is kicked."""
     world.run_to(20.0)
-    before = np.abs(world.body.wheel_speeds)
+    before = np.abs(np.asarray(world.body.wheel_speeds))
     _command(world, "wheels", on=False)
     world.run_to(world.sim_time_s + 5.0)
-    after = np.abs(world.body.wheel_speeds)
+    after = np.abs(np.asarray(world.body.wheel_speeds))
     assert before.max() > 1.0, f"wheels barely turning before the switch: {before}"
     assert np.all(after <= before + 0.05), f"a wheel sped up: {before} -> {after}"
     assert after.max() < 0.1, f"wheels still turning after 5 s unpowered: {after}"
