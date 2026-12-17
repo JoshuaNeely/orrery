@@ -139,6 +139,8 @@ class RunRecord:
     clock: Clock = field(default_factory=Clock)
     #: Each spacecraft's instructor link mode, once one was set.
     links: dict[str, str] = field(default_factory=dict)
+    #: Whether COSMOS serves this run's targets (``sim.cosmos_ground.Readiness``).
+    cosmos: dict[str, Any] | None = None
 
     def to_json(self) -> dict[str, Any]:
         """Return the record as JSON-ready data."""
@@ -216,6 +218,11 @@ class RunContext:
         if self.record.builds.get(vehicle) != state:
             self.record.builds[vehicle] = state
             self._changed()
+
+    def ground(self, readiness: dict[str, Any]) -> None:
+        """Record how far COSMOS is prepared for this run."""
+        self.record.cosmos = readiness
+        self._changed()
 
     def phase(self, status: Status) -> None:
         """Advance the run to ``status`` unless it is already past it."""

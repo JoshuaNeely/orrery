@@ -106,8 +106,12 @@ def test_cosmos_is_absent_from_the_stack_document() -> None:
 
 @needs_compose
 def test_compose_itself_accepts_the_documents() -> None:
-    """Docker compose accepts compose.yml alone and with its GPU and development overlays."""
-    for files in (["compose.yml"], ["compose.yml", "compose.dev.yml", "compose.gpu.yml"]):
+    """Docker compose accepts compose.yml alone and with each of its overlays."""
+    for files in (
+        ["compose.yml"],
+        ["compose.yml", "compose.dev.yml", "compose.gpu.yml"],
+        ["compose.yml", "compose.dev.yml", "compose.cosmos.yml"],
+    ):
         args = [arg for f in files for arg in ("-f", f)]
         result = subprocess.run(
             ["docker", "compose", *args, "config", "--quiet"],

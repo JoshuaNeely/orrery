@@ -221,6 +221,10 @@ def cmd_status(client: Client, _args: argparse.Namespace) -> int:
         print(f"  clock: {_clock(active)}")
     for vehicle, mode in sorted((active.get("links") or {}).items()):
         print(f"  link {vehicle}: {mode}")
+    cosmos = active.get("cosmos") or {}
+    if cosmos:
+        detail = cosmos.get("plugin") or cosmos.get("detail") or ""
+        print(f"  cosmos: {cosmos.get('state')} {detail}".rstrip())
     return 0
 
 

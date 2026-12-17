@@ -1,0 +1,15 @@
+# Let control reach the COSMOS that scripts/cosmos_stack.sh starts. Its gateway listens
+# on the host's loopback only, so control joins COSMOS's network and uses the gateway
+# by name. Without this file control looks for COSMOS at host.docker.internal:2900.
+#   docker compose -f compose.yml -f compose.cosmos.yml up -d
+
+services:
+  control:
+    environment:
+      OPENC3_URL: http://openc3-traefik:2900
+    networks: [default, cosmos]
+
+networks:
+  cosmos:
+    name: cosmos_default
+    external: true

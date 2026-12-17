@@ -28,6 +28,8 @@ class Settings:
     link_host: str
     host: str
     port: int
+    #: COSMOS's HTTP API; empty skips preparing COSMOS for a run.
+    cosmos_url: str = ""
 
     @property
     def runs_dir(self) -> Path:
@@ -54,6 +56,7 @@ class Settings:
             link_host=os.environ.get("ORRERY_LINK_HOST", "link"),
             host=os.environ.get("ORRERY_CONTROL_HOST", "0.0.0.0"),
             port=int(os.environ.get("ORRERY_CONTROL_PORT", "8400")),
+            cosmos_url=os.environ.get("OPENC3_URL", "http://localhost:2900").rstrip("/"),
         )
 
     def ensure_dirs(self) -> None:
