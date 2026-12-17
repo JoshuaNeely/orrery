@@ -2,9 +2,9 @@
 
 The link emulator feeds it each cf_tcp segment it delivers to the ground. Metadata names a
 transaction's source file and size, file data fills it in at its offset (a retransmission
-writes the same bytes again), and the ground's Finished PDU decides whether it is kept. A
-kept file is written under the archive directory by the name of its source file, with
-``<n>-`` in front when an earlier transfer used that name.
+writes the same bytes again), and the ground's Finished PDU decides whether it is kept, unless
+bytes of the file never crossed the link. A kept file is written under the archive directory
+by the name of its source file, with ``<n>-`` in front when an earlier transfer used that name.
 """
 
 from __future__ import annotations
@@ -68,6 +68,20 @@ class Transfer:
     dest_name: str = ""
     size: int | None = None
     content: bytearray = field(default_factory=bytearray)
+    spans: list[tuple[int, int]] = field(default_factory=list)
+
+    def received(self) -> int:
+        """Distinct bytes of the file that crossed the link."""
+        total, reach = 0, 0
+        for start, end in sorted(self.spans):
+            if end > reach:
+                total += end - max(start, reach)
+                reach = end
+        return total
+
+    def complete(self) -> bool:
+        """Whether every byte the metadata announced crossed the link; True without metadata."""
+        return self.size is None or self.received() >= self.size
 
 
 class Archive:
@@ -95,6 +109,7 @@ class Archive:
             if len(transfer.content) < end:
                 transfer.content.extend(b"\0" * (end - len(transfer.content)))
             transfer.content[offset:end] = chunk
+            transfer.spans.append((offset, end))
         elif pdu.data[:1] == bytes([DIRECTIVE_METADATA]):
             width = 8 if pdu.large else 4
             transfer.size = int.from_bytes(pdu.data[2 : 2 + width], "big")
@@ -102,14 +117,17 @@ class Archive:
             transfer.dest_name, _ = _lv(pdu.data, at)
 
     def finished(self, segment: bytes, ok: bool) -> tuple[Transfer, Path | None] | None:
-        """Close the transaction a Finished PDU names; returns it and where it was kept."""
+        """Close the transaction a Finished PDU names; returns it and where it was kept.
+
+        A file the ground reports complete is kept only when all of it crossed the link.
+        """
         pdu = parse(segment)
         if pdu is None:
             return None
         transfer = self.transfers.pop((pdu.source, pdu.seq), None)
         if transfer is None:
             return None
-        if not ok or self.root is None or not transfer.source_name:
+        if not ok or not transfer.complete() or self.root is None or not transfer.source_name:
             return transfer, None
         if transfer.size is not None:
             del transfer.content[transfer.size :]

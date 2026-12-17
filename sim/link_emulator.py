@@ -809,6 +809,11 @@ class LinkEmulator:
             if closed is not None and closed[0].source_name:
                 transfer, kept = closed
                 named = f" {transfer.source_name} ({len(transfer.content)} B)"
+                if ok and not transfer.complete():
+                    result = (
+                        f"failed (reported complete, {transfer.received()} of "
+                        f"{transfer.size} B crossed the link)"
+                    )
                 if kept is not None:
                     named += f" kept as {kept.name}"
         self._log(

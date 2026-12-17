@@ -70,6 +70,20 @@ def test_the_archive_keeps_nothing_from_a_failed_transfer(tmp_path: Path) -> Non
     assert list(tmp_path.iterdir()) == []
 
 
+def test_a_file_reported_complete_with_bytes_missing_is_not_kept(tmp_path: Path) -> None:
+    """A Finished PDU cannot vouch for bytes that never crossed the link."""
+    archive = Archive(tmp_path)
+    archive.outbound(_metadata(6, 9, "/cf/products/c.img", "c.img"))
+    archive.outbound(_data(6, 0, b"abc"))
+    archive.outbound(_data(6, 0, b"abc"))
+    archive.outbound(_data(6, 6, b"ghi"))
+    closed = archive.finished(_pdu(False, 6, b"\x05\x00"), ok=True)
+    assert closed is not None and closed[1] is None
+    transfer = closed[0]
+    assert transfer.received() == 6 and not transfer.complete(), transfer.spans
+    assert list(tmp_path.iterdir()) == []
+
+
 def _tick_sch_hk(seconds: int, frames: int) -> bytes:
     """A TICK_SCH_HK_TLM packet at onboard time ``seconds`` reporting ``frames``."""
     msgid = next(m for m, p in catalogue()[0].items() if p.name == "TICK_SCH_HK_TLM")
