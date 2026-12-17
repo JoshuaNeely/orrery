@@ -4,9 +4,10 @@
 
 1. Telemetry is flowing: a fresh OBC_HK_TLM arrives.
 2. The transponder is locked to the uplink carrier (skipped with no transponder).
-3. The ground command count is resynced: GS_TCP_RESYNC sets the vehicle's count
-   from its own stamp, so commands lost out of contact no longer leave the two
-   counts apart. RESYNCS must move and REJECTED_TAGGED must stay put afterwards.
+3. The ground command count is resynced: the ground station numbers GS_TCP_RESYNC
+   like any command and the vehicle takes that count as its baseline, so commands
+   lost out of contact no longer leave the two counts apart. RESYNCS must move and
+   REJECTED_TAGGED must stay put afterwards.
 4. A NOOP round trip: OBC_CMD NOOP raises OBC_HK_TLM COMMAND_COUNTER.
 5. The limits review: every out-of-limits item of this target is listed.
 """

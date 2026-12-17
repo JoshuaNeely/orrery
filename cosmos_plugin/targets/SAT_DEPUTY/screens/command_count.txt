@@ -1,67 +1,24 @@
-# deputy - the ground command count, at a glance. Hand-written operator UI: screens
-# are not wire definitions; the generated-defs rule governs cmd/tlm.
+# deputy - the ground command count, as the spacecraft keeps it. Hand-written operator UI.
 #
-# ONE packet, and it is the spacecraft's own bookkeeping: GS_TCP_VCC_TLM comes from gs_tcp
-# at boot, on every re-baseline, on every SEND_VCC, and every 5 s whether anyone asks
-# or not. So this row is the vehicle's account of the ground, not the ground's account
-# of itself - which is the only reason anyone can discover that the two disagree.
+# GS_TCP_VCC_TLM comes from gs_tcp at boot, on every resync, on every SEND_VCC and every
+# 5 s. It is the spacecraft's account of the ground.
 #
-# Three readings an operator should trust without opening a log:
-#   VCC + 1 = STATION_NEXT, GCC_LOST = 0   the ground is in step: every frame the spacecraft
-#                                          read was the next one it was owed
-#   GCC_LOST climbing, GCC_STATION = 0     THIS ground fell out of its window - a retry
-#                                          after a refusal, a station restarted
-#                                          mid-pass, or another ground re-baselining the
-#                                          same vehicle. LAST_BAD_* names the frame.
-#   GCC_STATION climbing                   some writer is sending frames with NO count:
-#                                          "no count, no obey". The station's bill.
+# The ground station (the link service) numbers every command it sends this vehicle, from
+# COSMOS and from scripted uplinks alike: one count per vehicle. COSMOS sends commands
+# unnumbered. gs_tcp obeys a command only when its count is VCC + 1.
 #
-# THE CONTROL IS NOT THIS SCREEN (same owner design as link contact: the indicator
-# shows, an operator types the thing that re-baselines every writer on this window).
-# There are three candidate paths and they are NOT equally reachable - settled on the
-# live station, not reasoned, and re-graded every run:
+# A refusal means a numbered command was lost: sent while the uplink was closed (out of
+# contact, or an instructor outage), or the flight software restarted. Commands sent while
+# the uplink is closed still spend their count.
 #
-#   THE PATH THAT ANSWERS FROM HERE - send the spacecraft its re-baseline command:
-#       cmd("SAT_DEPUTY", "GS_TCP_RESYNC")
-#   The frame is exempt from the window rule BY MSGID: the tag it carries BECOMES the
-#   window, and the tag is the number this ground has already spent, so one command
-#   brings the vehicle to the station. The row answers RESYNCS +1, VCC = that number,
-#   STATION_NEXT = VCC + 1, and the NEXT command is obeyed (the spacecraft fires EID 20
-#   naming old and new). Measured: vcc 0 -> 6 with a station that had reached 6, then
-#   the following command accepted.
-#       WHAT IT COSTS, and say it out loud before sending: every count between the
-#       vehicle's VCC and the number this ground has reached is skipped - never obeyed,
-#       never recoverable. Read VCC above first. And it needs the wire: out of contact
-#       the spacecraft swallows uplink frames without a word, resync included.
+# THE CURE: resync, then send.
+#     cmd("SAT_DEPUTY", "GS_TCP_RESYNC")      from COSMOS or a procedure (contact_pass)
+#     python -m control resync deputy        from the instructor's terminal
+# The station numbers the resync like any command and the spacecraft takes that count as
+# its baseline; the next command is obeyed. It needs the uplink open.
 #
-#   THE PATH THAT FORFEITS NOTHING - step the GROUND to the SPACECRAFT, in a COSMOS script:
-#       protocol_cmd("GS_TCP2_INT", <index of the stamp protocol>, "GCC_SYNC", <VCC>)
-#   Syncing the stamp protocol changes no packet and skips no count: your next command
-#   simply carries VCC + 1, which is the one number the window will take. The script
-#   protocol is lib/gcc_stamp_protocol.py, the last WRITE protocol on GS_TCP2_INT. The
-#   JSON-RPC API refuses protocol_cmd outright ("Cannot call unauthorized methods"), so
-#   this is a Script Runner act - not a curl, not a widget, and NOT this screen.
-#
-#   THE THING THAT LOOKS LIKE A PATH AND ISN'T:
-#       interface_cmd("GS_TCP2_INT", "GCC_SYNC 4")   answers with a request id and moves
-#                                                   NOTHING (measured twice - as one
-#                                                   string and split into arguments -
-#                                                   and the station's next frame carried
-#                                                   its own old count and was refused)
-#       interface_cmd("GS_TCP2_INT", "GCC_STATUS")   likewise a request id, not a counter
-#   This station's own number lives in the interface's Details panel, where the stamp
-#   protocol reports counter and syncs.
-#
-# And the reading that outranks every reply the ground gets: the station answers
-# WRITTEN, never OBEYED. A frame the vehicle refused and a frame it obeyed look
-# IDENTICAL in the command reply - measured, a refusal came back reported as a success.
-# This row is the only result, which is the whole reason it is on a screen.
-#
-# THE LIMIT, stated where an operator will read it: the counter refuses a REPLAYED STREAM -
-# the same frame under the count it already carried. A deliberate re-send carries a
-# fresh count and IS obeyed, because deciding whether a maneuver runs twice belongs to
-# the sequence and its sequencing, not to the uplink. A refusal here is never proof that
-# an operator's intent was duplicated; it is proof that a byte stream was.
+# The command reply says WRITTEN, never OBEYED: a refused command and an obeyed one look
+# the same there. This row is the result.
 
 SCREEN AUTO AUTO 1.0
 
@@ -88,17 +45,11 @@ SCREEN AUTO AUTO 1.0
     END
   END
 
-  LABELLINE "IN STEP means VCC + 1 = STATION_NEXT; a refusal names its own frame on the right - the count it carried and the message it carried"
-  LABELLINE "\"Am I in step?\" is answered HERE, not by the station's memory: only the vehicle knows the frames it refused"
-  LABELLINE "GCC_LOST is the one that needs an operator: this ground is out of its window, and retrying walks further away - re-baseline instead"
-  LABELLINE "GCC_STATION is not an error in the sky: frames written with no count at all, refused by rule - that bill belongs to the ground"
-  LABELLINE "RESYNCS climbing with nobody at the wheel means a SECOND ground is on this vehicle - two writers, one number line"
-  LABELLINE "the row NEVER RECEIVED is the downlink being dark - not a count of zero, and not a dead gs_tcp"
-  LABELLINE "the counter stops a replayed byte stream, never a decision: a fresh command under a fresh count is obeyed, by design"
-  LABELLINE "the station answers WRITTEN, never OBEYED: a refused frame looks exactly like an accepted one in the reply - this row is the result"
-  LABELLINE "CURE, one command from the command sender: GS_TCP_RESYNC - its tag becomes the window, and the tag is the number this ground already reached"
-  LABELLINE "what GS_TCP_RESYNC COSTS: every count between VCC and your ground's number is skipped for good - read VCC above, and it needs the link open"
-  LABELLINE "the cure that skips nothing is a script act: protocol_cmd(\"GS_TCP2_INT\", <stamp protocol>, \"GCC_SYNC\", <VCC>) - the JSON-RPC API refuses protocol_cmd as unauthorized"
-  LABELLINE "NOT a path: interface_cmd(\"GS_TCP2_INT\", \"GCC_SYNC <n>\") answers with a request id and moves nothing; this station's counter is on the interface's Details"
+  LABELLINE "IN STEP means VCC + 1 = STATION_NEXT; a refusal names its own command on the right"
+  LABELLINE "GCC_LOST climbing: commands were lost out of contact or the flight software restarted - resync with GS_TCP_RESYNC"
+  LABELLINE "GCC_STATION climbing: frames arrived with no count, which the ground station never sends"
+  LABELLINE "the row NEVER RECEIVED is the downlink being dark - not a count of zero"
+  LABELLINE "the reply says WRITTEN, never OBEYED: a refused command looks like an accepted one there - this row is the result"
+  LABELLINE "CURE: GS_TCP_RESYNC (or python -m control resync) - the station's next count becomes the baseline; it needs the uplink open"
 
 END

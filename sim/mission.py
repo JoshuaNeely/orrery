@@ -6,8 +6,8 @@ they disturb the spacecraft: read-only first, the reboot last.
     boot identity        FSW boots, the simulation publishes, housekeeping answers
     attitude control     torque appears only after the controller is enabled, with
                          the expected gain
-    command check         a numbered command is accepted; unnumbered, replayed and
-                         skipped numbers are rejected
+    command check        two ground clients share the station's command count; a
+                         resync re-baselines it
     commanded imaging    a snapshot command is counted and a frame is recorded
     store inventory      the store manifest agrees with the frame counters
     file downlink        a requested file arrives byte-identical
@@ -45,7 +45,7 @@ if str(REPO) not in sys.path:
 from codegen.eds2cosmos import build_eds  # noqa: E402
 from codegen.eds_model import Leaf  # noqa: E402
 from control.cli import Client, CliError  # noqa: E402
-from sim import gcc_link, mission_stages  # noqa: E402
+from sim import mission_stages  # noqa: E402
 from sim.cam_probe import set_config as cam_set_config  # noqa: E402
 from sim.cam_probe import snap as cam_snap  # noqa: E402
 from sim.command_count import FCS_ENABLE_FC, FCS_NOOP_FC, FcsCounters  # noqa: E402
@@ -98,7 +98,7 @@ class Mission:
     # --- ground session, telemetry, FSW console
     # ----------------
     def session(self) -> GroundClient:
-        """Open a new ground session; it resyncs the command counter on connect."""
+        """Open a new ground session; it resyncs the command count on connect."""
         if self.client is not None:
             self.client.close()
         self.client = GroundClient(
@@ -467,7 +467,7 @@ def f_boot_identity(m: Mission) -> None:
 
 
 def f_command_check(m: Mission) -> None:
-    """Check the next command number is accepted; unnumbered, replayed, skipped ones are refused."""
+    """Check two ground clients share the station's command count and a resync re-baselines it."""
     m.session()
     m.ask_vcc()
     m.watch_telemetry(4)
@@ -480,60 +480,32 @@ def f_command_check(m: Mission) -> None:
             "without a baseline row nothing here can be graded",
         )
         return
-    # One accepted command, so the rejections below are not a blanket refusal.
-    m.send(build_cmd(m.pkts["FCS_CMD"].msgid, FCS_ENABLE_FC))
-    m.watch_telemetry(4)
+    other = GroundClient(tlm_port=5050, cmd_port=5051)
+    try:
+        for _ in range(3):
+            m.send(build_cmd(m.pkts["FCS_CMD"].msgid, FCS_NOOP_FC))
+            other.send_packet(build_cmd(m.pkts["FCS_CMD"].msgid, FCS_NOOP_FC))
+        m.watch_telemetry(4)
+        other.resync(m.pkts["GS_TCP_RESYNC"].msgid)
+        m.send(build_cmd(m.pkts["FCS_CMD"].msgid, FCS_ENABLE_FC))
+        m.watch_telemetry(4)
+    finally:
+        other.close()
     m.ask_vcc()
     m.watch_telemetry(4)
-    enabled = m.vcc_row()
-
-    # Rejections: no number, a replayed number, a skipped number.
-    m.ground.send_unstamped(build_cmd(m.pkts["FCS_CMD"].msgid, FCS_NOOP_FC))
-    m.watch_telemetry(4)
-    m.ask_vcc()
-    m.watch_telemetry(4)
-    after_bare = m.vcc_row()
-
-    frame = build_cmd(m.pkts["FCS_CMD"].msgid, FCS_NOOP_FC)
-    stamped_at = m.ground.gcc
-    m.ground.send_packet(frame)
-    m.watch_telemetry(3)
-    m.ground.send_replay(frame, stamped_at)  # same bytes, same number
-    m.watch_telemetry(4)
-    m.ask_vcc()
-    m.watch_telemetry(4)
-    after_replay = m.vcc_row()
-
-    gap_target = m.ground.gcc + 2  # skip one number
-    m.ground.cmd.sendall(gcc_link.stamp(gap_target) + frame)
-    m.ground.gcc = gap_target
-    m.watch_telemetry(4)
-    m.ask_vcc()
-    m.watch_telemetry(4)
-    after_gap = m.vcc_row()
-
-    m.ground.resync(m.pkts["GS_TCP_RESYNC"].msgid)
-    m.watch_telemetry(4)
-    m.ask_vcc()
-    m.watch_telemetry(4)
-    after_resync = m.vcc_row()
-    obeyed = after_resync["Accepted"] > base["Accepted"]
-
-    bare_ok = after_bare["RejectedBare"] >= base["RejectedBare"] + 1
-    tag_ok = after_gap["RejectedTagged"] >= after_replay["RejectedTagged"] + 1
-    replay_ok = after_replay["RejectedTagged"] >= after_bare["RejectedTagged"] + 1
-    resync_ok = after_resync["Resyncs"] >= base["Resyncs"] + 1
-    ok = bare_ok and replay_ok and tag_ok and resync_ok and obeyed
-    # A check that rejected everything would otherwise pass.
-    ok = ok and enabled["Accepted"] > base["Accepted"]
+    after = m.vcc_row()
+    accepted = after["Accepted"] - base["Accepted"]
+    refused = after["RejectedTagged"] - base["RejectedTagged"]
+    resynced = after["Resyncs"] == base["Resyncs"] + 1
+    # Six NOOPs, the ENABLE and the SEND_VCC request.
+    ok = refused == 0 and accepted >= 8 and resynced
     m.record(
         "command check",
         ok,
-        f"accepted {base['Accepted']}->{after_resync['Accepted']}, bare refused "
-        f"{base['RejectedBare']}->{after_bare['RejectedBare']}, tagged refused "
-        f"{after_bare['RejectedTagged']}->{after_gap['RejectedTagged']}, resyncs "
-        f"{base['Resyncs']}->{after_resync['Resyncs']}, obeyed-after-resync={obeyed}",
-        "" if ok else f"bare={bare_ok} replay={replay_ok} gap={tag_ok} resync={resync_ok}",
+        f"accepted {base['Accepted']}->{after['Accepted']}, refused "
+        f"{base['RejectedTagged']}->{after['RejectedTagged']}, resyncs "
+        f"{base['Resyncs']}->{after['Resyncs']}",
+        "" if ok else f"accepted +{accepted} refused +{refused} resynced={resynced}",
     )
 
 

@@ -129,7 +129,13 @@ which publishes no ports. It reads the world's access result
 from the truth channel (`tcp://world:5590+20n`) once per tick and publishes its own
 state (`5592+20n`), which the truth gateway relays as `LINK_STATE_TLM`. A frame is
 judged when it is complete, by the state of the newest tick the emulator has read;
-out of contact it is dropped, never queued. CFDP PDUs cross the same way, so a file
+out of contact it is dropped, never queued. The emulator is the ground station: it puts
+the vehicle's ground command count on every command it sends, whichever ground client
+wrote it, so COSMOS, procedures and scenario uplinks share one count per vehicle. Ground
+clients send commands unnumbered. A command dropped out of contact still spends its count,
+so the spacecraft refuses the next one until the ground resyncs: `GS_TCP_RESYNC` from any
+client, or `python -m control resync <vehicle>` (a `resync` inject or `[[events]]` action),
+which has the station send `GS_TCP_RESYNC` itself at the next tick. CFDP PDUs cross the same way, so a file
 transfer stalls during an outage and CF's own retransmission finishes it afterwards. `python -m control contact <vehicle>
 <mode>` sets the link mode (`enforce`, `force-link`, `outage`, `uplink-loss`,
 `downlink-loss`) in the world, which sends each emulator a `LINK_ORDER` (mode,

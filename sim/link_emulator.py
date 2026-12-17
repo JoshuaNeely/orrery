@@ -3,8 +3,11 @@
 Listens on the vehicle's ground ports (downlink 5050+2N, uplink 5051+2N, CFDP 5060 or
 5300+N), dials gs_tcp's and cf_tcp's radio ports on the flight computer, and passes whole
 CCSDS frames and CFDP PDUs only while their direction is open. A closed direction drops
-them; nothing is queued. Each Finished PDU that passes is logged with its transaction, so
-the flight record shows which file transfers completed. The world's access result arrives
+them; nothing is queued. The emulator is the ground station: it numbers every uplink frame
+with the vehicle's ground command count (``sim/gcc_link.py``), whichever client sent it,
+and sends ``GS_TCP_RESYNC`` under the next count when the world orders a resync. Each
+Finished PDU that passes is logged with its transaction, so the flight record shows which
+file transfers completed. The world's access result arrives
 once per tick on the truth channel, after the world's link order: the instructor's link
 mode and whether the run is paused. Frames between two ticks take the state of the earlier
 one. While the run is paused, ground bytes wait unread in their sockets and pass in order on
@@ -29,6 +32,7 @@ from dataclasses import dataclass, field
 
 import zmq
 
+from sim import gcc_link
 from sim.fleet import Ports, ports
 
 #: Instructor modes, in ``BSK_LINK/LinkState`` ``Mode`` order.
@@ -37,8 +41,8 @@ TOPIC_TRUTH_CONTACT = b"TRUTH_CONTACT"
 TOPIC_TRUTH_LINK = b"TRUTH_LINK"
 #: The world's order to a link emulator, every tick and on pause and resume.
 TOPIC_LINK_ORDER = b"LINK_ORDER"
-#: ``LINK_ORDER``: mode index in ``MODES``, then 1 while the run is paused.
-LINK_ORDER_FMT = "<QQ"
+#: ``LINK_ORDER``: mode index in ``MODES``, 1 while the run is paused, resyncs ordered so far.
+LINK_ORDER_FMT = "<QQQ"
 #: ``BSK_LINK/ContactState``, as the world packs it.
 CONTACT_FMT = "<dQQddddddQ"
 #: ``BSK_LINK/LinkState`` field order.
@@ -96,17 +100,26 @@ def link_open(mode: str, access_seen: bool, in_contact: bool) -> tuple[bool, boo
     return channel and mode != "uplink-loss", channel and mode != "downlink-loss"
 
 
-def pack_link_order(mode: str, held: bool) -> bytes:
+def pack_link_order(mode: str, held: bool, resyncs: int = 0) -> bytes:
     """Encode the world's ``LINK_ORDER`` for one spacecraft."""
-    return struct.pack(LINK_ORDER_FMT, MODES.index(mode), int(held))
+    return struct.pack(LINK_ORDER_FMT, MODES.index(mode), int(held), resyncs)
 
 
-def read_link_order(payload: bytes) -> tuple[str, bool] | None:
-    """Return (mode, held) from a ``LINK_ORDER``, or None when it is malformed."""
+def read_link_order(payload: bytes) -> tuple[str, bool, int] | None:
+    """Return (mode, held, resyncs) from a ``LINK_ORDER``, or None when it is malformed."""
     if len(payload) != struct.calcsize(LINK_ORDER_FMT):
         return None
-    index, held = struct.unpack(LINK_ORDER_FMT, payload)
-    return (MODES[index] if index < len(MODES) else "enforce", bool(held))
+    index, held, resyncs = struct.unpack(LINK_ORDER_FMT, payload)
+    return (MODES[index] if index < len(MODES) else "enforce", bool(held), int(resyncs))
+
+
+def resync_msgid() -> int:
+    """Return the ``GS_TCP_RESYNC`` message id from the mission EDS."""
+    from codegen.eds2cosmos import build_eds
+    from sim.ground_probe import CFS, MISSION_DEFS
+
+    packets = build_eds(CFS, MISSION_DEFS).packets()
+    return next(p.msgid for p in packets if p.name == "GS_TCP_RESYNC")
 
 
 def pack_link_state(
@@ -213,8 +226,13 @@ class LinkEmulator:
         world_host: str,
         radio_host: str,
         bind_host: str = "0.0.0.0",
+        resync_msgid: int | None = None,
     ) -> None:
-        """Bind the ground ports and the state PUB, and connect to the world's truth PUB."""
+        """Bind the ground ports and the state PUB, and connect to the world's truth PUB.
+
+        ``resync_msgid`` is ``GS_TCP_RESYNC``'s message id; None reads it from the EDS on
+        the first resync.
+        """
         self.name = name
         self.block = block
         self.radio_host = radio_host
@@ -227,6 +245,10 @@ class LinkEmulator:
         self.rows_seen = 0
         self.up = Direction("uplink")
         self.down = Direction("downlink")
+        # The ground command count of the last frame this station numbered.
+        self.gcc = 0
+        self.resyncs = 0
+        self._resync_msgid = resync_msgid
         self._stopping = False
         self._context = zmq.Context.instance()
         self._sub = self._context.socket(zmq.SUB)
@@ -283,7 +305,7 @@ class LinkEmulator:
         if order is None:
             self._log(f"refusing a link order of {len(payload)} B")
             return
-        mode, held = order
+        mode, held, resyncs = order
         if mode != self.mode:
             self._log(f"mode {self.mode} -> {mode} after sim {self.result_sim_time_s:.1f} s")
             self.mode = mode
@@ -295,6 +317,9 @@ class LinkEmulator:
                 else "run resumed: held ground bytes pass in order"
             )
         self._update()
+        while self.resyncs < resyncs:
+            self.resyncs += 1
+            self.resync()
 
     def note_access(self, payload: bytes) -> None:
         """Take one tick's access row and update both directions."""
@@ -365,6 +390,34 @@ class LinkEmulator:
                 self.note_access(payload)
 
     # ---- frames ----------------------------------------------------------------------
+
+    def uplink(self, frame: bytes) -> int:
+        """Number one ground command frame with the next count and send it; return the count.
+
+        A frame the closed uplink drops still spends its count, as a transmission lost in
+        space does, so the spacecraft refuses the next one until the ground resyncs.
+        """
+        self.gcc = (self.gcc + 1) & gcc_link.MAX_COUNTER
+        stamped = gcc_link.stamp(self.gcc) + frame
+        if not self.pass_frame(self.up, stamped):
+            return self.gcc
+        if self.radio_up is None:
+            self._log(f"uplink count {self.gcc} passed but gs_tcp is not connected: lost")
+        else:
+            self.radio_up.out += stamped
+        return self.gcc
+
+    def resync(self) -> None:
+        """Send ``GS_TCP_RESYNC`` under the next count, so it becomes the spacecraft's baseline."""
+        from sim.ground_probe import build_cmd
+
+        if self._resync_msgid is None:
+            self._resync_msgid = resync_msgid()
+        count = self.uplink(build_cmd(self._resync_msgid, 0))
+        self._log(
+            f"resync {self.resyncs}: GS_TCP_RESYNC sent with count {count} "
+            f"at sim {self.result_sim_time_s:.1f} s"
+        )
 
     def pass_frame(self, direction: Direction, frame: bytes, cfdp: bool = False) -> bool:
         """Count one whole frame or CFDP segment and return whether it passes."""
@@ -473,12 +526,13 @@ class LinkEmulator:
             self._close(self.ground_up, fd, "uplink", "peer closed")
             return
         for frame in peer.reader.feed(data):
-            if not self.pass_frame(self.up, frame):
+            if gcc_link.tagged(frame):
+                self._log(
+                    f"ground client sent its own command count {gcc_link.read(frame)}: "
+                    "the station numbers commands, frame dropped"
+                )
                 continue
-            if self.radio_up is None:
-                self._log("uplink frame passed but gs_tcp is not connected: lost")
-                continue
-            self.radio_up.out += frame
+            self.uplink(frame)
 
     def _read_ground_down(self, fd: int) -> None:
         """Discard bytes a ground client writes on the downlink port."""
@@ -707,7 +761,8 @@ class LinkEmulator:
                 up_pass, up_drop, down_pass, down_drop = self.counts
                 self._log(
                     f"uplink passed={up_pass} dropped={up_drop}, downlink passed={down_pass} "
-                    f"dropped={down_drop} (sim {self.result_sim_time_s:.1f} s, mode {self.mode})"
+                    f"dropped={down_drop}, command count {self.gcc} "
+                    f"(sim {self.result_sim_time_s:.1f} s, mode {self.mode})"
                 )
 
     def run(self) -> None:
@@ -721,7 +776,7 @@ class LinkEmulator:
         up_pass, up_drop, down_pass, down_drop = self.counts
         self._log(
             f"link emulator down: uplink passed={up_pass} dropped={up_drop}, "
-            f"downlink passed={down_pass} dropped={down_drop}"
+            f"downlink passed={down_pass} dropped={down_drop}, command count {self.gcc}"
         )
         for pool in (self.ground_down, self.ground_up):
             for peer in pool.values():

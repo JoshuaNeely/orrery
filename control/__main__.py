@@ -3,7 +3,7 @@
     python -m control serve                       the service (in its container)
     python -m control run pair_ops                fly a scenario to its end, print the result
     python -m control up pair_ops                 fly it and return once it is flying
-    python -m control wait | down | status | plan | build | flights | contact | reset
+    python -m control wait | down | status | plan | build | flights | contact | resync | reset
     python -m control inject chief rw1 fail       a fault at the active run's next tick
     python -m control clear | note | components | timeline
 

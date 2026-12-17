@@ -329,6 +329,11 @@ def cmd_clear(client: Client, args: argparse.Namespace) -> int:
     return _inject(client, "clear", command)
 
 
+def cmd_resync(client: Client, args: argparse.Namespace) -> int:
+    """Resync a spacecraft's ground command count at its ground station, from the next tick."""
+    return _inject(client, "resync", {"kind": "resync", "vehicle": args.vehicle})
+
+
 def cmd_note(client: Client, args: argparse.Namespace) -> int:
     """Put an instructor note on the active run's timeline."""
     return _inject(client, "note", {"kind": "note", "text": " ".join(args.text)})
@@ -482,6 +487,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("state", choices=LINK_MODES)
     p.add_argument("note", nargs="?", default="")
     p.set_defaults(func=cmd_contact)
+    p = sub.add_parser("resync", help=cmd_resync.__doc__)
+    p.add_argument("vehicle", help="a spacecraft name, or 'all'")
+    p.set_defaults(func=cmd_resync)
     return ap
 
 

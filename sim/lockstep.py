@@ -343,6 +343,8 @@ class LockstepDriver:
         self.control: RunControl | None = None
         # Each channel's instructor link mode, sent to its link emulator with the pause.
         self.link_modes = ["enforce"] * len(channels)
+        # Each channel's ground command count resyncs ordered so far, sent with the link mode.
+        self.link_resyncs = [0] * len(channels)
 
         self.frame = 0  # shared by every channel
         self._link_ready = False  # first-subscriber wait done
@@ -512,13 +514,20 @@ class LockstepDriver:
         self.link_modes[index] = mode
         self.publish_link_orders()
 
+    def request_resync(self, index: int) -> int:
+        """Order one channel's link emulator to resync the command count; return the order."""
+        self.link_resyncs[index] += 1
+        self.publish_link_orders()
+        return self.link_resyncs[index]
+
+    def _link_order(self, index: int) -> bytes:
+        return pack_link_order(self.link_modes[index], self.paused, self.link_resyncs[index])
+
     def publish_link_orders(self) -> None:
         """Send every channel's link emulator its link mode and whether the run is paused."""
         for index, ch in enumerate(self.channels):
             if ch.sockets:
-                ch.sockets["truth"].send_multipart(
-                    [TOPIC_LINK_ORDER, pack_link_order(self.link_modes[index], self.paused)]
-                )
+                ch.sockets["truth"].send_multipart([TOPIC_LINK_ORDER, self._link_order(index)])
 
     def _cmd_pace(self, command: dict[str, Any]) -> dict[str, Any]:
         raw = command.get("pace")
@@ -726,12 +735,7 @@ class LockstepDriver:
                 ch.sockets["sensor"].send_multipart([TOPIC_SENSOR, sensor_bytes])
                 ch.sockets["truth"].send_multipart([TOPIC_TRUTH, ch.truth_provider()])
                 # The link order goes ahead of the access row it applies to.
-                ch.sockets["truth"].send_multipart(
-                    [
-                        TOPIC_LINK_ORDER,
-                        pack_link_order(self.link_modes[index], self.paused),
-                    ]
-                )
+                ch.sockets["truth"].send_multipart([TOPIC_LINK_ORDER, self._link_order(index)])
                 if ch.truth_contact_provider is not None:
                     ch.sockets["truth"].send_multipart(
                         [TOPIC_TRUTH_CONTACT, ch.truth_contact_provider()]

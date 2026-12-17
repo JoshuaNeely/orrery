@@ -27,8 +27,8 @@ Interfaces (`plugin.txt`):
   `openc3/interfaces/tcpip_client_interface.py` with write port **5051**
   (commands) and read port **5050** (telemetry), framed by the stock
   `length_protocol.py` from the CCSDS length field (bit 32, 16 bits big-endian,
-  total = field + 7), then `lib/gcc_stamp_protocol.py`, which prefixes the ground
-  command count the spacecraft requires. The Python constructor takes
+  total = field + 7). Commands go out unnumbered: the link service numbers them
+  with the vehicle's ground command count. The Python constructor takes
   `(hostname, write_port, read_port, write_timeout, read_timeout, ...)`, not the
   Ruby order; an extra positional argument lands on `protocol_type` and the
   interface crash-loops.

@@ -88,6 +88,20 @@ class LinkAction(_Strict):
     note: str = ""
 
 
+class ResyncAction(_Strict):
+    """Resync the ground command count at the ground station: ``kind = "resync"``.
+
+    The station sends ``GS_TCP_RESYNC`` under its next count, which the spacecraft takes as
+    its new baseline.
+
+    Attributes:
+        vehicle: Spacecraft name, or ``all``.
+    """
+
+    kind: Literal["resync"] = "resync"
+    vehicle: str = "all"
+
+
 class NoteAction(_Strict):
     """Put a note for the instructor on the timeline: ``kind = "note"``.
 
@@ -154,6 +168,7 @@ EventAction = Annotated[
     FaultAction
     | ClearAction
     | LinkAction
+    | ResyncAction
     | NoteAction
     | UplinkAction
     | PointingAction

@@ -6019,6 +6019,27 @@
       "type": "object",
       "x-summary": "Send ``FCS_SET_POINTING`` for a mode by name: ``kind = \"pointing\"``."
     },
+    "ResyncAction": {
+      "additionalProperties": false,
+      "description": "Resync the ground command count at the ground station: ``kind = \"resync\"``.\n\nThe station sends ``GS_TCP_RESYNC`` under its next count, which the spacecraft takes as\nits new baseline.\n\nAttributes:\n    vehicle: Spacecraft name, or ``all``.",
+      "properties": {
+        "kind": {
+          "const": "resync",
+          "default": "resync",
+          "title": "Kind",
+          "type": "string"
+        },
+        "vehicle": {
+          "default": "all",
+          "title": "Vehicle",
+          "type": "string",
+          "x-doc": "Spacecraft name, or ``all``."
+        }
+      },
+      "title": "ResyncAction",
+      "type": "object",
+      "x-summary": "Resync the ground command count at the ground station: ``kind = \"resync\"``."
+    },
     "ScenarioEvent": {
       "additionalProperties": false,
       "description": "One ``[[events]]`` entry: when it fires and what it does.\n\nAttributes:\n    id: Name an objective uses to refer to this event.\n    at: Simulated seconds from the start of the run.\n    when: Condition that fires it instead of a time.\n    action: The run-control command it applies.",
@@ -6073,6 +6094,7 @@
               "pace": "#/$defs/PaceAction",
               "pause": "#/$defs/PauseAction",
               "pointing": "#/$defs/PointingAction",
+              "resync": "#/$defs/ResyncAction",
               "uplink": "#/$defs/UplinkAction"
             },
             "propertyName": "kind"
@@ -6086,6 +6108,9 @@
             },
             {
               "$ref": "#/$defs/LinkAction"
+            },
+            {
+              "$ref": "#/$defs/ResyncAction"
             },
             {
               "$ref": "#/$defs/NoteAction"

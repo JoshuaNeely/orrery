@@ -73,7 +73,18 @@ FAIL_FRICTION_NM = 0.02
 
 _APP = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
 #: Command kinds a scenario ``[[events]]`` action or an instructor may send.
-KINDS = ("fault", "clear", "link", "note", "uplink", "pointing", "pause", "resume", "pace")
+KINDS = (
+    "fault",
+    "clear",
+    "link",
+    "resync",
+    "note",
+    "uplink",
+    "pointing",
+    "pause",
+    "resume",
+    "pace",
+)
 
 
 @dataclass(frozen=True)
@@ -272,6 +283,11 @@ def check_link(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
     return {"kind": "link", "vehicle": vehicle, "mode": mode, "note": note}
 
 
+def check_resync(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
+    """Return a ``resync`` command (the station resyncs the command count) in canonical form."""
+    return {"kind": "resync", "vehicle": _vehicle(command, found, allow_all=True)}
+
+
 def check_note(command: Mapping[str, Any]) -> dict[str, Any]:
     """Return a ``note`` command in canonical form."""
     text = command.get("text")
@@ -334,6 +350,8 @@ def check_command(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any
         return check_clear(command, found)
     if kind == "link":
         return check_link(command, found)
+    if kind == "resync":
+        return check_resync(command, found)
     if kind == "note":
         return check_note(command)
     if kind == "uplink":

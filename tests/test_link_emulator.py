@@ -34,6 +34,8 @@ from sim.link_emulator import (
 )
 
 FreePorts = Callable[[int], list[int]]
+#: GS_TCP_RESYNC's message id in the mission EDS.
+RESYNC = 0x18DC
 
 
 def _tlm(msgid: int, body: bytes) -> bytes:
@@ -66,10 +68,10 @@ def test_each_mode_opens_the_directions_it_names() -> None:
 
 
 def test_a_link_order_round_trips_and_refuses_a_bad_length() -> None:
-    """The world's order carries the mode and the pause; an unknown mode reads as enforce."""
-    assert read_link_order(pack_link_order("outage", True)) == ("outage", True)
-    assert read_link_order(pack_link_order("enforce", False)) == ("enforce", False)
-    assert read_link_order(struct.pack("<QQ", 99, 0)) == ("enforce", False)
+    """The world's order carries the mode, the pause and the resyncs; unknown modes enforce."""
+    assert read_link_order(pack_link_order("outage", True)) == ("outage", True, 0)
+    assert read_link_order(pack_link_order("enforce", False, 3)) == ("enforce", False, 3)
+    assert read_link_order(struct.pack("<QQQ", 99, 0, 0)) == ("enforce", False, 0)
     assert read_link_order(b"\x00" * 3) is None
 
 
@@ -137,8 +139,10 @@ class _Bench:
         self.radio_cfdp = socket.create_server(("127.0.0.1", radio_cfdp))
         self.mode = "enforce"
         self.emulator = LinkEmulator(
-            "chief", block, "127.0.0.1", "127.0.0.1", bind_host="127.0.0.1"
+            "chief", block, "127.0.0.1", "127.0.0.1", bind_host="127.0.0.1", resync_msgid=RESYNC
         )
+        self.resyncs = 0
+        self.up = up
         self.state = self.context.socket(zmq.SUB)
         self.state.connect(f"tcp://127.0.0.1:{state}")
         self.state.setsockopt(zmq.SUBSCRIBE, TOPIC_TRUTH_LINK)
@@ -164,7 +168,9 @@ class _Bench:
         """Publish one tick's link order and access row, as the world does, and wait for both."""
         self.t += 1.0
         before = self.emulator.rows_seen
-        self.world.send_multipart([TOPIC_LINK_ORDER, pack_link_order(self.mode, False)])
+        self.world.send_multipart(
+            [TOPIC_LINK_ORDER, pack_link_order(self.mode, False, self.resyncs)]
+        )
         self.world.send_multipart([TOPIC_TRUTH_CONTACT, _access(self.t, dark_code)])
         deadline = time.monotonic() + 5
         while self.emulator.rows_seen == before and time.monotonic() < deadline:
@@ -177,7 +183,9 @@ class _Bench:
 
     def hold(self, held: bool) -> None:
         """Send the order a pause or resume sends between ticks, and wait for it to apply."""
-        self.world.send_multipart([TOPIC_LINK_ORDER, pack_link_order(self.mode, held)])
+        self.world.send_multipart(
+            [TOPIC_LINK_ORDER, pack_link_order(self.mode, held, self.resyncs)]
+        )
         deadline = time.monotonic() + 5
         while self.emulator.held != held and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -244,10 +252,10 @@ def bench(tmp_path: Path, free_ports: FreePorts) -> Iterator[_Bench]:
 
 def test_frames_pass_in_contact_and_drop_out_of_contact(bench: _Bench) -> None:
     """In contact both directions pass whole frames; out of contact both drop them, unqueued."""
-    command = gcc_link.stamp(1) + build_cmd(0x1882, 0)
+    command = build_cmd(0x1882, 0)
     packet = _tlm(0x0801, b"h" * 32)
     bench.tick(0)
-    assert bench.uplink(command) == command
+    assert bench.uplink(command) == gcc_link.stamp(1) + command
     assert bench.downlink(packet) == packet
     bench.tick(1)
     assert bench.uplink(command) == b""
@@ -259,14 +267,14 @@ def test_frames_pass_in_contact_and_drop_out_of_contact(bench: _Bench) -> None:
 
 def test_instructor_modes_apply_at_the_next_tick(bench: _Bench) -> None:
     """Force-link opens a dark link, outage closes a lit one, one-way losses close one side."""
-    command = gcc_link.stamp(1) + build_cmd(0x1882, 0)
+    command = build_cmd(0x1882, 0)
     packet = _tlm(0x0801, b"h" * 32)
     bench.tick(1)
     bench.set_mode("force-link")
     assert bench.downlink(packet) == b"", "the mode applied before a tick"
     bench.tick(1)
     assert bench.downlink(packet) == packet
-    assert bench.uplink(command) == command
+    assert bench.uplink(command) == gcc_link.stamp(1) + command
     bench.set_mode("outage")
     bench.tick(0)
     assert bench.downlink(packet) == b""
@@ -277,14 +285,14 @@ def test_instructor_modes_apply_at_the_next_tick(bench: _Bench) -> None:
     assert bench.downlink(packet) == packet
     bench.set_mode("downlink-loss")
     bench.tick(0)
-    assert bench.uplink(command) == command
+    assert bench.uplink(command) == gcc_link.stamp(4) + command, "dropped commands spend counts"
     assert bench.downlink(packet) == b""
 
 
 def test_a_paused_run_holds_ground_commands_and_delivers_them_in_order(bench: _Bench) -> None:
     """While paused, uplink and CFDP from the ground wait; on resume they pass in order."""
-    first = gcc_link.stamp(1) + build_cmd(0x1882, 0)
-    second = gcc_link.stamp(2) + build_cmd(0x1882, 1)
+    first = build_cmd(0x1882, 0)
+    second = build_cmd(0x1882, 1)
     ack = _segment(b"\x05" * 12)
     packet = _tlm(0x0801, b"h" * 32)
     bench.tick(0)
@@ -294,9 +302,42 @@ def test_a_paused_run_holds_ground_commands_and_delivers_them_in_order(bench: _B
     assert bench.cfdp_up(ack) == b"", "a PDU crossed while the run was paused"
     assert bench.downlink(packet) == packet, "telemetry the spacecraft sent was not passed"
     bench.hold(False)
-    assert _read(bench.gs_up) == first + second
+    assert _read(bench.gs_up) == gcc_link.stamp(1) + first + gcc_link.stamp(2) + second
     assert _read(bench.cf_tcp) == ack
     assert bench.emulator.counts[:2] == (3, 0)
+
+
+def test_every_ground_client_shares_the_station_count(bench: _Bench) -> None:
+    """Two clients' commands carry one count sequence, as COSMOS and scripted uplinks do."""
+    other = socket.create_connection(("127.0.0.1", bench.up), timeout=5)
+    try:
+        bench.tick(0)
+        command = build_cmd(0x1882, 0)
+        assert bench.uplink(command) == gcc_link.stamp(1) + command
+        other.sendall(command)
+        assert _read(bench.gs_up) == gcc_link.stamp(2) + command
+        assert bench.uplink(command) == gcc_link.stamp(3) + command
+    finally:
+        other.close()
+
+
+def test_a_client_count_is_refused_and_spends_nothing(bench: _Bench) -> None:
+    """A frame that arrives already numbered is dropped; the station's count does not move."""
+    bench.tick(0)
+    assert bench.uplink(gcc_link.stamp(9) + build_cmd(0x1882, 0)) == b""
+    assert bench.uplink(build_cmd(0x1882, 0)) == gcc_link.stamp(1) + build_cmd(0x1882, 0)
+
+
+def test_a_resync_order_sends_gs_tcp_resync_under_the_next_count(bench: _Bench) -> None:
+    """Each resync the world orders sends one GS_TCP_RESYNC with the station's next count."""
+    bench.tick(0)
+    bench.uplink(build_cmd(0x1882, 0))
+    bench.resyncs = 1
+    bench.tick(0)
+    assert _read(bench.gs_up) == gcc_link.stamp(2) + build_cmd(RESYNC, 0)
+    bench.tick(0)
+    assert _read(bench.gs_up) == b"", "a resync was repeated without a new order"
+    assert bench.emulator.gcc == 2
 
 
 def test_each_tick_publishes_the_link_state(bench: _Bench) -> None:
@@ -356,7 +397,7 @@ def test_ground_commands_wait_for_the_radio(tmp_path: Path, free_ports: FreePort
     emulator = LinkEmulator("chief", block, "127.0.0.1", "127.0.0.1", "127.0.0.1")
     thread = threading.Thread(target=emulator.run, daemon=True)
     thread.start()
-    command = gcc_link.stamp(1) + build_cmd(0x1882, 0)
+    command = build_cmd(0x1882, 0)
     ground = socket.create_connection(("127.0.0.1", up), timeout=5)
     ground.sendall(command)
     time.sleep(0.3)
@@ -368,7 +409,9 @@ def test_ground_commands_wait_for_the_radio(tmp_path: Path, free_ports: FreePort
         tlm, _ = gs_down.accept()
         radio, _ = gs_up.accept()
         radio.settimeout(2)
-        assert _read(radio) == command, "the command sent before the radio connected was lost"
+        assert _read(radio) == gcc_link.stamp(1) + command, (
+            "the command sent before the radio connected was lost"
+        )
         assert emulator.counts[:2] == (1, 0)
         radio.close()
         tlm.close()

@@ -1,4 +1,4 @@
-# orrery COSMOS plugin gem: plugin.txt, generated cmd/tlm and lib/.
+# orrery COSMOS plugin gem: plugin.txt and the generated cmd/tlm.
 # scripts/cosmos_stack.sh builds and loads it.
 Gem::Specification.new do |s|
   s.name = 'openc3-cosmos-orrery'
@@ -16,6 +16,5 @@ Gem::Specification.new do |s|
   s.platform = Gem::Platform::RUBY
   # VERSION=x.y.z to pin; the default timestamp makes every load an upgrade
   s.version = ENV['VERSION'] || ('0.1.0.' + Time.now.strftime('%Y%m%d%H%M%S'))
-  # lib/ holds the command-count protocol plugin.txt references
-  s.files = Dir.glob('targets/**/*') + Dir.glob('lib/**/*') + %w(plugin.txt README.md pyproject.toml requirements.txt)
+  s.files = Dir.glob('targets/**/*') + %w(plugin.txt README.md pyproject.toml requirements.txt)
 end

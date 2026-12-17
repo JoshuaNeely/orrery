@@ -104,8 +104,8 @@ def test_the_command_count_screen_is_the_account(
 ) -> None:
     """Both command_count screens show all twelve GS_TCP_VCC_TLM items and the operator notes.
 
-    The notes cover GS_TCP_RESYNC and its cost, `protocol_cmd` (refused by the JSON-RPC API),
-    `interface_cmd ... GCC_SYNC` returning only a request id, missing telemetry, and replay limits.
+    The notes name the station as the one numbering every command, both resync paths, and
+    the reply that says written, not obeyed.
     """
     account = {
         "VCC",
@@ -121,11 +121,7 @@ def test_the_command_count_screen_is_the_account(
         "MET_SECS_AT_BOOT",
         "ENFORCEMENT",
     }
-    paths = {
-        "SAT_CHIEF": "GS_TCP_INT",
-        "SAT_DEPUTY": "GS_TCP2_INT",
-    }
-    for target, interface in paths.items():
+    for target in ("SAT_CHIEF", "SAT_DEPUTY"):
         screen = TARGETS / target / "screens" / "command_count.txt"
         assert screen.is_file(), (
             f"{target} has no command_count screen: the count is invisible to operators"
@@ -141,41 +137,17 @@ def test_the_command_count_screen_is_the_account(
         )
         assert "GS_TCP_VCC_TLM" in defs_by_target[target], "the defs do not carry the count row"
         for needle, claim in [
-            ("GS_TCP_RESYNC", "the cure that answers is a real command, per-vehicle via the defs"),
-            (
-                "WHAT IT COSTS",
-                "a re-baseline says out loud what it skips before an operator spends it",
-            ),
-            (
-                f'protocol_cmd("{interface}"',
-                "the cure that skips nothing is named on THIS vehicle's interface",
-            ),
-            (
-                "unauthorized",
-                "and so is the API's refusal of it: no script, no path (measured, not assumed)",
-            ),
-            (
-                "request id",
-                "the fake path's reply is a request id, not a counter (measured, not assumed)",
-            ),
-            (
-                "Details",
-                "where the station's own counter lives (the protocol's write_details)",
-            ),
+            ("GS_TCP_RESYNC", "the resync is a real command, per vehicle via the defs"),
+            ("control resync", "the instructor's resync is named"),
+            ("numbers every command", "the station, not COSMOS, owns the count"),
             ("NEVER RECEIVED", "absence is read as the downlink, not as zero"),
-            ("replayed", "the limit is stated: a stream is refused, not a decision"),
             (
                 "WRITTEN, never OBEYED",
                 "the command reply is no result: it says bytes left, not that the vehicle obeyed",
             ),
         ]:
             assert needle in text, f"{target}: {claim} ({needle!r})"
-        # A line mentioning `interface_cmd ... GCC_SYNC` must say it returns only a request id.
-        for line in text.splitlines():
-            if "interface_cmd" in line and "GCC_SYNC" in line:
-                assert "request id" in line or "not a path" in line.lower(), (
-                    f"{target}: {line.strip()[:80]} promises a path the station does not answer"
-                )
+        assert "GCC_SYNC" not in text, f"{target}: names a COSMOS-side count that is gone"
 
 
 def test_screens_stay_the_indicator() -> None:

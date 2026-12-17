@@ -11,7 +11,6 @@ import time
 from pathlib import Path
 
 from codegen.eds2cosmos import build_eds
-from sim import gcc_link
 
 REPO = Path(__file__).resolve().parents[1]
 CFS = REPO / "cfs_mission/cFS"
@@ -45,11 +44,10 @@ def build_cmd(msgid: int, funccode: int, payload: bytes = b"", seq: int = 0) -> 
 
 
 class GroundClient:
-    """CCSDS-over-TCP client for the gs_tcp gateway.
+    """CCSDS-over-TCP client for one spacecraft's ground link.
 
-    Every command carries a 4-byte ground command count prefix (`sim/gcc_link.py`),
-    starting at 1 per session. Reconnecting to a running spacecraft needs
-    ``resync_msgid`` or ``resync()``.
+    Frames go out unnumbered: the ground station (``sim/link_emulator.py``) puts the
+    vehicle's ground command count on each one, whichever client sent it.
     """
 
     def __init__(
@@ -59,15 +57,14 @@ class GroundClient:
         cmd_port: int = 5051,
         resync_msgid: int | None = None,
     ) -> None:
-        """Connect the downlink and uplink sessions to the gateway."""
+        """Connect the downlink and uplink sessions; ``resync_msgid`` resyncs at once."""
         self.tlm = socket.create_connection((host, tlm_port), timeout=5)
         self.tlm.settimeout(1.0)
         self.cmd = socket.create_connection((host, cmd_port), timeout=5)
         self.tlm_port = tlm_port
         self._buf = b""
-        self.gcc = 0  # last count sent on this session; 0 before the first
+        self.sent = 0  # frames sent on this session
         if resync_msgid is not None:
-            # Without a resync, a second ground session restarting at 1 is refused.
             self.resync(resync_msgid)
 
     def close(self) -> None:
@@ -93,28 +90,13 @@ class GroundClient:
         return None
 
     def send_packet(self, data: bytes) -> None:
-        """Send one CCSDS command packet with the next ground command count prefix.
-
-        The count is outside the packet, so packets and stored ATS commands are unaffected.
-        """
-        self.gcc = (self.gcc + 1) & gcc_link.MAX_COUNTER
-        self.cmd.sendall(gcc_link.stamp(self.gcc) + data)
-
-    def resync(self, msgid: int) -> int:
-        """Send GS_TCP_RESYNC so this session's count becomes the vehicle's baseline.
-
-        Returns the count announced.
-        """
-        self.send_packet(build_cmd(msgid, 0))
-        return self.gcc
-
-    def send_replay(self, data: bytes, counter: int) -> None:
-        """Send a frame under an explicit count without advancing self.gcc; tests only."""
-        self.cmd.sendall(gcc_link.stamp(counter) + data)
-
-    def send_unstamped(self, data: bytes) -> None:
-        """Send a command frame with no ground command count; tests only."""
+        """Send one CCSDS command packet; the station numbers it."""
         self.cmd.sendall(data)
+        self.sent += 1
+
+    def resync(self, msgid: int) -> None:
+        """Send GS_TCP_RESYNC: the count the station puts on it becomes the vehicle's baseline."""
+        self.send_packet(build_cmd(msgid, 0))
 
     def send_on_downlink(self, data: bytes) -> None:
         """Send a command frame to the telemetry port, which must refuse it."""

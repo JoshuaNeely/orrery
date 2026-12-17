@@ -107,6 +107,20 @@ def test_a_fault_command_comes_back_in_canonical_form() -> None:
     assert "fault" not in clear
 
 
+def test_a_resync_names_a_spacecraft_or_all_and_schedules_as_an_event() -> None:
+    """A resync takes a known spacecraft or ``all``; a scenario event may carry one."""
+    found = catalogue(_CHIEF_DOC["spacecraft"])
+    assert check_command({"kind": "resync", "vehicle": "chief"}, found) == {
+        "kind": "resync",
+        "vehicle": "chief",
+    }
+    assert check_command({"kind": "resync", "vehicle": "all"}, found)["vehicle"] == "all"
+    with pytest.raises(ValueError, match="chief"):
+        check_command({"kind": "resync", "vehicle": "nobody"}, found)
+    (event,) = parse([{"at": 5.0, "action": {"kind": "resync", "vehicle": "chief"}}])
+    assert event.command() == {"kind": "resync", "vehicle": "chief"}
+
+
 @pytest.mark.parametrize("fault", [None, "reset", "app_kill"])
 def test_a_flight_software_clear_is_refused_naming_the_reset_command(fault: str | None) -> None:
     """Clearing an fsw fault is refused before the world, naming `inject <vehicle> fsw reset`."""

@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from sim import gcc_link
 from sim.faults import (
     Catalogue,
     check_clear,
@@ -27,6 +26,7 @@ from sim.faults import (
     check_link,
     check_note,
     check_pointing,
+    check_resync,
     check_uplink,
 )
 from sim.forge_scenario.common import ForgeError
@@ -50,23 +50,22 @@ WATCH_S = 10.0
 
 
 class GroundSession:
-    """A scripted ground station on one spacecraft's uplink port: resync, then the command."""
+    """A scripted ground client on one spacecraft's uplink port; the station numbers its frames."""
 
     def __init__(self, host: str, port: int) -> None:
         """Dial nothing until the first command."""
         self.host = host
         self.port = port
         self.sock: socket.socket | None = None
-        self.gcc = 0
+        self.sent = 0
 
-    def send(self, resync_msgid: int, packet: bytes) -> int:
-        """Send a resync and ``packet``, each with the next count; return the packet's count."""
+    def send(self, packet: bytes) -> int:
+        """Send one unnumbered command frame; return how many this session has sent."""
         if self.sock is None:
             self.sock = socket.create_connection((self.host, self.port), timeout=5)
-        for frame in (_command(resync_msgid, 0), packet):
-            self.gcc = (self.gcc + 1) & gcc_link.MAX_COUNTER
-            self.sock.sendall(gcc_link.stamp(self.gcc) + frame)
-        return self.gcc
+        self.sock.sendall(packet)
+        self.sent += 1
+        return self.sent
 
     def close(self) -> None:
         """Hang up."""
@@ -183,6 +182,7 @@ class Instructor:
             "fault": self._fault,
             "clear": self._clear,
             "link": self._link,
+            "resync": self._resync,
             "note": self._note,
             "uplink": self._uplink,
             "pointing": self._pointing,
@@ -240,6 +240,14 @@ class Instructor:
             self.driver.set_link_mode(self.index[name], cmd["mode"])
         return {"vehicles": names}
 
+    def _resync(self, command: dict[str, Any]) -> dict[str, Any]:
+        cmd = self._checked(check_resync, command)
+        names = list(self.index) if cmd["vehicle"] == "all" else [cmd["vehicle"]]
+        orders = {name: self.driver.request_resync(self.index[name]) for name in names}
+        # The resync reaches the spacecraft before the next tick, as an uplink does.
+        time.sleep(UPLINK_SETTLE_S)
+        return {"vehicles": names, "resyncs": orders}
+
     def _note(self, command: dict[str, Any]) -> dict[str, Any]:
         self._checked(lambda c, _found: check_note(c), command)
         return {}
@@ -272,21 +280,20 @@ class Instructor:
         return self._packets[name]
 
     def _send(self, vehicle: str, msgid: int, fc: int, payload: bytes) -> dict[str, Any]:
-        """Uplink one command through ``vehicle``'s scripted ground session; return its count."""
+        """Uplink one command through ``vehicle``'s ground station, which numbers it."""
         if vehicle not in self.uplinks:
             raise Refused(f"{vehicle} has no ground link in this world")
-        resync = self._packet("GS_TCP_RESYNC").msgid
         session = self.sessions.get(vehicle)
         if session is None:
             session = self.sessions[vehicle] = GroundSession(*self.uplinks[vehicle])
         try:
-            gcc = session.send(resync, _command(msgid, fc, payload))
+            sent = session.send(_command(msgid, fc, payload))
         except OSError as exc:
             session.close()
             raise Refused(f"the ground link of {vehicle} refused the uplink: {exc}") from exc
         # The command reaches the spacecraft before the next tick, so the run repeats.
         time.sleep(UPLINK_SETTLE_S)
-        return {"gcc": gcc}
+        return {"sent": sent}
 
     def _checked(
         self,

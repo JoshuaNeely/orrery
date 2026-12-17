@@ -111,34 +111,29 @@ def test_the_cost_model_is_the_same_rule_in_both_languages() -> None:
     )
 
 
-def test_the_bench_grades_events_the_spacecraft_owns() -> None:
-    """The GCC event ids and texts the probes expect are defined and sent by gs_tcp.c."""
+def test_the_grader_reads_events_the_spacecraft_owns() -> None:
+    """The GCC event ids and texts the grader expects are defined and sent by gs_tcp.c."""
     header = (REPO / "cfs_mission/mission/apps/gs_tcp/fsw/src/gs_tcp_events.h").read_text(
         encoding="utf-8"
     )
     source = CONTACT_C.read_text(encoding="utf-8")
-    bench = (REPO / "sim/command_count.py").read_text(encoding="utf-8")
-    for symbol, want, needle, bench_name in (
-        ("GS_TCP_GCC_STAMP_EID", 17, "ground command count", "EID_STAMP"),
-        ("GS_TCP_GCC_BARE_ERR_EID", 18, "no ground command count", "EID_BARE"),
-        ("GS_TCP_GCC_REJ_ERR_EID", 19, "CMD REJECTED", "EID_REJECT"),
-        ("GS_TCP_GCC_RESYNC_ERR_EID", 20, "re-baselined", "EID_RESYNC"),
+    for symbol, want, needle in (
+        ("GS_TCP_GCC_STAMP_EID", 17, "ground command count"),
+        ("GS_TCP_GCC_BARE_ERR_EID", 18, "no ground command count"),
+        ("GS_TCP_GCC_REJ_ERR_EID", 19, "CMD REJECTED"),
+        ("GS_TCP_GCC_RESYNC_ERR_EID", 20, "re-baselined"),
     ):
         assert _define(header, symbol) == want, f"{symbol} is not {want} in gs_tcp_events.h"
         spoken = re.search(rf"CFE_EVS_SendEvent\(\s*{symbol}.*?\);", source, re.DOTALL)
         assert spoken, f"nothing sends {symbol}: the event exists only on paper"
         assert needle in " ".join(spoken.group(0).split()), (
-            f"{symbol} does not say {needle!r}: the bench is listening for words the spacecraft "
+            f"{symbol} does not say {needle!r}: the grader listens for words the spacecraft "
             "stopped saying"
-        )
-        hardcoded = re.search(rf"^{bench_name} = (\d+)", bench, re.MULTILINE)
-        assert hardcoded and int(hardcoded.group(1)) == want, (
-            f"sim/command_count.py does not pin {bench_name} = {want}"
         )
 
 
 def test_the_rule_is_a_leaf() -> None:
-    """`gcc_link` imports only `struct`, so the station plugin can share it."""
+    """`gcc_link` imports only `struct`, so any ground tool can share it."""
     text = (REPO / "sim/gcc_link.py").read_text(encoding="utf-8")
     imports = re.findall(r"^(?:import|from)\s+([\w.]+)", text, re.MULTILINE)
     assert imports == ["__future__", "struct"], (
