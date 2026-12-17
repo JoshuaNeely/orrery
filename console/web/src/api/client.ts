@@ -3,6 +3,7 @@ import type {
   FirmwarePlan,
   FlightGrade,
   FlightRecord,
+  FlightTimeline,
   FrameIndex,
   InstructorCommand,
   LinkMode,
@@ -180,6 +181,8 @@ export const api = {
   flightFrameUrl: (name: string, frame: string) => `/api/flights/${enc(name)}/frames/${frame}`,
   flightLog: (name: string) => request<{ text: string }>('GET', `/api/flights/${enc(name)}/log`),
   flightGrade: (name: string) => request<FlightGrade>('GET', `/api/flights/${enc(name)}/grade`),
+  /** The flight's debrief timeline, plotted series and limits, built from its record. */
+  flightTimeline: (name: string) => request<FlightTimeline>('GET', `/api/flights/${enc(name)}/timeline`),
 
   system: () => request<SystemFacts>('GET', '/api/system'),
   reset: () => request<{ exit_code: number; output: string }>('POST', '/api/system/reset'),

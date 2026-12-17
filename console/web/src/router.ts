@@ -47,6 +47,10 @@ export const router = createRouter({
     { path: '/runs/:id/3d', redirect: (to) => `/runs/${to.params.id}/visualize` },
     { path: '/flights/:name/3d', redirect: (to) => `/flights/${to.params.name}/visualize` },
     {
+      path: '/flights/:name/debrief',
+      redirect: (to) => ({ path: `/flights/${to.params.name}/visualize`, query: { debrief: '1' } }),
+    },
+    {
       path: '/flights/:name',
       name: 'flight',
       component: () => import('./views/FlightView.vue'),

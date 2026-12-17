@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, CircleAlert, LoaderCircle, Orbit } from 'lucide-vue-next'
+import { ArrowLeft, CircleAlert, ClipboardList, LoaderCircle, Orbit } from 'lucide-vue-next'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '@/api/client'
@@ -70,7 +70,10 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
           </p>
         </div>
       </div>
-      <RouterLink v-if="record?.track" :to="`/flights/${name}/visualize`" class="btn btn-primary"><Orbit />Visualize</RouterLink>
+      <div v-if="record?.track" class="actions">
+        <RouterLink :to="`/flights/${name}/visualize?debrief=1`" class="btn"><ClipboardList />Debrief</RouterLink>
+        <RouterLink :to="`/flights/${name}/visualize`" class="btn btn-primary"><Orbit />Visualize</RouterLink>
+      </div>
     </div>
     <div v-if="error" class="empty"><CircleAlert />{{ error }}</div>
     <div v-else-if="!index" class="empty"><LoaderCircle class="spin" />Loading…</div>
@@ -95,6 +98,10 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
 
 <style scoped>
 .heading {
+  display: flex;
+  gap: var(--space-2);
+}
+.actions {
   display: flex;
   gap: var(--space-2);
 }

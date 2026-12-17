@@ -338,3 +338,56 @@ export interface LogLine {
   source: string
   line: string
 }
+
+export type Severity = 'info' | 'warning' | 'critical'
+
+/** One line of a flight's debrief timeline; `t` is sim seconds from the start of the run. */
+export interface TimelineEntry {
+  id: number
+  t: number
+  vehicle: string | null
+  category: string
+  severity: Severity
+  title: string
+  detail: string
+  /** Where it came from: `events`, `onboard`, `link`, `grade` or `samples`. */
+  source: string
+  /** `scenario` or `instructor`, for applied events. */
+  by?: string
+  objective?: string
+}
+
+/** One spacecraft's plotted quantities, a value or null per time. */
+export interface DebriefSeries {
+  t: number[]
+  attitude_error_deg: (number | null)[]
+  /** What the attitude error is measured from. */
+  attitude_reference: string
+  rate_dps: (number | null)[]
+  wheel_rads: (number | null)[]
+  wheels_rads: (number[] | null)[] | null
+  battery_percent: (number | null)[]
+  fcs_mode: (number | null)[]
+  pointing_mode: (string | null)[]
+}
+
+export interface DebriefLimit {
+  /** `[red_low, yellow_low, yellow_high, red_high]`. */
+  bounds: [number, number, number, number]
+  label: string
+  unit: string
+  source: string
+}
+
+export interface FlightTimeline {
+  flight?: string
+  scenario?: string
+  vehicles: string[]
+  time_origin_s?: number
+  span?: [number, number] | null
+  entries: TimelineEntry[]
+  grade?: Partial<GradeSummary> & { error?: string | null }
+  series: Record<string, DebriefSeries>
+  limits: Record<string, Record<string, DebriefLimit>>
+  error?: string
+}

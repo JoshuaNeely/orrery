@@ -2,6 +2,7 @@
 import {
   ArrowLeft,
   CircleAlert,
+  ClipboardList,
   Crosshair,
   LoaderCircle,
   LocateFixed,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import DebriefPanel from '@/components/debrief/DebriefPanel.vue'
 import AxesLegend from '@/components/globe/AxesLegend.vue'
 import RicChart from '@/components/globe/RicChart.vue'
 import RicPlot from '@/components/globe/RicPlot.vue'
@@ -448,6 +450,19 @@ function scrub(event: Event): void {
   dirty = true
 }
 
+/** Move the time shown to `time` on the track's clock, as a scrub does. */
+function seek(time: number): void {
+  t.value = Math.min(Math.max(time, start.value), end.value)
+  following.value = false
+  dirty = true
+}
+
+/** The debrief of a flight record, open while the URL carries `debrief=1`. */
+const debriefOpen = computed(() => !!props.name && route.query.debrief === '1')
+function toggleDebrief(): void {
+  void router.replace({ query: { ...route.query, debrief: debriefOpen.value ? undefined : '1' } })
+}
+
 function rewind(): void {
   t.value = start.value
   following.value = false
@@ -658,6 +673,16 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
         <LocateFixed />
       </button>
       <button
+        v-if="name"
+        class="btn btn-ghost btn-sm"
+        :class="{ active: debriefOpen }"
+        :aria-pressed="debriefOpen"
+        title="The flight's timeline and plots, synced to the time shown"
+        @click="toggleDebrief"
+      >
+        <ClipboardList />Debrief
+      </button>
+      <button
         class="btn btn-ghost btn-icon"
         :aria-label="panelOpen ? 'Hide the panel' : 'Show the panel'"
         @click="panelOpen = !panelOpen"
@@ -827,8 +852,18 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
       </p>
     </aside>
 
+    <DebriefPanel
+      v-if="debriefOpen && name && track && hasSamples"
+      class="glass debrief-panel"
+      :class="{ wide: !panelOpen }"
+      :flight="name"
+      :time="slowT"
+      :playing="playing"
+      @seek="seek"
+      @close="toggleDebrief"
+    />
     <AxesLegend
-      v-if="track && hasSamples && showLegend && activeView === 'globe'"
+      v-if="track && hasSamples && showLegend && activeView === 'globe' && !debriefOpen"
       v-model:hidden="options.hiddenArrows"
       class="legend-panel"
       :class="{ wide: !panelOpen }"
@@ -837,7 +872,7 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
       @close="showLegend = false"
     />
     <RicPlot
-      v-if="track && hasSamples && multi && showRic && activeView === 'globe'"
+      v-if="track && hasSamples && multi && showRic && activeView === 'globe' && !debriefOpen"
       v-model:hidden="ricHidden"
       class="ric-panel"
       :rows="relative"
@@ -1223,6 +1258,15 @@ h1 {
   bottom: 76px;
 }
 .legend-panel.wide {
+  right: var(--space-3);
+}
+.debrief-panel {
+  left: var(--space-3);
+  right: calc(300px + 2 * var(--space-3));
+  bottom: 76px;
+  height: min(46vh, 460px);
+}
+.debrief-panel.wide {
   right: var(--space-3);
 }
 .ric-panel {
