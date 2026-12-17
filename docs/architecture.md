@@ -156,7 +156,13 @@ the socket and cross in order on resume.
 6. **Finish.** The world ends at its duration, or at its next tick after a stop.
    `control` stops the rest, collects logs, frames and the world's report into
    a flight record, `flights/<scenario>-<time>/` in its volume, and returns
-   every agent to idle.
+   every agent to idle. The record holds `samples.jsonl` (`sim/samples.py`:
+   each spacecraft's truth and the FCS mode from its step ack, every tick) and
+   each spacecraft's flight software and link logs under `onboard/` and
+   `link/`. `control` grades the record against the scenario's
+   `[[objectives]]` (`sim/objectives.py`, `sim/grading.py`) and writes the
+   grade into `report.json` beside the run status; the grade reads only the
+   record, so the same record always gets the same grade.
 
 ## Data
 

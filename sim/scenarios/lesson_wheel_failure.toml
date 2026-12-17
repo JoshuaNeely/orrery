@@ -2,6 +2,7 @@
 # A scripted ground session enables FCS, so the run flies unattended up to the fault.
 # The trainee diagnoses the failure from telemetry; the timeline also drops the GNSS
 # receiver, cuts the space link, and clears the wheel so the run ends converged.
+# The [[objectives]] at the end grade the run (python -m control grade <flight>).
 #
 #   uv run python -m control run lesson_wheel_failure
 
@@ -63,6 +64,22 @@ velocity = [0.0, 7546.1, 0.0]
 [spacecraft.attitude.initial]
 sigma_BN = [0.05, -0.08, 0.11]
 omega_BN_B = [0.05, -0.04, 0.03]
+
+# --- power: battery, array and loads (no effect on the trajectory) -----------
+
+[spacecraft.power]
+[spacecraft.power.battery]
+capacity_ws = 1800000.0                 # J (500 W-h)
+initial_fraction = 0.6
+
+[spacecraft.power.array]
+nHat_B = [1.0, 0.0, 0.0]
+area_m2 = 2.0
+efficiency = 0.28
+
+[spacecraft.power.loads]
+housekeeping_w = 60.0
+wheels = true
 
 # --- actuators: three orthogonal reaction wheels -----------------------------
 # Capacity J*omega_max = 0.2 * 628 = 125 N m s per axis; detumbling this rate
@@ -159,6 +176,7 @@ kind = "note"
 text = "lesson start: detumble on three wheels"
 
 [[events]]
+id = "fcs-enable"
 at = 2.0
 
 [events.action]
@@ -180,6 +198,7 @@ kind = "note"
 text = "body rate below 0.5 deg/s"
 
 [[events]]
+id = "wheel-fail"
 at = 60.0
 
 [events.action]
@@ -223,9 +242,72 @@ vehicle = "chief"
 mode = "enforce"
 
 [[events]]
+id = "wheel-back"
 at = 180.0
 
 [events.action]
 kind = "clear"
 vehicle = "chief"
 component = "rw1"
+
+# --- objectives ----------------------------------------------------------------
+# Graded after the run from the flight record (sim/objectives.py, sim/grading.py).
+
+[[objectives]]
+id = "detumble"
+description = "Damp the body rate under 0.5 deg/s within 40 s of enabling FCS"
+kind = "recover"
+quantity = "rate_dps"
+below = 0.5
+within_s = 40.0
+after_event = "fcs-enable"
+required = true
+
+[[objectives]]
+id = "settle"
+description = "Hold the body rate under 0.1 deg/s for 10 s before the wheel fails"
+kind = "hold"
+quantity = "rate_dps"
+below = 0.1
+for_s = 10.0
+until_s = 60.0
+
+[[objectives]]
+id = "ride-through"
+description = "Keep the body rate under 0.15 deg/s on two wheels"
+kind = "limit"
+quantity = "rate_dps"
+at_most = 0.15
+after_event = "wheel-fail"
+until_s = 180.0
+weight = 2.0
+
+[[objectives]]
+id = "recover"
+description = "Body rate back under 0.01 deg/s within 40 s of the wheel returning"
+kind = "recover"
+quantity = "rate_dps"
+below = 0.01
+within_s = 40.0
+after_event = "wheel-back"
+weight = 2.0
+
+[[objectives]]
+id = "no-safe-mode"
+description = "FCS never trips to safe mode"
+kind = "safe_mode"
+at_most = 0
+required = true
+
+[[objectives]]
+id = "clean-uplink"
+description = "No ground command rejected by the command counter"
+kind = "commands"
+rejected_at_most = 0
+
+[[objectives]]
+id = "battery-floor"
+description = "Battery state of charge never below 55 %"
+kind = "limit"
+quantity = "battery_percent"
+at_least = 55.0

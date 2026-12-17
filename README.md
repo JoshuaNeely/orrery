@@ -152,6 +152,19 @@ lesson is a scenario file: `python -m control run lesson_wheel_failure`. Every
 command is logged with its tick and its source in the flight record's
 `events.jsonl`; `python -m control timeline` prints it.
 
+**Objectives and grading.** A scenario's `[[objectives]]` say what the trainee
+must achieve: a quantity kept within a bound (`limit`), held under a threshold
+for long enough (`hold`), or back under it soon enough after a named
+`[[events]]` entry (`recover`), safe-mode entries, rejected ground commands and
+files downlinked. Each has an id, a description, a spacecraft, and a weight or
+`required = true`. After the run, control grades the flight record against
+them and stores the grade in `report.json`; `python -m control grade [flight]`
+prints it, `GET /api/flights/<name>/grade` returns it, and the console shows it
+on the run and flight pages. The grade is separate from the run status, which
+says only how the run ended. Grading reads only the record, so
+`python -m control grade --regrade` or `python -m sim.grading <record dir>`
+gives the same grade again.
+
 **Downlink traffic.** `[[downlinks]]` queues data on a station link and drains
 it only while the station is in view. `BSK_LINK/DownlinkState` reports the
 request, delivered rate, queued bits and cumulative counters. The flight
