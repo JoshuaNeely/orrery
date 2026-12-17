@@ -1,4 +1,4 @@
-"""Scenarios must declare hardware by type; bskforge's ``profile="audited"`` rejects raw wiring.
+"""Scenarios declare every device setting; bskforge's ``profile="audited"`` rejects ``params``.
 
 orrery tests that :func:`sim.fleet_policy.load_fleet` is the only loader call and that
 its error explains the allowed route. bskforge tests the audit itself
@@ -35,9 +35,6 @@ rate = 1.0
 """
 
 OFFENDERS = {
-    "a root escape hatch": '[custom]\n[[custom.modules]]\nmodule = "spacecraft"\n',
-    "an empty escape hatch (intent is still wiring)": "[custom]\n",
-    "wiring on a task": '[[custom.tasks]]\nname = "extra"\nrate = 0.01\n',
     "a nested parameter table": """
 [[spacecraft.effectors]]
 type = "reactionWheels"
@@ -67,8 +64,8 @@ def test_the_fleets_we_fly_load_through_the_audited_check() -> None:
 
 
 @pytest.mark.parametrize("why", list(OFFENDERS), ids=list(OFFENDERS))
-def test_wiring_is_refused_at_every_depth(tmp_path: Path, why: str) -> None:
-    """Root `[custom]`, nested custom tables and device `params` are all refused."""
+def test_a_params_table_is_refused_on_any_device(tmp_path: Path, why: str) -> None:
+    """A device's `params` table is refused wherever it appears."""
     with pytest.raises(FleetPolicyError):
         load_fleet(_write(tmp_path, OFFENDERS[why]))
 
@@ -95,7 +92,7 @@ someBasiliskKnob = 0.01
 
 def test_the_failure_teaches_instead_of_only_forbidding(tmp_path: Path) -> None:
     """The error explains the supported route: `gpsReceiver`, bskforge and the sensor guide."""
-    path = _write(tmp_path, '[custom]\n[[custom.modules]]\nmodule = "spacecraft"\n')
+    path = _write(tmp_path, OFFENDERS["a sensor reaching past its schema"])
     with pytest.raises(FleetPolicyError) as exc:
         load_fleet(path)
 
@@ -131,7 +128,7 @@ def test_the_sim_refuses_before_it_builds_anything(
         raise AssertionError("a simulation was built from an unaudited manifest")
 
     monkeypatch.setattr(world, "ScenarioRunner", _bomb)
-    path = _write(tmp_path, "[custom]\n")
+    path = _write(tmp_path, OFFENDERS["a sensor reaching past its schema"])
     for build in (forge.ForgeScenario, forge.ForgeFleet):
         with pytest.raises(FleetPolicyError):
             build(path)

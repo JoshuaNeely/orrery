@@ -1,10 +1,10 @@
-"""Fleet load rule: hardware must be declared by type, not wired in by hand.
+"""Fleet load rule: every device setting must be declared in bskforge's schema.
 
-bskforge's ``[custom]`` section and a device's free-form ``params`` table add
-hardware that has no registry row, equipment entry, generated identity or truth
-check. :func:`load_fleet` is the only place this repository loads a manifest;
-it uses bskforge's ``profile="audited"`` and, on refusal, says how to add the
-device to bskforge's schema instead.
+A device's free-form ``params`` table sets Basilisk attributes that have no
+registry row, equipment entry, generated identity or truth check.
+:func:`load_fleet` is the only place this repository loads a manifest; it uses
+bskforge's ``profile="audited"`` and, on refusal, says how to add the setting
+to bskforge's schema instead.
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ from bskforge.schema.root import ScenarioConfig
 
 
 class FleetPolicyError(RuntimeError):
-    """Raised when a fleet file wires hardware in by hand."""
+    """Raised when a fleet file sets raw Basilisk attributes."""
 
 
 _COST = (
-    "Why this is a rule and not a style rule: a part that is not a named schema "
-    "type is not a part, it is wiring, and nothing downstream can see it. No "
+    "Why this is a rule and not a style rule: a setting the schema does not name "
+    "is invisible to everything downstream. No "
     "registry row names it; the equipment manifest never declares it, so the boot "
     "handshake cannot report a channel it was never told about; no ground defs "
     "carry it; and the truth check has no check that could judge its numbers."
@@ -51,7 +51,7 @@ def load_fleet(path: str | Path) -> ScenarioConfig:
         The validated config.
 
     Raises:
-        FleetPolicyError: the manifest wires hardware in by hand.
+        FleetPolicyError: the manifest sets raw Basilisk attributes.
         ConfigError: any other problem, passed through from bskforge.
     """
     try:
