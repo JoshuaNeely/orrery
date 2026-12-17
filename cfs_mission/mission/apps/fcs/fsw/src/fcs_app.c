@@ -283,9 +283,9 @@ static double FCS_WorstWheelAbs(void)
 {
     double Worst = 0.0;
 
-    for (uint8 Axis = 0; Axis < FCS_AXES; ++Axis)
+    for (uint32 Wheel = 0; Wheel < FCS_AppData.OnboardWheelCount; ++Wheel)
     {
-        double Magnitude = fabs(FCS_AppData.OnboardWheelSpeeds[Axis]);
+        double Magnitude = fabs(FCS_AppData.OnboardWheelSpeeds[Wheel]);
         if (Magnitude > Worst)
         {
             Worst = Magnitude;
@@ -1079,6 +1079,9 @@ void FCS_AppMain(void)
 
                         FCS_AppData.OnboardFramesReceived++;
                         FCS_AppData.OnboardFrame = State->Payload.Frame;
+                        FCS_AppData.OnboardWheelCount = (State->Payload.WheelCount < ORRERY_MAX_WHEELS)
+                                                            ? (uint32)State->Payload.WheelCount
+                                                            : ORRERY_MAX_WHEELS;
                         memcpy(FCS_AppData.OnboardWheelSpeeds, State->Payload.WheelSpeeds,
                                sizeof(FCS_AppData.OnboardWheelSpeeds));
                         for (uint8 Sensor = 0; Sensor < ORRERY_CSS_COUNT; ++Sensor)
@@ -1092,6 +1095,7 @@ void FCS_AppMain(void)
                         FCS_AppData.OnboardSunCosine = Sun;
 
                         FCS_AppData.HkTlm.Payload.OnboardFramesReceived = FCS_AppData.OnboardFramesReceived;
+                        FCS_AppData.HkTlm.Payload.WheelCount            = FCS_AppData.OnboardWheelCount;
                         memcpy(FCS_AppData.HkTlm.Payload.WheelSpeeds, FCS_AppData.OnboardWheelSpeeds,
                                sizeof(FCS_AppData.HkTlm.Payload.WheelSpeeds));
                         FCS_AppData.HkTlm.Payload.SunCosine = Sun;

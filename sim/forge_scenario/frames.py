@@ -13,6 +13,7 @@ from bskforge.schema.comm import site_antenna_tag
 from sim.eds_link import encode_container
 from sim.forge_scenario.common import ForgeError, VehicleBase
 from sim.link_emulator import LINK_STATE_FMT, MODES
+from sim.parts import max_wheels
 
 #: Standard deviation of the transponder's CNR estimate [dB].
 TRANSPONDER_CNR_SIGMA_DB = 0.5
@@ -141,9 +142,9 @@ class FrameMixin(VehicleBase):
             elif sensor.type == "magnetometer" and self._mag_sub is None:
                 self._mag_sub = out_msg.addSubscriber()
                 self._mag_name = sensor.name
-        if self._num_wheels > 3:
+        if self._num_wheels > max_wheels():
             raise ForgeError(
-                f"{self.name}: the OnboardState wire fixes three wheel axes, "
+                f"{self.name}: the OnboardState wire has {max_wheels()} wheel slots, "
                 f"this sim has {self._num_wheels}"
             )
 
@@ -458,7 +459,7 @@ class FrameMixin(VehicleBase):
 
         Missing sensors leave their fields zero.
         """
-        wheels = [0.0] * 3
+        wheels = [0.0] * max_wheels()
         speeds = self.wheel_speeds
         if speeds is not None:
             wheels[: len(speeds)] = [float(v) for v in speeds]
@@ -480,7 +481,8 @@ class FrameMixin(VehicleBase):
             {
                 "SimTimeS": float(sim_time_s),
                 "Frame": int(frame),
-                "WheelSpeeds": (wheels[0], wheels[1], wheels[2]),
+                "WheelCount": 0 if speeds is None else len(speeds),
+                "WheelSpeeds": tuple(wheels),
                 "StQuatBn": (quat[0], quat[1], quat[2], quat[3]),
                 "CssCos": (css[0], css[1], css[2], css[3]),
                 "MagB": (mag[0], mag[1], mag[2]),

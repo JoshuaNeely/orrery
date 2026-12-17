@@ -26,6 +26,7 @@ from sim.parts import (
     id_rows,
     load_registry,
     registry_digest,
+    wire_sizes,
 )
 from sim.parts import frame_rows as registry_frame_rows
 
@@ -184,6 +185,11 @@ def emit_part_topicids(parts: list[Part]) -> str:
     for row in rows:
         lines.append(f"/* part: {row.name} - {row.display} */\n")
         lines.append(f"#define CFE_MISSION_{row.topic_name} {row.topic_offset}\n\n")
+    sizes = wire_sizes(rows)
+    if sizes:
+        lines.append("/* wire array sizes */\n")
+        lines += [f"#define CFE_MISSION_{name} {size}\n" for name, size in sizes.items()]
+        lines.append("\n")
     lines.append("#endif /* ORRERY_PART_TOPICIDS_H */\n")
     return "".join(lines)
 
@@ -227,6 +233,9 @@ def render_topicids_xml(xml: str, parts: list[Part]) -> str:
             f'    <Define name="{row.topic_name}"{pad}'
             f'value="${{CFE_MISSION/TELEMETRY_BASE_TOPICID}} + {row.topic_offset}" />'
         )
+    for name, size in wire_sizes(rows).items():
+        pad = " " * (width - len(f'{name}"') + 1)
+        block.append(f'    <Define name="{name}"{pad}value="{size}" />')
     block.append(XML_END)
     start = xml.index(XML_BEGIN)
     end = xml.index(XML_END) + len(XML_END)

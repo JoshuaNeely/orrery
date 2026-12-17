@@ -46,25 +46,35 @@ colors = { "NO SIGNAL" = "YELLOW", ACQUIRING = "YELLOW", LOCKED = "GREEN" }
 
 # --- wheels --------------------------------------------------------------------
 # Red is the FCS trip point (sim.fsw_tables.WHEEL_LIMIT_FRACTION of the slowest
-# wheel); yellow leaves the operator room to act before the trip.
+# wheel); yellow leaves the operator room to act before the trip. Every wheel slot
+# is listed; WHEEL_COUNT says how many are installed.
 
 [[limit]]
 packet = "FCS_HK_TLM"
-items = ["WHEEL_SPEEDS_0", "WHEEL_SPEEDS_1", "WHEEL_SPEEDS_2"]
+items = [
+  "WHEEL_SPEEDS_0", "WHEEL_SPEEDS_1", "WHEEL_SPEEDS_2",
+  "WHEEL_SPEEDS_3", "WHEEL_SPEEDS_4", "WHEEL_SPEEDS_5",
+]
 scale = "wheel_max_speed"
 fraction = [-0.95, -0.80, 0.80, 0.95]
 default = [-596.6, -502.4, 502.4, 596.6]
 
 [[limit]]
 packet = "OBC_HK_TLM"
-items = ["WHEEL_SPEEDS_0", "WHEEL_SPEEDS_1", "WHEEL_SPEEDS_2"]
+items = [
+  "WHEEL_SPEEDS_0", "WHEEL_SPEEDS_1", "WHEEL_SPEEDS_2",
+  "WHEEL_SPEEDS_3", "WHEEL_SPEEDS_4", "WHEEL_SPEEDS_5",
+]
 scale = "wheel_max_speed"
 fraction = [-0.95, -0.80, 0.80, 0.95]
 default = [-596.6, -502.4, 502.4, 596.6]
 
 [[limit]]
 packet = "BSK_LINK_ONBOARD_STATE_TLM"
-items = ["WHEEL_SPEEDS_0", "WHEEL_SPEEDS_1", "WHEEL_SPEEDS_2"]
+items = [
+  "WHEEL_SPEEDS_0", "WHEEL_SPEEDS_1", "WHEEL_SPEEDS_2",
+  "WHEEL_SPEEDS_3", "WHEEL_SPEEDS_4", "WHEEL_SPEEDS_5",
+]
 scale = "wheel_max_speed"
 fraction = [-0.95, -0.80, 0.80, 0.95]
 default = [-596.6, -502.4, 502.4, 596.6]

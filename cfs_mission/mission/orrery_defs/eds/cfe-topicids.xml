@@ -233,6 +233,7 @@
     <Define name="BSK_LINK_DOWNLINK_STATE_TLM_TOPICID"    value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 224" />
     <Define name="BSK_LINK_AUTHORITY_STATE_TLM_TOPICID"   value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 226" />
     <Define name="BSK_LINK_GUIDANCE_STATE_TLM_TOPICID"    value="${CFE_MISSION/TELEMETRY_BASE_TOPICID} + 227" />
+    <Define name="BSK_LINK_MAX_WHEELS"                    value="6" />
     <!-- END GENERATED (codegen/emit_frames.py): registered part topics -->
 
   </Package>

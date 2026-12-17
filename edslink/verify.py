@@ -31,13 +31,14 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
         "<dQb3xI",
         {"SimTimeS": 4.5, "Frame": 9, "Mode": 1, "TorquesIssued": 7},
     ),
-    # Wheel and instrument readings; 128 B, matching orrery_bus_msg.h.
+    # Wheel and instrument readings; 160 B, matching orrery_bus_msg.h.
     "OnboardState": (
-        "<dQ14d",
+        "<dQQ17d",
         {
             "SimTimeS": 5.5,
             "Frame": 11,
-            "WheelSpeeds": (123.5, -60.25, 0.5),
+            "WheelCount": 4,
+            "WheelSpeeds": (123.5, -60.25, 0.5, 7.0, 0.0, 0.0),
             "StQuatBn": (0.99, 0.01, -0.02, 0.03),
             "CssCos": (0.8, 0.1, 0.0, 0.5),
             "MagB": (-2.6e-5, 5e-6, 1.1e-5),

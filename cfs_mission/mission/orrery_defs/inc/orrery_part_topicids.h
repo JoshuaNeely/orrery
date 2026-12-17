@@ -51,4 +51,7 @@
 /* part: guidance - pointing guidance (active mode, attitude and rate error to the reference) */
 #define CFE_MISSION_BSK_LINK_GUIDANCE_STATE_TLM_TOPICID 227
 
+/* wire array sizes */
+#define CFE_MISSION_BSK_LINK_MAX_WHEELS 6
+
 #endif /* ORRERY_PART_TOPICIDS_H */

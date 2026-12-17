@@ -71,7 +71,7 @@ stream_slot = 1
 presence = "sim_state"
 provider = "onboard_state"
 eds_container = "BSK_LINK/OnboardState"
-container_bytes = 128
+container_bytes = 160
 topic_offset = 204
 topic_name = "BSK_LINK_ONBOARD_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_ONBOARD_STATE_TLM"
@@ -84,6 +84,11 @@ subscribers = ["fcs", "obc_hk"]
 [part.instances]
 # The container holds four sun-sensor cosines, in TOML order.
 coarseSunSensor = 4
+
+# Array sizes the container's EDS reads from CFE_MISSION; WheelCount says how many
+# wheel slots are filled.
+[part.wire_sizes]
+BSK_LINK_MAX_WHEELS = 6
 
 [[part]]
 name = "attitude"

@@ -56,6 +56,12 @@
         </DimensionList>
       </ArrayDataType>
 
+      <ArrayDataType dataTypeRef="float64" name="WheelVector" shortDescription="one value per wheel slot, in scenario order">
+        <DimensionList>
+          <Dimension size="${CFE_MISSION/BSK_LINK_MAX_WHEELS}" />
+        </DimensionList>
+      </ArrayDataType>
+
       <ArrayDataType dataTypeRef="float64" name="Vector4" shortDescription="four-component double vector">
         <DimensionList>
           <Dimension size="4" />
@@ -72,12 +78,14 @@
       </ContainerDataType>
 
       <!-- Basilisk -> cFS: wheel speeds and star tracker, CSS and magnetometer outputs for one tick,
-           published alongside SensorFrame. Three wheel axes; four CSS units in TOML order. -->
+           published alongside SensorFrame. WheelCount wheels in scenario order, unused slots zero;
+           four CSS units in TOML order. -->
       <ContainerDataType name="OnboardState" shortDescription="Actuator and instrument state for one sim instant">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
-          <Entry name="WheelSpeeds" type="Vector3" shortDescription="wheel speeds, body-axis-aligned set [rad/s]" />
+          <Entry name="WheelCount" type="uint64" shortDescription="installed wheels (filled WheelSpeeds slots)" />
+          <Entry name="WheelSpeeds" type="WheelVector" shortDescription="wheel speeds about each spin axis, scenario order [rad/s]" />
           <Entry name="StQuatBn" type="Vector4" shortDescription="star tracker attitude quaternion, scalar-first, CASE wrt inertial" />
           <Entry name="CssCos" type="Vector4" shortDescription="CSS cosine outputs, TOML order [-]" />
           <Entry name="MagB" type="Vector3" shortDescription="measured magnetic field, body frame [T]" />

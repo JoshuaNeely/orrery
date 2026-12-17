@@ -2,17 +2,16 @@
 # Do not edit: regen_defs.sh rewrites this.
 """Wheel speed check: each wheel against its COSMOS limits and the FCS trip point.
 
-Reads FCS_HK_TLM WHEEL_SPEEDS_n, the generated limits on them and WHEEL_LIMIT,
-prints the margin of each wheel, and names what can be done when one is past
-yellow. The vehicle has no momentum dumping yet: the options are to stop adding
-momentum (safe_mode_entry) or to move the trip point up to the rated red limit
-(fcs_table_load). Fails when a wheel is red, so a caller can stop on it.
+Reads FCS_HK_TLM WHEEL_SPEEDS_n for the WHEEL_COUNT installed wheels, the generated
+limits on them and WHEEL_LIMIT, prints the margin of each wheel, and names what can
+be done when one is past yellow. The vehicle has no momentum dumping: the options are
+to stop adding momentum (safe_mode_entry) or to move the trip point up to the rated
+red limit (fcs_table_load). Fails when a wheel is red, so a caller can stop on it.
 """
 
 from openc3.script import get_limits, tlm  # ty: ignore[missing-module-member]
 
 TARGET = "SAT_DEPUTY"
-WHEELS = 3
 
 
 def say(msg: str) -> None:
@@ -25,7 +24,7 @@ def main() -> None:
     trip = float(tlm(f"{TARGET} FCS_HK_TLM WHEEL_LIMIT"))
     say(f"FCS mode {tlm(f'{TARGET} FCS_HK_TLM MODE')}, trip point {trip:.1f} rad/s")
     worst = "GREEN"
-    for i in range(WHEELS):
+    for i in range(int(tlm(f"{TARGET} FCS_HK_TLM WHEEL_COUNT"))):
         item = f"WHEEL_SPEEDS_{i}"
         speed = float(tlm(f"{TARGET} FCS_HK_TLM {item}"))
         red_low, yellow_low, yellow_high, red_high = get_limits(TARGET, "FCS_HK_TLM", item)[

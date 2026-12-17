@@ -42,10 +42,10 @@
           <Entry name="OnboardFramesSeen" type="BASE_TYPES/uint32" shortDescription="onboard state frames observed" />
           <Entry name="TorquePacketsSeen" type="BASE_TYPES/uint32" shortDescription="torque commands observed" />
           <Entry name="FcsTorquesIssued" type="BASE_TYPES/uint32" shortDescription="issued counter from the latest FCS_HK_TLM" />
-          <PaddingEntry sizeInBits="32" shortDescription="64-bit alignment padding" />
+          <Entry name="WheelCount" type="BASE_TYPES/uint32" shortDescription="installed wheels in the latest onboard state" />
           <Entry name="LastSensorSimTimeS" type="BSK_LINK/float64" shortDescription="sim time of the last sensor frame [s]" />
           <Entry name="LastOnboardSimTimeS" type="BSK_LINK/float64" shortDescription="sim time of the last onboard state [s]" />
-          <Entry name="WheelSpeeds" type="BSK_LINK/Vector3" shortDescription="latest wheel feedback, from onboard state [rad/s]" />
+          <Entry name="WheelSpeeds" type="BSK_LINK/WheelVector" shortDescription="latest wheel feedback, from onboard state [rad/s]" />
           <Entry name="SunCosine" type="BSK_LINK/float64" shortDescription="largest CSS cosine seen (0 = no sun in any camera)" />
           <Entry name="MagFieldNormT" type="BSK_LINK/float64" shortDescription="|B| from the magnetometer [T]" />
           <Entry name="MissionClockS" type="BSK_LINK/float64" shortDescription="mission clock as CFE_TIME reads it, taken in a sensor frame's wake [s]" />

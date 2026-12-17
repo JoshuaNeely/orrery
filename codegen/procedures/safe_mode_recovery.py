@@ -11,7 +11,6 @@ from openc3.script import cmd, tlm, wait, wait_check  # ty: ignore[missing-modul
 TARGET = "SAT_CHIEF"
 TIMEOUT_S = 30.0
 HOLD_S = 10.0
-WHEELS = 3
 
 
 def say(msg: str) -> None:
@@ -27,10 +26,11 @@ def main() -> None:
         say("control already ENABLED: nothing to recover")
         return
     limit = float(tlm(f"{TARGET} FCS_HK_TLM WHEEL_LIMIT"))
-    speeds = [float(tlm(f"{TARGET} FCS_HK_TLM WHEEL_SPEEDS_{i}")) for i in range(WHEELS)]
+    wheels = int(tlm(f"{TARGET} FCS_HK_TLM WHEEL_COUNT"))
+    speeds = [float(tlm(f"{TARGET} FCS_HK_TLM WHEEL_SPEEDS_{i}")) for i in range(wheels)]
     say("wheels " + ", ".join(f"{s:+.1f}" for s in speeds) + f" rad/s, trip at {limit:.1f}")
-    worst = max(range(WHEELS), key=lambda i: abs(speeds[i]))
-    if abs(speeds[worst]) >= limit:
+    worst = max(range(wheels), key=lambda i: abs(speeds[i]), default=0)
+    if speeds and abs(speeds[worst]) >= limit:
         raise RuntimeError(
             f"wheel {worst} at {speeds[worst]:+.1f} rad/s is still at the trip point {limit:.1f}: "
             "FCS would refuse ENABLE. Raise FCS.Limits WheelLimit with fcs_table_load "

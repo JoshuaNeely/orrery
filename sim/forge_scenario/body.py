@@ -112,8 +112,8 @@ class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, GuidanceMixin, FrameMixi
     def write_torque(self, torque: np.ndarray) -> None:
         """Write this tick's torque command; zero is written too, so nothing latches.
 
-        Wheel motor torques are negated: a positive motor torque applies ``-gsHat*u`` to the
-        body. This assumes axis-aligned wheels.
+        With wheels the body torque is spread over the spin axes (``wheel_allocation``): a
+        positive motor torque applies ``-gsHat*u`` to the body.
         """
         values = torque.astype(float).tolist()
         if self._authority.get("wheels") == AUTHORITY_ONBOARD:
@@ -121,9 +121,8 @@ class ForgeBody(CameraMixin, FaultMixin, EffectorMixin, GuidanceMixin, FrameMixi
             self._torque_stats["refused_sim_controller"] += 1
         else:
             if self._motor_msg is not None:
-                self._motor_msg.write(
-                    messaging.ArrayMotorTorqueMsgPayload(motorTorque=[-v for v in values])
-                )
+                motor = (self._wheel_alloc @ torque.astype(float)).tolist()
+                self._motor_msg.write(messaging.ArrayMotorTorqueMsgPayload(motorTorque=motor))
             else:
                 self._torque_msg.write(messaging.CmdTorqueBodyMsgPayload(torqueRequestBody=values))
             self._torque_stats["honoured"] += 1

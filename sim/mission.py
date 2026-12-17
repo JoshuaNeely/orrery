@@ -232,12 +232,12 @@ class Mission:
             return wire_float(self._fcs_pkt, hk.byte_offset(f".{field}"))
         return int(hk.wire_get(self._fcs_pkt, f".{field}"))
 
-    def fcs_vector(self, field: str) -> list[float]:
-        """A 3-element float FCS_HK_TLM field from the latest packet, or [] before any arrived."""
+    def fcs_vector(self, field: str, count: int = 3) -> list[float]:
+        """A float FCS_HK_TLM array field from the latest packet, or [] before any arrived."""
         if self._fcs_pkt is None:
             return []
         hk = self.pkts["FCS_HK_TLM"]
-        return [wire_float(self._fcs_pkt, hk.byte_offset(f".{field}_{i}")) for i in range(3)]
+        return [wire_float(self._fcs_pkt, hk.byte_offset(f".{field}_{i}")) for i in range(count)]
 
     def fcs_kp(self) -> tuple[float, float, float] | None:
         """The gain fcs reports in its HK; usable after the rate has damped out."""

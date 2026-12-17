@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "cfe_msg_hdr.h"
+#include "orrery_part_topicids.h"
 
 /* BSK_LINK/SensorFrame: body rate from the simulation. */
 typedef struct
@@ -22,12 +23,16 @@ typedef struct
 /* Coarse sun sensors in BSK_LINK/OnboardState (CssCos arraySize in bsk_link.xml). */
 #define ORRERY_CSS_COUNT 4
 
+/* Wheel slots in BSK_LINK/OnboardState, generated from registry/parts.toml. */
+#define ORRERY_MAX_WHEELS CFE_MISSION_BSK_LINK_MAX_WHEELS
+
 /* BSK_LINK/OnboardState: wheel, star tracker, CSS and magnetometer readings. */
 typedef struct
 {
     double   SimTimeS;     /* sim time [s]                           */
     uint64   Frame;        /* sim frame counter                      */
-    double   WheelSpeeds[3]; /* wheel speeds, body-axis set [rad/s]  */
+    uint64   WheelCount;   /* filled WheelSpeeds slots               */
+    double   WheelSpeeds[ORRERY_MAX_WHEELS]; /* spin-axis speeds, scenario order [rad/s] */
     double   StQuatBn[4];  /* ST quaternion, scalar-first            */
     double   CssCos[ORRERY_CSS_COUNT]; /* CSS cosine outputs [-]     */
     double   MagB[3];      /* measured field, body frame [T]         */
@@ -247,9 +252,9 @@ typedef struct
     double LastTorqueB[3];
     double Kp[3];
     uint32 OnboardFramesReceived; /* knowledge frames ingested         */
-    uint8  AlignPad2[4];          /* explicit EDS pad before the doubles */
+    uint32 WheelCount;            /* installed wheels                    */
     double WheelLimit;            /* supervisor trip threshold [rad/s]   */
-    double WheelSpeeds[3];        /* latest wheel feedback [rad/s]       */
+    double WheelSpeeds[ORRERY_MAX_WHEELS]; /* latest wheel feedback [rad/s] */
     double SunCosine;             /* max CSS cosine seen [-]             */
     /* Burn counters as fcs commanded them; the applied impulse is simulation truth. */
     uint8  BurnState;             /* 0 idle, 1 burning                   */
@@ -576,10 +581,10 @@ typedef struct
     uint32 OnboardFramesSeen;
     uint32 TorquePacketsSeen;
     uint32 FcsTorquesIssued;  /* issued counter mirrored from fcs HK         */
-    uint8  AlignPad[4];
+    uint32 WheelCount;        /* installed wheels in the latest onboard state */
     double LastSensorSimTimeS;
     double LastOnboardSimTimeS;
-    double WheelSpeeds[3];    /* latest wheel feedback [rad/s]               */
+    double WheelSpeeds[ORRERY_MAX_WHEELS]; /* latest wheel feedback [rad/s] */
     double SunCosine;         /* max CSS cosine seen [-]                     */
     double MagFieldNormT;     /* |B| from the magnetometer [T]               */
     double MissionClockS;     /* CFE_TIME when a sensor frame was handled [s] */
@@ -622,7 +627,7 @@ typedef struct
 /* Compile-time wire contract: payload sizes exactly as codegen emits them in
  * the COSMOS defs (sensor/torque 40 B payloads, fcs hk 120 B with its pads). */
 _Static_assert(sizeof(BskSensorFrame_Payload_t) == 40, "SensorFrame payload drift vs bsk_link.xml");
-_Static_assert(sizeof(BskOnboardState_Payload_t) == 128, "OnboardState payload drift vs bsk_link.xml");
+_Static_assert(sizeof(BskOnboardState_Payload_t) == 160, "OnboardState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskNavState_Payload_t) == 64, "NavState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskFuelState_Payload_t) == 48, "FuelState payload drift vs bsk_link.xml");
 
@@ -669,8 +674,8 @@ _Static_assert(sizeof(BskTorqueCmd_Payload_t) == 40, "TorqueCommand payload drif
 _Static_assert(sizeof(BskStepAck_Payload_t) == 24, "StepAck payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskEquipmentState_Payload_t) == 52, "EquipmentState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(FcsSetAuthority_Payload_t) == 16, "SetAuthority payload drift vs fcs.xml");
-_Static_assert(sizeof(FcsHkTlm_Payload_t) == 216, "FCS HK payload drift vs fcs.xml");
-_Static_assert(sizeof(ObcHk_Payload_t) == 143, "OBC HK payload drift vs obc.xml");
+_Static_assert(sizeof(FcsHkTlm_Payload_t) == 240, "FCS HK payload drift vs fcs.xml");
+_Static_assert(sizeof(ObcHk_Payload_t) == 167, "OBC HK payload drift vs obc.xml");
 _Static_assert(sizeof(CamSetConfig_Payload_t) == 16, "SetConfig payload drift vs cam.xml");
 _Static_assert(sizeof(CamHkTlm_Payload_t) == 48, "CAM HK payload drift vs cam.xml");
 _Static_assert(sizeof(BskCamConfig_Payload_t) == 48, "CamConfig payload drift vs bsk_link.xml");

@@ -109,6 +109,7 @@ def fcs(**values: Any) -> dict[str, Any]:  # noqa: ANN401 - telemetry is any typ
         "BURN_STATE": "IDLE",
         "COMMAND_ERROR_COUNTER": 0,
         "WHEEL_LIMIT": 596.6,
+        "WHEEL_COUNT": 3,
         "WHEEL_SPEEDS_0": 10.0,
         "WHEEL_SPEEDS_1": -20.0,
         "WHEEL_SPEEDS_2": 5.0,

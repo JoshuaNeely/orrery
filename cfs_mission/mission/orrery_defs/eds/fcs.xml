@@ -225,9 +225,9 @@
           <Entry name="LastTorqueB" type="BSK_LINK/Vector3" shortDescription="last issued body torque [N m]" />
           <Entry name="Kp" type="BSK_LINK/Vector3" shortDescription="current per-axis gain [N m per rad/s]" />
           <Entry name="OnboardFramesReceived" type="BASE_TYPES/uint32" shortDescription="ingested onboard state frames" />
-          <PaddingEntry sizeInBits="32" shortDescription="64-bit alignment padding" />
+          <Entry name="WheelCount" type="BASE_TYPES/uint32" shortDescription="installed wheels in the latest onboard state" />
           <Entry name="WheelLimit" type="BSK_LINK/float64" shortDescription="wheel |speed| trip threshold [rad/s]" />
-          <Entry name="WheelSpeeds" type="BSK_LINK/Vector3" shortDescription="latest wheel speeds from the onboard state [rad/s]" />
+          <Entry name="WheelSpeeds" type="BSK_LINK/WheelVector" shortDescription="latest wheel speeds from the onboard state [rad/s]" />
           <Entry name="SunCosine" type="BSK_LINK/float64" shortDescription="largest CSS cosine seen (0 = no sun in any camera)" />
           <!-- Burn counters for what fcs accepted and forwarded; the applied impulse is simulation truth. -->
           <Entry name="BurnState" type="BASE_TYPES/uint8" shortDescription="0 idle, 1 burning (a tick's frames are going out)">

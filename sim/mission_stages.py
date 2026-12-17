@@ -252,7 +252,8 @@ def f_tables(m: Mission) -> None:
     dump_kp = dump_values.get("Kp")
     dump_ok = isinstance(dump_kp, list) and declared is not None and fits(tuple(dump_kp), declared)
 
-    speeds = [abs(v) for v in m.fcs_vector("WheelSpeeds")]
+    wheels = int(m.fcs_value("WheelCount") or 0)
+    speeds = [abs(v) for v in m.fcs_vector("WheelSpeeds", wheels)]
     worst = max(speeds) if speeds else 0.0
     limit = worst / 2
     trip_steps: list[str] = []

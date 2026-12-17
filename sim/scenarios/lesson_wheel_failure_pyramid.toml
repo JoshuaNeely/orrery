@@ -1,0 +1,430 @@
+# lesson_wheel_failure_pyramid: lesson_wheel_failure on a four-wheel pyramid.
+# Wheel 1 fails at 60 s; the other three still span every axis, so the ground's rate
+# damping holds the body on them until the wheel returns.
+#
+#   uv run python -m control run lesson_wheel_failure_pyramid
+
+# [[events]] and [[objectives]] belong to orrery; bskforge skips them.
+external_sections = ["events", "objectives"]
+
+[simulation]
+name = "lesson: reaction wheel failure on a pyramid"
+duration = 720.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+epoch = "2026-09-22 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+[[world.gravities]]
+name = "moon"
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[world.sun]
+position = [-1.501336e11, 3.251692e9, 1.410326e9]
+
+[environment]
+
+[environment.magnetic_field]
+type = "centered_dipole"
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+
+[spacecraft.hub]
+mass = 300.0
+
+[spacecraft.hub.inertia]
+ixx = 750.0
+iyy = 620.0
+izz = 540.0
+
+[spacecraft.orbit]
+type = "rv"
+
+[spacecraft.orbit.rv]
+position = [7.0e6, 0.0, 0.0]
+# m/s, not km/s: circular at r = 7000 km is sqrt(mu/r) = 7546 m/s.
+velocity = [0.0, 7546.1, 0.0]
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.05, -0.08, 0.11]
+omega_BN_B = [0.05, -0.04, 0.03]
+
+# --- power: battery, array and loads (no effect on the trajectory) -----------
+
+[spacecraft.power]
+[spacecraft.power.battery]
+capacity_ws = 1800000.0                 # J (500 W-h)
+initial_fraction = 0.6
+
+[spacecraft.power.array]
+nHat_B = [1.0, 0.0, 0.0]
+area_m2 = 2.0
+efficiency = 0.28
+
+[spacecraft.power.loads]
+housekeeping_w = 60.0
+wheels = true
+
+# --- actuators: four reaction wheels in a pyramid ------------------------------
+# Spin axes 35.26 deg above the body x-y plane, one per quadrant: any three span every
+# axis. Body torque is spread over the spin axes.
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 0.2
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.816497, 0.0, 0.577350]
+max_speed = 628.0      # rad/s (6000 rpm)
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.816497, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [-0.816497, 0.0, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, -0.816497, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+# --- sensors -----------------------------------------------------------------
+# Gyro bias matches sim/detumble_scenario.GYRO_BIAS_RADS; bskforge seeds noise
+# from each ModelTag, so runs are deterministic.
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "starTracker"
+name = "st"
+sigma_SB = [0.0, 0.0, 0.0]
+white_noise = 1.0e-4
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css1"
+boresight_B = [1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css2"
+boresight_B = [-1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css3"
+boresight_B = [0.0, 1.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css4"
+boresight_B = [0.0, -1.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "magnetometer"
+name = "mag"
+noise_sigma = 1.0e-8
+
+# GNSS receiver: publishes NavState (0x08CF). Without it, no NavState is sent.
+[[spacecraft.sensors]]
+type = "gpsReceiver"
+name = "gnss"
+
+# --- onboard pointing ------------------------------------------------------------
+# A declared controller starts in charge of the wheels; the timeline hands them to
+# the ground (FCS rate damping) at once and back to the controller after the
+# recovery. A mode chooses the reference the controller follows.
+
+[spacecraft.fsw]
+default_mode = "sun_safe"
+
+[[spacecraft.fsw.modes]]
+name = "sun_safe"
+
+[spacecraft.fsw.modes.guidance]
+type = "sunSafePoint"
+sun_axis_B = [1.0, 0.0, 0.0]
+
+[[spacecraft.fsw.modes]]
+name = "inertial_hold"
+
+[spacecraft.fsw.modes.guidance]
+type = "inertial3D"
+sigma_R0N = [0.0, 0.0, 0.0]
+
+[[spacecraft.fsw.modes]]
+name = "nadir"
+
+[spacecraft.fsw.modes.guidance]
+type = "hillPoint"
+
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+# Stiffer than pair_ops: the wheels carry the detumble momentum, which slows a soft loop.
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 20.0
+p = 80.0
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- lesson timeline -----------------------------------------------------------
+# Each entry fires at a tick boundary and is logged in events.jsonl with source
+# "scenario", the same way an instructor's command is.
+
+[[events]]
+at = 0.0
+
+[events.action]
+kind = "note"
+text = "lesson start: detumble on four pyramid wheels"
+
+[[events]]
+id = "wheels-ground"
+at = 0.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_SET_CONTROL_MODE"
+
+[events.action.args]
+ControlMode = "POINTING"
+Mode = "DISABLE"  # the ground (FCS rate damping) drives the wheels
+
+[[events]]
+id = "fcs-enable"
+at = 2.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_CMD"
+fc = 1
+
+[[events]]
+
+[events.when]
+vehicle = "chief"
+field = "rate_dps"
+op = "<"
+value = 0.5
+
+[events.action]
+kind = "note"
+text = "body rate below 0.5 deg/s"
+
+[[events]]
+id = "wheel-fail"
+at = 60.0
+
+[events.action]
+kind = "fault"
+vehicle = "chief"
+component = "rw1"
+fault = "fail"
+
+[[events]]
+at = 90.0
+
+[events.action]
+kind = "fault"
+vehicle = "chief"
+component = "gnss"
+fault = "dropout"
+
+[[events]]
+at = 110.0
+
+[events.action]
+kind = "clear"
+vehicle = "chief"
+component = "gnss"
+
+[[events]]
+at = 120.0
+
+[events.action]
+kind = "link"
+vehicle = "chief"
+mode = "outage"
+note = "no contact while the wheel is out"
+
+[[events]]
+at = 150.0
+
+[events.action]
+kind = "link"
+vehicle = "chief"
+mode = "enforce"
+
+[[events]]
+id = "wheel-back"
+at = 180.0
+
+[events.action]
+kind = "clear"
+vehicle = "chief"
+component = "rw1"
+
+[[events]]
+id = "point-hold"
+at = 230.0
+
+[events.action]
+kind = "pointing"
+vehicle = "chief"
+mode = "inertial_hold"
+
+[events.action.params]
+sigma_R0N = [0.1, -0.05, 0.2]
+
+[[events]]
+id = "wheels-onboard"
+at = 232.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_SET_CONTROL_MODE"
+
+[events.action.args]
+ControlMode = "POINTING"
+Mode = "ENABLE"  # the onboard controller drives the wheels
+
+[[events]]
+id = "point-nadir"
+at = 500.0
+
+[events.action]
+kind = "pointing"
+vehicle = "chief"
+mode = "nadir"
+
+# --- objectives ----------------------------------------------------------------
+# Graded after the run from the flight record (sim/objectives.py, sim/grading.py).
+
+[[objectives]]
+id = "detumble"
+description = "Damp the body rate under 0.5 deg/s within 40 s of enabling FCS"
+kind = "recover"
+quantity = "rate_dps"
+below = 0.5
+within_s = 40.0
+after_event = "fcs-enable"
+required = true
+
+[[objectives]]
+id = "settle"
+description = "Hold the body rate under 0.1 deg/s for 10 s before the wheel fails"
+kind = "hold"
+quantity = "rate_dps"
+below = 0.1
+for_s = 10.0
+until_s = 60.0
+
+[[objectives]]
+id = "ride-through"
+description = "Keep the body rate under 0.15 deg/s on the three remaining wheels"
+kind = "limit"
+quantity = "rate_dps"
+at_most = 0.15
+after_event = "wheel-fail"
+until_s = 180.0
+weight = 2.0
+
+[[objectives]]
+id = "recover"
+description = "Body rate back under 0.01 deg/s within 40 s of the wheel returning"
+kind = "recover"
+quantity = "rate_dps"
+below = 0.01
+within_s = 40.0
+after_event = "wheel-back"
+weight = 2.0
+required = true
+
+[[objectives]]
+id = "hold"
+description = "Onboard control holds the commanded attitude within 1 deg within 250 s"
+kind = "recover"
+quantity = "pointing_error_deg"
+in_mode = "inertial_hold"
+below = 1.0
+within_s = 250.0
+after_event = "wheels-onboard"
+weight = 2.0
+
+[[objectives]]
+id = "nadir"
+description = "Slew to nadir and hold it within 1 deg within 250 s of the command"
+kind = "recover"
+quantity = "pointing_error_deg"
+in_mode = "nadir"
+below = 1.0
+within_s = 250.0
+after_event = "point-nadir"
+weight = 2.0
+
+[[objectives]]
+id = "no-safe-mode"
+description = "FCS never trips to safe mode"
+kind = "safe_mode"
+at_most = 0
+required = true
+
+[[objectives]]
+id = "clean-uplink"
+description = "No ground command rejected by the command counter"
+kind = "commands"
+rejected_at_most = 0
+
+[[objectives]]
+id = "battery-floor"
+description = "Battery state of charge never below 55 %"
+kind = "limit"
+quantity = "battery_percent"
+at_least = 55.0

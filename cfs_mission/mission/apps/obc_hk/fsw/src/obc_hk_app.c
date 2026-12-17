@@ -229,9 +229,10 @@ void OBC_HK_AppMain(void)
                         OBC_HK_AppData.OnboardFramesSeen++;
                         OBC_HK_AppData.LastOnboardSimTimeS = State->Payload.SimTimeS;
                         OBC_HK_AppData.LastFrameOnboard    = State->Payload.Frame;
+                        memcpy(OBC_HK_AppData.WheelSpeeds, State->Payload.WheelSpeeds,
+                               sizeof(OBC_HK_AppData.WheelSpeeds));
                         for (uint8 Axis = 0; Axis < 3; ++Axis)
                         {
-                            OBC_HK_AppData.WheelSpeeds[Axis] = State->Payload.WheelSpeeds[Axis];
                             Field += State->Payload.MagB[Axis] * State->Payload.MagB[Axis];
                         }
                         for (uint8 Sensor = 0; Sensor < ORRERY_CSS_COUNT; ++Sensor)
@@ -244,6 +245,9 @@ void OBC_HK_AppMain(void)
                         OBC_HK_AppData.MagFieldNormT = sqrt(Field);
 
                         OBC_HK_AppData.HkTlm.Payload.OnboardFramesSeen  = OBC_HK_AppData.OnboardFramesSeen;
+                        OBC_HK_AppData.HkTlm.Payload.WheelCount =
+                            (State->Payload.WheelCount < ORRERY_MAX_WHEELS) ? (uint32)State->Payload.WheelCount
+                                                                            : ORRERY_MAX_WHEELS;
                         OBC_HK_AppData.HkTlm.Payload.LastOnboardSimTimeS = OBC_HK_AppData.LastOnboardSimTimeS;
                         memcpy(OBC_HK_AppData.HkTlm.Payload.WheelSpeeds, OBC_HK_AppData.WheelSpeeds,
                                sizeof(OBC_HK_AppData.HkTlm.Payload.WheelSpeeds));

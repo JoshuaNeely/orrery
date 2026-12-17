@@ -117,7 +117,8 @@ typedef struct
     uint32 OnboardFramesReceived;
     uint32 OnboardBadLen;
     uint64 OnboardFrame;
-    double OnboardWheelSpeeds[FCS_AXES];
+    uint32 OnboardWheelCount; /* filled OnboardWheelSpeeds slots */
+    double OnboardWheelSpeeds[ORRERY_MAX_WHEELS];
     double OnboardSunCosine;
     uint32 ModeTrips; /* ENABLED -> SAFE transitions this boot */
 

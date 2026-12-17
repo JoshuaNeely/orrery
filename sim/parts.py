@@ -74,6 +74,8 @@ class Part:
     fsw_apps: tuple[str, ...] = ()
     # max mounts per vehicle for each named hardware type (absent = 1)
     instances: dict[str, int] = field(default_factory=dict)
+    # array sizes the part's EDS reads as CFE_MISSION defines (codegen/emit_frames.py)
+    wire_sizes: dict[str, int] = field(default_factory=dict)
     # container field holding the device instance id; empty for single-instance frames
     instance_field: str = ""
     # the part's data-store output, if it records files
@@ -127,6 +129,7 @@ def _row_to_part(row: dict[str, Any]) -> Part:
         check=check,
         fsw_apps=tuple(row.get("fsw_apps", ())),
         instances={str(t): int(n) for t, n in row.get("instances", {}).items()},
+        wire_sizes={str(k): int(v) for k, v in row.get("wire_sizes", {}).items()},
         instance_field=str(row.get("instance_field", "")),
         store=StoreCapability(**row["store"]) if "store" in row else None,
         stream_slot=int(row.get("stream_slot", 0)),
@@ -260,6 +263,17 @@ def vehicle_mounted_types(doc: Mapping[str, Any], vehicle: str) -> set[str]:
 def registered_bskforge_types() -> set[str]:
     """Every bskforge type named in the registry."""
     return {t for part in load_registry() for t in part.bskforge_types}
+
+
+def wire_sizes(parts: list[Part] | None = None) -> dict[str, int]:
+    """Every registered wire array size, by its CFE_MISSION define name."""
+    rows = load_registry() if parts is None else parts
+    return {name: size for p in rows for name, size in p.wire_sizes.items()}
+
+
+def max_wheels() -> int:
+    """Wheel slots in ``BSK_LINK/OnboardState``."""
+    return wire_sizes()["BSK_LINK_MAX_WHEELS"]
 
 
 def mount_limits(parts: list[Part] | None = None) -> dict[str, int]:

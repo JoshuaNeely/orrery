@@ -37,7 +37,7 @@ typedef struct
     /* Freshest bus reports, mirrored for the HK image. */
     double LastSensorSimTimeS;
     double LastOnboardSimTimeS;
-    double WheelSpeeds[3];
+    double WheelSpeeds[ORRERY_MAX_WHEELS];
     double SunCosine;
     double MagFieldNormT;
     uint8  FcsMode;

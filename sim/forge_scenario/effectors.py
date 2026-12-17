@@ -34,6 +34,19 @@ MODE_OWNERS = {1: AUTHORITY_ONBOARD, 2: AUTHORITY_GROUND}
 AUTHORITY_OWNER_NUMBERS = {AUTHORITY_ONBOARD: 1, AUTHORITY_GROUND: 2}
 
 
+def wheel_allocation(spin_axes: list[Any]) -> np.ndarray:
+    """Map a body torque to wheel motor torques: ``u = -Gs^T (Gs Gs^T)^-1 T``.
+
+    ``Gs`` holds the unit spin axes as columns; a set spanning fewer than three axes
+    uses the pseudo-inverse.
+    """
+    gs = np.array([np.asarray(a, dtype=float) / np.linalg.norm(a) for a in spin_axes]).T
+    gram = gs @ gs.T
+    if np.linalg.matrix_rank(gram) < 3:
+        return -np.linalg.pinv(gs)
+    return -(gs.T @ np.linalg.inv(gram))
+
+
 class EffectorMixin(VehicleBase):
     """The ``ForgeBody`` part that owns its wheels, thrusters, tank and effector authority."""
 
@@ -48,6 +61,7 @@ class EffectorMixin(VehicleBase):
     _motor_msg: Any
     _wheel_sub: Any
     _num_wheels: int
+    _wheel_alloc: "np.ndarray | None"
     _burn_msg: Any
     _thruster_dirs: np.ndarray | None
     _thruster_umax: np.ndarray | None
@@ -120,6 +134,7 @@ class EffectorMixin(VehicleBase):
         self._motor_msg = None
         self._wheel_sub = None
         self._num_wheels = 0
+        self._wheel_alloc: np.ndarray | None = None
         if bundle.rw is not None:
             restore_effector_order(ctx.sim, bundle.rw.effector)
             self._motor_msg = messaging.ArrayMotorTorqueMsg()
@@ -128,6 +143,8 @@ class EffectorMixin(VehicleBase):
             self._wheel_sub = bundle.rw.effector.rwSpeedOutMsg.addSubscriber()
             rw_cfg = sc_cfg.reaction_wheels()
             self._num_wheels = len(rw_cfg.wheels) if rw_cfg is not None else 0
+            if rw_cfg is not None:
+                self._wheel_alloc = wheel_allocation([w.direction_B for w in rw_cfg.wheels])
 
         # Thrusters take THRArrayOnTimeCmdMsgPayload (on-time per thruster per period); this
         # body writes it from burn commands, using the factory's device geometry.

@@ -82,14 +82,15 @@ def test_step_ack_decode_matches_packed_bytes() -> None:
 
 
 def test_onboard_state_codec_round_trip() -> None:
-    """OnboardState round-trips through the registry codec as plain C bytes."""
+    """OnboardState round-trips four of its wheel slots through the registry codec as C bytes."""
     if not (DIST / "EdsLib.so").is_file():
         pytest.skip("run edslink/build.sh to build the EdsLib database and binding")
     import struct
 
     from sim.eds_link import decode_onboard_state, encode_container
 
-    wheels = (123.5, -60.25, 0.5)
+    wheels = (123.5, -60.25, 0.5, 7.0)
+    slots = (*wheels, 0.0, 0.0)
     quat = (0.99, 0.01, -0.02, 0.03)
     css = (0.8, 0.1, 0.0, 0.5)
     mag = (-2.6e-5, 5e-6, 1.1e-5)
@@ -99,13 +100,14 @@ def test_onboard_state_codec_round_trip() -> None:
         {
             "SimTimeS": 5.5,
             "Frame": 11,
-            "WheelSpeeds": wheels,
+            "WheelCount": 4,
+            "WheelSpeeds": slots,
             "StQuatBn": quat,
             "CssCos": css,
             "MagB": mag,
         },
     )
-    assert len(payload) == 128, "the registry row and the C pair pin 128 B"
+    assert len(payload) == 160, "the registry row and the C pair pin 160 B"
     state = decode_onboard_state(payload)
     assert (state.sim_time_s, state.frame) == (5.5, 11)
     assert (state.wheel_speeds, state.st_quat_bn, state.css_cos, state.mag_b) == (
@@ -114,7 +116,7 @@ def test_onboard_state_codec_round_trip() -> None:
         css,
         mag,
     )
-    assert payload == struct.pack("<dQ14d", 5.5, 11, *wheels, *quat, *css, *mag)
+    assert payload == struct.pack("<dQQ17d", 5.5, 11, 4, *slots, *quat, *css, *mag)
 
 
 def test_nav_state_codec_round_trip() -> None:

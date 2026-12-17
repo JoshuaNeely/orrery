@@ -14,7 +14,7 @@
 #include "cfe.h"
 #include "orrery_msgids.h"
 #define BSK_LINK_FRAME_ROWS 14
-#define BSK_LINK_FRAME_MAX_PAYLOAD 128
+#define BSK_LINK_FRAME_MAX_PAYLOAD 160
 #define BSK_LINK_EQUIPMENT_ID_SLOTS 4
 
 /* Equipment handshake: the digest of this table's SEMANTICS (row order,
@@ -23,7 +23,7 @@
  * EquipmentManifest; a mismatch means one side is stale, which no size check
  * can see (a stale binary is perfectly self-consistent). Rebuild:
  * uv run python -m codegen.emit_frames, then cfs_mission/build.sh. */
-#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0xf13b51b4u
+#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0x25b93c9cu
 
 typedef struct
 {
@@ -45,7 +45,7 @@ static const BskLink_WorldFrameDef_t BskLink_WorldFrames[BSK_LINK_FRAME_ROWS] = 
       /* id */ NULL, -1 },
     /* name: onboard - onboard knowledge bundle (wheels/ST/CSS/mag in one frame) */
     { "ONBOARD", "BSK_LINK/OnboardState", BSK_LINK_ONBOARD_STATE_TLM_MID,
-      /* evs */ 128, 14 /* BSK_LINK_ONBOARD_INF_EID */,
+      /* evs */ 160, 14 /* BSK_LINK_ONBOARD_INF_EID */,
       "onboard state",
       /* id */ NULL, -1 },
     /* name: attitude - star tracker (attitude knowledge) */

@@ -106,6 +106,12 @@ controller follows: one of the scenario's `[[spacecraft.fsw.modes]]`, numbered
 (`sim/pointing_modes.py`). A mode can change while the ground holds the wheels;
 it takes effect when the controller gets them back.
 
+A vehicle carries up to `BSK_LINK_MAX_WHEELS` wheels (`registry/parts.toml`, six),
+with any spin axes; `OnboardState`, `FCS_HK_TLM` and `OBC_HK_TLM` carry that many
+wheel slots and a `WheelCount`. FCS rate damping commands a body torque, which the
+world spreads over the spin axes with the minimum-norm allocation
+`u = -Gsᵀ(Gs Gsᵀ)⁻¹ T`. `lesson_wheel_failure_pyramid` flies four canted wheels.
+
 FCS checks the mode id, the parameter count and each value against the
 vehicle's catalogue, which the build generates into `orrery_tables.h` and the
 provenance stamp covers. An accepted request is staged (`pointing staged`), sent

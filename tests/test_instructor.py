@@ -23,6 +23,7 @@ from sim.scenario_events import Timeline, check, parse, split
 
 CHIEF = fz.DEFAULT_SCENARIO.parent / "chief.toml"
 LESSON = fz.DEFAULT_SCENARIO.parent / "lesson_wheel_failure.toml"
+PYRAMID = fz.DEFAULT_SCENARIO.parent / "lesson_wheel_failure_pyramid.toml"
 
 needs_world = pytest.mark.skipif(
     not CFS.is_dir() or not available(), reason="needs fetched cFS and the built EDS database"
@@ -202,15 +203,17 @@ def test_the_timeline_fires_each_event_once_in_file_order() -> None:
     assert timeline.pending() == []
 
 
-def test_the_lesson_scenario_checks_clean() -> None:
+@pytest.mark.parametrize("lesson", [LESSON, PYRAMID])
+def test_the_lesson_scenario_checks_clean(lesson: Path) -> None:
     """The lesson's events name only what its spacecraft has, and bskforge accepts the rest."""
+    from sim.parts import max_wheels
     from sim.scenario_events import load_config
 
-    config, events = load_config(LESSON)
+    config, events = load_config(lesson)
     wheels = [
         w for e in config.spacecraft[0].effectors if e.type == "reactionWheels" for w in e.wheels
     ]
-    assert len(wheels) <= 3
+    assert 3 <= len(wheels) <= max_wheels(), f"{lesson.name} has {len(wheels)} wheels"
     assert check(events, catalogue(list(config.spacecraft))) == []
     kinds = {e.action.kind for e in events}
     assert {"uplink", "fault", "clear", "link", "note"} <= kinds

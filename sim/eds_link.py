@@ -120,12 +120,13 @@ class StepAck:
 class OnboardState:
     """A decoded ``BSK_LINK/OnboardState`` frame: onboard sensor readings, never truth.
 
-    ``st_quat_bn`` is scalar-first; ``css_cos`` is in TOML order.
+    ``wheel_speeds`` holds the installed wheels only; ``st_quat_bn`` is scalar-first;
+    ``css_cos`` is in TOML order.
     """
 
     sim_time_s: float
     frame: int
-    wheel_speeds: tuple[float, float, float]
+    wheel_speeds: tuple[float, ...]
     st_quat_bn: tuple[float, float, float, float]
     css_cos: tuple[float, float, float, float]
     mag_b: tuple[float, float, float]
@@ -294,7 +295,7 @@ def decode_onboard_state(payload: bytes) -> OnboardState:
     return OnboardState(
         sim_time_s=obj["SimTimeS"](),
         frame=obj["Frame"](),
-        wheel_speeds=tuple(obj["WheelSpeeds"][i]() for i in range(3)),
+        wheel_speeds=tuple(obj["WheelSpeeds"][i]() for i in range(int(obj["WheelCount"]()))),
         st_quat_bn=tuple(obj["StQuatBn"][i]() for i in range(4)),
         css_cos=tuple(obj["CssCos"][i]() for i in range(4)),
         mag_b=tuple(obj["MagB"][i]() for i in range(3)),
