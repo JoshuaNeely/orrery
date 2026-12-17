@@ -61,8 +61,12 @@ static const RsMidEntry_t ORRERY_MID_TABLE[] = {
     {0x08E6, "TICK_SCH_HK_TLM"},
     {0x08E7, "BSK_LINK_DIPOLE_COMMAND_TLM"},
     {0x08E8, "BSK_LINK_TORQUER_STATE_TLM"},
+    {0x08E9, "BSK_LINK_PDU_STATE_TLM"},
+    {0x08EA, "BSK_LINK_PDU_COMMAND_TLM"},
+    {0x08EB, "EPS_HK_TLM"},
+    {0x08EC, "THERMAL_HK_TLM"},
 };
 
-#define ORRERY_MID_COUNT 47
+#define ORRERY_MID_COUNT 51
 
 #endif /* RS_MID_TABLE_H */

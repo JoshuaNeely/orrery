@@ -2,8 +2,9 @@
 # codegen/emit_limits.py. The generated files live beside each target's defs;
 # docs/architecture.md "Limits" says how to change them.
 #
-#   [[state]]   colours for an enumerated item; every state of the item is named.
-#               codegen/eds2cosmos writes them as STATE ... GREEN/YELLOW/RED.
+#   [[state]]   colours for an enumerated item (`item`, or `items` sharing one
+#               table); every state of the item is named. codegen/eds2cosmos
+#               writes them as STATE ... GREEN/YELLOW/RED.
 #   [[limit]]   numeric bounds [red_low, yellow_low, yellow_high, red_high] for
 #               each listed item, written as LIMITS DEFAULT lines per vehicle.
 #               COSMOS shows green only strictly between the yellow bounds, and
@@ -11,9 +12,13 @@
 #               yellow_high = 0.5.
 #     default   the bounds when the scenario gives no physical scale
 #     scale     a scenario quantity the bounds follow: "wheel_max_speed" (the
-#               slowest declared wheel [rad/s]) or "fuel_mass" (fuel loaded in
-#               the vehicle's tanks [kg])
+#               slowest declared wheel [rad/s]), "fuel_mass" (fuel loaded in
+#               the vehicle's tanks [kg]), "bus_voltage_full" ([pdu.<vehicle>]
+#               bus_voltage_full_v [V]) or "heater_setpoints" (heater n's
+#               low_c and high_c, for an item ending _<n>)
 #     fraction  bounds as fractions of `scale`, used when the vehicle declares it
+#     offset    for "heater_setpoints": [below low, below low, above high,
+#               above high] in deg C
 #   [actionpoint]  colours of the LC actionpoint state and result items
 
 schema_version = 1
@@ -232,3 +237,76 @@ default = [-1.0, -1.0, 0.5, 1.0e12]
 [actionpoint]
 state = { NOT_USED = "YELLOW", ACTIVE = "GREEN", PASSIVE = "RED", DISABLED = "YELLOW" }
 result = { PASS = "GREEN", FAIL = "RED", ERROR = "RED", STALE = "YELLOW" }
+
+# --- power and thermal -------------------------------------------------------------
+# The battery is yellow under 30 % and red under 10 % of charge; the bus voltage
+# follows it. A shed load is yellow, a load the undervoltage cutoff opened red.
+
+[[state]]
+packet = "EPS_HK_TLM"
+items = [
+    "SWITCH1_STATE", "SWITCH2_STATE", "SWITCH3_STATE", "SWITCH4_STATE",
+    "SWITCH5_STATE", "SWITCH6_STATE", "SWITCH7_STATE", "SWITCH8_STATE",
+]
+colors = { OFF = "GREEN", ON = "GREEN", SHED = "YELLOW", TRIPPED = "RED" }
+
+[[state]]
+packet = "EPS_HK_TLM"
+item = "UNDERVOLTAGE"
+colors = { NORMAL = "GREEN", CUTOFF = "RED" }
+
+[[state]]
+packet = "BSK_LINK_PDU_STATE_TLM"
+item = "UNDERVOLTAGE"
+colors = { NORMAL = "GREEN", CUTOFF = "RED" }
+
+[[state]]
+packet = "EPS_HK_TLM"
+item = "SHED_ENABLE"
+colors = { DISABLED = "YELLOW", ENABLED = "GREEN" }
+
+[[state]]
+packet = "THERMAL_HK_TLM"
+items = ["HEATER1_CONTROL", "HEATER2_CONTROL", "HEATER3_CONTROL", "HEATER4_CONTROL"]
+colors = { MANUAL = "YELLOW", AUTO = "GREEN" }
+
+[[limit]]
+packet = "EPS_HK_TLM"
+items = ["SOC_PERCENT"]
+default = [10.0, 30.0, 101.0, 102.0]
+
+[[limit]]
+packet = "BSK_LINK_PDU_STATE_TLM"
+items = ["SOC_FRAC"]
+default = [0.1, 0.3, 1.01, 1.02]
+
+[[limit]]
+packet = "EPS_HK_TLM"
+items = ["BUS_VOLTAGE_V"]
+default = [6.24, 6.72, 8.5, 8.8]
+scale = "bus_voltage_full"
+fraction = [0.743, 0.8, 1.012, 1.048]
+
+[[limit]]
+packet = "EPS_HK_TLM"
+items = ["SHED_EVENTS", "COMMAND_ERROR_COUNTER", "PDU_REFUSED"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+[[limit]]
+packet = "EPS_HK_TLM"
+items = ["CUTOFF_TRIPS"]
+default = [-1.0, -1.0, 0.5, 0.5]
+
+[[limit]]
+packet = "THERMAL_HK_TLM"
+items = ["COMMAND_ERROR_COUNTER"]
+default = [-1.0, -1.0, 0.5, 1.0e12]
+
+# A zone the thermostat holds stays inside its band; yellow 1 deg C outside it,
+# red 5 deg C outside. A heater slot the vehicle does not use keeps the default.
+[[limit]]
+packet = "THERMAL_HK_TLM"
+items = ["ZONE_TEMP_C_0", "ZONE_TEMP_C_1", "ZONE_TEMP_C_2", "ZONE_TEMP_C_3"]
+default = [-100.0, -100.0, 150.0, 150.0]
+scale = "heater_setpoints"
+offset = [-5.0, -1.0, 1.0, 5.0]

@@ -1,0 +1,75 @@
+"""Power up: close switched-off loads one at a time once the battery can carry them.
+
+Environment (Script Runner "Environment"):
+  PDU_SWITCHES  comma-separated switch names in the order to close them; default every
+                switch that is not on, in slot order
+  PDU_MIN_SOC   state of charge [%] below which the procedure stops (default 20)
+
+The procedure refuses while the undervoltage cutoff holds and stops before a load when
+the charge is under PDU_MIN_SOC. Each switch must report ON before the next closes.
+A load eps sheds again right away means the charge is under its EPS.Shed threshold:
+wait for sunlight, or turn shedding off with load_shed (PDU_ACTION=disable).
+"""
+
+import os
+
+from openc3.script import cmd, tlm, wait, wait_check  # ty: ignore[missing-module-member]
+
+TARGET = "SAT_CHIEF"
+# begin generated: per-vehicle CFDP route, tables, pointing modes, SAFE mode, actionpoints
+SWITCHES: dict[str, dict] = {}
+# end generated
+TIMEOUT_S = 30.0
+SETTLE_S = 4.0
+HK = "EPS_HK_TLM"
+
+
+def say(msg: str) -> None:
+    """Print one line to the Script Runner log."""
+    print(f"[{TARGET}] {msg}", flush=True)
+
+
+def eps_hk() -> None:
+    """Request EPS housekeeping and wait for the fresh packet."""
+    frames = int(tlm(f"{TARGET} {HK} RECEIVED_COUNT"))
+    cmd(TARGET, "EPS_SEND_HK")
+    wait_check(f"{TARGET} {HK} RECEIVED_COUNT > {frames}", TIMEOUT_S)
+
+
+def main() -> None:
+    """Close the requested switches in order, checking the bus before each."""
+    if not SWITCHES:
+        raise RuntimeError("this vehicle has no PDU: its scenario declares no [pdu] section")
+    floor = float(os.environ.get("PDU_MIN_SOC", "") or 20.0)
+    eps_hk()
+    wanted = [n.strip() for n in os.environ.get("PDU_SWITCHES", "").split(",") if n.strip()]
+    if not wanted:
+        wanted = [
+            name
+            for name, switch in SWITCHES.items()
+            if tlm(f"{TARGET} {HK} SWITCH{switch['slot']}_STATE") != "ON"
+        ]
+    unknown = sorted(set(wanted) - set(SWITCHES))
+    if unknown:
+        raise RuntimeError(f"PDU_SWITCHES names {unknown}; switches are {sorted(SWITCHES)}")
+    for name in wanted:
+        slot = SWITCHES[name]["slot"]
+        eps_hk()
+        if tlm(f"{TARGET} {HK} UNDERVOLTAGE") != "NORMAL":
+            raise RuntimeError("the undervoltage cutoff holds: wait for the charge to recover")
+        soc = float(tlm(f"{TARGET} {HK} SOC_PERCENT"))
+        if soc < floor:
+            raise RuntimeError(f"charge {soc:.1f} % is under {floor:g} %: {name} stays off")
+        if tlm(f"{TARGET} {HK} SWITCH{slot}_STATE") == "ON":
+            say(f"{name} already on")
+            continue
+        cmd(TARGET, "EPS_SWITCH", {"SWITCH": slot, "ACTION": "ON"})
+        wait_check(f"{TARGET} {HK} SWITCH{slot}_STATE == 'ON'", TIMEOUT_S)
+        wait(SETTLE_S)
+        eps_hk()
+        amps = tlm(f"{TARGET} {HK} SWITCH_CURRENT_A_{slot - 1}")
+        net = tlm(f"{TARGET} {HK} NET_POWER_W")
+        say(f"{name} on: {amps:.3f} A, net {net:+.1f} W at {soc:.1f} % charge")
+
+
+main()

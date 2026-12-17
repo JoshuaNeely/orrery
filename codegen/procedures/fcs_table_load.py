@@ -1,12 +1,13 @@
-"""FCS table load: build an FCS table image, upload it by CFDP, then load, validate and activate it.
+"""Table load: build a table image, upload it by CFDP, then load, validate and activate it.
 
 Environment (Script Runner "Environment"):
-  FCS_TABLE         FCS.Limits (default), FCS.Gains or FCS.Momentum
+  FCS_TABLE         FCS.Limits (default), FCS.Gains, FCS.Momentum, or on a vehicle with a
+                    PDU EPS.Shed and THERMAL.Setpoints
   FCS_TABLE_VALUES  JSON of the fields to change, e.g. {"WheelLimit": 400.0};
                     every other field takes the vehicle's build default
 The flight validator decides what is accepted: a refusal shows as CFE_TBL_HK_TLM
-FAILED_VAL_COUNTER and FCS_HK_TLM TABLE_REJECTS, and the procedure aborts the load
-and fails. Success is the table's UPDATES counter moving and its CRC changing.
+FAILED_VAL_COUNTER, and the procedure aborts the load and fails. Success is the table's
+UPDATES counter in its app's housekeeping moving and its CRC changing.
 """
 
 import json
@@ -32,6 +33,7 @@ TABLES: dict[str, dict] = {
         "fields": [["Kp", "f64", 3]],
         "defaults": {"Kp": [60.0, 50.0, 45.0]},
         "upload": "fcs_gains_up.tbl",
+        "packet": "FCS_HK_TLM",
         "hk": "GAINS",
     },
     "FCS.Limits": {
@@ -51,6 +53,7 @@ TABLES: dict[str, dict] = {
             "BurnMaxDurationS": 900.0,
         },
         "upload": "fcs_limits_up.tbl",
+        "packet": "FCS_HK_TLM",
         "hk": "LIMITS",
     },
 }
@@ -108,7 +111,7 @@ def upload(file_name: str, image: bytes) -> str:
 
 
 def main() -> None:
-    """Build, upload, load, validate and activate one FCS table."""
+    """Build, upload, load, validate and activate one table."""
     name = os.environ.get("FCS_TABLE", "FCS.Limits")
     if name not in TABLES:
         raise ValueError(f"FCS_TABLE must be one of {sorted(TABLES)}, not {name!r}")
@@ -121,9 +124,9 @@ def main() -> None:
     path = upload(TABLES[name]["upload"], table_image(name, values))
     say(f"uploaded {path}")
 
-    hk = TABLES[name]["hk"]
-    updates = tlm(f"{TARGET} FCS_HK_TLM {hk}_UPDATES")
-    crc = int(tlm(f"{TARGET} FCS_HK_TLM {hk}_CRC"))
+    hk = f"{TABLES[name]['packet']} {TABLES[name]['hk']}"
+    updates = tlm(f"{TARGET} {hk}_UPDATES")
+    crc = int(tlm(f"{TARGET} {hk}_CRC"))
     validations = tlm(f"{TARGET} CFE_TBL_HK_TLM VALIDATION_COUNTER")
     cmd(TARGET, "CFE_TBL_LOAD", {"LOAD_FILENAME": path})
     wait(2)
@@ -135,8 +138,8 @@ def main() -> None:
         raise RuntimeError(f"{name} refused by the validator (status {status:#x}); load aborted")
     say(f"{name} validated")
     cmd(TARGET, "CFE_TBL_ACTIVATE", {"TABLE_NAME": name})
-    wait_check(f"{TARGET} FCS_HK_TLM {hk}_UPDATES > {updates}", TIMEOUT_S)
-    say(f"{name} in force: CRC {crc:#x} -> {int(tlm(f'{TARGET} FCS_HK_TLM {hk}_CRC')):#x}")
+    wait_check(f"{TARGET} {hk}_UPDATES > {updates}", TIMEOUT_S)
+    say(f"{name} in force: CRC {crc:#x} -> {int(tlm(f'{TARGET} {hk}_CRC')):#x}")
 
 
 main()

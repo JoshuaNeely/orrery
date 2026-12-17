@@ -22,6 +22,7 @@ TABLES: dict[str, dict] = {
         "fields": [["Kp", "f64", 3]],
         "defaults": {"Kp": [60.0, 50.0, 45.0]},
         "upload": "fcs_gains_up.tbl",
+        "packet": "FCS_HK_TLM",
         "hk": "GAINS",
     },
     "FCS.Limits": {
@@ -29,6 +30,7 @@ TABLES: dict[str, dict] = {
         "fields": [["WheelLimit", "f64", 1], ["SensorStallBeats", "u32", 1], ["OnboardMaxAge", "u32", 1], ["BurnMaxForceN", "f64", 1], ["BurnMaxDurationS", "f64", 1], ["SlewDoneDeg", "f64", 1], ["SlewDoneRateDps", "f64", 1], ["SlewTimeoutS", "f64", 1], ["SlewRearmDeg", "f64", 1]],
         "defaults": {"WheelLimit": 596.6, "SensorStallBeats": 2, "OnboardMaxAge": 5, "BurnMaxForceN": 100.0, "BurnMaxDurationS": 900.0, "SlewDoneDeg": 0.5, "SlewDoneRateDps": 0.05, "SlewTimeoutS": 300.0, "SlewRearmDeg": 0.5},
         "upload": "fcs_limits_up.tbl",
+        "packet": "FCS_HK_TLM",
         "hk": "LIMITS",
     },
     "FCS.Momentum": {
@@ -36,6 +38,7 @@ TABLES: dict[str, dict] = {
         "fields": [["BdotGain", "f64", 1], ["DetumbleExitRateDps", "f64", 1], ["DetumbleExitFrames", "u32", 1], ["UnloadEnable", "u32", 1], ["UnloadGain", "f64", 1], ["UnloadStopNms", "f64", 1], ["UnloadTargetNms", "f64", 3]],
         "defaults": {"BdotGain": 10000.0, "DetumbleExitRateDps": 0.5, "DetumbleExitFrames": 30, "UnloadEnable": 1, "UnloadGain": 0.01, "UnloadStopNms": 12.6, "UnloadTargetNms": [0.0, 0.0, 0.0]},
         "upload": "fcs_momentum_up.tbl",
+        "packet": "FCS_HK_TLM",
         "hk": "MOMENTUM",
     },
 }
@@ -45,6 +48,9 @@ MODES: dict[str, dict] = {
 SAFE_MODE = None
 ACTIONPOINTS: dict[str, dict] = {
 }
+SWITCHES: dict[str, dict] = {
+}
+HEATERS: list[str] = []
 # end generated
 TIMEOUT_S = 30.0
 

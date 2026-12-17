@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import re
 import sys
 import tomllib
 from collections.abc import Mapping
@@ -21,10 +22,11 @@ from typing import Any
 from codegen.emit_screens import PLUGIN, REPO, DefItems, read_tlm_packets
 from sim import fault_protection as fp
 from sim.fleet import sat_target
+from sim.pdu import Pdu, sections
 
 REGISTRY = REPO / "registry" / "limits.toml"
 COLORS = ("GREEN", "YELLOW", "RED")
-SCALES = ("wheel_max_speed", "fuel_mass")
+SCALES = ("wheel_max_speed", "fuel_mass", "bus_voltage_full", "heater_setpoints")
 
 #: (packet, item) -> {state name: colour}
 StateColors = Mapping[tuple[str, str], Mapping[str, str]]
@@ -50,6 +52,7 @@ class LimitRule:
     default: Bounds
     scale: str | None = None
     fraction: Bounds | None = None
+    offset: Bounds | None = None
 
 
 @dataclass(frozen=True)
@@ -78,29 +81,33 @@ def load_registry(path: Path = REGISTRY) -> tuple[StateColors, list[LimitRule]]:
     doc = tomllib.loads(path.read_text(encoding="utf-8"))
     colors: dict[tuple[str, str], dict[str, str]] = {}
     for row in doc.get("state", []):
-        key = (str(row["packet"]), str(row["item"]))
+        items = row["items"] if "items" in row else [row["item"]]
         table = {str(k): str(v).upper() for k, v in dict(row["colors"]).items()}
-        bad = sorted(c for c in table.values() if c not in COLORS)
-        if bad:
-            raise LimitsError(f"{key}: colours must be one of {COLORS}, got {bad}")
-        if key in colors:
-            raise LimitsError(f"{key}: two [[state]] rows")
-        colors[key] = table
+        for item in items:
+            key = (str(row["packet"]), str(item))
+            bad = sorted(c for c in table.values() if c not in COLORS)
+            if bad:
+                raise LimitsError(f"{key}: colours must be one of {COLORS}, got {bad}")
+            if key in colors:
+                raise LimitsError(f"{key}: two [[state]] rows")
+            colors[key] = table
     rules: list[LimitRule] = []
     for row in doc.get("limit", []):
         where = f"{row.get('packet')} {row.get('items')}"
         scale = row.get("scale")
         if scale is not None and scale not in SCALES:
             raise LimitsError(f"{where}: scale must be one of {SCALES}, got {scale!r}")
-        if (scale is None) != ("fraction" not in row):
-            raise LimitsError(f"{where}: scale and fraction go together")
+        key = "offset" if scale == "heater_setpoints" else "fraction"
+        if (scale is None) != (key not in row):
+            raise LimitsError(f"{where}: scale {scale!r} goes with `{key}`")
         rules.append(
             LimitRule(
                 packet=str(row["packet"]),
                 items=tuple(str(i) for i in row["items"]),
                 default=_bounds(row["default"], where),
                 scale=scale,
-                fraction=_bounds(row["fraction"], where) if scale else None,
+                fraction=_bounds(row["fraction"], where) if "fraction" in row else None,
+                offset=_bounds(row["offset"], where) if "offset" in row else None,
             )
         )
     return colors, rules
@@ -112,8 +119,11 @@ def state_colors() -> StateColors:
     return load_registry()[0]
 
 
-def scenario_scales(craft: Mapping[str, Any]) -> dict[str, float]:
-    """The physical scales one `[[spacecraft]]` block declares, by scale name."""
+def scenario_scales(craft: Mapping[str, Any], pdu: Pdu | None = None) -> dict[str, float]:
+    """The physical scales one `[[spacecraft]]` block and its PDU declare, by scale name.
+
+    A heater's setpoints are ``heater<n>_low`` and ``heater<n>_high``, n from 0.
+    """
     scales: dict[str, float] = {}
     speeds: list[float] = []
     fuel = 0.0
@@ -133,13 +143,33 @@ def scenario_scales(craft: Mapping[str, Any]) -> dict[str, float]:
         scales["wheel_max_speed"] = min(speeds)
     if tanks:
         scales["fuel_mass"] = fuel
+    if pdu is not None:
+        scales["bus_voltage_full"] = pdu.bus_voltage_full_v
+        for n, heater in enumerate(pdu.heaters):
+            scales[f"heater{n}_low"] = float(heater.low_c or 0.0)
+            scales[f"heater{n}_high"] = float(heater.high_c or 0.0)
     return scales
 
 
 def resolve(rules: list[LimitRule], scales: Mapping[str, float]) -> list[Limit]:
-    """Each rule's items with bounds: scaled where the vehicle declares the scale."""
+    """Each rule's items with bounds: scaled where the vehicle declares the scale.
+
+    A ``heater_setpoints`` item ending ``_<n>`` sits ``offset`` from heater n's band.
+    """
     out: list[Limit] = []
     for rule in rules:
+        if rule.scale == "heater_setpoints" and rule.offset is not None:
+            for item in rule.items:
+                n = re.search(r"_(\d+)$", item)
+                low, high = (scales.get(f"heater{n[1] if n else 'x'}_{e}") for e in ("low", "high"))
+                if low is None or high is None:
+                    out.append(Limit(rule.packet, item, rule.default, "registry default"))
+                    continue
+                o = rule.offset
+                bounds4 = (low + o[0], low + o[1], high + o[2], high + o[3])
+                source = f"heater setpoints {low:g}..{high:g} C"
+                out.append(Limit(rule.packet, item, bounds4, source))
+            continue
         if rule.scale and rule.fraction and rule.scale in scales:
             value = scales[rule.scale]
             bounds = tuple(round(f * value, 3) for f in rule.fraction)
@@ -232,6 +262,7 @@ def render_scenario(
     """Return {limits file: text} for every spacecraft of a scenario."""
     doc = tomllib.loads(scenario.read_text(encoding="utf-8"))
     _colors, rules = load_registry(registry)
+    pdus = sections(doc)
     shown = Path(scenario.name)
     out: dict[Path, str] = {}
     for craft in doc.get("spacecraft", []):
@@ -240,7 +271,7 @@ def render_scenario(
         defs_dir = plugin / "targets" / target / "cmd_tlm"
         if not defs_dir.is_dir():
             raise LimitsError(f"{vehicle}: no generated defs at {defs_dir}; run regen_defs.sh")
-        limits = resolve(rules, scenario_scales(craft))
+        limits = resolve(rules, scenario_scales(craft, pdus.get(vehicle)))
         text = limits_text(target, vehicle, shown, limits, read_tlm_packets(defs_dir))
         protection = fp.vehicle_rules(doc, vehicle)
         if protection:
