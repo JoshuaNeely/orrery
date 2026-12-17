@@ -131,13 +131,23 @@ Basilisk's `LinkBudget` margin, allow; the world sends that result every tick an
 the emulator applies it at the tick. A spacecraft with no station is always in
 contact. `python -m control contact <vehicle|all>
 <enforce|force-link|outage|uplink-loss|downlink-loss>` sets the instructor mode,
-applied at the next tick; every run starts in `enforce`. The truth stream is
+applied by the world at the next tick; every run starts in `enforce`. The truth stream is
 never gated: it carries the access result (`CONTACT_STATE_TLM`) and the
 emulator's state (`LINK_STATE_TLM`) through every outage. The flight software
 sees only its transponder (`BSK_LINK_TRANSPONDER_STATE_TLM`: carrier lock, a
 noisy CNR estimate, receiver state), which loses lock under `outage` and
 `uplink-loss` and locks under `force-link`, from the tick after the emulator
 applies the mode.
+
+**Instructor faults and lessons.** `python -m control inject chief rw1 fail`
+stops a reaction wheel at the run's next tick; `clear chief rw1` restores it.
+Wheels, thrusters, the IMU, star tracker, sun sensors, magnetometer, GNSS
+receiver, battery and flight software apps take faults, named as the scenario
+names them (`python -m control components` lists them). A scenario's
+`[[events]]` schedule the same commands at a time or on a condition, so a
+lesson is a scenario file: `python -m control run lesson_wheel_failure`. Every
+command is logged with its tick and its source in the flight record's
+`events.jsonl`; `python -m control timeline` prints it.
 
 **Downlink traffic.** `[[downlinks]]` queues data on a station link and drains
 it only while the station is in view. `BSK_LINK/DownlinkState` reports the

@@ -86,7 +86,11 @@ judged when it is complete, by the state of the newest tick the emulator has rea
 out of contact it is dropped, never queued. CFDP PDUs cross the same way, so a file
 transfer stalls during an outage and CF's own retransmission finishes it afterwards. `python -m control contact <vehicle>
 <mode>` sets the link mode (`enforce`, `force-link`, `outage`, `uplink-loss`,
-`downlink-loss`) on the link service; it takes effect at the next tick.
+`downlink-loss`) in the world, which sends each emulator a `LINK_ORDER` (mode,
+paused) on the truth channel ahead of every access row; the mode takes effect at
+the next tick and is logged with it. While the run is paused the emulator stops
+reading the ground's uplink and CFDP sockets, so commands sent meanwhile wait in
+the socket and cross in order on resume.
 
 ## A run
 
@@ -107,7 +111,24 @@ transfer stalls during an outage and CF's own retransmission finishes it afterwa
    Each applied command is written to the world log and to `events.jsonl` in
    the flight record with its tick. Between frames cFE's clock runs on the
    flight computer's own clock; the next frame sets it back to simulation time.
-5. **Finish.** The world ends at its duration, or at its next tick after a stop.
+5. **Instruct.** `python -m control inject <vehicle> <component> <fault> [value]`,
+   `clear`, `note` and `contact` (and `POST /api/runs/<id>/inject` with the
+   command as the body) reach the same socket. Components take the scenario's
+   names (`rw1`, `thr1`, `imu`, `st`, `css1`, `mag`, `gnss`, `battery`, `fsw`);
+   `GET /api/runs/<id>/components` lists them with their faults, and an unknown
+   target is refused naming the valid ones. Wheel, CSS, magnetometer and battery
+   faults use Basilisk's own fault states; sensor bias, noise and dropout on the
+   IMU, star tracker and GNSS apply where orrery packs the sensor frame; a stuck
+   thruster overrides the burn the flight software commands. `fsw app_kill`
+   sends `SIM_FAULT` to the spacecraft's `bsk_link`, which deletes the app
+   through cFE ES; `fsw reset` makes `control` restart the slot. A scenario's
+   `[[events]]` (`sim/scenario_events.py`) schedule the same commands at a
+   simulated time or on a condition, and apply at the start of the boundary,
+   before live commands; `events.jsonl` marks each with `source` `scenario` or
+   `instructor`, and `GET /api/runs/<id>/timeline` returns it with the events
+   that have not fired. bskforge never sees `[[events]]`: orrery removes the table
+   before validating the rest.
+6. **Finish.** The world ends at its duration, or at its next tick after a stop.
    `control` stops the rest, collects logs, frames and the world's report into
    a flight record, `flights/<scenario>-<time>/` in its volume, and returns
    every agent to idle.
