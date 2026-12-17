@@ -57,9 +57,13 @@
 /* part: pdu - power distribution (switch positions and currents, undervoltage cutoff, bus voltage) */
 #define CFE_MISSION_BSK_LINK_PDU_STATE_TLM_TOPICID 233
 
+/* part: payload - imaging payload (instrument state, partitioned storage fill) */
+#define CFE_MISSION_BSK_LINK_PAYLOAD_STATE_TLM_TOPICID 239
+
 /* wire array sizes */
 #define CFE_MISSION_BSK_LINK_MAX_WHEELS 6
 #define CFE_MISSION_BSK_LINK_MAX_TORQUERS 6
 #define CFE_MISSION_BSK_LINK_MAX_SWITCHES 8
+#define CFE_MISSION_BSK_LINK_MAX_PARTITIONS 8
 
 #endif /* ORRERY_PART_TOPICIDS_H */

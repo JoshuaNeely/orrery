@@ -1,7 +1,7 @@
 # orrery onboard schedule: the periodic requests tick_sch sends, read by
 # codegen/emit_tables.py into each vehicle's TICK_SCH.Schedule default table.
 #
-#   [[entry]]   one scheduled command, header only, function code 0
+#   [[entry]]   one scheduled command, function code 0
 #     message   the EDS packet name of the command
 #     mid       the C macro of its MsgId (cfe_msgids.h or orrery_msgids.h)
 #     app       the app it addresses: "core" for cFE services, otherwise a
@@ -9,6 +9,7 @@
 #     period    seconds between sends; 0 sends on every frame
 #     offset    seconds of the first send
 #     clock     "sim" (default) or "host"
+#     arg       a MsgId macro sent as the command's one-word payload (default none)
 #
 # A sim row goes on the first sensor frame at or past offset + k * period in
 # simulation time, at most once per frame, so a period shorter than the frame
@@ -120,3 +121,42 @@ mid = "ORRERY_LC_SEND_HK_MID"
 app = "lc"
 period = 4.0
 offset = 2.0
+
+# DS ages its files by SECS_PER_HK_CYCLE (4 s) per housekeeping request, so the
+# request runs every 4 s for MaxFileAge to count seconds.
+[[entry]]
+message = "DS_SEND_HK"
+mid = "ORRERY_DS_SEND_HK_MID"
+app = "ds"
+period = 4.0
+offset = 1.0
+
+[[entry]]
+message = "FM_SEND_HK"
+mid = "ORRERY_FM_SEND_HK_MID"
+app = "fm"
+period = 4.0
+offset = 2.0
+
+[[entry]]
+message = "HK_SEND_HK"
+mid = "ORRERY_HK_SEND_HK_MID"
+app = "hk"
+period = 4.0
+offset = 3.0
+
+# HK builds OBC_SUMMARY_TLM from the latest copies of its inputs.
+[[entry]]
+message = "HK_SEND_COMBINED_PKT"
+mid = "ORRERY_HK_SEND_COMBINED_PKT_MID"
+app = "hk"
+period = 4.0
+offset = 3.5
+arg = "OBC_SUMMARY_TLM_MID"
+
+[[entry]]
+message = "PAYLOAD_SEND_HK"
+mid = "PAYLOAD_SEND_HK_MID"
+app = "payload"
+period = 1.0
+offset = 0.5

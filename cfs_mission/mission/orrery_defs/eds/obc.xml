@@ -201,6 +201,88 @@
         </EntryList>
       </ContainerDataType>
 
+      <!-- OBC summary: HK copies these fields from other apps' housekeeping into one packet
+           (registry/summary.toml); a field whose app the vehicle does not run stays zero. -->
+      <ContainerDataType name="SummaryTlm_Payload" shortDescription="spacecraft summary built by HK">
+        <EntryList>
+          <Entry name="EpsUndervoltage" type="BASE_TYPES/uint8" shortDescription="the PDU's undervoltage cutoff, from EPS_HK_TLM">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="NORMAL" value="0" />
+                  <Enumeration label="CUTOFF" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="PayloadState" type="BASE_TYPES/uint8" shortDescription="instrument state, from PAYLOAD_HK_TLM">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="IDLE" value="0" />
+                  <Enumeration label="COLLECTING" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="PayloadTarget" type="BASE_TYPES/uint8" shortDescription="target being collected, from PAYLOAD_HK_TLM" />
+          <Entry name="PayloadPointed" type="BASE_TYPES/uint8" shortDescription="a target's mode held within its error, from PAYLOAD_HK_TLM">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="NOT_POINTED" value="0" />
+                  <Enumeration label="POINTED" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="DsFileWrites" type="BASE_TYPES/uint16" shortDescription="recorder file writes, from DS_HK_TLM" />
+          <Entry name="SummaryPad" type="BASE_TYPES/uint16" shortDescription="alignment" />
+          <Entry name="DsPassedPackets" type="BASE_TYPES/uint32" shortDescription="packets the recorder kept, from DS_HK_TLM" />
+          <Entry name="ProductsWritten" type="BASE_TYPES/uint32" shortDescription="payload products written, from PAYLOAD_HK_TLM" />
+          <Entry name="ProductsDownlinked" type="BASE_TYPES/uint32" shortDescription="payload products the ground has, from PAYLOAD_HK_TLM" />
+          <Entry name="ProductsPending" type="BASE_TYPES/uint32" shortDescription="payload products waiting for downlink, from PAYLOAD_HK_TLM" />
+          <Entry name="SocPercent" type="BSK_LINK/float64" shortDescription="battery state of charge [%], from EPS_HK_TLM" />
+          <Entry name="BusVoltageV" type="BSK_LINK/float64" shortDescription="bus voltage [V], from EPS_HK_TLM" />
+          <Entry name="StorageFillPercent" type="BSK_LINK/float64" shortDescription="payload storage used [%], from PAYLOAD_HK_TLM" />
+          <Entry name="FcsMode" type="BASE_TYPES/uint8" shortDescription="fcs mode, from FCS_HK_TLM">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="DISABLED" value="0" />
+                  <Enumeration label="ENABLED" value="1" />
+                  <Enumeration label="SAFE" value="2" />
+                  <Enumeration label="DETUMBLE" value="3" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="PointingState" type="BASE_TYPES/uint8" shortDescription="slew supervision, from FCS_HK_TLM">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="IDLE" value="0" />
+                  <Enumeration label="STAGED" value="1" />
+                  <Enumeration label="SLEWING" value="2" />
+                  <Enumeration label="CONVERGED" value="3" />
+                  <Enumeration label="NOT_CONVERGING" value="4" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="PointingMode" type="BASE_TYPES/uint8" shortDescription="pointing mode id, from FCS_HK_TLM" />
+          <Entry name="FcsPad" type="BASE_TYPES/uint8" shortDescription="alignment" />
+          <Entry name="FcsTorquesIssued" type="BASE_TYPES/uint32" shortDescription="torque commands fcs issued, from FCS_HK_TLM" />
+          <Entry name="BodyRateDps" type="BSK_LINK/float64" shortDescription="body rate [deg/s], from FCS_HK_TLM" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="SummaryTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="SummaryTlm_Payload" />
+        </EntryList>
+      </ContainerDataType>
+
     </DataTypeSet>
 
     <ComponentSet>
@@ -221,17 +303,24 @@
               <GenericTypeMap name="TelemetryDataType" type="HkTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="SUMMARY_TLM" shortDescription="Spacecraft summary HK builds from other apps' housekeeping" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="SummaryTlm" />
+            </GenericTypeMapSet>
+          </Interface>
         </RequiredInterfaceSet>
         <Implementation>
           <VariableSet>
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="CmdTopicId" initialValue="${CFE_MISSION/OBC_HK_CMD_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SendHkTopicId" initialValue="${CFE_MISSION/OBC_HK_SEND_HK_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="HkTlmTopicId" initialValue="${CFE_MISSION/OBC_HK_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SummaryTlmTopicId" initialValue="${CFE_MISSION/OBC_SUMMARY_TLM_TOPICID}" />
           </VariableSet>
           <ParameterMapSet>
             <ParameterMap interface="CMD" parameter="TopicId" variableRef="CmdTopicId" />
             <ParameterMap interface="SEND_HK" parameter="TopicId" variableRef="SendHkTopicId" />
             <ParameterMap interface="HK_TLM" parameter="TopicId" variableRef="HkTlmTopicId" />
+            <ParameterMap interface="SUMMARY_TLM" parameter="TopicId" variableRef="SummaryTlmTopicId" />
           </ParameterMapSet>
         </Implementation>
       </Component>

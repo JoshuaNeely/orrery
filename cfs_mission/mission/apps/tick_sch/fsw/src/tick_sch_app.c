@@ -97,9 +97,10 @@ static void TICK_SCH_Install(const TICK_SCH_ScheduleTbl_t *Tbl)
         {
             continue;
         }
-        CFE_MSG_Init(CFE_MSG_PTR(TICK_SCH_AppData.Messages[Row]), CFE_SB_ValueToMsgId(Entry->MsgId),
-                     sizeof(TICK_SCH_AppData.Messages[Row]));
-        CFE_MSG_SetFcnCode(CFE_MSG_PTR(TICK_SCH_AppData.Messages[Row]), 0);
+        CFE_MSG_Init(CFE_MSG_PTR(TICK_SCH_AppData.Messages[Row].Header), CFE_SB_ValueToMsgId(Entry->MsgId),
+                     Entry->Arg != 0 ? sizeof(TICK_SCH_AppData.Messages[Row]) : sizeof(CFE_MSG_CommandHeader_t));
+        CFE_MSG_SetFcnCode(CFE_MSG_PTR(TICK_SCH_AppData.Messages[Row].Header), 0);
+        TICK_SCH_AppData.Messages[Row].Arg = Entry->Arg;
         TICK_SCH_AppData.HasHostRows |= Entry->Clock == TICK_SCH_CLOCK_HOST;
         Active++;
     }
@@ -163,7 +164,7 @@ static void TICK_SCH_SendDue(uint32 Clock, uint64 NowMs)
             TICK_SCH_AppData.LastSlot[Row] = Slot;
         }
 
-        Status = CFE_SB_TransmitMsg(CFE_MSG_PTR(TICK_SCH_AppData.Messages[Row]), true);
+        Status = CFE_SB_TransmitMsg(CFE_MSG_PTR(TICK_SCH_AppData.Messages[Row].Header), true);
         if (Status == CFE_SUCCESS)
         {
             TICK_SCH_AppData.HkTlm.Payload.MessagesSent++;

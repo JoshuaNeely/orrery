@@ -4,3 +4,7 @@ project(CFE_GS_TCP C)
 add_cfe_app(gs_tcp
     fsw/src/gs_tcp.c
 )
+target_include_directories(gs_tcp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fsw/inc)
+
+# Default table image; orrery_tables.h holds the vehicle's values (codegen/emit_tables.py).
+add_cfe_tables(gs_tcp.filter fsw/tables/gs_tcp_filter.c)

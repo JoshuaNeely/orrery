@@ -834,6 +834,52 @@ _Static_assert(sizeof(FcsSetPointing_Payload_t) == 56, "SetPointing payload drif
 _Static_assert(sizeof(BskPointingCmd_Payload_t) == 88, "PointingCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskGuidanceState_Payload_t) == 88, "GuidanceState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskDipoleCmd_Payload_t) == 72, "DipoleCommand payload drift vs bsk_link.xml");
+/* BSK_LINK/PayloadState: the instrument and its partitioned storage. */
+#define ORRERY_MAX_PARTITIONS CFE_MISSION_BSK_LINK_MAX_PARTITIONS
+
+typedef struct
+{
+    double SimTimeS;
+    uint64 Frame;
+    uint64 Collecting; /* the instrument produced data on the last step      */
+    uint64 Target;     /* partition being written, 1-based; 0 = none         */
+    uint64 Powered;    /* the payload's PDU switch is closed                  */
+    uint64 FailedMask; /* bit n: partition n+1 keeps no data                  */
+    double DataRateBps;
+    double StoredBits;
+    double CapacityBits;
+    double PartitionBits[ORRERY_MAX_PARTITIONS];
+    uint64 CommandsApplied;
+} __attribute__((packed)) BskPayloadState_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TelemetryHeader;
+    BskPayloadState_Payload_t Payload;
+} BskPayloadStateTlm_t;
+
+/* BSK_LINK/PayloadCommand: start or stop collection, or free stored data (payload -> sim). */
+#define ORRERY_PAYLOAD_STOP    0u
+#define ORRERY_PAYLOAD_COLLECT 1u
+#define ORRERY_PAYLOAD_FREE    2u
+
+typedef struct
+{
+    double SimTimeS; /* sim time of the newest sensor frame the payload app had seen [s] */
+    uint64 Frame;    /* that frame                                                    */
+    uint64 Action;   /* ORRERY_PAYLOAD_*                                              */
+    uint64 Target;   /* partition, 1-based                                            */
+    double Bits;     /* data to free [bit] (FREE only)                                */
+} __attribute__((packed)) BskPayloadCmd_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TelemetryHeader;
+    BskPayloadCmd_Payload_t   Payload;
+} BskPayloadCmdTlm_t;
+
+_Static_assert(sizeof(BskPayloadState_Payload_t) == 144, "PayloadState payload drift vs bsk_link.xml");
+_Static_assert(sizeof(BskPayloadCmd_Payload_t) == 40, "PayloadCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskThermalState_Payload_t) == 32, "ThermalState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskPduState_Payload_t) == 168, "PduState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskPduCmd_Payload_t) == 40, "PduCommand payload drift vs bsk_link.xml");
@@ -875,6 +921,10 @@ typedef struct
     uint16 Resyncs;        /* rebaselines granted since boot               */
     uint32 MetSecsAtBoot;  /* MET when this boot's window opened           */
     uint8  Enforcement;    /* 1 = strict (accept iff gcc == vcc + 1)       */
+    uint8  FilterPad[3];
+    uint32 Filtered;       /* packets GS_TCP.Filter held back              */
+    uint32 FilterUpdates;  /* GS_TCP.Filter images taken into force        */
+    uint32 FilterCrc;      /* CRC of the GS_TCP.Filter image in force      */
 } __attribute__((packed)) GsTcpVccTlm_Payload_t;
 
 typedef struct
@@ -883,7 +933,7 @@ typedef struct
     GsTcpVccTlm_Payload_t     Payload;
 } GsTcpVccTlm_t;
 
-_Static_assert(sizeof(GsTcpVccTlm_Payload_t) == 41, "VccTlm payload drift vs gs_tcp.xml");
+_Static_assert(sizeof(GsTcpVccTlm_Payload_t) == 56, "VccTlm payload drift vs gs_tcp.xml");
 
 /* FCS/MonTlm: the values LC watches. Field order mirrors fcs.xml. */
 typedef struct

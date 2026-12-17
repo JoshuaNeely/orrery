@@ -4,7 +4,9 @@
 #   when          "baseline": runs on every vehicle; "declared": runs only when a
 #                 mounted part lists this app in its fsw_apps; "fault_protection": runs
 #                 when the scenario has [fault_protection.<vehicle>]; "pdu": runs when
-#                 it has [pdu.<vehicle>]; "heaters": when that PDU switches a heater
+#                 it has [pdu.<vehicle>]; "heaters": when that PDU switches a heater;
+#                 "recorder": when it has [recorder.<vehicle>]; "payload": when it has
+#                 [payload.<vehicle>]
 #   eds_packages  EDS packages the app owns; scopes each vehicle's ground dictionary
 #   requires      apps that must also run on the same bus
 #   shipped_with  "core": built into every image regardless of scenario
@@ -88,6 +90,53 @@ stack = 65536
 when = "heaters"
 eds_packages = ["THERMAL"]
 requires = ["eps"]
+
+# --- onboard recording and the imaging payload ----------------------------------
+# DS records the packets [recorder.<vehicle>] names into files the ground plays back
+# over CFDP; FM reports the file system; HK builds OBC_SUMMARY_TLM (registry/summary.toml).
+
+[[app]]
+name = "ds"
+class = "CFE_APP"
+entry = "DS_AppMain"
+short = "DS"
+priority = 72
+stack = 65536
+when = "recorder"
+eds_packages = ["DS"]
+requires = ["cf"]
+
+[[app]]
+name = "fm"
+class = "CFE_APP"
+entry = "FM_AppMain"
+short = "FM"
+priority = 74
+stack = 65536
+when = "recorder"
+eds_packages = ["FM"]
+
+[[app]]
+name = "hk"
+class = "CFE_APP"
+entry = "HK_AppMain"
+short = "HK"
+priority = 73
+stack = 65536
+when = "recorder"
+eds_packages = ["HK"]
+
+# payload writes its products for CF to downlink and draws power through eps.
+[[app]]
+name = "payload"
+class = "CFE_APP"
+entry = "PAYLOAD_AppMain"
+short = "PAYLOAD"
+priority = 68
+stack = 65536
+when = "payload"
+eds_packages = ["PAYLOAD"]
+requires = ["cf", "eps"]
 
 # --- camera and the file-transfer bridge it requires --------------------------
 # cam requires cf and cf_tcp to serve file requests; a missing one fails at boot.

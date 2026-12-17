@@ -451,3 +451,27 @@ subscribers = ["eps", "thermal"]
 
 [part.wire_sizes]
 BSK_LINK_MAX_SWITCHES = 8
+
+[[part]]
+name = "payload"
+display = "imaging payload (instrument state, partitioned storage fill)"
+implemented = true
+# No bskforge_type: present when the scenario declares [payload.<vehicle>].
+zmq_topic = "PAYLOADSTATE"
+stream_slot = 17
+presence = "sim_payload"
+provider = "payload_state"
+eds_container = "BSK_LINK/PayloadState"
+container_bytes = 144                  # PartitionBits holds BSK_LINK_MAX_PARTITIONS
+topic_offset = 239
+topic_name = "BSK_LINK_PAYLOAD_STATE_TLM_TOPICID"
+mid_name = "BSK_LINK_PAYLOAD_STATE_TLM"
+evs_info = "BSK_LINK_PAYLOAD_STATE_INF_EID"
+evs_info_id = 52
+evs_label = "payload"
+consumer = "bsk_link"
+subscribers = ["payload"]
+# No [part.declared]: instrument and storage state are simulation state.
+
+[part.wire_sizes]
+BSK_LINK_MAX_PARTITIONS = 8

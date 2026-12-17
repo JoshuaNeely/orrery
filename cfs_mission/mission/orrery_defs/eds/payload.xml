@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    orrery PAYLOAD app: runs the imaging instrument. PAYLOAD_COLLECT starts collection over one
+    target of the PAYLOAD.Targets table, refused unless the payload is powered, the target's
+    partition works, storage has room and fcs holds the target's pointing mode within
+    MaxErrorDeg. Collection stops on command, after MaxCollectS, when pointing is lost or when
+    storage fills; each stop writes the data as a product file under /cf/products for CFDP.
+    A product that leaves the file system (CF deletes it once the ground has it) frees its data.
+-->
+<PackageFile xmlns="http://www.ccsds.org/schema/sois/seds">
+  <Package name="PAYLOAD" shortDescription="Orrery imaging payload">
+    <DataTypeSet>
+
+      <ContainerDataType name="CommandBase" baseType="CFE_HDR/CommandHeader">
+      </ContainerDataType>
+
+      <ContainerDataType name="NoopCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="0" />
+        </ConstraintSet>
+      </ContainerDataType>
+
+      <ContainerDataType name="ResetCountersCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="1" />
+        </ConstraintSet>
+      </ContainerDataType>
+
+      <!-- Stop collection and write the product. -->
+      <ContainerDataType name="StopCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="2" />
+        </ConstraintSet>
+      </ContainerDataType>
+
+      <ContainerDataType name="SendHkCmd" baseType="CFE_HDR/CommandHeader">
+      </ContainerDataType>
+
+      <!-- Argument-bearing commands get their own MsgId: the function-code pattern drops argument
+           fields in codegen. -->
+      <ContainerDataType name="CollectCmd" baseType="CFE_HDR/CommandHeader">
+      </ContainerDataType>
+
+      <ContainerDataType name="CollectPayload" shortDescription="the target to collect over">
+        <EntryList>
+          <Entry name="Target" type="BASE_TYPES/uint8" shortDescription="target, 1-based, in PAYLOAD.Targets order" />
+          <Entry name="Pad" type="BASE_TYPES/uint8" arraySize="7" shortDescription="explicit alignment filler" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="CollectPkt" baseType="CollectCmd">
+        <EntryList>
+          <Entry name="Payload" type="CollectPayload" />
+        </EntryList>
+      </ContainerDataType>
+
+      <!-- PAYLOAD.Targets: the ground targets, the pointing mode each needs and collection limits. -->
+      <ContainerDataType name="TargetsTable" shortDescription="PAYLOAD.Targets ground target table">
+        <EntryList>
+          <Entry name="MaxErrorDeg" type="BSK_LINK/float64" shortDescription="largest attitude error collection runs at [deg]" />
+          <Entry name="MaxCollectS" type="BSK_LINK/float64" shortDescription="longest collection before the app stops it [s]" />
+          <Entry name="TargetCount" type="BASE_TYPES/uint32" shortDescription="targets in use, from slot 1" />
+          <Entry name="ModeId" type="BASE_TYPES/uint32" arraySize="8" shortDescription="fcs pointing mode that points the boresight at each target" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="HkTlm_Payload" shortDescription="PAYLOAD housekeeping">
+        <EntryList>
+          <Entry name="CommandCounter" type="BASE_TYPES/uint8" shortDescription="valid commands received" />
+          <Entry name="CommandErrorCounter" type="BASE_TYPES/uint8" shortDescription="invalid or refused commands" />
+          <Entry name="State" type="BASE_TYPES/uint8" shortDescription="what the instrument is doing">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="IDLE" value="0" />
+                  <Enumeration label="COLLECTING" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Target" type="BASE_TYPES/uint8" shortDescription="target being collected, 1-based; 0 = none" />
+          <Entry name="Pointed" type="BASE_TYPES/uint8" shortDescription="fcs holds a target's mode within MaxErrorDeg">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="NOT_POINTED" value="0" />
+                  <Enumeration label="POINTED" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="Powered" type="BASE_TYPES/uint8" shortDescription="the payload's PDU switch">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="OFF" value="0" />
+                  <Enumeration label="ON" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="FailedMask" type="BASE_TYPES/uint8" shortDescription="bit n set: partition n+1 reports write errors" />
+          <Entry name="TargetCount" type="BASE_TYPES/uint8" shortDescription="targets in PAYLOAD.Targets" />
+          <Entry name="CollectsStarted" type="BASE_TYPES/uint32" shortDescription="collections started" />
+          <Entry name="CollectsRefused" type="BASE_TYPES/uint32" shortDescription="COLLECT commands refused" />
+          <Entry name="PointingStops" type="BASE_TYPES/uint32" shortDescription="collections stopped because pointing was lost" />
+          <Entry name="ProductsWritten" type="BASE_TYPES/uint32" shortDescription="product files written to /cf/products" />
+          <Entry name="ProductsDownlinked" type="BASE_TYPES/uint32" shortDescription="product files gone from /cf/products, their data freed" />
+          <Entry name="ProductsPending" type="BASE_TYPES/uint32" shortDescription="product files waiting for downlink" />
+          <Entry name="TargetsCrc" type="BASE_TYPES/uint32" shortDescription="CRC of the PAYLOAD.Targets image in force" />
+          <Entry name="TargetsUpdates" type="BASE_TYPES/uint32" shortDescription="PAYLOAD.Targets images taken into force" />
+          <Entry name="StoredBits" type="BSK_LINK/float64" shortDescription="data held in storage [bit]" />
+          <Entry name="CapacityBits" type="BSK_LINK/float64" shortDescription="storage capacity [bit]" />
+          <Entry name="StorageFillPercent" type="BSK_LINK/float64" shortDescription="storage used [%]" />
+          <Entry name="DataRateBps" type="BSK_LINK/float64" shortDescription="instrument data rate into storage [bit/s]" />
+          <Entry name="AttErrorDeg" type="BSK_LINK/float64" shortDescription="attitude error from the latest guidance state [deg]" />
+          <Entry name="LastProductBits" type="BSK_LINK/float64" shortDescription="size of the last product written [bit]" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="HkTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="HkTlm_Payload" />
+        </EntryList>
+      </ContainerDataType>
+
+    </DataTypeSet>
+
+    <ComponentSet>
+      <Component name="Application">
+        <RequiredInterfaceSet>
+          <Interface name="CMD" shortDescription="Software bus telecommand interface" type="CFE_SB/Telecommand">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelecommandDataType" type="CommandBase" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="SEND_HK" shortDescription="Send housekeeping command interface" type="CFE_SB/Telecommand">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelecommandDataType" type="SendHkCmd" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="COLLECT" shortDescription="Start collection over one target" type="CFE_SB/Telecommand">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelecommandDataType" type="CollectPkt" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="HK_TLM" shortDescription="PAYLOAD housekeeping telemetry interface" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="HkTlm" />
+            </GenericTypeMapSet>
+          </Interface>
+        </RequiredInterfaceSet>
+        <Implementation>
+          <VariableSet>
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="CmdTopicId" initialValue="${CFE_MISSION/PAYLOAD_CMD_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="SendHkTopicId" initialValue="${CFE_MISSION/PAYLOAD_SEND_HK_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="CollectTopicId" initialValue="${CFE_MISSION/PAYLOAD_COLLECT_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="HkTlmTopicId" initialValue="${CFE_MISSION/PAYLOAD_HK_TLM_TOPICID}" />
+          </VariableSet>
+          <ParameterMapSet>
+            <ParameterMap interface="CMD" parameter="TopicId" variableRef="CmdTopicId" />
+            <ParameterMap interface="SEND_HK" parameter="TopicId" variableRef="SendHkTopicId" />
+            <ParameterMap interface="COLLECT" parameter="TopicId" variableRef="CollectTopicId" />
+            <ParameterMap interface="HK_TLM" parameter="TopicId" variableRef="HkTlmTopicId" />
+          </ParameterMapSet>
+        </Implementation>
+      </Component>
+    </ComponentSet>
+  </Package>
+</PackageFile>

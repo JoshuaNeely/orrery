@@ -346,3 +346,39 @@ void BSK_Link_ForwardBurn(const CFE_SB_Buffer_t *BufPtr)
         BSK_LinkAppData.BurnDropCount++;
     }
 }
+
+/* --------------------------------------------------------------------------
+ */
+
+/** Forward one payload command to the sim; the sim applies it once, at the tick boundary its frame
+ * stamp names. */
+void BSK_Link_ForwardPayload(const CFE_SB_Buffer_t *BufPtr)
+{
+    const CFE_MSG_Message_t *Msg    = &BufPtr->Msg;
+    size_t                   MsgLen = 0;
+    BskPayloadCmd_Payload_t  Body;
+
+    CFE_MSG_GetSize(Msg, &MsgLen);
+    if (MsgLen != sizeof(BskPayloadCmdTlm_t))
+    {
+        BSK_LinkAppData.PayloadDropCount++;
+        return;
+    }
+    memcpy(&Body, (const uint8 *)Msg + sizeof(CFE_MSG_TelemetryHeader_t), sizeof(Body));
+
+    if (BSK_Link_EgressFrame(&Body, sizeof(Body), BSK_LINK_PAYLOAD_TOPIC))
+    {
+        BSK_LinkAppData.PayloadFwdCount++;
+        CFE_EVS_SendEvent(BSK_LINK_PAYLOAD_COMMAND_INF_EID, CFE_EVS_EventType_INFORMATION,
+                          "payload command forwarded: action %llu, target %llu, frame %llu",
+                          (unsigned long long)Body.Action, (unsigned long long)Body.Target,
+                          (unsigned long long)Body.Frame);
+    }
+    else
+    {
+        CFE_EVS_SendEvent(BSK_LINK_EGRESS_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "payload command dropped: no egress capacity (%s); action %llu not applied",
+                          BSK_Link_CmdEndpoint(), (unsigned long long)Body.Action);
+        BSK_LinkAppData.PayloadDropCount++;
+    }
+}

@@ -270,22 +270,18 @@ def test_the_retired_sequencer_leaves_every_surface(packets: list[Packet]) -> No
 def test_the_prebaked_apps_stay_purged(packets: list[Packet]) -> None:
     """Packets of excluded cFS bundle apps appear nowhere in the model, defs or command dictionary.
 
-    Excluded: hk hs mm md ds cs fm ci_lab to_lab sample_app sample_lib (see registry/apps.toml).
+    Excluded: hs mm md cs ci_lab to_lab sample_app sample_lib (see registry/apps.toml).
     """
-    retired = ("HK_", "HS_", "MM_", "MD_", "DS_", "CS_", "FM_", "CI_LAB_")
+    retired = ("HS_", "MM_", "MD_", "CS_", "CI_LAB_")
     assert not [p.name for p in packets if p.name.startswith(retired)]
     assert not [p.name for p in packets if p.name.startswith(("TO_LAB_", "SAMPLE_"))]
     cmd_text, tlm_text = emit_cosmos(mission_packets(packets))
     names = {name for name, _ in command_dictionary(packets).values()}
     for name in (
-        "HK_HK_TLM",
-        "HK_CMD",
         "HS_HK_TLM",
         "MM_MM_TLM",
         "MD_DWELL_TLM",
-        "DS_FILE_DIR_TLM",
         "CS_CS_TLM",
-        "FM_DIR_LIST_TLM",
         "CI_LAB_HK_TLM",
         "TO_LAB_HK_TLM",
         "SAMPLE_APP_TLM",
@@ -460,7 +456,8 @@ def test_topicids_header_mirrors_xml() -> None:
     xml_topics = {
         f"{pkg}_{topic}": int(value)
         for pkg, topic, value in re.findall(
-            r'Define name="(BSK_LINK|FCS|OBC|CAM|EPS|THERMAL|GS_TCP|TICK_SCH)_(\w+)_TOPICID"'
+            r'Define name="(BSK_LINK|FCS|OBC|CAM|EPS|THERMAL|PAYLOAD|GS_TCP|TICK_SCH)'
+            r'_(\w+)_TOPICID"'
             r'\s+value="\$\{CFE_MISSION/\w+\} \+ (\d+)"',
             xml,
         )
@@ -478,7 +475,7 @@ def test_topicids_header_mirrors_xml() -> None:
             f"topic {name}: XML {value} != C header {c_topics.get(name)}"
         )
     # Update this count when adding a topic.
-    assert len(xml_topics) == len(c_topics) == 60
+    assert len(xml_topics) == len(c_topics) == 67
     assert not [n for n in c_topics if n.startswith("SPS")]
 
 

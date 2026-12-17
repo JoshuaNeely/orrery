@@ -20,5 +20,8 @@
                                      * no WARNING level                             */
 #define GS_TCP_NOOP_INF_EID       21 /* gs_tcp NOOP: reports the vcc               */
 #define GS_TCP_PACE_ERR_EID       22 /* downlink drain stopped on an unexpected status */
+#define GS_TCP_TBL_ERR_EID        23 /* Filter register, load or address failure     */
+#define GS_TCP_TBL_REJECT_EID     24 /* Filter image refused: names the rule         */
+#define GS_TCP_TBL_UPDATE_EID     25 /* new GS_TCP.Filter in force                    */
 
 #endif /* GS_TCP_EVENTS_H */

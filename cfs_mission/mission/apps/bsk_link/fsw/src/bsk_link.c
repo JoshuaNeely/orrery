@@ -50,6 +50,10 @@ static int32 BSK_Link_AppInit(void)
     /* Create the store directory (EEXIST is fine); errors surface on the first chunk. */
     BSK_LinkAppData.StoreFd = OS_OBJECT_ID_UNDEFINED;
     OS_mkdir("/cf/img", 0);
+    /* The recorder's open and closed files (DS) and the payload's products. */
+    OS_mkdir("/cf/rec", 0);
+    OS_mkdir("/cf/down", 0);
+    OS_mkdir("/cf/products", 0);
     for (unsigned RowIndex = 0; RowIndex < BSK_LINK_FRAME_ROWS; ++RowIndex)
     {
         /* One pre-initialized message per registry row: 16 B header plus the declared container size. */
@@ -115,6 +119,13 @@ static int32 BSK_Link_AppInit(void)
     {
         CFE_EVS_SendEvent(BSK_LINK_SUBSCRIBE_ERR_EID, CFE_EVS_EventType_ERROR,
                           "PDU command subscribe failed, status=%08x; power switching DEAD", (unsigned int)Status);
+    }
+    /* Payload command egress: reported, not fatal. */
+    Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(BSK_LINK_PAYLOAD_COMMAND_TLM_MID), BSK_LinkAppData.CmdPipe);
+    if (Status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(BSK_LINK_SUBSCRIBE_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "payload command subscribe failed, status=%08x; payload control DEAD", (unsigned int)Status);
     }
     /* Time authority commands: reported, not fatal; the clock stays in FOLLOW. */
     Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(BSK_LINK_TIME_SET_MID), BSK_LinkAppData.CmdPipe);
@@ -246,6 +257,10 @@ void BSK_LINK_AppMain(void)
                     else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)BSK_LINK_PDU_COMMAND_TLM_MID)
                     {
                         BSK_Link_ForwardPdu(BufPtr);
+                    }
+                    else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)BSK_LINK_PAYLOAD_COMMAND_TLM_MID)
+                    {
+                        BSK_Link_ForwardPayload(BufPtr);
                     }
                     else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)BSK_LINK_TIME_SET_MID)
                     {

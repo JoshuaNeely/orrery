@@ -38,14 +38,21 @@ typedef struct
 
 _Static_assert(sizeof(TICK_SCH_HkTlm_Payload_t) == 28, "HkTlm payload drift vs tick_sch.xml");
 
+/** One scheduled command: the header and the row's optional payload word. */
+typedef struct
+{
+    CFE_MSG_CommandHeader_t Header;
+    uint32                  Arg;
+} TICK_SCH_Message_t;
+
 typedef struct
 {
     CFE_SB_PipeId_t  Pipe;
     CFE_TBL_Handle_t TblHandle;
 
     /* The schedule in force and one ready-made message per row. */
-    TICK_SCH_ScheduleTbl_t  Schedule;
-    CFE_MSG_CommandHeader_t Messages[TICK_SCH_MAX_ENTRIES];
+    TICK_SCH_ScheduleTbl_t Schedule;
+    TICK_SCH_Message_t     Messages[TICK_SCH_MAX_ENTRIES];
 
     /* Per row: the last period index sent (-1 before the first) and whether a refusal was reported. */
     int64 LastSlot[TICK_SCH_MAX_ENTRIES];

@@ -34,6 +34,7 @@ FLOWN_ORDER = [
     "guidance",
     "torquers",
     "pdu",
+    "payload",
 ]
 
 

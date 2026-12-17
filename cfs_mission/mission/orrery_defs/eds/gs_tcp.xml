@@ -30,6 +30,14 @@
       <ContainerDataType name="ResyncCmd" baseType="CommandBase">
       </ContainerDataType>
 
+      <!-- GS_TCP.Filter: per telemetry MsgId, send one packet in Every; Every 0 holds it back. -->
+      <ContainerDataType name="FilterTable" shortDescription="GS_TCP.Filter downlink packet filter">
+        <EntryList>
+          <Entry name="MsgId" type="BASE_TYPES/uint32" arraySize="16" shortDescription="telemetry MsgId each rule applies to; 0 = unused" />
+          <Entry name="Every" type="BASE_TYPES/uint32" arraySize="16" shortDescription="send one packet in this many; 0 = none" />
+        </EntryList>
+      </ContainerDataType>
+
       <ContainerDataType name="VccTlm_Payload" shortDescription="gs_tcp command-count state">
         <EntryList>
           <Entry name="Vcc" type="BASE_TYPES/uint32" shortDescription="last ground count accepted (28 bits)" />
@@ -47,6 +55,10 @@
           <Entry name="Resyncs" type="BASE_TYPES/uint16" shortDescription="rebaselines granted since boot" />
           <Entry name="MetSecsAtBoot" type="BASE_TYPES/uint32" shortDescription="MET when this boot's window opened: a stale ground reads as a boot, not a mystery" />
           <Entry name="Enforcement" type="BASE_TYPES/uint8" shortDescription="1 = strict: accept iff gcc == vcc + 1" />
+          <Entry name="FilterPad" type="BASE_TYPES/uint8" arraySize="3" shortDescription="explicit alignment filler" />
+          <Entry name="Filtered" type="BASE_TYPES/uint32" shortDescription="telemetry packets the GS_TCP.Filter table held back" />
+          <Entry name="FilterUpdates" type="BASE_TYPES/uint32" shortDescription="GS_TCP.Filter images taken into force" />
+          <Entry name="FilterCrc" type="BASE_TYPES/uint32" shortDescription="CRC of the GS_TCP.Filter image in force" />
         </EntryList>
       </ContainerDataType>
 

@@ -1,0 +1,98 @@
+# orrery spacecraft summary: the fields HK copies into OBC_SUMMARY_TLM, read by
+# codegen/emit_tables.py into each recorder vehicle's HK copy table.
+#
+#   [[field]]   one OBC/SummaryTlm_Payload entry and the housekeeping field it copies
+#     name      the entry in OBC/SummaryTlm_Payload (obc.xml)
+#     source    PACKET.Field: the telemetry packet and payload entry it copies
+#     app       the registry/apps.toml app that sends the packet; a vehicle without
+#               that app gets no row and the field stays zero
+#
+# A source field and its summary entry have the same size. tick_sch asks HK for the
+# packet (registry/schedule.toml HK_SEND_COMBINED_PKT).
+
+schema_version = 1
+
+[[field]]
+name = "EpsUndervoltage"
+source = "EPS_HK_TLM.Undervoltage"
+app = "eps"
+
+[[field]]
+name = "PayloadState"
+source = "PAYLOAD_HK_TLM.State"
+app = "payload"
+
+[[field]]
+name = "PayloadTarget"
+source = "PAYLOAD_HK_TLM.Target"
+app = "payload"
+
+[[field]]
+name = "PayloadPointed"
+source = "PAYLOAD_HK_TLM.Pointed"
+app = "payload"
+
+[[field]]
+name = "DsFileWrites"
+source = "DS_HK_TLM.FileWriteCounter"
+app = "ds"
+
+[[field]]
+name = "DsPassedPackets"
+source = "DS_HK_TLM.PassedPktCounter"
+app = "ds"
+
+[[field]]
+name = "ProductsWritten"
+source = "PAYLOAD_HK_TLM.ProductsWritten"
+app = "payload"
+
+[[field]]
+name = "ProductsDownlinked"
+source = "PAYLOAD_HK_TLM.ProductsDownlinked"
+app = "payload"
+
+[[field]]
+name = "ProductsPending"
+source = "PAYLOAD_HK_TLM.ProductsPending"
+app = "payload"
+
+[[field]]
+name = "SocPercent"
+source = "EPS_HK_TLM.SocPercent"
+app = "eps"
+
+[[field]]
+name = "BusVoltageV"
+source = "EPS_HK_TLM.BusVoltageV"
+app = "eps"
+
+[[field]]
+name = "StorageFillPercent"
+source = "PAYLOAD_HK_TLM.StorageFillPercent"
+app = "payload"
+
+[[field]]
+name = "FcsMode"
+source = "FCS_HK_TLM.Mode"
+app = "fcs"
+
+[[field]]
+name = "PointingState"
+source = "FCS_HK_TLM.PointingState"
+app = "fcs"
+
+[[field]]
+name = "PointingMode"
+source = "FCS_HK_TLM.PointingMode"
+app = "fcs"
+
+[[field]]
+name = "FcsTorquesIssued"
+source = "FCS_HK_TLM.TorqueCommandsIssued"
+app = "fcs"
+
+[[field]]
+name = "BodyRateDps"
+source = "FCS_HK_TLM.BodyRateDps"
+app = "fcs"

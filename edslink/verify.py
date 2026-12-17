@@ -328,6 +328,28 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
         "<dQQQQ",
         {"SimTimeS": 640.0, "Frame": 640, "Switch": 3, "State": 0, "Source": 2},
     ),
+    # Payload collecting over target 2 with partition 3 failed.
+    "PayloadState": (
+        "<dQQQQQddd8dQ",
+        {
+            "SimTimeS": 900.0,
+            "Frame": 900,
+            "Collecting": 1,
+            "Target": 2,
+            "Powered": 1,
+            "FailedMask": 4,
+            "DataRateBps": 8000.0,
+            "StoredBits": 120000.0,
+            "CapacityBits": 2.0e6,
+            "PartitionBits": (40000.0, 80000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            "CommandsApplied": 5,
+        },
+    ),
+    # The payload app frees a downlinked product's data from partition 1.
+    "PayloadCommand": (
+        "<dQQQd",
+        {"SimTimeS": 960.0, "Frame": 960, "Action": 2, "Target": 1, "Bits": 40000.0},
+    ),
     # Control mode change applied by the simulation.
     "ControlModeCommand": (
         "<dQQQ",

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from sim.payload import MAX_TARGETS, PayloadError, mode_ids, vehicle_payload
 from sim.pdu import PduError, gauge_ids, vehicle_pdu
 
 Value = float | int
@@ -104,6 +105,9 @@ class TableSpec:
     fields: tuple[Field, ...]
     #: Rules across fields the flight validator also holds; returns the refusals.
     check: Callable[[Mapping[str, Any]], list[str]] | None = None
+    #: Telemetry packet carrying the table's ``<NAME>_CRC`` and ``<NAME>_UPDATES``;
+    #: empty means the owner's ``<APP>_HK_TLM``.
+    packet: str = ""
 
     @property
     def size(self) -> int:
@@ -282,8 +286,56 @@ SETPOINTS = TableSpec(
     check=_setpoint_rules,
 )
 
+
+def _target_rules(values: Mapping[str, Any]) -> list[str]:
+    """Every target in use names a pointing mode."""
+    count = int(values["TargetCount"])
+    return [
+        f"ModeId[{slot}]: target {slot + 1} needs its pointing mode"
+        for slot in range(count)
+        if not values["ModeId"][slot]
+    ]
+
+
+TARGETS = TableSpec(
+    name="PAYLOAD.Targets",
+    eds_type="PAYLOAD/TargetsTable",
+    file="/cf/payload_tg.tbl",
+    description="PAYLOAD ground targets",
+    fields=(
+        Field("MaxErrorDeg", "f64", 2.0, 0.0, 180.0, "deg"),
+        Field("MaxCollectS", "f64", 60.0, 0.0, 3600.0, "s"),
+        Field("TargetCount", "u32", 0, 0, MAX_TARGETS, "targets", low_included=True),
+        Field("ModeId", "u32", (0,) * MAX_TARGETS, 0, 255, "mode", MAX_TARGETS, True),
+    ),
+    check=_target_rules,
+)
+
+#: Packet rules in GS_TCP.Filter.
+FILTER_SLOTS = 16
+
+
+def _filter_rules(values: Mapping[str, Any]) -> list[str]:
+    """A message id appears once."""
+    ids = [int(m) for m in values["MsgId"] if int(m)]
+    return [f"MsgId 0x{m:04X} has two rules" for m in sorted({m for m in ids if ids.count(m) > 1})]
+
+
+FILTER = TableSpec(
+    name="GS_TCP.Filter",
+    eds_type="GS_TCP/FilterTable",
+    file="/cf/gs_tcp_flt.tbl",
+    description="GS_TCP downlink packet filter",
+    fields=(
+        Field("MsgId", "u32", (0,) * FILTER_SLOTS, 0, 0xFFFF, "MsgId", FILTER_SLOTS, True),
+        Field("Every", "u32", (0,) * FILTER_SLOTS, 0, 65535, "1 in N", FILTER_SLOTS, True),
+    ),
+    check=_filter_rules,
+    packet="GS_TCP_VCC_TLM",
+)
+
 TABLES: dict[str, TableSpec] = {
-    spec.name: spec for spec in (GAINS, LIMITS, MOMENTUM, SHED, SETPOINTS)
+    spec.name: spec for spec in (GAINS, LIMITS, MOMENTUM, SHED, SETPOINTS, TARGETS, FILTER)
 }
 
 
@@ -301,7 +353,8 @@ def scenario_defaults(scenario: Path, vehicle: str) -> dict[str, Values]:
     The wheel trip point is a fraction of the slowest wheel's rated speed; a spacecraft
     with no wheels keeps the spec default. The B-dot gain saturates the weakest rod at
     ``BDOT_SATURATION_FIELD_RATE``, and unloading stops within ``UNLOAD_STOP_FRACTION`` of
-    one wheel's capacity. EPS.Shed and THERMAL.Setpoints come from ``[pdu.<vehicle>]``.
+    one wheel's capacity. EPS.Shed and THERMAL.Setpoints come from ``[pdu.<vehicle>]`` and
+    PAYLOAD.Targets from ``[payload.<vehicle>]``.
     Every other value is the spec default.
     """
     doc = tomllib.loads(scenario.read_text(encoding="utf-8"))
@@ -342,6 +395,7 @@ def scenario_defaults(scenario: Path, vehicle: str) -> dict[str, Values]:
         stop = UNLOAD_STOP_FRACTION * inertia * rated
         values[MOMENTUM.name]["UnloadStopNms"] = float(f"{stop:.3g}")
     _pdu_defaults(doc, craft, vehicle, values)
+    _payload_defaults(doc, vehicle, values)
     for name, table in values.items():
         problems = TABLES[name].problems(table)
         if problems:
@@ -374,6 +428,21 @@ def _pdu_defaults(
     setpoints["LowC"] = [float(h.low_c or 0.0) for h in heaters] + [0.0] * pad
     setpoints["HighC"] = [float(h.high_c or 0.0) for h in heaters] + [0.0] * pad
     setpoints["Control"] = [1] * len(heaters) + [0] * pad
+
+
+def _payload_defaults(doc: Mapping[str, Any], vehicle: str, values: dict[str, Values]) -> None:
+    try:
+        payload = vehicle_payload(doc, vehicle)
+    except PayloadError as exc:
+        raise TableError(str(exc)) from exc
+    if payload is None:
+        return
+    ids = mode_ids(doc, vehicle, payload)
+    targets = values[TARGETS.name]
+    targets["MaxErrorDeg"] = payload.max_error_deg
+    targets["MaxCollectS"] = payload.max_collect_s
+    targets["TargetCount"] = len(ids)
+    targets["ModeId"] = ids + [0] * (MAX_TARGETS - len(ids))
 
 
 def table_file(name: str, data: bytes, description: str, *, seconds: int = 0) -> bytes:

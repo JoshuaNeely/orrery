@@ -55,7 +55,7 @@ def owner_of(package: str) -> str:
 
 def header_rows(header: str) -> list[str]:
     """The MsgId macro of each schedule row in a generated orrery_tables.h."""
-    return re.findall(r"\{(\w+_MID), \d+u, \d+u, TICK_SCH_CLOCK_\w+\}, /\*", header)
+    return re.findall(r"\{(\w+_MID), \d+u, \d+u, TICK_SCH_CLOCK_\w+, \w+\}, /\*", header)
 
 
 def mission_mid_values() -> dict[str, int]:
@@ -186,15 +186,17 @@ def test_only_the_cf_wakeup_keeps_host_time() -> None:
 
 
 def test_a_row_renders_its_clock() -> None:
-    """The header row carries the clock macro tick_sch_tbl.h defines."""
+    """The header row carries the clock macro tick_sch_tbl.h defines and the payload word."""
     rows = render_schedule(
         [
             ScheduleEntry("A", "A_MID", "core", 4.0, 1.0),
             ScheduleEntry("B", "B_MID", "core", 0.1, 0.0, "host"),
+            ScheduleEntry("C", "C_MID", "core", 1.0, 0.0, arg="OUT_MID"),
         ]
     )
-    assert "        {A_MID, 4000u, 1000u, TICK_SCH_CLOCK_SIM}, /* A */ \\" in rows
-    assert "        {B_MID, 100u, 0u, TICK_SCH_CLOCK_HOST}, /* B */ \\" in rows
+    assert "        {A_MID, 4000u, 1000u, TICK_SCH_CLOCK_SIM, 0u}, /* A */ \\" in rows
+    assert "        {B_MID, 100u, 0u, TICK_SCH_CLOCK_HOST, 0u}, /* B */ \\" in rows
+    assert "        {C_MID, 1000u, 0u, TICK_SCH_CLOCK_SIM, OUT_MID}, /* C */ \\" in rows
 
 
 @pytest.mark.parametrize(("clock", "period"), [("wall", 1.0), ("host", 0.0), ("host", 0.005)])
@@ -218,16 +220,16 @@ def test_the_built_table_schedules_every_registry_row() -> None:
     """The all-parts build's table holds one row per registry row, with the same owners.
 
     Layout: big-endian cFE header (64 B), table header (12 B + 40 B name), then data from
-    byte 116 in native order: 32 rows of (MsgId, PeriodMs, OffsetMs, Clock) u32.
+    byte 116 in native order: 32 rows of (MsgId, PeriodMs, OffsetMs, Clock, Arg) u32.
     """
     raw = TABLE_BIN.read_bytes()
     assert struct.unpack_from(">I", raw, 0)[0] == 0x63464531  # 'cFE1'
     assert raw[76:93].split(b"\0")[0] == b"TICK_SCH.Schedule"
     data = raw[116:]
-    rows = [struct.unpack_from("<IIII", data, i * 16) for i in range(32)]
+    rows = [struct.unpack_from("<IIIII", data, i * 20) for i in range(32)]
     built = [row for row in rows if row[0] != 0]
     registry = load_schedule()
-    assert [row[1:] for row in built] == [
+    assert [row[1:4] for row in built] == [
         (round(e.period * 1000), round(e.offset * 1000), int(e.clock == "host")) for e in registry
     ]
     byid = {p.msgid: p for p in mission_packets(build_eds(CFS, MISSION_DEFS).packets())}

@@ -68,6 +68,12 @@
         </DimensionList>
       </ArrayDataType>
 
+      <ArrayDataType dataTypeRef="float64" name="PartitionVector" shortDescription="one value per payload storage partition, in the scenario's target order">
+        <DimensionList>
+          <Dimension size="${CFE_MISSION/BSK_LINK_MAX_PARTITIONS}" />
+        </DimensionList>
+      </ArrayDataType>
+
       <ArrayDataType dataTypeRef="float64" name="SwitchVector" shortDescription="one value per PDU switch slot, in scenario order">
         <DimensionList>
           <Dimension size="${CFE_MISSION/BSK_LINK_MAX_SWITCHES}" />
@@ -697,6 +703,62 @@
         </EntryList>
       </ContainerDataType>
 
+      <ContainerDataType name="PayloadState" shortDescription="Payload instrument and its partitioned storage">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
+          <Entry name="Collecting" type="uint64" shortDescription="the instrument produced data on the last step">
+            <States>
+              <State name="IDLE" value="0" />
+              <State name="COLLECTING" value="1" />
+            </States>
+          </Entry>
+          <Entry name="Target" type="uint64" shortDescription="target (partition) the instrument writes, 1-based; 0 = none" />
+          <Entry name="Powered" type="uint64" shortDescription="the payload's PDU switch is closed">
+            <States>
+              <State name="OFF" value="0" />
+              <State name="ON" value="1" />
+            </States>
+          </Entry>
+          <Entry name="FailedMask" type="uint64" shortDescription="bit n set: partition n+1 reports write errors and keeps no data" />
+          <Entry name="DataRateBps" type="float64" shortDescription="instrument data rate into storage on the last step [bit/s]" />
+          <Entry name="StoredBits" type="float64" shortDescription="data held in storage [bit]" />
+          <Entry name="CapacityBits" type="float64" shortDescription="storage capacity [bit]" />
+          <Entry name="PartitionBits" type="PartitionVector" shortDescription="data held per partition [bit]" />
+          <Entry name="CommandsApplied" type="uint64" shortDescription="payload commands carried out" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="PayloadStateTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="PayloadState" />
+        </EntryList>
+      </ContainerDataType>
+
+      <!-- cFS -> Basilisk: start or stop collection, or free a partition's data, sent by the payload
+           app. Applied at the tick boundary after the successor of Frame, as PduCommand. -->
+      <ContainerDataType name="PayloadCommand" shortDescription="Start or stop collection, or free stored data">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time of the newest sensor frame the payload app had seen [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="that sensor frame" />
+          <Entry name="Action" type="uint64" shortDescription="what to do">
+            <States>
+              <State name="STOP" value="0" />
+              <State name="COLLECT" value="1" />
+              <State name="FREE" value="2" />
+            </States>
+          </Entry>
+          <Entry name="Target" type="uint64" shortDescription="target (partition), 1-based" />
+          <Entry name="Bits" type="float64" shortDescription="data to free from the partition [bit] (FREE only)" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="PayloadCommandTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="PayloadCommand" />
+        </EntryList>
+      </ContainerDataType>
+
       <ContainerDataType name="PduCommandTlm" baseType="CFE_HDR/TelemetryHeader">
         <EntryList>
           <Entry name="Payload" type="PduCommand" />
@@ -1045,6 +1107,16 @@
               <GenericTypeMap name="TelemetryDataType" type="PduCommandTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="PAYLOAD_STATE_TLM" shortDescription="Software bus ingested payload instrument and storage state" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="PayloadStateTlm" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="PAYLOAD_COMMAND_TLM" shortDescription="Software bus payload command from the payload app for basilisk" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="PayloadCommandTlm" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="GUIDANCE_STATE_TLM" shortDescription="Software bus ingested pointing mode and tracking error" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="GuidanceStateTlm" />
@@ -1094,6 +1166,8 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TorquerStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_TORQUER_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="PduStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_PDU_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="PduCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_PDU_COMMAND_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="PayloadStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_PAYLOAD_STATE_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="PayloadCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_PAYLOAD_COMMAND_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="EquipmentStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_EQUIPMENT_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSetTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SET_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSyncTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SYNC_TOPICID}" />
@@ -1125,6 +1199,8 @@
             <ParameterMap interface="TORQUER_STATE_TLM" parameter="TopicId" variableRef="TorquerStateTlmTopicId" />
             <ParameterMap interface="PDU_STATE_TLM" parameter="TopicId" variableRef="PduStateTlmTopicId" />
             <ParameterMap interface="PDU_COMMAND_TLM" parameter="TopicId" variableRef="PduCommandTlmTopicId" />
+            <ParameterMap interface="PAYLOAD_STATE_TLM" parameter="TopicId" variableRef="PayloadStateTlmTopicId" />
+            <ParameterMap interface="PAYLOAD_COMMAND_TLM" parameter="TopicId" variableRef="PayloadCommandTlmTopicId" />
             <ParameterMap interface="EQUIPMENT_STATE_TLM" parameter="TopicId" variableRef="EquipmentStateTlmTopicId" />
             <ParameterMap interface="TIME_SET" parameter="TopicId" variableRef="TimeSetTopicId" />
             <ParameterMap interface="TIME_SYNC" parameter="TopicId" variableRef="TimeSyncTopicId" />

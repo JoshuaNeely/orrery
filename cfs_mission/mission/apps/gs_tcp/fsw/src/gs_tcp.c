@@ -126,6 +126,104 @@ static void GS_TCP_TxClear(GS_TCP_Client_t *Client)
 
 /* -------------------------------------------------------------------------- */
 
+/** Refuse a MsgId or rate out of range, and a MsgId with two rules. */
+static int32 GS_TCP_ValidateFilter(void *TblPtr)
+{
+    const GS_TCP_FilterTbl_t *Tbl = (const GS_TCP_FilterTbl_t *)TblPtr;
+
+    for (uint32 Rule = 0; Rule < GS_TCP_FILTER_SLOTS; ++Rule)
+    {
+        if (Tbl->MsgId[Rule] > GS_TCP_FILTER_MSGID_MAX || Tbl->Every[Rule] > GS_TCP_FILTER_EVERY_MAX)
+        {
+            CFE_EVS_SendEvent(GS_TCP_TBL_REJECT_EID, CFE_EVS_EventType_ERROR,
+                              "Filter refused: rule %lu MsgId 0x%lX or Every %lu out of range", (unsigned long)Rule,
+                              (unsigned long)Tbl->MsgId[Rule], (unsigned long)Tbl->Every[Rule]);
+            return CFE_STATUS_VALIDATION_FAILURE;
+        }
+        for (uint32 Other = 0; Other < Rule && Tbl->MsgId[Rule] != 0; ++Other)
+        {
+            if (Tbl->MsgId[Other] == Tbl->MsgId[Rule])
+            {
+                CFE_EVS_SendEvent(GS_TCP_TBL_REJECT_EID, CFE_EVS_EventType_ERROR,
+                                  "Filter refused: MsgId 0x%04lX has rules %lu and %lu",
+                                  (unsigned long)Tbl->MsgId[Rule], (unsigned long)Other, (unsigned long)Rule);
+                return CFE_STATUS_VALIDATION_FAILURE;
+            }
+        }
+    }
+    return CFE_SUCCESS;
+}
+
+/** Serve table services; a newly committed GS_TCP.Filter applies from the next packet. Returns true on an update. */
+static bool GS_TCP_ManageFilter(bool Boot)
+{
+    void          *TblPtr  = NULL;
+    bool           Updated = false;
+    CFE_Status_t   Status;
+    CFE_TBL_Info_t Info;
+    uint32         Rules = 0;
+
+    if (!GS_TCP_AppData.FilterLoaded)
+    {
+        return false;
+    }
+    CFE_TBL_Manage(GS_TCP_AppData.FilterHandle);
+    Status = CFE_TBL_GetAddress(&TblPtr, GS_TCP_AppData.FilterHandle);
+    if (Status == CFE_TBL_INFO_UPDATED || (Boot && Status == CFE_SUCCESS))
+    {
+        memcpy(&GS_TCP_AppData.Filter, TblPtr, sizeof(GS_TCP_AppData.Filter));
+        memset(GS_TCP_AppData.FilterSeen, 0, sizeof(GS_TCP_AppData.FilterSeen));
+        GS_TCP_AppData.FilterUpdates++;
+        Updated = true;
+        if (CFE_TBL_GetInfo(&Info, "GS_TCP." GS_TCP_FILTER_TBL_NAME) == CFE_SUCCESS)
+        {
+            GS_TCP_AppData.FilterCrc = Info.Crc;
+        }
+        for (uint32 Rule = 0; Rule < GS_TCP_FILTER_SLOTS; ++Rule)
+        {
+            Rules += GS_TCP_AppData.Filter.MsgId[Rule] != 0;
+        }
+        CFE_EVS_SendEvent(GS_TCP_TBL_UPDATE_EID, CFE_EVS_EventType_INFORMATION,
+                          "Filter in force: %lu packet rules", (unsigned long)Rules);
+    }
+    else if (Status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(GS_TCP_TBL_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "Filter address unavailable: 0x%08X; the last good copy runs", (unsigned int)Status);
+    }
+    if (TblPtr != NULL)
+    {
+        CFE_TBL_ReleaseAddress(GS_TCP_AppData.FilterHandle);
+    }
+    return Updated;
+}
+
+/** Whether GS_TCP.Filter lets this packet down: one in Every for a ruled MsgId, all others. */
+static bool GS_TCP_FilterPass(const CFE_MSG_Message_t *Msg)
+{
+    CFE_SB_MsgId_t Id;
+    uint32         Value;
+
+    CFE_MSG_GetMsgId(Msg, &Id);
+    Value = CFE_SB_MsgIdToValue(Id);
+    for (uint32 Rule = 0; Rule < GS_TCP_FILTER_SLOTS; ++Rule)
+    {
+        if (GS_TCP_AppData.Filter.MsgId[Rule] != Value)
+        {
+            continue;
+        }
+        uint32 Every = GS_TCP_AppData.Filter.Every[Rule];
+        bool   Pass  = Every != 0 && GS_TCP_AppData.FilterSeen[Rule] % Every == 0;
+
+        GS_TCP_AppData.FilterSeen[Rule]++;
+        GS_TCP_AppData.Filtered += !Pass;
+        return Pass;
+    }
+    return true;
+}
+
+/* -------------------------------------------------------------------------- */
+
 static void GS_TCP_Broadcast(const uint8 *Packet, size_t Len)
 {
     bool   HadPeer = false;
@@ -277,6 +375,9 @@ static void GS_TCP_EmitVccTlm(void)
     Row.Payload.Resyncs        = GS_TCP_AppData.GccResyncs;
     Row.Payload.MetSecsAtBoot  = GS_TCP_AppData.GccMetAtBoot;
     Row.Payload.Enforcement    = 1; /* always strict */
+    Row.Payload.Filtered       = GS_TCP_AppData.Filtered;
+    Row.Payload.FilterUpdates  = GS_TCP_AppData.FilterUpdates;
+    Row.Payload.FilterCrc      = GS_TCP_AppData.FilterCrc;
 
     GS_TCP_AppData.GccRowSecs = CFE_TIME_GetMETseconds();
     CFE_SB_TransmitMsg(CFE_MSG_PTR(Row.TelemetryHeader), true);
@@ -736,6 +837,25 @@ static int32 GS_TCP_AppInit(void)
         }
     }
 
+    /* A missing filter table passes every packet: the downlink never depends on it. */
+    Status = CFE_TBL_Register(&GS_TCP_AppData.FilterHandle, GS_TCP_FILTER_TBL_NAME, sizeof(GS_TCP_FilterTbl_t),
+                              CFE_TBL_OPT_DEFAULT, GS_TCP_ValidateFilter);
+    if (Status == CFE_SUCCESS)
+    {
+        Status = CFE_TBL_Load(GS_TCP_AppData.FilterHandle, CFE_TBL_SRC_FILE, GS_TCP_FILTER_TBL_FILE);
+    }
+    if (Status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(GS_TCP_TBL_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "Filter %s not in force: 0x%08X; every packet goes down", GS_TCP_FILTER_TBL_FILE,
+                          (unsigned int)Status);
+    }
+    else
+    {
+        GS_TCP_AppData.FilterLoaded = true;
+        GS_TCP_ManageFilter(true);
+    }
+
     /* The boot MET in every VCC row lets the ground tell a reboot from a lost frame. */
     GS_TCP_AppData.GccMetAtBoot = CFE_TIME_GetMETseconds();
     GS_TCP_EmitVccTlm();
@@ -815,7 +935,10 @@ static int GS_TCP_ServicePipe(CFE_SB_PipeId_t Pipe, int Timeout, uint64 *Empty, 
                 GS_TCP_ForwardEvents(CFE_SB_POLL, Empty, Odd);
             }
 
-            GS_TCP_Broadcast((const uint8 *)&BufPtr->Msg, (size_t)PacketSize);
+            if (GS_TCP_FilterPass(&BufPtr->Msg))
+            {
+                GS_TCP_Broadcast((const uint8 *)&BufPtr->Msg, (size_t)PacketSize);
+            }
         }
         Rows++;
     }
@@ -912,9 +1035,9 @@ void GS_TCP_AppMain(void)
 
             GS_TCP_ServiceTcp();
             GS_TCP_ServiceCommands();
-
-            /* periodic VCC row */
-            if ((uint32)(CFE_TIME_GetMETseconds() - GS_TCP_AppData.GccRowSecs) >=
+            /* periodic VCC row, and one as soon as a new GS_TCP.Filter is in force */
+            if (GS_TCP_ManageFilter(false) ||
+                (uint32)(CFE_TIME_GetMETseconds() - GS_TCP_AppData.GccRowSecs) >=
                 GS_TCP_VCC_ROW_SECS)
             {
                 GS_TCP_EmitVccTlm();

@@ -48,6 +48,9 @@
 /** ZMQ topic of a PDU switch command (egress); each frame is applied exactly once. */
 #define BSK_LINK_PDU_TOPIC "PDU"
 
+/** ZMQ topic of a payload command (egress); each frame is applied exactly once. */
+#define BSK_LINK_PAYLOAD_TOPIC "PAYLOAD"
+
 /** Instructor app fault (ingress): the payload names the cFS app to delete, NUL-padded. */
 #define BSK_LINK_SIM_FAULT_TOPIC      "SIM_FAULT"
 #define BSK_LINK_SIM_FAULT_NAME_BYTES 20
@@ -174,6 +177,8 @@ typedef struct
     uint32 PduRecvCount;               /* PDU switch commands taken off the bus          */
     uint32 PduFwdCount;                /* PDU switch commands written to the sim         */
     uint32 PduDropCount;               /* wrong length or egress failed: command lost    */
+    uint32 PayloadFwdCount;            /* payload commands written to the sim            */
+    uint32 PayloadDropCount;           /* wrong length or egress failed: command lost    */
     /* Reassembly of the sim's IMG chunks into one open /cf/img file. */
     osal_id_t StoreFd;         /* OSAL id of the open .part, UNDEFINED idle    */
     uint64 StoreCam;           /* capture identity of the open stream            */

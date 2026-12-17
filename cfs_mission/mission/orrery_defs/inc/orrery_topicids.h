@@ -74,6 +74,16 @@
 #define CFE_MISSION_THERMAL_SET_CONTROL_TOPICID 231
 #define CFE_MISSION_THERMAL_HK_TLM_TOPICID 236
 
+/* OBC summary: the combined packet HK builds from other apps' housekeeping. */
+#define CFE_MISSION_OBC_SUMMARY_TLM_TOPICID 237
+
+/* payload: the imaging instrument, and the command it sends the simulation. */
+#define CFE_MISSION_PAYLOAD_CMD_TOPICID 232
+#define CFE_MISSION_PAYLOAD_SEND_HK_TOPICID 233
+#define CFE_MISSION_PAYLOAD_COLLECT_TOPICID 234
+#define CFE_MISSION_PAYLOAD_HK_TLM_TOPICID 238
+#define CFE_MISSION_BSK_LINK_PAYLOAD_COMMAND_TLM_TOPICID 240
+
 /* cFS TIME command topic (TELECOMMAND_BASE_TOPICID + 5); bsk_link sets MET through it. */
 #define ORRERY_TIME_CMD_TOPICID 5
 
@@ -87,6 +97,10 @@
 #define ORRERY_SC_SEND_HK_TOPICID 170
 #define ORRERY_CF_SEND_HK_TOPICID 180
 #define ORRERY_CF_WAKE_UP_TOPICID 181
+#define ORRERY_FM_SEND_HK_TOPICID 141
+#define ORRERY_HK_SEND_HK_TOPICID 155
+#define ORRERY_HK_SEND_COMBINED_PKT_TOPICID 156
+#define ORRERY_DS_SEND_HK_TOPICID 188
 
 /* tick_sch: the frame-driven scheduler. */
 #define CFE_MISSION_TICK_SCH_CMD_TOPICID 223

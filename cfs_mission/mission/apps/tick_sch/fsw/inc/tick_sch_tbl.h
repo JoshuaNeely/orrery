@@ -3,6 +3,8 @@
  * major frame at or past OffsetMs + k * PeriodMs, at most once per frame; PeriodMs 0 fires
  * on every frame. A host-clock row fires on the same rule in host milliseconds since the
  * schedule went into force, for peers that keep wall time. MsgId 0 marks an unused row.
+ * A row with an Arg sends it as the command's one-word payload (a MsgId, as HK's
+ * SEND_COMBINED_PKT takes); Arg 0 sends the header alone.
  */
 #ifndef TICK_SCH_TBL_H
 #define TICK_SCH_TBL_H
@@ -24,10 +26,11 @@
 
 typedef struct
 {
-    uint32 MsgId;    /* command MsgId value, header only, function code 0 */
+    uint32 MsgId;    /* command MsgId value, function code 0               */
     uint32 PeriodMs; /* time between sends; 0 = every frame (sim only)    */
     uint32 OffsetMs; /* time of the first send                            */
     uint32 Clock;    /* TICK_SCH_CLOCK_SIM or TICK_SCH_CLOCK_HOST          */
+    uint32 Arg;      /* payload word; 0 = header only                     */
 } TICK_SCH_Entry_t;
 
 typedef struct
@@ -35,6 +38,6 @@ typedef struct
     TICK_SCH_Entry_t Entries[TICK_SCH_MAX_ENTRIES];
 } TICK_SCH_ScheduleTbl_t;
 
-_Static_assert(sizeof(TICK_SCH_ScheduleTbl_t) == 16 * TICK_SCH_MAX_ENTRIES, "schedule table layout");
+_Static_assert(sizeof(TICK_SCH_ScheduleTbl_t) == 20 * TICK_SCH_MAX_ENTRIES, "schedule table layout");
 
 #endif /* TICK_SCH_TBL_H */

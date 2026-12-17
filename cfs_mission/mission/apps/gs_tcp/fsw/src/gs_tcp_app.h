@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "cfe.h"
+#include "gs_tcp_tbl.h"
 #include "rs_mid_table.h"
 
 /**
@@ -154,6 +155,15 @@ typedef struct
 
     GS_TCP_Client_t TlmClients[GS_TCP_MAX_CLIENTS];
     GS_TCP_Client_t CmdClients[GS_TCP_MAX_CLIENTS];
+
+    /* GS_TCP.Filter in force, packets seen per rule, and what it held back. */
+    CFE_TBL_Handle_t   FilterHandle;
+    bool               FilterLoaded;
+    GS_TCP_FilterTbl_t Filter;
+    uint32             FilterSeen[GS_TCP_FILTER_SLOTS];
+    uint32             Filtered;
+    uint32             FilterUpdates;
+    uint32             FilterCrc;
 } GS_TCP_AppData_t;
 
 extern GS_TCP_AppData_t GS_TCP_AppData;
