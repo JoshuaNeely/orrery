@@ -41,8 +41,9 @@ def check_entries() -> list[dict[str, str]]:
 def test_the_table_is_not_empty_or_hollow() -> None:
     """CHECKS has at least eight entries with descriptions, in offline/build/live tiers.
 
-    The live tier is exactly `mission` (one vehicle through all capabilities) and `fleet-firmware`
-    (each vehicle boots its own binary).
+    The live tier is exactly `smoke` (short unpaced flights and a graded lesson), `mission`
+    (one vehicle through all capabilities) and `fleet-firmware` (each vehicle boots its own
+    binary).
     """
     checks = check_entries()
     assert len(checks) >= 8, f"the sequence lost entries: {len(checks)} checks"
@@ -54,8 +55,8 @@ def test_the_table_is_not_empty_or_hollow() -> None:
         "test knows to run and no map knows to owe"
     )
     live = [g["name"] for g in checks if g["tier"] == "live"]
-    assert live == ["mission", "fleet-firmware"], (
-        f"the live tier is the mission and the fleet-firmware check, found {live}"
+    assert live == ["smoke", "mission", "fleet-firmware"], (
+        f"the live tier is the smoke, mission and fleet-firmware checks, found {live}"
     )
 
 

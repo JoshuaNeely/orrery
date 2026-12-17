@@ -4,7 +4,7 @@
 #   scripts/verify.sh                      all tiers
 #   scripts/verify.sh --tier offline       tests, lint, format, types (~10 s)
 #   scripts/verify.sh --tier build         cFS pin, EDS database, firmware service builds
-#   scripts/verify.sh --tier live          mission.sh and check_fleet_firmware.sh
+#   scripts/verify.sh --tier live          smoke.sh, mission.sh and check_fleet_firmware.sh
 #
 # The build and live tiers need the services running: docker compose up -d.
 #   scripts/verify.sh --list               print the plan
@@ -41,6 +41,7 @@ CHECKS=(
     "build|cfs-pin|the core on disk IS the pinned core: right commit, pristine, complete|bash scripts/fetch_cfs.sh --verify|"
     "build|edslink|EDS database + binding: each container's REAL size, checked against struct.pack|bash edslink/build.sh all|"
     "build|mission-build|the firmware service builds what the live checks fly from its source; chief's list is the whole shipped inventory|uv run python -m control build camera_downlink pair_cam|"
+    "live|smoke|chief and pair_ops boot every app, match equipment and end ok unpaced; the wheel-failure lesson passes its grade|bash scripts/smoke.sh|"
     "live|mission|one satellite, ten features, one report: identity, the loop, the command check, imaging, the store, a file down, the sequence, comms, scope, reboot|bash scripts/mission.sh|"
     "live|fleet-firmware|two spacecraft boot two binaries: each slot's own apps, stamp and startup table, read from the slot that flies it|bash scripts/check_fleet_firmware.sh|"
 )
