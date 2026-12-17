@@ -25,7 +25,7 @@ from codegen.eds2cosmos import (
     TRUTH_PACKET_ID,
 )
 from sim.fleet import Ports, ports
-from sim.link_emulator import TOPIC_TRUTH_LINK
+from sim.link_emulator import TOPIC_LINK_ORDER, TOPIC_TRUTH_LINK
 from sim.lockstep import TOPIC_TRUTH, TOPIC_TRUTH_CONTACT
 
 assert TRUTH_HEADER_BYTES == 4  # length field counts octets after the 4-byte header
@@ -37,6 +37,8 @@ PACKET_IDS = {
     TOPIC_TRUTH_CONTACT: TRUTH_CONTACT_PACKET_ID,
     TOPIC_TRUTH_LINK: TRUTH_LINK_PACKET_ID,
 }
+#: Topics on the truth channel addressed to the link emulator, not to the ground.
+NOT_RELAYED = frozenset({TOPIC_LINK_ORDER})
 
 
 def build_frame(payload: bytes, packet_id: int = TRUTH_PACKET_ID) -> bytes:
@@ -203,6 +205,8 @@ class TruthGateway:
                 topic, payload = self._sub.recv_multipart(zmq.NOBLOCK)
             except zmq.Again:
                 return
+            if topic in NOT_RELAYED:
+                continue
             packet_id = PACKET_IDS.get(topic)
             if packet_id is None:
                 # Log an unknown topic once and drop its frames.

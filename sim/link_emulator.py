@@ -4,8 +4,10 @@ Listens on the vehicle's ground ports (downlink 5050+2N, uplink 5051+2N, CFDP 50
 5300+N), dials gs_tcp's and cf_tcp's radio ports on the flight computer, and passes whole
 CCSDS frames and CFDP PDUs only while their direction is open. A closed direction drops
 them; nothing is queued. The world's access result arrives once per tick on the truth
-channel, and the instructor mode is read from a file at each tick; frames between two
-ticks take the state of the earlier one.
+channel, after the world's link order: the instructor's link mode and whether the run is
+paused. Frames between two ticks take the state of the earlier one. While the run is
+paused, ground bytes wait unread in their sockets and pass in order on resume, so a held
+spacecraft executes nothing.
 
 The link state goes out every tick on a PUB socket as ``TRUTH_LINK``, which the truth
 gateway relays to the ground as packet id 3.
@@ -23,7 +25,6 @@ import struct
 import sys
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import zmq
 
@@ -33,6 +34,10 @@ from sim.fleet import Ports, ports
 MODES = ("enforce", "force-link", "outage", "uplink-loss", "downlink-loss")
 TOPIC_TRUTH_CONTACT = b"TRUTH_CONTACT"
 TOPIC_TRUTH_LINK = b"TRUTH_LINK"
+#: The world's order to a link emulator, every tick and on pause and resume.
+TOPIC_LINK_ORDER = b"LINK_ORDER"
+#: ``LINK_ORDER``: mode index in ``MODES``, then 1 while the run is paused.
+LINK_ORDER_FMT = "<QQ"
 #: ``BSK_LINK/ContactState``, as the world packs it.
 CONTACT_FMT = "<dQQddddddQ"
 #: ``BSK_LINK/LinkState`` field order.
@@ -52,8 +57,6 @@ CFDP_RADIO_BACKLOG = 64 << 10
 CLIENT_BACKLOG_MAX = 16 << 20
 RADIO_RETRY_S = 1.0
 STATS_S = 30.0
-#: Without access rows (no ground station) the mode is read and the state sent this often.
-IDLE_MODE_CHECK_S = 0.5
 
 
 def link_open(mode: str, access_seen: bool, in_contact: bool) -> tuple[bool, bool]:
@@ -70,19 +73,17 @@ def link_open(mode: str, access_seen: bool, in_contact: bool) -> tuple[bool, boo
     return channel and mode != "uplink-loss", channel and mode != "downlink-loss"
 
 
-def read_mode(path: Path | None) -> tuple[str, str] | None:
-    """Return (mode, note) from the mode file, or None when it is absent or unreadable.
+def pack_link_order(mode: str, held: bool) -> bytes:
+    """Encode the world's ``LINK_ORDER`` for one spacecraft."""
+    return struct.pack(LINK_ORDER_FMT, MODES.index(mode), int(held))
 
-    An unknown mode reads as ``enforce``.
-    """
-    if path is None:
+
+def read_link_order(payload: bytes) -> tuple[str, bool] | None:
+    """Return (mode, held) from a ``LINK_ORDER``, or None when it is malformed."""
+    if len(payload) != struct.calcsize(LINK_ORDER_FMT):
         return None
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return None
-    mode = lines[0].strip() if lines else ""
-    return (mode if mode in MODES else "enforce", lines[1].strip() if len(lines) > 1 else "")
+    index, held = struct.unpack(LINK_ORDER_FMT, payload)
+    return (MODES[index] if index < len(MODES) else "enforce", bool(held))
 
 
 def pack_link_state(
@@ -188,16 +189,14 @@ class LinkEmulator:
         block: Ports,
         world_host: str,
         radio_host: str,
-        mode_file: Path | None,
         bind_host: str = "0.0.0.0",
     ) -> None:
         """Bind the ground ports and the state PUB, and connect to the world's truth PUB."""
         self.name = name
         self.block = block
         self.radio_host = radio_host
-        self.mode_file = mode_file
         self.mode = "enforce"
-        self._mode_stamp: float | None = None
+        self.held = False
         self.access_seen = False
         self.in_contact = False
         self.dark_code = 0
@@ -210,6 +209,7 @@ class LinkEmulator:
         self._sub = self._context.socket(zmq.SUB)
         self._sub.connect(f"tcp://{world_host}:{block.truth}")
         self._sub.setsockopt(zmq.SUBSCRIBE, TOPIC_TRUTH_CONTACT)
+        self._sub.setsockopt(zmq.SUBSCRIBE, TOPIC_LINK_ORDER)
         self._pub = self._context.socket(zmq.PUB)
         self._pub.bind(f"tcp://{bind_host}:{block.link_state}")
         self._listen_down = self._listener(bind_host, block.downlink)
@@ -228,8 +228,6 @@ class LinkEmulator:
         self._radio_warned = False
         self._stats_at = time.monotonic() + STATS_S
         self._stats_last: tuple[int, int, int, int] = (0, 0, 0, 0)
-        self._idle_mode_at = 0.0
-        self._apply_mode()
         self._log(
             f"link emulator up: ground :{block.downlink}/:{block.uplink} <-> radio "
             f"{radio_host}:{block.radio_downlink}/:{block.radio_uplink}, CFDP "
@@ -256,30 +254,27 @@ class LinkEmulator:
 
     # ---- tick state ------------------------------------------------------------------
 
-    def _apply_mode(self) -> bool:
-        """Read the mode file if it changed; return True when the mode changed."""
-        if self.mode_file is None:
-            return False
-        try:
-            stamp = self.mode_file.stat().st_mtime_ns
-        except OSError:
-            return False
-        if stamp == self._mode_stamp:
-            return False
-        self._mode_stamp = stamp
-        read = read_mode(self.mode_file)
-        if read is None or read[0] == self.mode:
-            return False
-        mode, note = read
-        self._log(
-            f"mode {self.mode} -> {mode} at sim {self.result_sim_time_s:.1f} s"
-            + (f" ({note})" if note else "")
-        )
-        self.mode = mode
-        return True
+    def note_order(self, payload: bytes) -> None:
+        """Take the world's link order: the instructor mode and whether the run is paused."""
+        order = read_link_order(payload)
+        if order is None:
+            self._log(f"refusing a link order of {len(payload)} B")
+            return
+        mode, held = order
+        if mode != self.mode:
+            self._log(f"mode {self.mode} -> {mode} after sim {self.result_sim_time_s:.1f} s")
+            self.mode = mode
+        if held != self.held:
+            self.held = held
+            self._log(
+                "run paused: ground bytes held until it resumes"
+                if held
+                else "run resumed: held ground bytes pass in order"
+            )
+        self._update()
 
     def note_access(self, payload: bytes) -> None:
-        """Take one tick's access row, apply the mode file, and update both directions."""
+        """Take one tick's access row and update both directions."""
         if len(payload) != struct.calcsize(CONTACT_FMT):
             self._log(f"refusing an access row of {len(payload)} B")
             return
@@ -289,7 +284,6 @@ class LinkEmulator:
         self.in_contact = self.dark_code == 0
         self.access_seen = True
         self.rows_seen += 1
-        self._apply_mode()
         self._update()
 
     def _update(self) -> None:
@@ -335,16 +329,16 @@ class LinkEmulator:
             ]
         )
 
-    def _drain_access(self) -> bool:
-        """Apply every queued access row; return True if any arrived."""
-        got = False
+    def _drain_world(self) -> None:
+        """Apply every queued link order and access row, in the order the world sent them."""
         while True:
             try:
                 topic, payload = self._sub.recv_multipart(zmq.NOBLOCK)
             except zmq.Again:
-                return got
-            if topic == TOPIC_TRUTH_CONTACT:
-                got = True
+                return
+            if topic == TOPIC_LINK_ORDER:
+                self.note_order(payload)
+            elif topic == TOPIC_TRUTH_CONTACT:
                 self.note_access(payload)
 
     # ---- frames ----------------------------------------------------------------------
@@ -624,8 +618,9 @@ class LinkEmulator:
             self._listen_down.fileno(): ("accept-down", 0),
             self._listen_up.fileno(): ("accept-up", 0),
         }
-        # Ground bytes wait in their sockets until the radio connects, so none is lost to boot.
-        if self.radio_up is not None:
+        # Ground bytes wait in their sockets until the radio connects, so none is lost to boot,
+        # and while the run is paused, so a held spacecraft executes nothing.
+        if self.radio_up is not None and not self.held:
             for fd in self.ground_up:
                 sockets[fd] = ("ground-up", fd)
         for fd in self.ground_down:
@@ -635,17 +630,16 @@ class LinkEmulator:
         sockets[self._listen_cfdp.fileno()] = ("accept-cfdp", 0)
         if self.radio_cfdp is not None:
             sockets[self.radio_cfdp.sock.fileno()] = ("radio-cfdp", 0)
-            if self.ground_cfdp is not None and len(self.radio_cfdp.out) < CFDP_RADIO_BACKLOG:
+            if (
+                self.ground_cfdp is not None
+                and not self.held
+                and len(self.radio_cfdp.out) < CFDP_RADIO_BACKLOG
+            ):
                 sockets[self.ground_cfdp.sock.fileno()] = ("ground-cfdp", 0)
         for fd in sockets:
             poller.register(fd, zmq.POLLIN)
         ready = dict(poller.poll(timeout_ms))
-        if not self._drain_access() and not self.access_seen:
-            now = time.monotonic()
-            if now >= self._idle_mode_at:
-                self._idle_mode_at = now + IDLE_MODE_CHECK_S
-                self._apply_mode()
-                self._update()
+        self._drain_world()
         self._service_radio()
         self._service_cfdp_radio()
         for fd, (kind, key) in sockets.items():
@@ -714,7 +708,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--radio-host", default="127.0.0.1", help="flight computer running gs_tcp and cf_tcp"
     )
-    ap.add_argument("--mode-file", type=Path, default=None, help="instructor mode file")
     args = ap.parse_args(argv)
 
     emulator = LinkEmulator(
@@ -722,7 +715,6 @@ def main(argv: list[str] | None = None) -> int:
         ports(args.instance),
         args.world_host,
         args.radio_host,
-        args.mode_file,
     )
     signal.signal(signal.SIGTERM, lambda *_: emulator.request_stop())
     signal.signal(signal.SIGINT, lambda *_: emulator.request_stop())

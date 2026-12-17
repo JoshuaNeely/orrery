@@ -21,14 +21,16 @@ from sim.link_emulator import (
     CONTACT_FMT,
     LINK_STATE_FMT,
     MODES,
+    TOPIC_LINK_ORDER,
     TOPIC_TRUTH_CONTACT,
     TOPIC_TRUTH_LINK,
     CfdpReader,
     FrameReader,
     LinkEmulator,
     link_open,
+    pack_link_order,
     pack_link_state,
-    read_mode,
+    read_link_order,
 )
 
 FreePorts = Callable[[int], list[int]]
@@ -63,15 +65,12 @@ def test_each_mode_opens_the_directions_it_names() -> None:
     assert link_open("uplink-loss", True, False) == (False, False)
 
 
-def test_the_mode_file_reads_mode_and_note(tmp_path: Path) -> None:
-    """A missing file reads as None and an unknown mode as enforce."""
-    path = tmp_path / "chief"
-    assert read_mode(path) is None
-    assert read_mode(None) is None
-    path.write_text("outage\ninstructor drill\n")
-    assert read_mode(path) == ("outage", "instructor drill")
-    path.write_text("banana\n")
-    assert read_mode(path) == ("enforce", "")
+def test_a_link_order_round_trips_and_refuses_a_bad_length() -> None:
+    """The world's order carries the mode and the pause; an unknown mode reads as enforce."""
+    assert read_link_order(pack_link_order("outage", True)) == ("outage", True)
+    assert read_link_order(pack_link_order("enforce", False)) == ("enforce", False)
+    assert read_link_order(struct.pack("<QQ", 99, 0)) == ("enforce", False)
+    assert read_link_order(b"\x00" * 3) is None
 
 
 def test_frames_split_whole_with_and_without_a_command_count() -> None:
@@ -136,9 +135,9 @@ class _Bench:
         self.radio_down = socket.create_server(("127.0.0.1", radio_down))
         self.radio_up = socket.create_server(("127.0.0.1", radio_up))
         self.radio_cfdp = socket.create_server(("127.0.0.1", radio_cfdp))
-        self.mode_file = tmp_path / "chief"
+        self.mode = "enforce"
         self.emulator = LinkEmulator(
-            "chief", block, "127.0.0.1", "127.0.0.1", self.mode_file, bind_host="127.0.0.1"
+            "chief", block, "127.0.0.1", "127.0.0.1", bind_host="127.0.0.1"
         )
         self.state = self.context.socket(zmq.SUB)
         self.state.connect(f"tcp://127.0.0.1:{state}")
@@ -162,9 +161,10 @@ class _Bench:
         self.t = 0.0
 
     def tick(self, dark_code: int) -> None:
-        """Publish one access row and wait for the emulator to apply it."""
+        """Publish one tick's link order and access row, as the world does, and wait for both."""
         self.t += 1.0
         before = self.emulator.rows_seen
+        self.world.send_multipart([TOPIC_LINK_ORDER, pack_link_order(self.mode, False)])
         self.world.send_multipart([TOPIC_TRUTH_CONTACT, _access(self.t, dark_code)])
         deadline = time.monotonic() + 5
         while self.emulator.rows_seen == before and time.monotonic() < deadline:
@@ -172,7 +172,16 @@ class _Bench:
         assert self.emulator.rows_seen > before, "the emulator never read the access row"
 
     def set_mode(self, mode: str) -> None:
-        self.mode_file.write_text(f"{mode}\ntest\n")
+        """Choose the mode the next tick's order carries."""
+        self.mode = mode
+
+    def hold(self, held: bool) -> None:
+        """Send the order a pause or resume sends between ticks, and wait for it to apply."""
+        self.world.send_multipart([TOPIC_LINK_ORDER, pack_link_order(self.mode, held)])
+        deadline = time.monotonic() + 5
+        while self.emulator.held != held and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert self.emulator.held == held, "the emulator never applied the pause order"
 
     def uplink(self, frame: bytes) -> bytes:
         """Send one command from the ground; return what reached gs_tcp."""
@@ -272,6 +281,24 @@ def test_instructor_modes_apply_at_the_next_tick(bench: _Bench) -> None:
     assert bench.downlink(packet) == b""
 
 
+def test_a_paused_run_holds_ground_commands_and_delivers_them_in_order(bench: _Bench) -> None:
+    """While paused, uplink and CFDP from the ground wait; on resume they pass in order."""
+    first = gcc_link.stamp(1) + build_cmd(0x1882, 0)
+    second = gcc_link.stamp(2) + build_cmd(0x1882, 1)
+    ack = _segment(b"\x05" * 12)
+    packet = _tlm(0x0801, b"h" * 32)
+    bench.tick(0)
+    bench.hold(True)
+    assert bench.uplink(first) == b"", "a command crossed while the run was paused"
+    assert bench.uplink(second) == b""
+    assert bench.cfdp_up(ack) == b"", "a PDU crossed while the run was paused"
+    assert bench.downlink(packet) == packet, "telemetry the spacecraft sent was not passed"
+    bench.hold(False)
+    assert _read(bench.gs_up) == first + second
+    assert _read(bench.cf_tcp) == ack
+    assert bench.emulator.counts[:2] == (3, 0)
+
+
 def test_each_tick_publishes_the_link_state(bench: _Bench) -> None:
     """Every access row produces a LinkState naming the mode and both directions."""
     bench.set_mode("uplink-loss")
@@ -326,7 +353,7 @@ def test_ground_commands_wait_for_the_radio(tmp_path: Path, free_ports: FreePort
         cfdp=cfdp,
         radio_cfdp=radio_cfdp,
     )
-    emulator = LinkEmulator("chief", block, "127.0.0.1", "127.0.0.1", None, "127.0.0.1")
+    emulator = LinkEmulator("chief", block, "127.0.0.1", "127.0.0.1", "127.0.0.1")
     thread = threading.Thread(target=emulator.run, daemon=True)
     thread.start()
     command = gcc_link.stamp(1) + build_cmd(0x1882, 0)

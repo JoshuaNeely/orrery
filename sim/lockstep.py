@@ -36,7 +36,7 @@ from sim.eds_link import (
     encode_torque_command,
     encode_truth_state,
 )
-from sim.link_emulator import TOPIC_TRUTH_LINK
+from sim.link_emulator import MODES, TOPIC_LINK_ORDER, TOPIC_TRUTH_LINK, pack_link_order
 from sim.parts import load_registry
 from sim.run_control import Refused, RunControl
 
@@ -333,6 +333,8 @@ class LockstepDriver:
         # While set, the driver holds between ticks and serves only run control.
         self.paused = False
         self.control: RunControl | None = None
+        # Each channel's instructor link mode, sent to its link emulator with the pause.
+        self.link_modes = ["enforce"] * len(channels)
 
         self.frame = 0  # shared by every channel
         self._link_ready = False  # first-subscriber wait done
@@ -487,11 +489,28 @@ class LockstepDriver:
 
     def _cmd_pause(self, _command: dict[str, Any]) -> dict[str, Any]:
         self.paused = True
+        self.publish_link_orders()
         return self.clock()
 
     def _cmd_resume(self, _command: dict[str, Any]) -> dict[str, Any]:
         self.paused = False
+        self.publish_link_orders()
         return self.clock()
+
+    def set_link_mode(self, index: int, mode: str) -> None:
+        """Set one channel's link mode and send its link emulator the order now."""
+        if mode not in MODES:
+            raise Refused(f"link mode is one of {', '.join(MODES)}, not {mode!r}")
+        self.link_modes[index] = mode
+        self.publish_link_orders()
+
+    def publish_link_orders(self) -> None:
+        """Send every channel's link emulator its link mode and whether the run is paused."""
+        for index, ch in enumerate(self.channels):
+            if ch.sockets:
+                ch.sockets["truth"].send_multipart(
+                    [TOPIC_LINK_ORDER, pack_link_order(self.link_modes[index], self.paused)]
+                )
 
     def _cmd_pace(self, command: dict[str, Any]) -> dict[str, Any]:
         raw = command.get("pace")
@@ -517,7 +536,9 @@ class LockstepDriver:
         return (self._elapsed_ns() - sim0) * 1e-9 / wall if wall > 0 else None
 
     def _between_ticks(self) -> None:
-        """Pace the next tick, serve run control and hold while paused."""
+        """Apply due scenario events, pace the next tick, serve run control, hold while paused."""
+        if self.control is not None:
+            self.control.run_scheduled(self.frame, self.sim_time_s, self._elapsed_ns() * 1e-9)
         while self.pace_rate and not self._stop.is_set() and not self.paused:
             wall0, sim0 = self._pace_anchor
             lag = wall0 + (self._elapsed_ns() - sim0) * 1e-9 / self.pace_rate - self._awake_now()
@@ -680,7 +701,7 @@ class LockstepDriver:
             self._take_link_state(ch)
 
         published: list[tuple[LockstepChannel, np.ndarray, bytes]] = []
-        for ch, omega_meas in samples:
+        for index, (ch, omega_meas) in enumerate(samples):
             sensor_bytes = b""
             if ch.sockets:
                 if ch.equipment_provider is not None:
@@ -689,6 +710,13 @@ class LockstepDriver:
                 sensor_bytes = bytes(encode_sensor_frame(sim_time_s, _vec3(omega_meas), self.frame))
                 ch.sockets["sensor"].send_multipart([TOPIC_SENSOR, sensor_bytes])
                 ch.sockets["truth"].send_multipart([TOPIC_TRUTH, ch.truth_provider()])
+                # The link order goes ahead of the access row it applies to.
+                ch.sockets["truth"].send_multipart(
+                    [
+                        TOPIC_LINK_ORDER,
+                        pack_link_order(self.link_modes[index], self.paused),
+                    ]
+                )
                 if ch.truth_contact_provider is not None:
                     ch.sockets["truth"].send_multipart(
                         [TOPIC_TRUTH_CONTACT, ch.truth_contact_provider()]

@@ -1,8 +1,8 @@
 """The link agent: run one ground link emulator per spacecraft of a run (``sim/link_emulator.py``).
 
 Each emulator owns its spacecraft's published ground ports and dials that spacecraft's
-gs_tcp on its flight computer. Instructor modes land in a per-spacecraft mode file the
-emulator reads at each tick.
+gs_tcp on its flight computer. Each emulator takes its link mode and the run's pause
+from the world's link order at every tick (``sim/run_control.py``).
 
     python -m services.link
 """
@@ -32,7 +32,6 @@ from services.agent import (
     require,
     stop_all,
 )
-from sim.link_emulator import MODES
 
 log = logging.getLogger("orrery.link")
 
@@ -68,22 +67,14 @@ class Links:
         self.root = settings.work / "run"
         self.stem = ""
         self.emulators: dict[str, Process] = {}
-        self.modes: dict[str, str] = {}
         self.lock = threading.Lock()
 
-    def mode_file(self, vehicle: str) -> Path:
-        """Return the mode file the vehicle's emulator reads."""
-        return self.root / "mode" / vehicle
-
     def describe(self) -> dict[str, Any]:
-        """Return every emulator's state and mode."""
+        """Return every emulator's state."""
         return {
             "stem": self.stem,
             "running": any(p.running for p in self.emulators.values()),
-            "links": {
-                name: {**proc.describe(), "mode": self.modes.get(name, "enforce")}
-                for name, proc in self.emulators.items()
-            },
+            "links": {name: proc.describe() for name, proc in self.emulators.items()},
         }
 
     def start(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -104,10 +95,9 @@ class Links:
         with self.lock:
             stop_all(self.emulators.values(), 5)
             shutil.rmtree(self.root, ignore_errors=True)
-            (self.root / "mode").mkdir(parents=True)
+            self.root.mkdir(parents=True)
             self.stem = stem
             self.emulators = {}
-            self.modes = {}
             env = {**os.environ, "PYTHONUNBUFFERED": "1"}
             for name, instance, radio in vehicles:
                 proc = Process(
@@ -122,8 +112,6 @@ class Links:
                         world_host,
                         "--radio-host",
                         radio,
-                        "--mode-file",
-                        str(self.mode_file(name)),
                     ],
                     cwd=Path.cwd(),
                     env=env,
@@ -138,19 +126,6 @@ class Links:
         """Stop every emulator."""
         with self.lock:
             stop_all(self.emulators.values(), 5)
-        return self.describe()
-
-    def set_mode(self, vehicle: str, mode: str, note: str) -> dict[str, Any]:
-        """Write the vehicle's instructor mode; its emulator applies it at the next tick."""
-        if mode not in MODES:
-            raise HttpError(HTTPStatus.BAD_REQUEST, f"mode must be one of {', '.join(MODES)}")
-        if vehicle not in self.emulators:
-            raise HttpError(HTTPStatus.NOT_FOUND, f"no link for spacecraft {vehicle}")
-        target = self.mode_file(vehicle)
-        partial = target.with_name(f".{vehicle}")
-        partial.write_text(f"{mode}\n{note}\n", encoding="utf-8")
-        partial.replace(target)
-        self.modes[vehicle] = mode
         return self.describe()
 
 
@@ -174,18 +149,6 @@ def build_server(links: Links) -> Server:
     @server.route("POST", "/run/stop")
     def stop(_: Request) -> Reply:
         return Reply(json=links.stop())
-
-    @server.route("PUT", "/run/mode/(?P<vehicle>[a-z0-9][a-z0-9_-]*)")
-    def mode(request: Request) -> Reply:
-        body = request.json()
-        note = body.get("note", "")
-        return Reply(
-            json=links.set_mode(
-                request.params["vehicle"],
-                require(body, "mode", str),
-                note if isinstance(note, str) else "",
-            )
-        )
 
     @server.route("GET", "/run/(?P<vehicle>[a-z0-9][a-z0-9_-]*)/log")
     def link_log(request: Request) -> Reply:
