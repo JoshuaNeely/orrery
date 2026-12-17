@@ -4,9 +4,10 @@ The header defines one macro per table field (``ORRERY_FCS_GAINS_KP``); the apps
 table sources (``fsw/tables/*.c``) include it and the build turns them into the
 default images. It also holds the spacecraft's pointing-mode catalogue, which fcs
 checks SET_POINTING against, the mode SAFE selects, the fault-protection LC tables
-and SC RTSs (``sim/fault_protection.py``), and the tick_sch schedule rows for the apps the
+and SC RTSs (``sim/fault_protection.py``), the magnetorquer, wheel and magnetometer
+geometry fcs's detumble and unloading use, and the tick_sch schedule rows for the apps the
 spacecraft runs (``registry/schedule.toml``). With no scenario the header holds the
-spec defaults, no modes, no fault protection, and a schedule for every app.
+spec defaults, no modes, no fault protection, no torquers, and a schedule for every app.
 
     python -m codegen.emit_tables [--scenario S --vehicle V] [--out PATH]
 """
@@ -20,15 +21,16 @@ import tomllib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
+import numpy as np
 from bskforge import ConfigError
 from pydantic import ValidationError
 
 from codegen.emit_startup import StartupTableError, load_apps, select_apps
 from sim import fault_protection as fp
 from sim.fsw_tables import TABLES, TableError, Values, scenario_defaults
-from sim.parts import load_registry
+from sim.parts import load_registry, max_torquers, max_wheels
 from sim.pointing_modes import SLOTS, PointingError, PointingMode, catalogue
 from sim.scenario_events import load_config
 
@@ -170,8 +172,69 @@ def _c_value(watch: fp.Watch) -> str:
     return f"Unsigned32, {int(watch.value)}u"
 
 
+def mrp_to_dcm(sigma: Sequence[float]) -> np.ndarray:
+    """The DCM [SB] of an MRP set, as Basilisk's ``MRP2C``."""
+    s = np.asarray(sigma, dtype=float)
+    tilde = np.array([[0.0, -s[2], s[1]], [s[2], 0.0, -s[0]], [-s[1], s[0], 0.0]])
+    s2 = float(s @ s)
+    return np.eye(3) + (8.0 * tilde @ tilde - 4.0 * (1.0 - s2) * tilde) / (1.0 + s2) ** 2
+
+
+def _c_rows(rows: np.ndarray | Sequence[Sequence[float]]) -> str:
+    return "{" + ", ".join("{" + ", ".join(repr(float(v)) for v in row) + "}" for row in rows) + "}"
+
+
+def render_geometry(craft: Any = None) -> list[str]:  # noqa: ANN401 - bskforge SpacecraftSection
+    """Rod steering and ratings, wheel axes and inertia, and the magnetometer orientation."""
+    effectors = list(craft.effectors) if craft is not None else []
+    sensors = list(craft.sensors) if craft is not None else []
+    fsw = craft.fsw if craft is not None else None
+    bars = [bar for e in effectors if e.type == "mtb" for bar in e.bars]
+    wheel_sets = [e for e in effectors if e.type == "reactionWheels"]
+    wheels = [w for e in wheel_sets for w in e.wheels]
+    if len(bars) > max_torquers():
+        raise TableError(f"{len(bars)} magnetorquer rods; the wire carries {max_torquers()}")
+    mag = next((s for s in sensors if s.type == "magnetometer"), None)
+    axes = np.array(
+        [np.asarray(b.direction_B, dtype=float) / np.linalg.norm(b.direction_B) for b in bars]
+    )
+    steering = np.linalg.pinv(axes.T) if bars else np.zeros((1, 3))
+    wheel_axes = [
+        np.asarray(w.direction_B, dtype=float) / np.linalg.norm(w.direction_B)
+        for w in wheels[: max_wheels()]
+    ]
+    dcm_bs = mrp_to_dcm(mag.sigma_SB).T if mag is not None else np.eye(3)
+    torquers_onboard = fsw is not None and (
+        (
+            fsw.momentum_management is not None
+            and fsw.momentum_management.type == "mtbMomentumManagementSimple"
+        )
+        or (fsw.allocation is not None and fsw.allocation.type == "dipoleMapping")
+    )
+    wheels_onboard = fsw is not None and fsw.control is not None and bool(wheels)
+    ratings = [float(b.max_dipole) for b in bars] or [0.0]
+    return [
+        "/* Magnetorquers: rod count, body dipole to rod dipoles, rated dipole per rod [A m^2],",
+        " * and 1 when a Basilisk law owns the rods at start. */",
+        f"#define ORRERY_FCS_TORQUER_COUNT {len(bars)}u",
+        f"#define ORRERY_FCS_TORQUER_STEERING {_c_rows(steering)}",
+        f"#define ORRERY_FCS_TORQUER_MAX_DIPOLE {{{', '.join(repr(r) for r in ratings)}}}",
+        f"#define ORRERY_FCS_TORQUERS_ONBOARD {1 if torquers_onboard else 0}",
+        "/* Wheels: count, unit spin axes in the body frame, spin inertia Js [kg m^2], and 1 when",
+        " * Basilisk onboard control flies them at start. */",
+        f"#define ORRERY_FCS_WHEEL_COUNT {min(len(wheels), max_wheels())}u",
+        f"#define ORRERY_FCS_WHEEL_AXES {_c_rows(wheel_axes or [[0.0, 0.0, 0.0]])}",
+        f"#define ORRERY_FCS_WHEEL_JS {float(wheel_sets[0].inertia) if wheel_sets else 0.0!r}",
+        f"#define ORRERY_FCS_WHEELS_ONBOARD {1 if wheels_onboard else 0}",
+        "/* Magnetometer: 1 when fitted, and the DCM [BS] taking its reading to the body. */",
+        f"#define ORRERY_FCS_HAS_MAGNETOMETER {1 if mag is not None else 0}",
+        f"#define ORRERY_FCS_MAG_DCM_BS {_c_rows(dcm_bs)}",
+        "",
+    ]
+
+
 def render_fault_protection(rules: Sequence[fp.Rule] | None, safe_mode: int) -> list[str]:
-    """The SAFE mode id, LC watchpoint and actionpoint rows, and the four SC RTS images."""
+    """The SAFE mode id, LC watchpoint and actionpoint rows, and the SC RTS images."""
     rules = rules or []
     watches = {w.number: w for rule in rules for w in rule.watches}
     kinds = {"f32": "LC_DATA_WATCH_FLOAT_LE", "u32": "LC_DATA_WATCH_UDWORD_LE"}
@@ -199,6 +262,8 @@ def render_fault_protection(rules: Sequence[fp.Rule] | None, safe_mode: int) -> 
         f"#define ORRERY_FAULT_PROTECTION {1 if rules else 0}",
         "/* The pointing mode SAFE hands to onboard control (sun_safe); 0 for none. */",
         f"#define ORRERY_FCS_SAFE_MODE_ID {safe_mode}u",
+        "/* The actionpoint fcs re-arms when wheel unloading ends; 0xFFFF for none. */",
+        f"#define ORRERY_FCS_UNLOAD_AP {_unload_ap(rules)}",
         "",
         "/* LC watchpoints on FCS_MON_TLM: (data type, operator, monitor field, member, value). */",
         "#define ORRERY_LC_WATCHPOINTS \\",
@@ -219,12 +284,17 @@ def render_fault_protection(rules: Sequence[fp.Rule] | None, safe_mode: int) -> 
         "    " + row
         for row in _per_line(["ORRERY_LC_AP_UNUSED"] * (fp.LC_MAX_ACTIONPOINTS - len(ap)), 4)
     ]
-    lines += ["", "", "/* SC RTS images: 1 and 2 at boot, 3 and 4 the fault responses. */"]
+    lines += ["", "", "/* SC RTS images: 1 and 2 at boot, 3 to 6 the responses. */"]
     for number, image in fp.rts_images(protected=bool(rules)).items():
         body = ", ".join(f"0x{b:02X}u" for b in image)
         lines.append(f"#define ORRERY_SC_RTS{number}_BYTES {{{body}}}")
     lines.append("")
     return lines
+
+
+def _unload_ap(rules: Sequence[fp.Rule]) -> str:
+    number = fp.unload_ap(rules)
+    return "0xFFFFu" if number is None else f"{number}u"
 
 
 def render(
@@ -234,8 +304,9 @@ def render(
     rules: Sequence[fp.Rule] | None = None,
     safe_mode: int = 0,
     schedule: Sequence[ScheduleEntry] = (),
+    craft: Any = None,  # noqa: ANN401 - bskforge SpacecraftSection
 ) -> str:
-    """The header text for ``values`` (per table), modes, fault protection and schedule."""
+    """The header text for ``values`` (per table), modes, geometry, fault protection, schedule."""
     lines = [
         f"/* {_GENERATED}",
         " *",
@@ -252,6 +323,7 @@ def render(
             lines.append(f"#define {macro(name, field.name)} {literal}")
         lines.append("")
     lines += render_modes(modes)
+    lines += render_geometry(craft)
     lines += render_fault_protection(rules, safe_mode)
     lines += render_schedule(schedule)
     lines.append("#endif /* ORRERY_TABLES_H */")
@@ -275,6 +347,7 @@ def vehicle_header(scenario: Path, vehicle: str) -> str:
     ) as exc:
         raise TableError(f"{scenario.name} {vehicle}: {exc}") from exc
     safe = fp.safe_mode_id(config, vehicle)
+    craft = next((sc for sc in config.spacecraft if sc.name == vehicle), None)
     return render(
         values,
         f"{vehicle} in {scenario.name}",
@@ -282,6 +355,7 @@ def vehicle_header(scenario: Path, vehicle: str) -> str:
         rules,
         safe,
         vehicle_schedule(apps),
+        craft,
     )
 
 

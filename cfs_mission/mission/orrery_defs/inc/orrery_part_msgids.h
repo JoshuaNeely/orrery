@@ -53,4 +53,7 @@
 /** \brief pointing guidance (active mode, attitude and rate error to the reference) (part "guidance") */
 #define BSK_LINK_GUIDANCE_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_GUIDANCE_STATE_TLM_TOPICID)
 
+/** \brief magnetorquers (applied dipole per rod, saturation and faults) (part "torquers") */
+#define BSK_LINK_TORQUER_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_TORQUER_STATE_TLM_TOPICID)
+
 #endif /* ORRERY_PART_MSGIDS_H */

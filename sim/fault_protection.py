@@ -42,6 +42,9 @@ MONITOR: tuple[tuple[str, str], ...] = (
     ("ImuFrozenFrames", "u32"),
     ("OnboardAgeFrames", "u32"),
     ("CmdSilenceS", "f32"),
+    ("BodyRateDps", "f32"),
+    ("WheelMomentumNms", "f32"),
+    ("UnloadArmed", "u32"),
 )
 #: cFE telemetry header bytes ahead of the monitor payload.
 TLM_HEADER_BYTES = 16
@@ -50,6 +53,8 @@ FCS_CMD_MID = 0x1800 + 200
 LC_CMD_MID = 0x1800 + 164
 SC_CMD_MID = 0x1800 + 169
 FCS_SAFE_FC = 4
+FCS_DETUMBLE_FC = 5
+FCS_UNLOAD_START_FC = 6
 #: Sequence word of every RTS command: flags 01, count 0, as the ground dictionary builds.
 CMD_SEQUENCE_WORD = 0x4000
 LC_SET_LC_STATE_CC = 2
@@ -92,11 +97,17 @@ OPERATOR_MACROS = {
 WDT_ENTRY = struct.Struct("<BBxxIIIIII")
 ADT_ENTRY = struct.Struct(f"<BBBBHH{LC_MAX_RPN_EQU_SIZE}HHH{LC_MAX_ACTION_TEXT}s")
 
-# SC RTS geometry: RTS 1 and 2 start at boot, 3 and 4 are the fault responses.
-SC_NUMBER_OF_RTS = 4
+# SC RTS geometry: RTS 1 and 2 start at boot, 3 to 6 are the responses.
+SC_NUMBER_OF_RTS = 6
 SC_RTS_BUFF_BYTES = 150 * 2
 RTS_BOOT = (1, 2)
-RTS_RESPONSES = (3, 4)
+RTS_RESPONSES = (3, 4, 5, 6)
+#: FCS_CMD function code each response RTS sends.
+RTS_COMMANDS = {3: FCS_SAFE_FC, 4: FCS_SAFE_FC, 5: FCS_DETUMBLE_FC, 6: FCS_UNLOAD_START_FC}
+#: The word LC's event text names for each response.
+RTS_ACTIONS = {3: "SAFE", 4: "SAFE", 5: "DETUMBLE", 6: "UNLOAD"}
+#: The rule fcs re-arms when wheel unloading ends.
+UNLOAD_RULE = "momentum_high"
 
 WDT_NAME = "LC.LC_WDT"
 ADT_NAME = "LC.LC_ADT"
@@ -142,7 +153,7 @@ class Rule:
     @property
     def event_text(self) -> str:
         """The text LC sends when the actionpoint fails."""
-        return f"{self.name}: SAFE"[: LC_MAX_ACTION_TEXT - 1]
+        return f"{self.name}: {RTS_ACTIONS[self.rts]}"[: LC_MAX_ACTION_TEXT - 1]
 
     def rpn(self) -> list[int]:
         """The actionpoint's reverse Polish equation over its watchpoint numbers."""
@@ -244,19 +255,45 @@ def declared(doc: Mapping[str, Any], vehicle: str) -> bool:
     return isinstance(section, dict) and isinstance(section.get(vehicle), dict)
 
 
+def _wheel_sets(craft: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [
+        effector
+        for effector in craft.get("effectors", [])
+        if isinstance(effector, dict) and effector.get("type") == "reactionWheels"
+    ]
+
+
 def _slowest_wheel(craft: Mapping[str, Any]) -> float | None:
     speeds = [
         float(wheel["max_speed"])
-        for effector in craft.get("effectors", [])
-        if isinstance(effector, dict) and effector.get("type") == "reactionWheels"
+        for effector in _wheel_sets(craft)
         for wheel in effector.get("wheels", [])
         if isinstance(wheel, dict) and "max_speed" in wheel
     ]
     return min(speeds) if speeds else None
 
 
+def wheel_capacity_nms(craft: Mapping[str, Any]) -> float | None:
+    """One wheel's momentum at its rated speed, Js x the slowest max_speed [N m s]."""
+    wheels = _wheel_sets(craft)
+    if not wheels:
+        return None
+    # bskforge's defaults: Js 0.01 kg m^2, max_speed 5500 rad/s.
+    inertia = min(float(effector.get("inertia", 0.01)) for effector in wheels)
+    speeds = [
+        float(wheel.get("max_speed", 5500.0))
+        for effector in wheels
+        for wheel in effector.get("wheels", [])
+        if isinstance(wheel, dict)
+    ]
+    return inertia * min(speeds) if speeds else None
+
+
 def resolve(
-    rules: Sequence[Rule], overrides: Mapping[str, Any], wheel_max_speed: float | None
+    rules: Sequence[Rule],
+    overrides: Mapping[str, Any],
+    wheel_max_speed: float | None,
+    wheel_capacity: float | None = None,
 ) -> list[Rule]:
     """Apply scenario scales and per-rule overrides; refuse unknown rules and keys."""
     known = {r.name: r for r in rules}
@@ -278,6 +315,8 @@ def resolve(
         for watch in rule.watches:
             if watch.scale == "wheel_max_speed" and wheel_max_speed is not None:
                 watch = replace(watch, value=round(watch.fraction * wheel_max_speed, 1))
+            if watch.scale == "wheel_capacity" and wheel_capacity is not None:
+                watch = replace(watch, value=round(watch.fraction * wheel_capacity, 4))
             watches.append(watch)
         change = overrides.get(rule.name, {})
         if "threshold" in change:
@@ -299,7 +338,9 @@ def vehicle_rules(doc: Mapping[str, Any], vehicle: str) -> list[Rule] | None:
     craft = _vehicle_doc(doc, vehicle)
     if not declared(doc, vehicle):
         return None
-    return resolve(load_rules(), doc[SECTION][vehicle], _slowest_wheel(craft))
+    return resolve(
+        load_rules(), doc[SECTION][vehicle], _slowest_wheel(craft), wheel_capacity_nms(craft)
+    )
 
 
 def scenario_rules(scenario: Path, vehicle: str) -> list[Rule] | None:
@@ -316,6 +357,12 @@ def safe_mode_id(config: Any, vehicle: str) -> int:  # noqa: ANN401 - bskforge S
         if mode.name == SAFE_MODE_NAME:
             return number
     return 0
+
+
+def unload_ap(rules: Sequence[Rule] | None) -> int | None:
+    """The actionpoint fcs re-arms when wheel unloading ends, or None without one."""
+    rule = next((r for r in rules or () if r.name == UNLOAD_RULE), None)
+    return rule.number if rule is not None and rule.enabled else None
 
 
 def ap_result_bits(number: int) -> tuple[int, int]:
@@ -411,7 +458,7 @@ def rts_image(commands: Sequence[bytes]) -> bytes:
 
 
 def rts_images(protected: bool = True) -> dict[int, bytes]:
-    """The four RTSs: boot RTSs 1 and 2, then responses 3 and 4 that enter SAFE.
+    """The six RTSs: boot RTSs 1 and 2, then the responses 3 to 6, one FCS_CMD each.
 
     SC starts a boot RTS on every vehicle. With fault protection it enables the responses
     and activates LC; without, it is one SC no-op, so the start succeeds and leaves no trace.
@@ -423,8 +470,8 @@ def rts_images(protected: bool = True) -> dict[int, bytes]:
         boot.append(command(LC_CMD_MID, LC_SET_LC_STATE_CC, struct.pack("<HH", LC_STATE_ACTIVE, 0)))
     else:
         boot = [command(SC_CMD_MID, SC_NOOP_CC)]
-    safe = [command(FCS_CMD_MID, FCS_SAFE_FC)]
-    return {1: rts_image(boot), 2: rts_image(boot), 3: rts_image(safe), 4: rts_image(safe)}
+    responses = {n: rts_image([command(FCS_CMD_MID, fc)]) for n, fc in RTS_COMMANDS.items()}
+    return {1: rts_image(boot), 2: rts_image(boot), **responses}
 
 
 def parse_sets(sets: Sequence[str]) -> dict[str, dict[str, Any]]:
@@ -479,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
         overrides = {k: dict(v) for k, v in doc[SECTION][args.vehicle].items()}
         for rule, change in parse_sets(args.set).items():
             overrides.setdefault(rule, {}).update(change)
-        rules = resolve(load_rules(), overrides, _slowest_wheel(craft))
+        rules = resolve(load_rules(), overrides, _slowest_wheel(craft), wheel_capacity_nms(craft))
     except FaultProtectionError as exc:
         print(f"fault_protection: {exc}", file=sys.stderr)
         return 1

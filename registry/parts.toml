@@ -368,7 +368,7 @@ stream_slot = 13
 presence = "sim_authority"
 provider = "authority_state"
 eds_container = "BSK_LINK/AuthorityState"
-container_bytes = 88                   # WheelsOwner, NozzlesOwner, asks/honoured/refused per effector
+container_bytes = 120                  # owner and asks/honoured/refused per effector
 topic_offset = 226
 topic_name = "BSK_LINK_AUTHORITY_STATE_TLM_TOPICID"
 mid_name = "BSK_LINK_AUTHORITY_STATE_TLM"
@@ -401,3 +401,28 @@ consumer = "bsk_link"
 subscribers = ["fcs"]
 # No [part.declared]: the tracking error is flight-software state computed in the
 # simulation. tests/test_guidance_state.py checks it against the reference frame.
+
+[[part]]
+name = "torquers"
+display = "magnetorquers (applied dipole per rod, saturation and faults)"
+implemented = true
+# No bskforge_type: present when the vehicle mounts an mtb effector.
+zmq_topic = "TORQUERSTATE"
+stream_slot = 15
+presence = "sim_torquers"
+provider = "torquer_state"
+eds_container = "BSK_LINK/TorquerState"
+container_bytes = 96                   # Applied holds BSK_LINK_MAX_TORQUERS rods, RodCount filled
+topic_offset = 232
+topic_name = "BSK_LINK_TORQUER_STATE_TLM_TOPICID"
+mid_name = "BSK_LINK_TORQUER_STATE_TLM"
+evs_info = "BSK_LINK_TORQUER_STATE_INF_EID"
+evs_info_id = 48
+evs_label = "magnetorquer state"
+consumer = "bsk_link"
+subscribers = []
+# No [part.declared]: tests/test_torquers.py checks the applied dipoles against the
+# rated dipole of each rod.
+
+[part.wire_sizes]
+BSK_LINK_MAX_TORQUERS = 6

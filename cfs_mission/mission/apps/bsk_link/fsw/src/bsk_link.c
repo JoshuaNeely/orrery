@@ -101,6 +101,14 @@ static int32 BSK_Link_AppInit(void)
                           "pointing request subscribe failed, status=%08x; pointing command surface DEAD",
                           (unsigned int)Status);
     }
+    /* Dipole frame egress: reported, not fatal. */
+    Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(BSK_LINK_DIPOLE_COMMAND_TLM_MID), BSK_LinkAppData.CmdPipe);
+    if (Status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(BSK_LINK_SUBSCRIBE_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "dipole frame subscribe failed, status=%08x; magnetorquer command surface DEAD",
+                          (unsigned int)Status);
+    }
     /* Time authority commands: reported, not fatal; the clock stays in FOLLOW. */
     Status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(BSK_LINK_TIME_SET_MID), BSK_LinkAppData.CmdPipe);
     if (Status != CFE_SUCCESS)
@@ -223,6 +231,10 @@ void BSK_LINK_AppMain(void)
                     else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)BSK_LINK_POINTING_COMMAND_TLM_MID)
                     {
                         BSK_Link_ForwardPointing(BufPtr);
+                    }
+                    else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)BSK_LINK_DIPOLE_COMMAND_TLM_MID)
+                    {
+                        BSK_Link_ForwardDipole(BufPtr);
                     }
                     else if (MsgIdValue == (CFE_SB_MsgId_Atom_t)BSK_LINK_TIME_SET_MID)
                     {

@@ -57,6 +57,9 @@
 #define CFE_MISSION_FCS_SET_POINTING_TOPICID 222
 #define CFE_MISSION_BSK_LINK_POINTING_COMMAND_TLM_TOPICID 228
 
+/* Magnetorquers: the per-tick dipole frame fcs sends to the simulation. */
+#define CFE_MISSION_BSK_LINK_DIPOLE_COMMAND_TLM_TOPICID 231
+
 /* cFS TIME command topic (TELECOMMAND_BASE_TOPICID + 5); bsk_link sets MET through it. */
 #define ORRERY_TIME_CMD_TOPICID 5
 
@@ -82,5 +85,8 @@
 /* LC's actionpoint sample request (lc's upstream topic): fcs sends it after each
  * monitor packet. LC housekeeping is ground-polled. */
 #define ORRERY_LC_SAMPLE_AP_TOPICID 166
+
+/* LC ground commands (lc's upstream topic): fcs re-arms the unloading actionpoint. */
+#define ORRERY_LC_CMD_TOPICID 164
 
 #endif /* ORRERY_TOPICIDS_H */

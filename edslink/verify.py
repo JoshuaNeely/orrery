@@ -255,7 +255,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
     ),
     # Effector ownership and command counts; owner 0 means not installed.
     "AuthorityState": (
-        "<d10Q",
+        "<d14Q",
         {
             "SimTimeS": 61.75,
             "Frame": 61,
@@ -267,7 +267,34 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "NozzlesAsks": 0,
             "NozzlesHonoured": 0,
             "NozzlesRefused": 0,
+            "TorquersOwner": 2,
+            "TorquersAsks": 1,
+            "TorquersHonoured": 1,
+            "TorquersRefused": 0,
             "RefusedNoEffector": 3,
+        },
+    ),
+    # One tick of magnetorquer dipoles: three rods of six slots.
+    "DipoleCommand": (
+        "<dQQ6d",
+        {
+            "SimTimeS": 40.5,
+            "Frame": 81,
+            "RodCount": 3,
+            "Dipoles": (0.5, -1.0, 0.25, 0.0, 0.0, 0.0),
+        },
+    ),
+    # Applied dipoles; rod 1 clamped, rod 2 faulted.
+    "TorquerState": (
+        "<dQQQ6dQQ",
+        {
+            "SimTimeS": 40.5,
+            "Frame": 81,
+            "RodCount": 3,
+            "Owner": 2,
+            "Applied": (0.5, -1.0, 0.0, 0.0, 0.0, 0.0),
+            "SaturatedMask": 2,
+            "FaultedMask": 4,
         },
     ),
     # Control mode change applied by the simulation.

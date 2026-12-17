@@ -44,5 +44,13 @@
 #define FCS_SAFE_CLEAR_INF_EID      46 /* a ground pointing command ends SAFE */
 #define FCS_SAFE_PLAN_INF_EID       47 /* at startup: what SAFE does on this vehicle */
 #define FCS_MON_ERR_EID             48 /* monitor or actionpoint sample publish rejected (reported 1x) */
+#define FCS_DETUMBLE_INF_EID        49 /* DETUMBLE entered: B-dot on the magnetorquers */
+#define FCS_DETUMBLE_REJ_ERR_EID    50 /* DETUMBLE refused: no torquers or magnetometer, or already in it */
+#define FCS_DETUMBLE_DONE_INF_EID   51 /* body rate under the exit rate: DETUMBLE->SAFE */
+#define FCS_UNLOAD_START_INF_EID    52 /* wheel unloading started */
+#define FCS_UNLOAD_DONE_INF_EID     53 /* wheel momentum within UnloadStopNms of the target */
+#define FCS_UNLOAD_REJ_ERR_EID      54 /* UNLOAD_START refused: disabled, detumbling or no torquers */
+#define FCS_UNLOAD_STOP_INF_EID     55 /* wheel unloading stopped by command or mode change */
+#define FCS_DIPOLE_ERR_EID          56 /* dipole frame publish rejected (reported 1x) */
 
 #endif /* FCS_EVENTS_H */

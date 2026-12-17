@@ -40,6 +40,10 @@ DUMP_DESCRIPTION = "Table Dump Image"
 
 #: Wheel trip point as a fraction of the slowest wheel's rated speed.
 WHEEL_LIMIT_FRACTION = 0.95
+#: B-dot sizing: the weakest rod saturates at this field rate [T/s] (30 uT at 1 deg/s).
+BDOT_SATURATION_FIELD_RATE = 3.0e-5 * 0.0175
+#: Unloading stops within this fraction of one wheel's momentum capacity of the target.
+UNLOAD_STOP_FRACTION = 0.1
 
 
 class TableError(ValueError):
@@ -184,7 +188,32 @@ LIMITS = TableSpec(
     ),
 )
 
-TABLES: dict[str, TableSpec] = {spec.name: spec for spec in (GAINS, LIMITS)}
+MOMENTUM = TableSpec(
+    name="FCS.Momentum",
+    eds_type="FCS/MomentumTable",
+    file="/cf/fcs_momentum.tbl",
+    description="FCS detumble and unloading",
+    fields=(
+        Field("BdotGain", "f64", 1.0e4, 0.0, 1.0e12, "A m^2 s/T"),
+        Field("DetumbleExitRateDps", "f64", 0.5, 0.0, 10.0, "deg/s"),
+        Field("DetumbleExitFrames", "u32", 30, 1, 3600, "frames", low_included=True),
+        Field("UnloadEnable", "u32", 1, 0, 1, "0 or 1", low_included=True),
+        Field("UnloadGain", "f64", 0.01, 0.0, 10.0, "1/s"),
+        Field("UnloadStopNms", "f64", 0.01, 0.0, 1000.0, "N m s"),
+        Field(
+            "UnloadTargetNms",
+            "f64",
+            (0.0, 0.0, 0.0),
+            -1000.0,
+            1000.0,
+            "N m s",
+            count=3,
+            low_included=True,
+        ),
+    ),
+)
+
+TABLES: dict[str, TableSpec] = {spec.name: spec for spec in (GAINS, LIMITS, MOMENTUM)}
 
 
 def spec_for(name: str) -> TableSpec:
@@ -199,7 +228,9 @@ def scenario_defaults(scenario: Path, vehicle: str) -> dict[str, Values]:
     """Default values per table for one spacecraft of a scenario.
 
     The wheel trip point is a fraction of the slowest wheel's rated speed; a spacecraft
-    with no wheels keeps the spec default. Every other value is the spec default.
+    with no wheels keeps the spec default. The B-dot gain saturates the weakest rod at
+    ``BDOT_SATURATION_FIELD_RATE``, and unloading stops within ``UNLOAD_STOP_FRACTION`` of
+    one wheel's capacity. Every other value is the spec default.
     """
     doc = tomllib.loads(scenario.read_text(encoding="utf-8"))
     craft = next(
@@ -218,6 +249,26 @@ def scenario_defaults(scenario: Path, vehicle: str) -> dict[str, Values]:
     ]
     if speeds:
         values[LIMITS.name]["WheelLimit"] = round(WHEEL_LIMIT_FRACTION * min(speeds), 1)
+    ratings = [
+        float(bar.get("max_dipole", 0.12))
+        for effector in craft.get("effectors", [])
+        if isinstance(effector, dict) and effector.get("type") == "mtb"
+        for bar in effector.get("bars", [])
+        if isinstance(bar, dict)
+    ]
+    if ratings:
+        gain = min(ratings) / BDOT_SATURATION_FIELD_RATE
+        values[MOMENTUM.name]["BdotGain"] = float(f"{gain:.3g}")
+    wheel_sets = [
+        effector
+        for effector in craft.get("effectors", [])
+        if isinstance(effector, dict) and effector.get("type") == "reactionWheels"
+    ]
+    if wheel_sets:
+        inertia = min(float(effector.get("inertia", 0.01)) for effector in wheel_sets)
+        rated = min(speeds) if speeds else 5500.0
+        stop = UNLOAD_STOP_FRACTION * inertia * rated
+        values[MOMENTUM.name]["UnloadStopNms"] = float(f"{stop:.3g}")
     for name, table in values.items():
         problems = TABLES[name].problems(table)
         if problems:

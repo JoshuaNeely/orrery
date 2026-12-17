@@ -62,6 +62,12 @@
         </DimensionList>
       </ArrayDataType>
 
+      <ArrayDataType dataTypeRef="float64" name="TorquerVector" shortDescription="one value per magnetorquer slot, in scenario order">
+        <DimensionList>
+          <Dimension size="${CFE_MISSION/BSK_LINK_MAX_TORQUERS}" />
+        </DimensionList>
+      </ArrayDataType>
+
       <ArrayDataType dataTypeRef="float64" name="Vector4" shortDescription="four-component double vector">
         <DimensionList>
           <Dimension size="4" />
@@ -378,11 +384,12 @@
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time at the handover [s]" />
           <Entry name="Frame" type="uint64" shortDescription="sim frame the handover rode" />
-          <Entry name="ControlMode" type="uint64" shortDescription="1 = pointing (wheels), 2 = station-keeping (nozzles)">
+          <Entry name="ControlMode" type="uint64" shortDescription="1 = pointing (wheels), 2 = station-keeping (nozzles), 3 = momentum (torquers)">
             <EnumeratedValueConstraint>
               <EnumerationList>
                 <Enumeration label="POINTING" value="1" />
                 <Enumeration label="STATION_KEEPING" value="2" />
+                <Enumeration label="MOMENTUM" value="3" />
               </EnumerationList>
             </EnumeratedValueConstraint>
           </Entry>
@@ -403,12 +410,14 @@
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time of the acked frame [s]" />
           <Entry name="Frame" type="uint64" shortDescription="acked sim frame counter" />
-          <Entry name="Mode" type="uint8" shortDescription="fcs mode when acking: 0 disabled, 1 enabled">
+          <Entry name="Mode" type="uint8" shortDescription="fcs mode when acking: 0 disabled, 1 enabled, 2 safe, 3 detumble">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
                   <Enumeration label="DISABLED" value="0" />
                   <Enumeration label="ENABLED" value="1" />
+                  <Enumeration label="SAFE" value="2" />
+                  <Enumeration label="DETUMBLE" value="3" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
@@ -572,6 +581,50 @@
         </EntryList>
       </ContainerDataType>
 
+      <!-- cFS -> Basilisk: one tick of magnetorquer dipoles, sent by fcs while it drives the rods
+           (detumble or wheel unloading) and applied for that tick only; a tick without a frame
+           leaves the rods at zero. The simulation clamps each rod to its rated dipole. -->
+      <ContainerDataType name="DipoleCommand" shortDescription="One tick of magnetorquer dipoles (apply-once, never held)">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time the command rode [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame the command rode" />
+          <Entry name="RodCount" type="uint64" shortDescription="rods commanded (filled Dipoles slots)" />
+          <Entry name="Dipoles" type="TorquerVector" shortDescription="commanded dipole per rod, scenario order [A m^2]" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="DipoleCommandTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="DipoleCommand" />
+        </EntryList>
+      </ContainerDataType>
+
+      <!-- The dipole each magnetorquer applied this tick, after rod faults and the rated-dipole clamp,
+           and who commanded it. FCS_HK_TLM carries what fcs commanded. -->
+      <ContainerDataType name="TorquerState" shortDescription="Magnetorquer rods: applied dipoles, saturation, faults and owner">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
+          <Entry name="RodCount" type="uint64" shortDescription="installed rods (filled slots)" />
+          <Entry name="Owner" type="uint64" shortDescription="who commands the rods this tick">
+            <States>
+              <State name="UNMOUNTED" value="0" />
+              <State name="ONBOARD" value="1" />
+              <State name="GROUND" value="2" />
+            </States>
+          </Entry>
+          <Entry name="Applied" type="TorquerVector" shortDescription="dipole each rod applied, scenario order [A m^2]" />
+          <Entry name="SaturatedMask" type="uint64" shortDescription="bit n set: rod n was clamped to its rated dipole this tick" />
+          <Entry name="FaultedMask" type="uint64" shortDescription="bit n set: rod n carries an injected fault" />
+        </EntryList>
+      </ContainerDataType>
+
+      <ContainerDataType name="TorquerStateTlm" baseType="CFE_HDR/TelemetryHeader">
+        <EntryList>
+          <Entry name="Payload" type="TorquerState" />
+        </EntryList>
+      </ContainerDataType>
+
       <!-- The active pointing mode and how well the controller follows it, from Basilisk's tracking
            error. fcs decides convergence from it against FCS.Limits. -->
       <ContainerDataType name="GuidanceState" shortDescription="Active pointing mode, attitude and rate error, reference and actuator health">
@@ -617,7 +670,7 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Who commands each effector, with handover counts. There are two commandable effectors, so they
+      <!-- Who commands each effector, with handover counts. There are three commandable effectors, so they
            are named fields; one the vehicle does not have reports UNMOUNTED (0). A command for a missing
            effector or an unknown control mode counts in RefusedNoEffector. -->
       <ContainerDataType name="AuthorityState" shortDescription="Effector authority (who commands each effector, requests vs granted)">
@@ -644,6 +697,16 @@
           <Entry name="NozzlesAsks" type="uint64" shortDescription="handovers the ground named for the nozzles since t=0" />
           <Entry name="NozzlesHonoured" type="uint64" shortDescription="of those, the grants the simulation carried out" />
           <Entry name="NozzlesRefused" type="uint64" shortDescription="asks minus honoured, band limits and missing controllers included" />
+          <Entry name="TorquersOwner" type="uint64" shortDescription="who the magnetorquer input reads this step">
+            <States>
+              <State name="UNMOUNTED" value="0" />
+              <State name="ONBOARD" value="1" />
+              <State name="GROUND" value="2" />
+            </States>
+          </Entry>
+          <Entry name="TorquersAsks" type="uint64" shortDescription="handovers the ground named for the torquers since t=0" />
+          <Entry name="TorquersHonoured" type="uint64" shortDescription="of those, the grants the simulation carried out" />
+          <Entry name="TorquersRefused" type="uint64" shortDescription="asks minus honoured: the simulation kept the torquers where they were" />
           <Entry name="RefusedNoEffector" type="uint64" shortDescription="orders naming no mounted effector, or an unknown control mode: counted for the vehicle, because they belong to none" />
         </EntryList>
       </ContainerDataType>
@@ -884,6 +947,16 @@
               <GenericTypeMap name="TelemetryDataType" type="PointingCommandTlm" />
             </GenericTypeMapSet>
           </Interface>
+          <Interface name="DIPOLE_COMMAND_TLM" shortDescription="Software bus magnetorquer dipole frame from fcs for basilisk (never blocks the tick)" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="DipoleCommandTlm" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="TORQUER_STATE_TLM" shortDescription="Software bus ingested magnetorquer state (applied dipoles, saturation, faults)" type="CFE_SB/Telemetry">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TelemetryDataType" type="TorquerStateTlm" />
+            </GenericTypeMapSet>
+          </Interface>
           <Interface name="GUIDANCE_STATE_TLM" shortDescription="Software bus ingested pointing mode and tracking error" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
               <GenericTypeMap name="TelemetryDataType" type="GuidanceStateTlm" />
@@ -929,6 +1002,8 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="ControlModeCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CONTROL_MODE_COMMAND_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="PointingCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_POINTING_COMMAND_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="GuidanceStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_GUIDANCE_STATE_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="DipoleCommandTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_DIPOLE_COMMAND_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="TorquerStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_TORQUER_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="EquipmentStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_EQUIPMENT_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSetTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SET_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="TimeSyncTopicId" initialValue="${CFE_MISSION/BSK_LINK_TIME_SYNC_TOPICID}" />
@@ -956,6 +1031,8 @@
             <ParameterMap interface="CONTROL_MODE_COMMAND_TLM" parameter="TopicId" variableRef="ControlModeCommandTlmTopicId" />
             <ParameterMap interface="POINTING_COMMAND_TLM" parameter="TopicId" variableRef="PointingCommandTlmTopicId" />
             <ParameterMap interface="GUIDANCE_STATE_TLM" parameter="TopicId" variableRef="GuidanceStateTlmTopicId" />
+            <ParameterMap interface="DIPOLE_COMMAND_TLM" parameter="TopicId" variableRef="DipoleCommandTlmTopicId" />
+            <ParameterMap interface="TORQUER_STATE_TLM" parameter="TopicId" variableRef="TorquerStateTlmTopicId" />
             <ParameterMap interface="EQUIPMENT_STATE_TLM" parameter="TopicId" variableRef="EquipmentStateTlmTopicId" />
             <ParameterMap interface="TIME_SET" parameter="TopicId" variableRef="TimeSetTopicId" />
             <ParameterMap interface="TIME_SYNC" parameter="TopicId" variableRef="TimeSyncTopicId" />

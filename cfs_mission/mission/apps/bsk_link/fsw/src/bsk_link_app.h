@@ -42,6 +42,9 @@
 /** ZMQ topic of a pointing-mode request (egress); each frame is applied exactly once. */
 #define BSK_LINK_POINTING_TOPIC "POINT"
 
+/** ZMQ topic of one tick of magnetorquer dipoles (egress); each frame applies for one tick. */
+#define BSK_LINK_DIPOLE_TOPIC "DIPOLE"
+
 /** Instructor app fault (ingress): the payload names the cFS app to delete, NUL-padded. */
 #define BSK_LINK_SIM_FAULT_TOPIC      "SIM_FAULT"
 #define BSK_LINK_SIM_FAULT_NAME_BYTES 20
@@ -162,6 +165,9 @@ typedef struct
     uint32 PointingRecvCount;          /* pointing requests taken off the bus            */
     uint32 PointingFwdCount;           /* pointing requests written to the sim           */
     uint32 PointingDropCount;          /* wrong length or egress failed: request lost    */
+    uint32 DipoleRecvCount;            /* dipole frames taken off the bus                */
+    uint32 DipoleFwdCount;             /* dipole frames written to the sim (each = 1 tick) */
+    uint32 DipoleDropCount;            /* wrong length or egress failed: one tick lost   */
     /* Reassembly of the sim's IMG chunks into one open /cf/img file. */
     osal_id_t StoreFd;         /* OSAL id of the open .part, UNDEFINED idle    */
     uint64 StoreCam;           /* capture identity of the open stream            */

@@ -33,6 +33,7 @@
                   <Enumeration label="DISABLED" value="0" />
                   <Enumeration label="ENABLED" value="1" />
                   <Enumeration label="SAFE" value="2" />
+                  <Enumeration label="DETUMBLE" value="3" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>

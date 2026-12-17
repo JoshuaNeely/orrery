@@ -30,17 +30,20 @@ def _doc(text: str) -> dict:
     return tomllib.loads(craft + text)
 
 
-def test_the_registry_holds_the_four_default_rules_in_actionpoint_order() -> None:
-    """wheel_overspeed, pointing_error, sensor_stale and command_loss; command_loss is off."""
+def test_the_registry_holds_the_default_rules_in_actionpoint_order() -> None:
+    """Four SAFE rules, then high_rate and momentum_high; command_loss and the last two are off."""
     rules = fp.load_rules()
     assert [r.name for r in rules] == [
         "wheel_overspeed",
         "pointing_error",
         "sensor_stale",
         "command_loss",
+        "high_rate",
+        "momentum_high",
     ]
-    assert [r.number for r in rules] == [0, 1, 2, 3]
-    assert [r.enabled for r in rules] == [True, True, True, False]
+    assert [r.number for r in rules] == [0, 1, 2, 3, 4, 5]
+    assert [r.enabled for r in rules] == [True, True, True, False, False, False]
+    assert [r.rts for r in rules] == [3, 3, 3, 4, 5, 6]
     numbers = [w.number for r in rules for w in r.watches]
     assert numbers == list(range(len(numbers))), numbers
 
@@ -96,7 +99,8 @@ def test_the_wdt_image_carries_each_watch_at_its_monitor_offset() -> None:
     assert offset == fp.monitor_offset("MaxWheelSpeed") == 16 + 12
     assert mask == fp.LC_BITMASK_NONE
     assert struct.unpack("<f", struct.pack("<I", value))[0] == 150.0
-    unused = fp.WDT_ENTRY.unpack_from(image, fp.WDT_ENTRY.size * 6)
+    used = sum(len(r.watches) for r in rules)
+    unused = fp.WDT_ENTRY.unpack_from(image, fp.WDT_ENTRY.size * used)
     assert unused[:2] == (fp.LC_DATA_WATCH_NOT_USED, fp.LC_OPER_NONE)
 
 
@@ -112,14 +116,15 @@ def test_the_adt_image_starts_the_rules_rts_after_its_persistence() -> None:
     assert 3 in fields and 300 in fields
     disabled = fp.ADT_ENTRY.unpack_from(image, fp.ADT_ENTRY.size * 3)
     assert disabled[0] == fp.LC_APSTATE_DISABLED
-    assert fp.ADT_ENTRY.unpack_from(image, fp.ADT_ENTRY.size * 4)[0] == fp.LC_APSTATE_NOT_USED
+    after = fp.ADT_ENTRY.unpack_from(image, fp.ADT_ENTRY.size * len(rules))
+    assert after[0] == fp.LC_APSTATE_NOT_USED
 
 
 @pytest.mark.parametrize("protected", [True, False])
 def test_the_rts_images_fit_and_check_their_sums(protected: bool) -> None:
     """Every RTS fits SC's buffer and the XOR of each command's bytes is 0xFF."""
     images = fp.rts_images(protected)
-    assert sorted(images) == [1, 2, 3, 4]
+    assert sorted(images) == [1, 2, 3, 4, 5, 6]
     for number, image in images.items():
         assert len(image) <= fp.SC_RTS_BUFF_BYTES, number
         at = 0
@@ -198,11 +203,11 @@ def test_the_vehicle_header_carries_the_tables_and_the_safe_mode() -> None:
     assert "#define ORRERY_FAULT_PROTECTION 1" in text
     assert "#define ORRERY_FCS_SAFE_MODE_ID 1u" in text
     assert "MaxWheelSpeed, Float32, 150.0f" in text
-    assert text.count("ORRERY_LC_WP(") == 6
-    assert text.count("ORRERY_LC_WP_UNUSED") == fp.LC_MAX_WATCHPOINTS - 6
-    assert text.count("ORRERY_LC_AP(") == 4
-    assert text.count("ORRERY_LC_AP_UNUSED") == fp.LC_MAX_ACTIONPOINTS - 4
-    for number in range(1, 5):
+    assert text.count("ORRERY_LC_WP(") == 10
+    assert text.count("ORRERY_LC_WP_UNUSED") == fp.LC_MAX_WATCHPOINTS - 10
+    assert text.count("ORRERY_LC_AP(") == 6
+    assert text.count("ORRERY_LC_AP_UNUSED") == fp.LC_MAX_ACTIONPOINTS - 6
+    for number in range(1, 7):
         assert f"#define ORRERY_SC_RTS{number}_BYTES {{" in text
 
 
@@ -243,3 +248,11 @@ def test_the_c_topics_fcs_sends_on_match_the_eds(c_name: str, xml_name: str) -> 
     c_value = re.search(rf"#define {c_name}\s+(\d+)", header)
     xml_value = re.search(rf'name="{xml_name}"\s+value="[^"]*\+ (\d+)"', xml)
     assert c_value and xml_value and c_value.group(1) == xml_value.group(1)
+
+
+def test_sc_is_built_with_the_rts_count_fault_protection_loads() -> None:
+    """The SC interface override sizes SC for exactly SC_NUMBER_OF_RTS sequences."""
+    header = REPO / "cfs_mission/mission/orrery_defs/config/sc_interface_cfg_values.h"
+    found = re.search(r"#define ORRERY_SC_INTERFACE_NUMBER_OF_RTS\s+(\d+)", header.read_text())
+    assert found is not None, f"{header} defines no RTS count"
+    assert int(found.group(1)) == fp.SC_NUMBER_OF_RTS

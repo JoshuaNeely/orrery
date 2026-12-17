@@ -17,7 +17,8 @@
 #   op           >, >=, <, <=, ==, !=
 #   value        comparison value; `scale` rows derive it from the scenario instead
 #   threshold    true: the rule's `threshold` override sets this watch's value
-#   rts          3 = SAFE on a fault, 4 = SAFE on command loss
+#   rts          3 = SAFE on a fault, 4 = SAFE on command loss, 5 = DETUMBLE,
+#                6 = wheel unloading (fcs re-arms the rule when unloading ends)
 
 schema_version = 1
 
@@ -89,3 +90,43 @@ field = "CmdSilenceS"
 op = ">"
 value = 3600.0
 threshold = true
+
+[[rule]]
+name = "high_rate"
+description = "the body rate stays above the threshold outside DETUMBLE [deg/s]"
+combine = "all"
+persistence = 10
+rts = 5
+enabled = false
+
+[[rule.watch]]
+field = "BodyRateDps"
+op = ">"
+value = 3.0
+threshold = true
+
+[[rule.watch]]
+field = "FcsMode"
+op = "!="
+value = 3
+
+[[rule]]
+name = "momentum_high"
+description = "the wheel momentum exceeds the threshold while unloading can start [N m s]"
+combine = "all"
+persistence = 5
+rts = 6
+enabled = false
+
+[[rule.watch]]
+field = "WheelMomentumNms"
+op = ">"
+scale = "wheel_capacity"
+fraction = 0.5
+value = 0.5
+threshold = true
+
+[[rule.watch]]
+field = "UnloadArmed"
+op = "=="
+value = 1

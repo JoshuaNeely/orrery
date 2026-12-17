@@ -6,6 +6,12 @@ endif()
 
 # sc's sample ATS/RTS tables are removed by cfs_mission/build.sh install().
 
+# RTS 5 and 6, the DETUMBLE and unloading responses; sc's own list stops at RTS 4.
+if (TARGET sc.table)
+    add_cfe_tables(sc.rts005 sc_rts005.c)
+    add_cfe_tables(sc.rts006 sc_rts006.c)
+endif()
+
 # cFE TIME latches the simulation clock in place of the host clock, so onboard time moves
 # only when a frame arrives. cpu2 links the same time library.
 target_sources(time PRIVATE ${MISSION_DEFS}/clock/orrery_sim_clock.c)

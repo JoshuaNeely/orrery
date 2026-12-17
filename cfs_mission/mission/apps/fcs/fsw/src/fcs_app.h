@@ -8,6 +8,8 @@
  * it against the vehicle's mode catalogue and supervises the slew (fcs_pointing.c).
  * fcs keeps only checks that act on the frame showing the fault (wheel trip, stall
  * watchdog); LC rules on FCS_MON_TLM carry the rest and command SAFE through SC.
+ * DETUMBLE runs B-dot on the magnetorquers and wheel unloading drives them against the
+ * wheel momentum (fcs_momentum.c), both configured by FCS.Momentum.
  */
 
 #ifndef FCS_APP_H
@@ -29,8 +31,9 @@
 
 /** Registered tables, in handle order. */
 #define FCS_TBL_GAINS  0
-#define FCS_TBL_LIMITS 1
-#define FCS_TBL_COUNT  2
+#define FCS_TBL_LIMITS   1
+#define FCS_TBL_MOMENTUM 2
+#define FCS_TBL_COUNT    3
 
 /** Half-tick tolerance (s) so float rounding cannot close a burn quota one frame early. */
 #define FCS_BURN_CLOSE_GUARD_S 0.05
@@ -42,12 +45,14 @@ typedef enum
 {
     FCS_MODE_DISABLED = 0,
     FCS_MODE_ENABLED  = 1,
-    FCS_MODE_SAFE     = 2 /* supervisor latch: loop stopped until ground recovers */
+    FCS_MODE_SAFE     = 2, /* supervisor latch: loop stopped until ground recovers */
+    FCS_MODE_DETUMBLE = 3  /* B-dot on the magnetorquers, wheels at zero torque; ends in SAFE */
 } FCS_Mode_t;
 
 /* Control modes and their owners; values match the fcs.xml enumeration. */
 #define FCS_CONTROL_MODE_POINTING        1 /* torque on the wheels  */
 #define FCS_CONTROL_MODE_STATION_KEEPING 2 /* force on the thrusters */
+#define FCS_CONTROL_MODE_MOMENTUM        3 /* dipoles on the magnetorquers */
 #define FCS_OWNER_ONBOARD       1
 #define FCS_OWNER_GROUND    2
 
@@ -61,6 +66,10 @@ typedef enum
 /* GuidanceState LastResult values (bsk_link.xml). */
 #define FCS_POINTING_RESULT_APPLIED 1
 #define FCS_POINTING_RESULT_REFUSED 2
+
+/* Wheel unloading states; values match the fcs.xml UnloadState enumeration. */
+#define FCS_UNLOAD_IDLE   0
+#define FCS_UNLOAD_ACTIVE 1
 
 /** Params slots in SET_POINTING and the pointing frame. */
 #define FCS_POINTING_SLOTS 6
@@ -85,6 +94,7 @@ typedef struct
     CFE_TBL_Handle_t TblHandles[FCS_TBL_COUNT];
     FCS_GainsTbl_t   Gains;
     FCS_LimitsTbl_t  Limits;
+    FCS_MomentumTbl_t Momentum;
 
     /* Frame-stamped ENABLE/DISABLE, applied on PendingAuthFrame. */
     uint8  PendingMode;      /* FCS_Mode_t to enter */
@@ -161,6 +171,20 @@ typedef struct
     double CmdLastAcceptS;         /* sim time that count last moved           */
     uint32 MonPublishFailCount;
 
+    /* Magnetorquers: the two newest magnetometer readings for B-dot, the wheel momentum
+     * from the latest onboard state, and the unloading and detumble-exit state. */
+    double MagB[FCS_AXES];
+    double MagPrevB[FCS_AXES];
+    double MagTimeS;
+    double MagPrevTimeS;
+    uint32 MagSamples;              /* readings since the run started        */
+    double WheelMomentumB[FCS_AXES];
+    double BodyRateDps;
+    uint8  UnloadActive;
+    uint8  DetumbleHandoverStaged;  /* wheels (and torquers) go to ground next frame */
+    uint32 DetumbleCalmFrames;      /* consecutive frames under the exit rate */
+    uint32 DipolePublishFailCount;
+
     FcsHkTlm_t HkTlm;
 } FCS_AppData_t;
 
@@ -169,9 +193,21 @@ extern FCS_AppData_t FCS_AppData;
 void FCS_AppMain(void);
 
 void FCS_ClearSafe(uint8 ModeId);
+void FCS_TripToSafe(void);
+bool FCS_OnboardFresh(uint64 SensorFrame);
+void FCS_EgressControlModeFrame(const BskSensorFrame_Payload_t *Sensor, uint8 ControlMode, uint8 Owner);
 void FCS_HandleSetPointing(const CFE_SB_Buffer_t *BufPtr);
 void FCS_EgressPointing(const BskSensorFrame_Payload_t *Sensor);
 void FCS_IngestGuidance(const BskGuidanceState_Payload_t *State);
 void FCS_PointingRestart(void);
+
+void FCS_IngestMagnetometer(const BskOnboardState_Payload_t *State);
+void FCS_MomentumStep(const BskSensorFrame_Payload_t *Sensor);
+void FCS_MomentumRestart(void);
+void FCS_HandleDetumble(void);
+void FCS_HandleUnloadStart(void);
+void FCS_HandleUnloadStop(void);
+bool FCS_UnloadArmed(void);
+double FCS_MomentumError(void);
 
 #endif /* FCS_APP_H */

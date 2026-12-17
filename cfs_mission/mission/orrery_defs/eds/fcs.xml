@@ -9,8 +9,12 @@
     the FCS.Limits WheelLimit. Torque stops, step acks continue, and ENABLE is refused until the
     wheels are back under the limit. Without onboard state the supervisor never trips.
 
-    Tables: FCS.Gains (GainsTable) and FCS.Limits (LimitsTable), loaded, validated, activated and
-    dumped with the CFE_TBL commands. The validators' bounds are in fcs_tbl.h.
+    Tables: FCS.Gains (GainsTable), FCS.Limits (LimitsTable) and FCS.Momentum (MomentumTable),
+    loaded, validated, activated and dumped with the CFE_TBL commands. The validators' bounds are in
+    fcs_tbl.h.
+
+    DETUMBLE drives the magnetorquers with B-dot from the magnetometer in BSK_LINK_ONBOARD_STATE_TLM;
+    wheel unloading drives them against the wheel momentum. Both send BSK_LINK_DIPOLE_COMMAND_TLM.
 -->
 <PackageFile xmlns="http://www.ccsds.org/schema/sois/seds">
   <Package name="FCS" shortDescription="Orrery flight control (rate damping)">
@@ -55,6 +59,29 @@
         </ConstraintSet>
       </ContainerDataType>
 
+      <!-- Enter DETUMBLE: B-dot on the magnetorquers from the magnetometer, wheels held at zero torque.
+           Ends in SAFE once the body rate stays under FCS.Momentum DetumbleExitRateDps. -->
+      <ContainerDataType name="DetumbleCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="5" />
+        </ConstraintSet>
+      </ContainerDataType>
+
+      <!-- Start wheel unloading on the magnetorquers; it runs until the wheel momentum is within
+           FCS.Momentum UnloadStopNms of UnloadTargetNms. Refused while UnloadEnable is 0. -->
+      <ContainerDataType name="UnloadStartCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="6" />
+        </ConstraintSet>
+      </ContainerDataType>
+
+      <!-- Stop wheel unloading now. -->
+      <ContainerDataType name="UnloadStopCmd" baseType="CommandBase">
+        <ConstraintSet>
+          <ValueConstraint entry="Sec.FunctionCode" value="7" />
+        </ConstraintSet>
+      </ContainerDataType>
+
       <!-- Argument-bearing commands get their own MsgId: the function-code pattern drops argument
            fields in codegen. -->
 
@@ -80,6 +107,19 @@
         </EntryList>
       </ContainerDataType>
 
+      <!-- FCS.Momentum: B-dot detumble and magnetic wheel unloading. -->
+      <ContainerDataType name="MomentumTable" shortDescription="fcs detumble and wheel unloading table">
+        <EntryList>
+          <Entry name="BdotGain" type="BSK_LINK/float64" shortDescription="B-dot gain, dipole = -BdotGain * dB/dt [A m^2 s/T]" />
+          <Entry name="DetumbleExitRateDps" type="BSK_LINK/float64" shortDescription="body rate under which DETUMBLE ends [deg/s]" />
+          <Entry name="DetumbleExitFrames" type="BASE_TYPES/uint32" shortDescription="consecutive frames under the exit rate before SAFE" />
+          <Entry name="UnloadEnable" type="BASE_TYPES/uint32" shortDescription="1 lets UNLOAD_START run wheel unloading, 0 refuses it" />
+          <Entry name="UnloadGain" type="BSK_LINK/float64" shortDescription="unloading torque per unit momentum error [1/s]" />
+          <Entry name="UnloadStopNms" type="BSK_LINK/float64" shortDescription="momentum error under which unloading ends [N m s]" />
+          <Entry name="UnloadTargetNms" type="BSK_LINK/Vector3" shortDescription="wheel momentum unloading drives toward, body frame [N m s]" />
+        </EntryList>
+      </ContainerDataType>
+
       <!-- Enter Mode (1 = ENABLE, 2 = DISABLE) from sensor frame ApplyFrame; 0 = on arrival.
            The payloadless ENABLE/DISABLE function codes apply on arrival. -->
       <ContainerDataType name="SetAuthorityCmd" baseType="CFE_HDR/CommandHeader">
@@ -100,7 +140,8 @@
       </ContainerDataType>
 
       <!-- Hand one control mode's effector between the controller and the ground from frame ApplyFrame
-           (0 = on arrival). Mode 1 is pointing (wheels), 2 is station-keeping (thrusters). Mode 1 = ENABLE
+           (0 = on arrival). Mode 1 is pointing (wheels), 2 is station-keeping (thrusters), 3 is momentum
+           management (magnetorquers). Mode 1 = ENABLE
            (the controller commands), 2 = DISABLE (the ground commands). The simulation counts refused
            handovers, such as an effector the vehicle does not have. -->
       <ContainerDataType name="SetControlModeCmd" baseType="CFE_HDR/CommandHeader">
@@ -108,11 +149,12 @@
 
       <ContainerDataType name="SetControlModePayload" shortDescription="one control mode: who commands its effector, from which frame">
         <EntryList>
-          <Entry name="ControlMode" type="BASE_TYPES/uint8" shortDescription="1 = pointing (wheels), 2 = station-keeping (nozzles)">
+          <Entry name="ControlMode" type="BASE_TYPES/uint8" shortDescription="1 = pointing (wheels), 2 = station-keeping (nozzles), 3 = momentum (torquers)">
             <EnumeratedValueConstraint>
               <EnumerationList>
                 <Enumeration label="POINTING" value="1" />
                 <Enumeration label="STATION_KEEPING" value="2" />
+                <Enumeration label="MOMENTUM" value="3" />
               </EnumerationList>
             </EnumeratedValueConstraint>
           </Entry>
@@ -215,13 +257,14 @@
         <EntryList>
           <Entry name="CommandCounter" type="BASE_TYPES/uint8" shortDescription="valid commands received" />
           <Entry name="CommandErrorCounter" type="BASE_TYPES/uint8" shortDescription="invalid commands received" />
-          <Entry name="Mode" type="BASE_TYPES/uint8" shortDescription="0 disabled, 1 enabled, 2 safe (supervisor latched)">
+          <Entry name="Mode" type="BASE_TYPES/uint8" shortDescription="0 disabled, 1 enabled, 2 safe (supervisor latched), 3 detumble">
             <Constraints>
               <EnumeratedValueConstraint>
                 <EnumerationList>
                   <Enumeration label="DISABLED" value="0" />
                   <Enumeration label="ENABLED" value="1" />
                   <Enumeration label="SAFE" value="2" />
+                  <Enumeration label="DETUMBLE" value="3" />
                 </EnumerationList>
               </EnumeratedValueConstraint>
             </Constraints>
@@ -280,6 +323,29 @@
           <Entry name="PointingPad" type="BASE_TYPES/uint8" arraySize="2" shortDescription="explicit alignment filler" />
           <Entry name="PointingAccepted" type="BASE_TYPES/uint32" shortDescription="SET_POINTING requests the simulation applied" />
           <Entry name="PointingRefused" type="BASE_TYPES/uint32" shortDescription="SET_POINTING requests fcs or the simulation refused" />
+          <!-- Magnetorquers: B-dot detumble and wheel unloading. -->
+          <Entry name="TorquerCount" type="BASE_TYPES/uint8" shortDescription="magnetorquer rods the vehicle carries" />
+          <Entry name="UnloadState" type="BASE_TYPES/uint8" shortDescription="wheel unloading on the magnetorquers">
+            <Constraints>
+              <EnumeratedValueConstraint>
+                <EnumerationList>
+                  <Enumeration label="IDLE" value="0" />
+                  <Enumeration label="UNLOADING" value="1" />
+                </EnumerationList>
+              </EnumeratedValueConstraint>
+            </Constraints>
+          </Entry>
+          <Entry name="MomentumPad" type="BASE_TYPES/uint8" arraySize="2" shortDescription="explicit alignment filler" />
+          <Entry name="DipoleFramesSent" type="BASE_TYPES/uint32" shortDescription="dipole frames handed to bsk_link since boot" />
+          <Entry name="DetumbleEntries" type="BASE_TYPES/uint32" shortDescription="times DETUMBLE was entered since boot" />
+          <Entry name="UnloadsStarted" type="BASE_TYPES/uint32" shortDescription="wheel unloads started since boot" />
+          <Entry name="UnloadsCompleted" type="BASE_TYPES/uint32" shortDescription="wheel unloads that reached UnloadStopNms" />
+          <Entry name="MomentumCrc" type="BASE_TYPES/uint32" shortDescription="CRC of the active FCS.Momentum table" />
+          <Entry name="MomentumUpdates" type="BASE_TYPES/uint32" shortDescription="FCS.Momentum tables put in force since boot, the default load included" />
+          <Entry name="WheelMomentumNms" type="BSK_LINK/float64" shortDescription="norm of the wheel momentum from the latest onboard state [N m s]" />
+          <Entry name="WheelMomentumB" type="BSK_LINK/Vector3" shortDescription="wheel momentum, body frame [N m s]" />
+          <Entry name="BodyRateDps" type="BSK_LINK/float64" shortDescription="norm of the measured body rate [deg/s]" />
+          <Entry name="DipoleCmd" type="BSK_LINK/TorquerVector" shortDescription="last commanded dipole per rod [A m^2]" />
         </EntryList>
       </ContainerDataType>
 
@@ -304,6 +370,9 @@
           <Entry name="ImuFrozenFrames" type="BASE_TYPES/uint32" shortDescription="consecutive frames with an unchanged body rate" />
           <Entry name="OnboardAgeFrames" type="BASE_TYPES/uint32" shortDescription="frames since the last onboard state" />
           <Entry name="CmdSilenceS" type="BASE_TYPES/float" shortDescription="sim time since gs_tcp last accepted a ground command [s]" />
+          <Entry name="BodyRateDps" type="BASE_TYPES/float" shortDescription="norm of the measured body rate [deg/s]" />
+          <Entry name="WheelMomentumNms" type="BASE_TYPES/float" shortDescription="norm of the wheel momentum error to UnloadTargetNms [N m s]" />
+          <Entry name="UnloadArmed" type="BASE_TYPES/uint32" shortDescription="1 when UNLOAD_START would start unloading: enabled, idle, not detumbling, torquers and magnetometer fitted" />
         </EntryList>
       </ContainerDataType>
 
@@ -326,6 +395,11 @@
           <Interface name="Limits" shortDescription="supervisor limits table" type="CFE_TBL/Table">
             <GenericTypeMapSet>
               <GenericTypeMap name="TableDataType" type="LimitsTable" />
+            </GenericTypeMapSet>
+          </Interface>
+          <Interface name="Momentum" shortDescription="detumble and wheel unloading table" type="CFE_TBL/Table">
+            <GenericTypeMapSet>
+              <GenericTypeMap name="TableDataType" type="MomentumTable" />
             </GenericTypeMapSet>
           </Interface>
           <Interface name="CMD" shortDescription="Software bus telecommand interface" type="CFE_SB/Telecommand">

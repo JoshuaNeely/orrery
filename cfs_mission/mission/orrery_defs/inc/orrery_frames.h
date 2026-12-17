@@ -13,7 +13,7 @@
 
 #include "cfe.h"
 #include "orrery_msgids.h"
-#define BSK_LINK_FRAME_ROWS 14
+#define BSK_LINK_FRAME_ROWS 15
 #define BSK_LINK_FRAME_MAX_PAYLOAD 160
 #define BSK_LINK_EQUIPMENT_ID_SLOTS 4
 
@@ -23,7 +23,7 @@
  * EquipmentManifest; a mismatch means one side is stale, which no size check
  * can see (a stale binary is perfectly self-consistent). Rebuild:
  * uv run python -m codegen.emit_frames, then cfs_mission/build.sh. */
-#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0x25b93c9cu
+#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0x656fe9e9u
 
 typedef struct
 {
@@ -100,13 +100,18 @@ static const BskLink_WorldFrameDef_t BskLink_WorldFrames[BSK_LINK_FRAME_ROWS] = 
       /* id */ NULL, -1 },
     /* name: authority - effector authority (who commands each effector, requests vs granted) */
     { "AUTHORITYSTATE", "BSK_LINK/AuthorityState", BSK_LINK_AUTHORITY_STATE_TLM_MID,
-      /* evs */ 88, 43 /* BSK_LINK_AUTHORITY_STATE_INF_EID */,
+      /* evs */ 120, 43 /* BSK_LINK_AUTHORITY_STATE_INF_EID */,
       "authority table",
       /* id */ NULL, -1 },
     /* name: guidance - pointing guidance (active mode, attitude and rate error to the reference) */
     { "GUIDANCESTATE", "BSK_LINK/GuidanceState", BSK_LINK_GUIDANCE_STATE_TLM_MID,
       /* evs */ 88, 46 /* BSK_LINK_GUIDANCE_STATE_INF_EID */,
       "pointing guidance",
+      /* id */ NULL, -1 },
+    /* name: torquers - magnetorquers (applied dipole per rod, saturation and faults) */
+    { "TORQUERSTATE", "BSK_LINK/TorquerState", BSK_LINK_TORQUER_STATE_TLM_MID,
+      /* evs */ 96, 48 /* BSK_LINK_TORQUER_STATE_INF_EID */,
+      "magnetorquer state",
       /* id */ NULL, -1 },
 };
 

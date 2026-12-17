@@ -5,6 +5,12 @@ endif()
 
 # sc's sample ATS/RTS tables are removed by cfs_mission/build.sh install().
 
+# RTS 5 and 6, the DETUMBLE and unloading responses; sc's own list stops at RTS 4.
+if (TARGET sc.table)
+    add_cfe_tables(sc.rts005 sc_rts005.c)
+    add_cfe_tables(sc.rts006 sc_rts006.c)
+endif()
+
 # This executes the startup script generator
 install(SCRIPT ${MISSION_DEFS}/generate_startup.cmake)
 install(CODE "generate_cfs_startup_script(\"${TGTNAME}/${INSTALL_SUBDIR}\" ${${TGTNAME}_APPLIST})")

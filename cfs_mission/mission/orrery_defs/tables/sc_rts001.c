@@ -1,5 +1,5 @@
 /*
- * SC RTS 1, boot after a power-on reset: enable RTS 3 and 4, set LC active.
+ * SC RTS 1, boot after a power-on reset: enable RTS 3 to 6, set LC active.
  * The command images come from sim/fault_protection.py through orrery_tables.h.
  */
 #include "cfe.h"

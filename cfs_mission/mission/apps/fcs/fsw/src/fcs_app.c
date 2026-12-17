@@ -21,12 +21,13 @@ FCS_AppData_t FCS_AppData;
  * Latch SAFE; a trip cancels staged authority commands. With a sun_safe mode the
  * wheels go to onboard control in that mode on the next frame.
  */
-static void FCS_TripToSafe(void)
+void FCS_TripToSafe(void)
 {
     FCS_AppData.Mode               = FCS_MODE_SAFE;
     FCS_AppData.ModeTrips++;
     FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_SAFE;
     FCS_AppData.PendingAuthValid   = 0;
+    FCS_AppData.DetumbleHandoverStaged = 0;
 #if ORRERY_FCS_SAFE_MODE_ID != 0
     FCS_AppData.PointingStaged          = 1;
     FCS_AppData.PointingStagedMode      = ORRERY_FCS_SAFE_MODE_ID;
@@ -140,6 +141,49 @@ static int32 FCS_ValidateLimits(void *TblPtr)
     return CFE_SUCCESS;
 }
 
+/** Validation callback for FCS.Momentum: gains, rates and thresholds inside the ranges in fcs_tbl.h. */
+static int32 FCS_ValidateMomentum(void *TblPtr)
+{
+    const FCS_MomentumTbl_t *Tbl = (const FCS_MomentumTbl_t *)TblPtr;
+    static const char *const Targets[FCS_AXES] = {"UnloadTargetNms[0]", "UnloadTargetNms[1]", "UnloadTargetNms[2]"};
+
+    if (!FCS_InRange(Tbl->BdotGain, 0.0, FCS_TBL_BDOT_GAIN_MAX))
+    {
+        return FCS_TblReject("Momentum", "BdotGain", Tbl->BdotGain, false, 0.0, FCS_TBL_BDOT_GAIN_MAX);
+    }
+    if (!FCS_InRange(Tbl->DetumbleExitRateDps, 0.0, FCS_TBL_DETUMBLE_RATE_MAX_DPS))
+    {
+        return FCS_TblReject("Momentum", "DetumbleExitRateDps", Tbl->DetumbleExitRateDps, false, 0.0,
+                             FCS_TBL_DETUMBLE_RATE_MAX_DPS);
+    }
+    if (Tbl->DetumbleExitFrames < FCS_TBL_DETUMBLE_FRAMES_MIN || Tbl->DetumbleExitFrames > FCS_TBL_DETUMBLE_FRAMES_MAX)
+    {
+        return FCS_TblReject("Momentum", "DetumbleExitFrames", Tbl->DetumbleExitFrames, true,
+                             FCS_TBL_DETUMBLE_FRAMES_MIN, FCS_TBL_DETUMBLE_FRAMES_MAX);
+    }
+    if (Tbl->UnloadEnable > 1)
+    {
+        return FCS_TblReject("Momentum", "UnloadEnable", Tbl->UnloadEnable, true, 0, 1);
+    }
+    if (!FCS_InRange(Tbl->UnloadGain, 0.0, FCS_TBL_UNLOAD_GAIN_MAX))
+    {
+        return FCS_TblReject("Momentum", "UnloadGain", Tbl->UnloadGain, false, 0.0, FCS_TBL_UNLOAD_GAIN_MAX);
+    }
+    if (!FCS_InRange(Tbl->UnloadStopNms, 0.0, FCS_TBL_MOMENTUM_MAX_NMS))
+    {
+        return FCS_TblReject("Momentum", "UnloadStopNms", Tbl->UnloadStopNms, false, 0.0, FCS_TBL_MOMENTUM_MAX_NMS);
+    }
+    for (uint8 Axis = 0; Axis < FCS_AXES; ++Axis)
+    {
+        if (!isfinite(Tbl->UnloadTargetNms[Axis]) || fabs(Tbl->UnloadTargetNms[Axis]) > FCS_TBL_MOMENTUM_MAX_NMS)
+        {
+            return FCS_TblReject("Momentum", Targets[Axis], Tbl->UnloadTargetNms[Axis], true,
+                                 -FCS_TBL_MOMENTUM_MAX_NMS, FCS_TBL_MOMENTUM_MAX_NMS);
+        }
+    }
+    return CFE_SUCCESS;
+}
+
 /** Return the CRC table services holds for a table's active buffer, or 0 when unknown. */
 static uint32 FCS_TblCrc(const char *Name)
 {
@@ -166,6 +210,20 @@ static void FCS_ApplyTable(uint8 Which, const void *Active, uint64 InForceFrame)
                           (unsigned long long)InForceFrame, FCS_AppData.Gains.Kp[0],
                           FCS_AppData.Gains.Kp[1], FCS_AppData.Gains.Kp[2],
                           (unsigned int)FCS_AppData.HkTlm.Payload.GainsCrc);
+    }
+    else if (Which == FCS_TBL_MOMENTUM)
+    {
+        memcpy(&FCS_AppData.Momentum, Active, sizeof(FCS_AppData.Momentum));
+        FCS_AppData.HkTlm.Payload.MomentumCrc = FCS_TblCrc("FCS." FCS_MOMENTUM_TBL_NAME);
+        FCS_AppData.HkTlm.Payload.MomentumUpdates++;
+        CFE_EVS_SendEvent(FCS_TBL_UPDATE_INF_EID, CFE_EVS_EventType_INFORMATION,
+                          "FCS.Momentum in force from frame %llu: B-dot gain %g, detumble exit %g deg/s for %u "
+                          "frames, unload %s gain %g stop %g N m s, CRC 0x%08X",
+                          (unsigned long long)InForceFrame, FCS_AppData.Momentum.BdotGain,
+                          FCS_AppData.Momentum.DetumbleExitRateDps,
+                          (unsigned int)FCS_AppData.Momentum.DetumbleExitFrames,
+                          FCS_AppData.Momentum.UnloadEnable ? "enabled" : "disabled", FCS_AppData.Momentum.UnloadGain,
+                          FCS_AppData.Momentum.UnloadStopNms, (unsigned int)FCS_AppData.HkTlm.Payload.MomentumCrc);
     }
     else
     {
@@ -212,7 +270,7 @@ static void FCS_ManageTables(uint64 InForceFrame, bool Force)
     }
 }
 
-/** Register both tables and load their default images; any failure stops the app. */
+/** Register every table and load its default image; any failure stops the app. */
 static CFE_Status_t FCS_InitTables(void)
 {
     static const struct
@@ -224,6 +282,8 @@ static CFE_Status_t FCS_InitTables(void)
     } Tables[FCS_TBL_COUNT] = {
         [FCS_TBL_GAINS]  = {FCS_GAINS_TBL_NAME, FCS_GAINS_TBL_FILE, sizeof(FCS_GainsTbl_t), FCS_ValidateGains},
         [FCS_TBL_LIMITS] = {FCS_LIMITS_TBL_NAME, FCS_LIMITS_TBL_FILE, sizeof(FCS_LimitsTbl_t), FCS_ValidateLimits},
+        [FCS_TBL_MOMENTUM] = {FCS_MOMENTUM_TBL_NAME, FCS_MOMENTUM_TBL_FILE, sizeof(FCS_MomentumTbl_t),
+                              FCS_ValidateMomentum},
     };
     CFE_Status_t Status;
 
@@ -284,6 +344,14 @@ static void FCS_SendHk(void)
         FCS_AppData.StallLastFrame = FCS_AppData.LastFrameNumber;
     }
 
+    FCS_AppData.HkTlm.Payload.WheelMomentumNms =
+        sqrt(FCS_AppData.WheelMomentumB[0] * FCS_AppData.WheelMomentumB[0] +
+             FCS_AppData.WheelMomentumB[1] * FCS_AppData.WheelMomentumB[1] +
+             FCS_AppData.WheelMomentumB[2] * FCS_AppData.WheelMomentumB[2]);
+    memcpy(FCS_AppData.HkTlm.Payload.WheelMomentumB, FCS_AppData.WheelMomentumB,
+           sizeof(FCS_AppData.HkTlm.Payload.WheelMomentumB));
+    FCS_AppData.HkTlm.Payload.BodyRateDps = FCS_AppData.BodyRateDps;
+
     CFE_SB_TimeStampMsg(CFE_MSG_PTR(FCS_AppData.HkTlm.TelemetryHeader));
     CFE_SB_TransmitMsg(CFE_MSG_PTR(FCS_AppData.HkTlm.TelemetryHeader), true);
 }
@@ -299,13 +367,15 @@ static const char *FCS_ModeName(FCS_Mode_t Mode)
             return "ENABLED";
         case FCS_MODE_SAFE:
             return "SAFE";
+        case FCS_MODE_DETUMBLE:
+            return "DETUMBLE";
         default:
             return "DISABLED";
     }
 }
 
 /** True when the onboard snapshot is within Limits.OnboardMaxAge frames of SensorFrame. */
-static bool FCS_OnboardFresh(uint64 SensorFrame)
+bool FCS_OnboardFresh(uint64 SensorFrame)
 {
     if (FCS_AppData.OnboardFramesReceived == 0)
     {
@@ -349,8 +419,22 @@ static void FCS_CloseBurn(void)
     FCS_AppData.HkTlm.Payload.BurnState = 0;
 }
 
+/** The effector a control mode hands over, for events. */
+static const char *FCS_ControlModeName(uint8 ControlMode)
+{
+    switch (ControlMode)
+    {
+        case FCS_CONTROL_MODE_STATION_KEEPING:
+            return "station-keeping";
+        case FCS_CONTROL_MODE_MOMENTUM:
+            return "momentum";
+        default:
+            return "pointing";
+    }
+}
+
 /** Publish a control-mode handover on the frame it takes effect; the simulation may refuse it. */
-static void FCS_EgressControlModeFrame(const BskSensorFrame_Payload_t *Sensor, uint8 ControlMode, uint8 Owner)
+void FCS_EgressControlModeFrame(const BskSensorFrame_Payload_t *Sensor, uint8 ControlMode, uint8 Owner)
 {
     BskControlModeCmdTlm_t ControlModePkt;
     CFE_Status_t   Status;
@@ -368,8 +452,7 @@ static void FCS_EgressControlModeFrame(const BskSensorFrame_Payload_t *Sensor, u
     {
         CFE_EVS_SendEvent(FCS_SET_CONTROL_MODE_APPLY_INF_EID, CFE_EVS_EventType_INFORMATION,
                           "control-mode handover in force from frame %llu: %s to %s",
-                          (unsigned long long)Sensor->Frame,
-                          (ControlMode == FCS_CONTROL_MODE_STATION_KEEPING) ? "station-keeping" : "pointing",
+                          (unsigned long long)Sensor->Frame, FCS_ControlModeName(ControlMode),
                           (Owner == FCS_OWNER_GROUND) ? "ground" : "control mode");
     }
     else
@@ -494,6 +577,9 @@ static void FCS_SendMonitor(const BskSensorFrame_Payload_t *Sensor)
         Mon.Payload.OnboardAgeFrames = (uint32)(Sensor->Frame - FCS_AppData.OnboardFrame);
     }
     Mon.Payload.CmdSilenceS = (float)(Sensor->SimTimeS - FCS_AppData.CmdLastAcceptS);
+    Mon.Payload.BodyRateDps      = (float)FCS_AppData.BodyRateDps;
+    Mon.Payload.WheelMomentumNms = (float)FCS_MomentumError();
+    Mon.Payload.UnloadArmed      = FCS_UnloadArmed() ? 1 : 0;
 
     CFE_SB_TimeStampMsg(CFE_MSG_PTR(Mon.TelemetryHeader));
     Status = CFE_SB_TransmitMsg(CFE_MSG_PTR(Mon.TelemetryHeader), true);
@@ -626,6 +712,7 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
             FCS_AppData.PendingControlModeValid = 0;
         }
         FCS_PointingRestart();
+        FCS_MomentumRestart();
     }
     FCS_AppData.LastFrameNumber = Sensor->Frame;
 
@@ -720,7 +807,8 @@ static void FCS_ControlStep(const BskSensorFrame_Payload_t *Sensor)
         }
     }
 
-    /* Burn after torque, then the monitor; the ack goes last. */
+    /* Dipoles and burn after torque, then the monitor; the ack goes last. */
+    FCS_MomentumStep(Sensor);
     FCS_EgressBurnFrame(Sensor);
 #if ORRERY_FAULT_PROTECTION
     FCS_SendMonitor(Sensor);
@@ -760,11 +848,13 @@ static void FCS_HandleSetControlMode(const CFE_SB_Buffer_t *BufPtr)
     ControlMode        = Cmd->Payload.ControlMode;
     Mode       = Cmd->Payload.Mode;
     ApplyFrame = Cmd->Payload.ApplyFrame;
-    if (ControlMode != FCS_CONTROL_MODE_POINTING && ControlMode != FCS_CONTROL_MODE_STATION_KEEPING)
+    if (ControlMode != FCS_CONTROL_MODE_POINTING && ControlMode != FCS_CONTROL_MODE_STATION_KEEPING &&
+        ControlMode != FCS_CONTROL_MODE_MOMENTUM)
     {
         FCS_AppData.HkTlm.Payload.CommandErrorCounter++;
         CFE_EVS_SendEvent(FCS_CMD_ERR_EID, CFE_EVS_EventType_ERROR,
-                          "SET_CONTROL_MODE control mode %u unknown: need 1 (pointing) or 2 (station-keeping): ignored",
+                          "SET_CONTROL_MODE control mode %u unknown: need 1 (pointing), 2 (station-keeping) or 3 "
+                          "(momentum): ignored",
                           (unsigned int)ControlMode);
         return;
     }
@@ -804,8 +894,7 @@ static void FCS_HandleSetControlMode(const CFE_SB_Buffer_t *BufPtr)
     FCS_AppData.PendingControlModeFrame = ApplyFrame;
     FCS_AppData.PendingControlModeValid = 1;
     CFE_EVS_SendEvent(FCS_SET_CONTROL_MODE_STAGED_INF_EID, CFE_EVS_EventType_INFORMATION,
-                      "control-mode handover staged: %s to %s from frame %llu",
-                      (ControlMode == FCS_CONTROL_MODE_STATION_KEEPING) ? "station-keeping" : "pointing",
+                      "control-mode handover staged: %s to %s from frame %llu", FCS_ControlModeName(ControlMode),
                       (Owner == FCS_OWNER_GROUND) ? "ground" : "control mode",
                       (unsigned long long)ApplyFrame);
 }
@@ -1070,6 +1159,18 @@ static void FCS_HandleCmd(const CFE_SB_Buffer_t *BufPtr)
             FCS_TripToSafe();
             break;
 
+        case 5: /* DETUMBLE */
+            FCS_HandleDetumble();
+            break;
+
+        case 6: /* UNLOAD_START */
+            FCS_HandleUnloadStart();
+            break;
+
+        case 7: /* UNLOAD_STOP */
+            FCS_HandleUnloadStop();
+            break;
+
         case 3: /* BURNSTOP */
             /* Refused when no burn is open. */
             if (!FCS_AppData.BurnActive)
@@ -1153,7 +1254,8 @@ static int32 FCS_AppInit(void)
     /* Initialize HK once so the sequence count advances; the tables fill in their fields. */
     CFE_MSG_Init(CFE_MSG_PTR(FCS_AppData.HkTlm.TelemetryHeader), CFE_SB_ValueToMsgId(FCS_HK_TLM_MID),
                  sizeof(FCS_AppData.HkTlm));
-    FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_AppData.Mode;
+    FCS_AppData.HkTlm.Payload.Mode         = (uint8)FCS_AppData.Mode;
+    FCS_AppData.HkTlm.Payload.TorquerCount = (uint8)ORRERY_FCS_TORQUER_COUNT;
 
     Status = FCS_InitTables();
     if (Status != CFE_SUCCESS)
@@ -1249,6 +1351,7 @@ void FCS_AppMain(void)
                             }
                         }
                         FCS_AppData.OnboardSunCosine = Sun;
+                        FCS_IngestMagnetometer(&State->Payload);
 
                         FCS_AppData.HkTlm.Payload.OnboardFramesReceived = FCS_AppData.OnboardFramesReceived;
                         FCS_AppData.HkTlm.Payload.WheelCount            = FCS_AppData.OnboardWheelCount;

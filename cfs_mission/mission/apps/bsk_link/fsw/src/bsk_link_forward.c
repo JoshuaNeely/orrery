@@ -224,6 +224,50 @@ void BSK_Link_ForwardPointing(const CFE_SB_Buffer_t *BufPtr)
  */
 
 /**
+ * Forward one per-tick dipole frame to the sim; each frame drives the rods for one tick. */
+void BSK_Link_ForwardDipole(const CFE_SB_Buffer_t *BufPtr)
+{
+    const CFE_MSG_Message_t *Msg    = &BufPtr->Msg;
+    size_t                   MsgLen = 0;
+    BskDipoleCmd_Payload_t   Body;
+
+    BSK_LinkAppData.DipoleRecvCount++;
+
+    CFE_MSG_GetSize(Msg, &MsgLen);
+    if (MsgLen != sizeof(BskDipoleCmdTlm_t))
+    {
+        BSK_LinkAppData.DipoleDropCount++;
+        return;
+    }
+    memcpy(&Body, (const uint8 *)Msg + sizeof(CFE_MSG_TelemetryHeader_t), sizeof(Body));
+
+    if (BSK_Link_EgressFrame(&Body, sizeof(Body), BSK_LINK_DIPOLE_TOPIC))
+    {
+        BSK_LinkAppData.DipoleFwdCount++;
+        if ((BSK_LinkAppData.DipoleFwdCount == 1) ||
+            ((BSK_LinkAppData.DipoleFwdCount % BSK_LINK_TORQUE_EVENT_EVERY) == 0))
+        {
+            CFE_EVS_SendEvent(BSK_LINK_DIPOLE_INF_EID, CFE_EVS_EventType_INFORMATION,
+                              "dipole frame forwarded t=%.1fs rods=%llu total=%lu", Body.SimTimeS,
+                              (unsigned long long)Body.RodCount, (unsigned long)BSK_LinkAppData.DipoleFwdCount);
+        }
+    }
+    else
+    {
+        if (BSK_LinkAppData.DipoleDropCount == 0)
+        {
+            CFE_EVS_SendEvent(BSK_LINK_EGRESS_ERR_EID, CFE_EVS_EventType_ERROR,
+                              "dipole frame dropped: no egress capacity (%s); one tick of torquing lost",
+                              BSK_Link_CmdEndpoint());
+        }
+        BSK_LinkAppData.DipoleDropCount++;
+    }
+}
+
+/* --------------------------------------------------------------------------
+ */
+
+/**
  * Forward one per-tick burn frame to the sim; each frame applies one tick of thrust. */
 void BSK_Link_ForwardBurn(const CFE_SB_Buffer_t *BufPtr)
 {

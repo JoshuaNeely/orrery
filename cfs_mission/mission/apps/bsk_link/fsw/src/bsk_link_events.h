@@ -50,5 +50,7 @@
 #define BSK_LINK_SIM_FAULT_EID           45 /* instructor fault deleted an app      */
 #define BSK_LINK_GUIDANCE_STATE_INF_EID  46 /* basilisk pointing mode and error     */
 #define BSK_LINK_POINTING_INF_EID        47 /* pointing request forwarded           */
+#define BSK_LINK_TORQUER_STATE_INF_EID   48 /* basilisk magnetorquer state          */
+#define BSK_LINK_DIPOLE_INF_EID          49 /* dipole frame forwarded to the sim    */
 
 #endif /* BSK_LINK_EVENTS_H */

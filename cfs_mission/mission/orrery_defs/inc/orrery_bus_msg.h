@@ -26,6 +26,9 @@ typedef struct
 /* Wheel slots in BSK_LINK/OnboardState, generated from registry/parts.toml. */
 #define ORRERY_MAX_WHEELS CFE_MISSION_BSK_LINK_MAX_WHEELS
 
+/* Magnetorquer slots in DipoleCommand, TorquerState and FCS HK (registry wire size). */
+#define ORRERY_MAX_TORQUERS CFE_MISSION_BSK_LINK_MAX_TORQUERS
+
 /* BSK_LINK/OnboardState: wheel, star tracker, CSS and magnetometer readings. */
 typedef struct
 {
@@ -243,7 +246,7 @@ typedef struct
 {
     uint8  CommandCounter;
     uint8  CommandErrorCounter;
-    uint8  Mode; /* 0 disabled, 1 enabled, 2 safe (supervisor latch)   */
+    uint8  Mode; /* 0 disabled, 1 enabled, 2 safe (supervisor latch), 3 detumble */
     uint8  Unused;
     uint32 SensorFramesReceived;
     uint32 TorqueCommandsIssued;
@@ -277,6 +280,20 @@ typedef struct
     uint8  PointingPad[2];        /* explicit EDS pad                     */
     uint32 PointingAccepted;      /* requests the simulation applied      */
     uint32 PointingRefused;       /* requests fcs or the simulation refused */
+    /* Magnetorquers: B-dot detumble and wheel unloading. */
+    uint8  TorquerCount;          /* rods the vehicle carries             */
+    uint8  UnloadState;           /* 0 idle, 1 unloading                  */
+    uint8  MomentumPad[2];        /* explicit EDS pad                     */
+    uint32 DipoleFramesSent;
+    uint32 DetumbleEntries;
+    uint32 UnloadsStarted;
+    uint32 UnloadsCompleted;
+    uint32 MomentumCrc;
+    uint32 MomentumUpdates;
+    double WheelMomentumNms;      /* |wheel momentum| [N m s]             */
+    double WheelMomentumB[3];     /* wheel momentum, body frame [N m s]   */
+    double BodyRateDps;           /* |measured body rate| [deg/s]         */
+    double DipoleCmd[ORRERY_MAX_TORQUERS]; /* last commanded dipoles [A m^2] */
 } __attribute__((packed)) FcsHkTlm_Payload_t;
 
 typedef struct
@@ -422,6 +439,21 @@ typedef struct
     CFE_MSG_TelemetryHeader_t  TelemetryHeader;
     BskGuidanceState_Payload_t Payload;
 } BskGuidanceStateTlm_t;
+
+/* BSK_LINK/DipoleCommand: one tick of magnetorquer dipoles, applied for that tick only. */
+typedef struct
+{
+    double SimTimeS;                     /* sim time the command rode [s] */
+    uint64 Frame;                        /* sim frame the command rode    */
+    uint64 RodCount;                     /* filled Dipoles slots          */
+    double Dipoles[ORRERY_MAX_TORQUERS]; /* per rod, scenario order [A m^2] */
+} __attribute__((packed)) BskDipoleCmd_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_TelemetryHeader_t TelemetryHeader;
+    BskDipoleCmd_Payload_t    Payload;
+} BskDipoleCmdTlm_t;
 
 /* Time-sync ground commands (bsk_link). In FOLLOW each sensor frame sets MET and TIME SET is refused;
  * in FREEZE the frame leaves the clock alone and TIME SET is accepted, forward only. */
@@ -674,7 +706,7 @@ _Static_assert(sizeof(BskTorqueCmd_Payload_t) == 40, "TorqueCommand payload drif
 _Static_assert(sizeof(BskStepAck_Payload_t) == 24, "StepAck payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskEquipmentState_Payload_t) == 52, "EquipmentState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(FcsSetAuthority_Payload_t) == 16, "SetAuthority payload drift vs fcs.xml");
-_Static_assert(sizeof(FcsHkTlm_Payload_t) == 240, "FCS HK payload drift vs fcs.xml");
+_Static_assert(sizeof(FcsHkTlm_Payload_t) == 356, "FCS HK payload drift vs fcs.xml");
 _Static_assert(sizeof(ObcHk_Payload_t) == 167, "OBC HK payload drift vs obc.xml");
 _Static_assert(sizeof(CamSetConfig_Payload_t) == 16, "SetConfig payload drift vs cam.xml");
 _Static_assert(sizeof(CamHkTlm_Payload_t) == 48, "CAM HK payload drift vs cam.xml");
@@ -686,6 +718,7 @@ _Static_assert(sizeof(BskControlModeCmd_Payload_t) == 32, "ControlModeCommand pa
 _Static_assert(sizeof(FcsSetPointing_Payload_t) == 56, "SetPointing payload drift vs fcs.xml");
 _Static_assert(sizeof(BskPointingCmd_Payload_t) == 88, "PointingCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskGuidanceState_Payload_t) == 88, "GuidanceState payload drift vs bsk_link.xml");
+_Static_assert(sizeof(BskDipoleCmd_Payload_t) == 72, "DipoleCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskCamStorage_Payload_t) == 96, "CamStorage payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskCamState_Payload_t) == 64, "CamState payload drift vs bsk_link.xml row");
 _Static_assert(sizeof(BskImageChunkHeader_t) == 24, "IMG chunk header drift vs sim framing");
@@ -735,7 +768,7 @@ _Static_assert(sizeof(GsTcpVccTlm_Payload_t) == 41, "VccTlm payload drift vs gs_
 typedef struct
 {
     uint32 Frame;            /* sensor frame (low 32 bits)                    */
-    uint32 FcsMode;          /* 0 disabled, 1 enabled, 2 safe                 */
+    uint32 FcsMode;          /* 0 disabled, 1 enabled, 2 safe, 3 detumble     */
     uint32 WheelCount;       /* installed wheels                              */
     float  MaxWheelSpeed;    /* fastest wheel |speed| [rad/s]                 */
     float  AttErrorDeg;      /* attitude error against the reference [deg]    */
@@ -745,6 +778,9 @@ typedef struct
     uint32 ImuFrozenFrames;  /* consecutive frames with an unchanged body rate */
     uint32 OnboardAgeFrames; /* frames since the last onboard state           */
     float  CmdSilenceS;      /* sim time since a ground command was accepted [s] */
+    float  BodyRateDps;      /* |measured body rate| [deg/s]                  */
+    float  WheelMomentumNms; /* |wheel momentum - UnloadTargetNms| [N m s]    */
+    uint32 UnloadArmed;      /* 1 when UNLOAD_START would start unloading     */
 } __attribute__((packed)) FcsMon_Payload_t;
 
 typedef struct
@@ -753,7 +789,7 @@ typedef struct
     FcsMon_Payload_t          Payload;
 } FcsMonTlm_t;
 
-_Static_assert(sizeof(FcsMon_Payload_t) == 44, "MonTlm payload drift vs fcs.xml");
+_Static_assert(sizeof(FcsMon_Payload_t) == 56, "MonTlm payload drift vs fcs.xml");
 
 /* LC_SAMPLE_AP, mirrored from lc's LC_SampleAPCmd_t so fcs builds without lc headers. */
 typedef struct
@@ -769,5 +805,21 @@ typedef struct
     CFE_MSG_CommandHeader_t    CommandHeader;
     OrreryLcSampleAp_Payload_t Payload;
 } OrreryLcSampleApCmd_t;
+
+/* LC_SET_AP_STATE, mirrored from lc's LC_SetAPStateCmd_t. */
+#define ORRERY_LC_SET_AP_STATE_CC 3
+#define ORRERY_LC_APSTATE_ACTIVE  1
+
+typedef struct
+{
+    uint16 APNumber;
+    uint16 NewAPState;
+} OrreryLcSetApState_Payload_t;
+
+typedef struct
+{
+    CFE_MSG_CommandHeader_t      CommandHeader;
+    OrreryLcSetApState_Payload_t Payload;
+} OrreryLcSetApStateCmd_t;
 
 #endif /* ORRERY_BUS_MSG_H */

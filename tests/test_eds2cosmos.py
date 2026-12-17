@@ -322,6 +322,9 @@ def test_custom_app_packets(packets: list[Packet]) -> None:
         "DisableCmd": 2,
         "BurnStopCmd": 3,
         "SafeCmd": 4,
+        "DetumbleCmd": 5,
+        "UnloadStartCmd": 6,
+        "UnloadStopCmd": 7,
     }
 
 
@@ -475,7 +478,7 @@ def test_topicids_header_mirrors_xml() -> None:
             f"topic {name}: XML {value} != C header {c_topics.get(name)}"
         )
     # Update this count when adding a topic.
-    assert len(xml_topics) == len(c_topics) == 47
+    assert len(xml_topics) == len(c_topics) == 49
     assert not [n for n in c_topics if n.startswith("SPS")]
 
 

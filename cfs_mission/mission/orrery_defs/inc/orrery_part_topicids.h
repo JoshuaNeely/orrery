@@ -51,7 +51,11 @@
 /* part: guidance - pointing guidance (active mode, attitude and rate error to the reference) */
 #define CFE_MISSION_BSK_LINK_GUIDANCE_STATE_TLM_TOPICID 227
 
+/* part: torquers - magnetorquers (applied dipole per rod, saturation and faults) */
+#define CFE_MISSION_BSK_LINK_TORQUER_STATE_TLM_TOPICID 232
+
 /* wire array sizes */
 #define CFE_MISSION_BSK_LINK_MAX_WHEELS 6
+#define CFE_MISSION_BSK_LINK_MAX_TORQUERS 6
 
 #endif /* ORRERY_PART_TOPICIDS_H */

@@ -91,6 +91,10 @@
 /** \brief one pointing-mode request (fcs -> bsk_link -> sim), applied once */
 #define BSK_LINK_POINTING_COMMAND_TLM_MID \
     (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_POINTING_COMMAND_TLM_TOPICID)
+
+/** \brief one tick of magnetorquer dipoles (fcs -> bsk_link -> sim), applied once */
+#define BSK_LINK_DIPOLE_COMMAND_TLM_MID \
+    (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_DIPOLE_COMMAND_TLM_TOPICID)
 #define BSK_LINK_TIME_SET_MID  (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_BSK_LINK_TIME_SET_TOPICID)
 #define BSK_LINK_TIME_SYNC_MID (SAMPLE_CPU1_CMD_MID_BASE + CFE_MISSION_BSK_LINK_TIME_SYNC_TOPICID)
 
@@ -116,5 +120,8 @@
 
 /** \brief LC actionpoint sample request (fcs -> lc, after each monitor packet) */
 #define ORRERY_LC_SAMPLE_AP_MID (SAMPLE_CPU1_CMD_MID_BASE + ORRERY_LC_SAMPLE_AP_TOPICID)
+
+/** \brief LC commands (fcs -> lc: SET_AP_STATE when wheel unloading ends) */
+#define ORRERY_LC_CMD_MID (SAMPLE_CPU1_CMD_MID_BASE + ORRERY_LC_CMD_TOPICID)
 
 #endif /* ORRERY_MSGIDS_H */
