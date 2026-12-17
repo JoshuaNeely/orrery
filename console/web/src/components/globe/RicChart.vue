@@ -1,17 +1,24 @@
 <script setup lang="ts">
-import { Maximize2 } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { LinesChart, ScatterChart } from 'echarts/charts'
+import { DataZoomComponent, GridComponent } from 'echarts/components'
+import * as echarts from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+import { Maximize2, ZoomOut } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { nearestPoint, planeAxes, planeLimits, type Hit, type Plane } from '@/globe/chart'
 import { norm } from '@/globe/math'
-import { formatDistance, niceTicks, roundLimit, tickLabel, type RelPoint, type Relative } from '@/globe/relative'
+import { formatDistance, tickLabel, type Relative } from '@/globe/relative'
 import { formatElapsed } from '@/globe/time'
 
-/** One plane of relative motion with in-track across; hovering a point reads its values. */
+echarts.use([LinesChart, ScatterChart, GridComponent, DataZoomComponent, CanvasRenderer])
+
+/** One plane of relative motion with in-track across, drawn by ECharts; hovering a point reads its values. */
 const props = withDefaults(
   defineProps<{
     series: Relative[]
-    plane: 'ir' | 'ic'
+    plane: Plane
     reference: string
-    /** A small square chart with no tick labels. */
+    /** A small square chart with no tick labels and no zoom. */
     compact?: boolean
     /** The same scale on both axes, so shapes are true. */
     equal?: boolean
@@ -21,147 +28,256 @@ const props = withDefaults(
 )
 defineEmits<{ expand: [] }>()
 
-const box = ref<HTMLElement | null>(null)
-const width = ref(300)
-const height = ref(300)
+const PICK_PX = 14
+const TEXT = '#8b93a7'
+const GRID_LINE = 'rgba(255, 255, 255, 0.06)'
+const AXIS_LINE = 'rgba(168, 216, 255, 0.3)'
+
+const host = ref<HTMLElement | null>(null)
+const chart = shallowRef<echarts.ECharts | null>(null)
+const size = ref({ width: 0, height: 0 })
+const zoomed = ref(false)
 let observer: ResizeObserver | null = null
+
+const axes = computed(() => planeAxes(props.plane))
+const margin = computed(() => (props.compact ? { l: 6, r: 6, t: 6, b: 6 } : { l: 70, r: 20, t: 14, b: 48 }))
+const limits = computed(() =>
+  planeLimits(
+    props.series,
+    props.plane,
+    props.equal,
+    size.value.width - margin.value.l - margin.value.r,
+    size.value.height - margin.value.t - margin.value.b,
+  ),
+)
+
+function axis(name: string, limit: number, x: boolean): Record<string, unknown> {
+  return {
+    type: 'value',
+    min: -limit,
+    max: limit,
+    name: props.compact ? '' : name,
+    nameLocation: 'middle',
+    nameGap: x ? 30 : 54,
+    nameTextStyle: { color: '#aab2c5', fontSize: 12 },
+    splitNumber: props.compact ? 4 : x ? 8 : 6,
+    axisLine: { onZero: true, lineStyle: { color: AXIS_LINE, type: 'dashed' } },
+    axisTick: { show: false },
+    axisLabel: {
+      show: !props.compact,
+      color: TEXT,
+      fontSize: 11,
+      formatter: (v: number) => tickLabel(v, limit),
+      hideOverlap: true,
+      // Zoomed axes end on arbitrary values; only the round ticks get labels.
+      showMinLabel: false,
+      showMaxLabel: false,
+    },
+    splitLine: { lineStyle: { color: GRID_LINE } },
+  }
+}
+
+/** The current-position markers. */
+function nowSeries(): Record<string, unknown> {
+  const { x: ix, y: iy } = axes.value
+  return {
+    id: 'now',
+    type: 'scatter',
+    silent: true,
+    z: 4,
+    symbolSize: props.compact ? 7 : 10,
+    data: props.series
+      .filter((s) => s.path.length)
+      .map((s) => ({ value: [s.ric[ix], s.ric[iy]], itemStyle: { color: s.color } })),
+    itemStyle: { borderColor: '#000', borderWidth: 1.5 },
+  }
+}
+
+/** Axes and every series; zoom state lives in ECharts and is left alone. */
+function dataOption(): echarts.EChartsCoreOption {
+  const { x: ix, y: iy, yName, yLetter } = axes.value
+  const dot = props.compact ? 7 : 10
+  // One series per colour, each trail a polyline in it: series count stays flat as fleets grow.
+  const byColor = new Map<string, number[][][]>()
+  for (const s of props.series) {
+    if (s.path.length < 2) continue
+    const coords = s.path.map((p) => [p.ric[ix], p.ric[iy]])
+    const group = byColor.get(s.color)
+    if (group) group.push(coords)
+    else byColor.set(s.color, [coords])
+  }
+  return {
+    xAxis: axis('In-track (I)', limits.value.x, true),
+    yAxis: axis(`${yName} (${yLetter})`, limits.value.y, false),
+    series: [
+      ...[...byColor].map(([color, paths]) => ({
+        id: `paths-${color}`,
+        type: 'lines',
+        coordinateSystem: 'cartesian2d',
+        polyline: true,
+        // Large mode strokes each series as one path, which rasterises far faster.
+        large: true,
+        largeThreshold: 0,
+        silent: true,
+        clip: true,
+        data: paths.map((coords) => ({ coords })),
+        lineStyle: { color, width: props.compact ? 1.2 : 1.6, opacity: 0.85 },
+        z: 2,
+      })),
+      nowSeries(),
+      {
+        id: 'origin',
+        type: 'scatter',
+        silent: true,
+        z: 4,
+        symbolSize: dot,
+        data: [[0, 0]],
+        itemStyle: { color: '#fff' },
+      },
+    ],
+  }
+}
+
+function render(): void {
+  chart.value?.setOption(dataOption(), { replaceMerge: ['series'], lazyUpdate: true })
+}
+
 onMounted(() => {
-  observer = new ResizeObserver(([entry]) => {
-    width.value = Math.max(80, entry.contentRect.width)
-    height.value = props.compact ? width.value : Math.max(120, entry.contentRect.height)
+  if (!host.value) return
+  const c = echarts.init(host.value, null, { renderer: 'canvas' })
+  c.setOption({
+    animation: false,
+    grid: { left: margin.value.l, right: margin.value.r, top: margin.value.t, bottom: margin.value.b },
+    dataZoom: props.compact
+      ? []
+      : [
+          { type: 'inside', xAxisIndex: 0, filterMode: 'none' },
+          { type: 'inside', yAxisIndex: 0, filterMode: 'none' },
+        ],
   })
-  if (box.value) observer.observe(box.value)
+  c.on('datazoom', () => {
+    const zoom = (c.getOption().dataZoom ?? []) as { start?: number; end?: number }[]
+    zoomed.value = zoom.some((z) => (z.start ?? 0) > 0 || (z.end ?? 100) < 100)
+    hover.value = null
+  })
+  chart.value = c
+  observer = new ResizeObserver(([entry]) => {
+    size.value = { width: entry.contentRect.width, height: entry.contentRect.height }
+    c.resize()
+  })
+  observer.observe(host.value)
+  render()
 })
-onBeforeUnmount(() => observer?.disconnect())
-
-/** RIC components on each axis: in-track across, radial or cross-track up. */
-const axes = computed(() => (props.plane === 'ir' ? { x: 1, y: 0, yName: 'Radial' } : { x: 1, y: 2, yName: 'Cross-track' }))
-const margin = computed(() => (props.compact ? { l: 14, r: 14, t: 14, b: 14 } : { l: 72, r: 24, t: 20, b: 44 }))
-const plotW = computed(() => width.value - margin.value.l - margin.value.r)
-const plotH = computed(() => height.value - margin.value.t - margin.value.b)
-
-const limits = computed(() => {
-  let x = 0
-  let y = 0
-  for (const s of props.series)
-    for (const p of s.path) {
-      x = Math.max(x, Math.abs(p.ric[axes.value.x]))
-      y = Math.max(y, Math.abs(p.ric[axes.value.y]))
-    }
-  if (!props.equal) return { x: roundLimit(x), y: roundLimit(y) }
-  // Equal scale: metres per pixel match, so the wider axis sets both.
-  const perPx = Math.max(roundLimit(x) / (plotW.value / 2), roundLimit(y) / (plotH.value / 2))
-  return { x: (perPx * plotW.value) / 2, y: (perPx * plotH.value) / 2 }
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  chart.value?.dispose()
 })
+watch(() => [props.series, props.plane, props.equal, limits.value], render)
 
-const px = (v: number) => margin.value.l + plotW.value / 2 + (v / limits.value.x) * (plotW.value / 2)
-const py = (v: number) => margin.value.t + plotH.value / 2 - (v / limits.value.y) * (plotH.value / 2)
-
-const xTicks = computed(() => niceTicks(-limits.value.x, limits.value.x, Math.max(2, Math.round(plotW.value / 110))))
-const yTicks = computed(() => niceTicks(-limits.value.y, limits.value.y, Math.max(2, Math.round(plotH.value / 70))))
-
-function polyline(path: RelPoint[]): string {
-  return path.map((p) => `${px(p.ric[axes.value.x]).toFixed(1)},${py(p.ric[axes.value.y]).toFixed(1)}`).join(' ')
+function resetZoom(): void {
+  chart.value?.dispatchAction({ type: 'dataZoom', dataZoomIndex: [0, 1], start: 0, end: 100 })
+  zoomed.value = false
 }
 
 // ---- hover ------------------------------------------------------------------------------
 
-const hover = ref<{ series: Relative; point: RelPoint; x: number; y: number } | null>(null)
+const hover = ref<(Hit & { x: number; y: number }) | null>(null)
+let pending: MouseEvent | null = null
+let scheduled = false
 
 function onMove(event: MouseEvent): void {
-  const rect = (event.currentTarget as SVGElement).getBoundingClientRect()
-  const mx = event.clientX - rect.left
-  const my = event.clientY - rect.top
-  let best: typeof hover.value = null
-  let bestD = (props.compact ? 10 : 16) ** 2
-  for (const s of props.series)
-    for (const p of s.path) {
-      const x = px(p.ric[axes.value.x])
-      const y = py(p.ric[axes.value.y])
-      const d = (x - mx) ** 2 + (y - my) ** 2
-      // Ties go to the later point, so a spacecraft holding station reads its current values.
-      if (d <= bestD) {
-        bestD = d
-        best = { series: s, point: p, x, y }
-      }
-    }
-  hover.value = best
+  if (event.buttons) {
+    hover.value = null
+    return
+  }
+  pending = event
+  if (scheduled) return
+  scheduled = true
+  requestAnimationFrame(pick)
+}
+
+function leave(): void {
+  pending = null
+  hover.value = null
+}
+
+/** The nearest plotted point to the last cursor position, searched once per frame. */
+function pick(): void {
+  scheduled = false
+  const event = pending
+  pending = null
+  const c = chart.value
+  if (!event || !c || !host.value) return
+  const rect = host.value.getBoundingClientRect()
+  const x = event.clientX - rect.left
+  const y = event.clientY - rect.top
+  const at = c.convertFromPixel({ gridIndex: 0 }, [x, y]) as number[] | null
+  const o = c.convertToPixel({ gridIndex: 0 }, [0, 0]) as number[] | null
+  const u = c.convertToPixel({ gridIndex: 0 }, [1, 1]) as number[] | null
+  if (!at || !o || !u) return
+  const hit = nearestPoint(props.series, props.plane, at[0], at[1], u[0] - o[0], u[1] - o[1], PICK_PX)
+  hover.value = hit ? { ...hit, x: x + hit.dx, y: y + hit.dy } : null
 }
 
 /** The tooltip sits beside the point, flipped to stay inside the chart. */
 const tipStyle = computed(() => {
   const h = hover.value
   if (!h) return {}
-  const left = h.x > width.value * 0.6
-  const top = h.y > height.value * 0.6
+  const { width, height } = size.value
+  const left = h.x > width * 0.6
+  const top = h.y > height * 0.6
   return {
     left: left ? undefined : `${h.x + 12}px`,
-    right: left ? `${width.value - h.x + 12}px` : undefined,
+    right: left ? `${width - h.x + 12}px` : undefined,
     top: top ? undefined : `${h.y + 12}px`,
-    bottom: top ? `${height.value - h.y + 12}px` : undefined,
+    bottom: top ? `${height - h.y + 12}px` : undefined,
   }
 })
 </script>
 
 <template>
-  <div ref="box" class="chart" :class="{ compact }">
-    <svg :width="width" :height="height" role="img" :aria-label="`${axes.yName} against in-track`" @mousemove="onMove" @mouseleave="hover = null">
-      <rect :x="margin.l" :y="margin.t" :width="plotW" :height="plotH" class="frame" />
-      <template v-if="!compact">
-        <g v-for="v in xTicks" :key="`x${v}`">
-          <line :x1="px(v)" :x2="px(v)" :y1="margin.t" :y2="margin.t + plotH" class="grid" />
-          <text :x="px(v)" :y="margin.t + plotH + 16" class="tick" text-anchor="middle">{{ tickLabel(v, limits.x) }}</text>
-        </g>
-        <g v-for="v in yTicks" :key="`y${v}`">
-          <line :x1="margin.l" :x2="margin.l + plotW" :y1="py(v)" :y2="py(v)" class="grid" />
-          <text :x="margin.l - 8" :y="py(v) + 4" class="tick" text-anchor="end">{{ tickLabel(v, limits.y) }}</text>
-        </g>
-        <text :x="margin.l + plotW / 2" :y="height - 6" class="title" text-anchor="middle">In-track (I)</text>
-        <text :x="14" :y="margin.t + plotH / 2" class="title" text-anchor="middle" :transform="`rotate(-90 14 ${margin.t + plotH / 2})`">
-          {{ axes.yName }} ({{ plane === 'ir' ? 'R' : 'C' }})
-        </text>
-      </template>
-      <line :x1="margin.l" :x2="margin.l + plotW" :y1="py(0)" :y2="py(0)" class="axis" />
-      <line :x1="px(0)" :x2="px(0)" :y1="margin.t" :y2="margin.t + plotH" class="axis" />
-      <template v-if="compact">
-        <text :x="margin.l + plotW + 3" :y="py(0) + 4" class="axis-label">I</text>
-        <text :x="px(0) - 3" :y="margin.t - 4" class="axis-label">{{ plane === 'ir' ? 'R' : 'C' }}</text>
-      </template>
-      <g v-for="s in series" :key="s.index">
-        <polyline :points="polyline(s.path)" :stroke="s.color" class="path" />
-        <circle
-          v-if="s.path.length"
-          :cx="px(s.ric[axes.x])"
-          :cy="py(s.ric[axes.y])"
-          :r="compact ? 3.5 : 5"
-          :fill="s.color"
-          class="now"
-        />
-      </g>
-      <circle :cx="px(0)" :cy="py(0)" :r="compact ? 3.5 : 5" class="origin" />
-      <template v-if="hover">
-        <line v-if="!compact" :x1="hover.x" :x2="hover.x" :y1="margin.t" :y2="margin.t + plotH" class="cross" />
-        <line v-if="!compact" :x1="margin.l" :x2="margin.l + plotW" :y1="hover.y" :y2="hover.y" class="cross" />
-        <circle :cx="hover.x" :cy="hover.y" r="7" :stroke="hover.series.color" class="ring" />
-      </template>
-    </svg>
-    <div v-if="hover" class="tip" :style="tipStyle" role="tooltip">
-      <div class="who"><span class="swatch" :style="{ background: hover.series.color }" />{{ hover.series.name }}</div>
-      <div class="faint when">{{ formatElapsed(hover.point.t) }} · relative to {{ reference }}</div>
-      <dl>
-        <dt>R</dt>
-        <dd>{{ formatDistance(hover.point.ric[0]) }}</dd>
-        <dt>I</dt>
-        <dd>{{ formatDistance(hover.point.ric[1]) }}</dd>
-        <dt>C</dt>
-        <dd>{{ formatDistance(hover.point.ric[2]) }}</dd>
-        <dt>Range</dt>
-        <dd>{{ formatDistance(norm(hover.point.ric)) }}</dd>
-      </dl>
+  <div class="chart" :class="{ compact }">
+    <div
+      ref="host"
+      class="host"
+      role="img"
+      :aria-label="`${axes.yName} against in-track relative to ${reference}`"
+      @mousemove="onMove"
+      @mouseleave="leave"
+    />
+    <template v-if="hover">
+      <div v-if="!compact" class="cross v" :style="{ left: `${hover.x}px` }" />
+      <div v-if="!compact" class="cross h" :style="{ top: `${hover.y}px` }" />
+      <div class="ring" :style="{ left: `${hover.x}px`, top: `${hover.y}px`, borderColor: hover.series.color }" />
+      <div class="tip" :style="tipStyle" role="tooltip">
+        <div class="who"><span class="swatch" :style="{ background: hover.series.color }" />{{ hover.series.name }}</div>
+        <div class="faint when">{{ formatElapsed(hover.point.t) }} · relative to {{ reference }}</div>
+        <dl>
+          <dt>R</dt>
+          <dd>{{ formatDistance(hover.point.ric[0]) }}</dd>
+          <dt>I</dt>
+          <dd>{{ formatDistance(hover.point.ric[1]) }}</dd>
+          <dt>C</dt>
+          <dd>{{ formatDistance(hover.point.ric[2]) }}</dd>
+          <dt>Range</dt>
+          <dd>{{ formatDistance(norm(hover.point.ric)) }}</dd>
+        </dl>
+      </div>
+    </template>
+    <span v-if="compact" class="axis-label i">I</span>
+    <span v-if="compact" class="axis-label y">{{ axes.yLetter }}</span>
+    <div class="buttons">
+      <button v-if="zoomed" class="icon-btn" aria-label="Reset zoom" title="Reset zoom" @click="resetZoom"><ZoomOut /></button>
+      <button
+        v-if="expandable"
+        class="icon-btn expand"
+        :aria-label="`Open the ${axes.yName.toLowerCase()} plot full screen`"
+        title="Full screen"
+        @click="$emit('expand')"
+      >
+        <Maximize2 />
+      </button>
     </div>
-    <button v-if="expandable" class="expand" :aria-label="`Open the ${axes.yName.toLowerCase()} plot full screen`" title="Full screen" @click="$emit('expand')">
-      <Maximize2 />
-    </button>
   </div>
 </template>
 
@@ -172,62 +288,57 @@ const tipStyle = computed(() => {
   height: 100%;
   min-height: 0;
 }
-.chart.compact {
-  height: auto;
-}
-svg {
-  display: block;
+.host {
+  width: 100%;
+  height: 100%;
   cursor: crosshair;
 }
-.frame {
-  fill: rgba(255, 255, 255, 0.02);
-  stroke: rgba(255, 255, 255, 0.08);
+.compact .host {
+  height: auto;
+  aspect-ratio: 1;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
-.grid {
-  stroke: rgba(255, 255, 255, 0.06);
-}
-.axis {
-  stroke: rgba(168, 216, 255, 0.3);
-  stroke-dasharray: 2 3;
-}
-.tick {
-  fill: #8b93a7;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.title {
-  fill: #aab2c5;
-  font-size: 12px;
-}
-.axis-label {
-  fill: rgba(168, 216, 255, 0.7);
-  font-size: 10px;
-  font-weight: 600;
-}
-.path {
-  fill: none;
-  stroke-width: 1.4;
-  stroke-opacity: 0.8;
-}
-.chart:not(.compact) .path {
-  stroke-width: 1.8;
-}
-.now {
-  stroke: #000;
-  stroke-width: 1.5;
-}
-.origin {
-  fill: #fff;
+.chart:not(.compact) .host {
+  cursor: grab;
 }
 .cross {
-  stroke: rgba(255, 255, 255, 0.25);
-  stroke-dasharray: 3 3;
+  position: absolute;
   pointer-events: none;
 }
+.cross.v {
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed rgba(255, 255, 255, 0.25);
+}
+.cross.h {
+  left: 0;
+  right: 0;
+  border-top: 1px dashed rgba(255, 255, 255, 0.25);
+}
 .ring {
-  fill: none;
-  stroke-width: 2;
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -9px 0 0 -9px;
+  border: 2px solid;
+  border-radius: 50%;
   pointer-events: none;
+}
+.axis-label {
+  position: absolute;
+  color: rgba(168, 216, 255, 0.7);
+  font-size: 10px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.axis-label.i {
+  right: 4px;
+  top: calc(50% - 14px);
+}
+.axis-label.y {
+  left: calc(50% + 4px);
+  top: 2px;
 }
 .tip {
   position: absolute;
@@ -273,10 +384,14 @@ dd {
   font-family: var(--font-mono, monospace);
   font-variant-numeric: tabular-nums;
 }
-.expand {
+.buttons {
   position: absolute;
   top: 2px;
   right: 2px;
+  display: flex;
+  gap: 4px;
+}
+.icon-btn {
   display: grid;
   place-items: center;
   width: 22px;
@@ -286,13 +401,13 @@ dd {
   background: rgba(0, 0, 0, 0.4);
   color: #c8cfdd;
   cursor: pointer;
-  opacity: 0.7;
+  opacity: 0.75;
 }
-.expand:hover {
+.icon-btn:hover {
   opacity: 1;
   background: rgba(124, 140, 255, 0.3);
 }
-.expand svg {
+.icon-btn svg {
   width: 13px;
   height: 13px;
 }

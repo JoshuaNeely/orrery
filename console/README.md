@@ -109,9 +109,11 @@ with no end. It has four views, switched in the top bar or with keys 1 to 4:
 
 The RIC views place every other spacecraft relative to the selected one; a
 checklist picks which of them appear. Hovering a point or a trail shows its
-radial, in-track and cross-track offsets and range at that time. CesiumJS, its
-star field and the Natural Earth imagery ship with the console; no view makes
-a request to Cesium ion or any other outside server.
+radial, in-track and cross-track offsets and range at that time; the planes
+zoom with the scroll wheel and pan by dragging. The globe draws with CesiumJS,
+RIC 3D with three.js and the planes with ECharts. All three, the star field and
+the Natural Earth imagery ship with the console; no view makes a request to
+Cesium ion or any other outside server.
 
 ## Tests
 

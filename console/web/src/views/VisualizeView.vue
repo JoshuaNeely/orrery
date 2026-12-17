@@ -19,6 +19,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import RicChart from '@/components/globe/RicChart.vue'
 import RicPlot from '@/components/globe/RicPlot.vue'
 import RicReadout from '@/components/globe/RicReadout.vue'
+import { useWindowed } from '@/components/ui/windowed'
 import { apply, geodetic, norm } from '@/globe/math'
 import { formatDistance, relativeTo } from '@/globe/relative'
 import type { RicHover, RicScene, RicSceneOptions } from '@/globe/ricScene'
@@ -408,6 +409,8 @@ const visibleRows = computed(() => {
   return q ? rows.value.filter((r) => r.name.toLowerCase().includes(q)) : rows.value
 })
 const list = ref<HTMLElement | null>(null)
+const { range: listRange, reveal } = useWindowed(list, () => visibleRows.value.length)
+const shownRows = computed(() => visibleRows.value.slice(listRange.value.start, listRange.value.end))
 
 function followFirstMatch(): void {
   const first = visibleRows.value[0]
@@ -416,7 +419,7 @@ function followFirstMatch(): void {
 
 watch(selected, async (index) => {
   await nextTick()
-  list.value?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: 'nearest' })
+  reveal(visibleRows.value.findIndex((r) => r.index === index))
 })
 
 const reference = computed(() => selected.value ?? 0)
@@ -588,9 +591,11 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
         </label>
         <ul ref="list" class="craft" aria-label="Spacecraft">
           <li v-if="!visibleRows.length" class="none faint">No spacecraft match “{{ query }}”.</li>
+          <li v-if="listRange.top" class="spacer" aria-hidden="true" :style="{ height: `${listRange.top}px` }" />
           <li
-            v-for="r in visibleRows"
+            v-for="r in shownRows"
             :key="r.index"
+            data-row
             :data-index="r.index"
             :class="{ on: selected === r.index }"
             tabindex="0"
@@ -616,6 +621,7 @@ const planeTitle = computed(() => (planeView.value === 'ir' ? 'In-track · radia
               <Crosshair />
             </button>
           </li>
+          <li v-if="listRange.bottom" class="spacer" aria-hidden="true" :style="{ height: `${listRange.bottom}px` }" />
         </ul>
         <p v-if="activeView === 'globe'" class="hint faint">
           Click to select, double-click to follow; click empty space to clear. Esc stops following, C recenters.
@@ -991,6 +997,11 @@ h1 {
   border-radius: var(--radius-sm);
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+.craft li.spacer {
+  flex: none;
+  padding: 0;
+  pointer-events: none;
 }
 .craft li.none {
   cursor: default;

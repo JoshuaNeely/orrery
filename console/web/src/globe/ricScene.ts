@@ -9,7 +9,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { norm, type Vec3 } from './math'
-import { niceTicks, relativeHistory, relativeNow, roundLimit, tickLabel, type RelPoint } from './relative'
+import { niceTicks, relativeHistory, relativeNow, roundLimit, tickLabel, trailPoints, type RelPoint } from './relative'
 import type { Track } from './track'
 
 export interface RicSceneOptions {
@@ -63,12 +63,13 @@ function markerTexture(rim: string): THREE.Texture {
   return texture
 }
 
-function label(text: string, color: string, axis = false): CSS2DObject {
+function label(text: string, color: string, axis = false, opacity = 1): CSS2DObject {
   const el = document.createElement('div')
   el.textContent = text
   Object.assign(el.style, {
     color,
-    font: axis ? '600 13px Inter, system-ui, sans-serif' : '500 12px Inter, system-ui, sans-serif',
+    opacity: String(opacity),
+    font: axis ? '600 13px Inter, system-ui, sans-serif' : opacity < 1 ? '11px Inter, system-ui, sans-serif' : '500 12px Inter, system-ui, sans-serif',
     textShadow: '0 0 3px #000, 0 0 3px #000',
     whiteSpace: 'nowrap',
     pointerEvents: 'none',
@@ -97,8 +98,13 @@ export class RicScene {
   private readonly camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1e6)
   private readonly controls: OrbitControls
   private readonly resize: ResizeObserver
-  /** Axes, grid and their labels, sized to the formation. */
-  private readonly frame = new THREE.Group()
+  /** The unit-length axes, scaled to the formation. */
+  private readonly axes = new THREE.Group()
+  private readonly ticks = new THREE.Group()
+  private readonly grid = new THREE.LineSegments(
+    new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({ color: '#a8d8ff', transparent: true, opacity: 0.12, depthWrite: false }),
+  )
   private readonly trailGroup = new THREE.Group()
   private readonly markers: THREE.Points
   private readonly halo: THREE.Points
@@ -110,6 +116,8 @@ export class RicScene {
   private labels: CSS2DObject[] = []
   private positions: Vec3[] = []
   private paths = new Map<number, RelPoint[]>()
+  /** The largest distance from the reference along all trails, computed when they rebuild. */
+  private pathExtent = 1
   private trailsAt: number | null = null
   /** The sim time last drawn. */
   private now = 0
@@ -164,7 +172,8 @@ export class RicScene {
       }),
     )
     this.halo.renderOrder = 2
-    this.scene.add(this.frame, this.trailGroup, this.halo, this.markers)
+    this.buildAxes()
+    this.scene.add(this.grid, this.axes, this.ticks, this.trailGroup, this.halo, this.markers)
 
     canvas.addEventListener('pointermove', this.onMove)
     canvas.addEventListener('pointerleave', this.onLeave)
@@ -202,6 +211,7 @@ export class RicScene {
         new THREE.BufferGeometry(),
         new THREE.LineBasicMaterial({ color: this.colorOf(k), transparent: true, opacity: 0.8 }),
       )
+      line.frustumCulled = false
       this.trailGroup.add(line)
       return line
     })
@@ -221,6 +231,7 @@ export class RicScene {
     this.paths.clear()
     this.trailsAt = null
     this.framed = false
+    this.limit = 0
   }
 
   setReference(index: number): void {
@@ -229,6 +240,7 @@ export class RicScene {
     this.paths.clear()
     this.trailsAt = null
     this.framed = false
+    this.limit = 0
   }
 
   setHidden(indices: Iterable<number>): void {
@@ -237,14 +249,15 @@ export class RicScene {
   }
 
   setOptions(options: RicSceneOptions): void {
-    if (options.trailSeconds !== this.options.trailSeconds) this.trailsAt = null
+    if (options.trailSeconds !== this.options.trailSeconds || options.trails !== this.options.trails) this.trailsAt = null
     this.options = { ...options }
-    this.limit = 0
+    this.grid.visible = options.grid
   }
 
   /** Frame the formation from the default viewpoint on the next update. */
   recenter(): void {
     this.framed = false
+    this.limit = 0
   }
 
   /** Draw the formation at sim time `t`. */
@@ -257,9 +270,7 @@ export class RicScene {
     const shown = (k: number) => k === ref || !this.hidden.has(k)
     // Trail history follows time in steps of half a period; the newest point joins each frame.
     if (this.trailsAt === null || Math.abs(t - this.trailsAt) >= track.header.period_s / 2) {
-      this.paths.clear()
-      for (let k = 0; k < n; k++)
-        if (k !== ref && shown(k)) this.paths.set(k, relativeHistory(track, ref, k, t - this.options.trailSeconds, t))
+      this.rebuildTrails(track, ref, shown, t)
       this.trailsAt = t
     }
     const attr = this.markers.geometry.getAttribute('position') as THREE.BufferAttribute
@@ -275,24 +286,23 @@ export class RicScene {
       else attr.setXYZ(k, 1e12, 1e12, 1e12)
       this.labels[k].visible = on && this.options.labels
       this.labels[k].position.copy(p)
-      const path = this.paths.get(k)
       const trail = this.trails[k]
-      trail.visible = on && this.options.trails && !!path && path.length > 1
-      if (trail.visible && path) {
-        const points = path.slice(0, -1).map((q) => scenePoint(q.ric))
-        points.push(p.clone())
-        trail.geometry.dispose()
-        trail.geometry = new THREE.BufferGeometry().setFromPoints(points)
+      if (trail.visible) {
+        // Only the newest vertex moves between rebuilds.
+        const line = trail.geometry.getAttribute('position') as THREE.BufferAttribute
+        line.setXYZ(line.count - 1, p.x, p.y, p.z)
+        line.clearUpdateRanges()
+        line.addUpdateRange((line.count - 1) * 3, 3)
+        line.needsUpdate = true
       }
-      if (on && k !== ref) {
-        extent = Math.max(extent, norm(ric))
-        if (this.options.trails && path) for (const q of path) extent = Math.max(extent, norm(q.ric))
-      }
+      if (on && k !== ref) extent = Math.max(extent, norm(ric))
     }
+    if (this.options.trails) extent = Math.max(extent, this.pathExtent)
     attr.needsUpdate = true
     this.markers.frustumCulled = false
+    // Grow at once, shrink only well inside, so a formation near a step does not flip the scale.
     const limit = roundLimit(extent)
-    if (limit !== this.limit) this.drawFrame(limit)
+    if (!this.framed || limit > this.limit || limit < this.limit / 2) this.drawFrame(limit)
     if (!this.framed) {
       this.framed = true
       this.camera.position.set(0.55, 0.45, 0.7).normalize().multiplyScalar(limit * 3.2)
@@ -300,6 +310,30 @@ export class RicScene {
       this.controls.update()
     }
     this.render()
+  }
+
+  /** Recompute every shown trail's history and load it into its line. */
+  private rebuildTrails(track: Track, ref: number, shown: (k: number) => boolean, t: number): void {
+    const n = track.header.spacecraft.length
+    const others = track.header.spacecraft.filter((_, k) => k !== ref && shown(k)).length
+    const points = trailPoints(others)
+    this.paths.clear()
+    this.pathExtent = 1
+    const p = new THREE.Vector3()
+    for (let k = 0; k < n; k++) {
+      const trail = this.trails[k]
+      const path = k !== ref && shown(k) ? relativeHistory(track, ref, k, t - this.options.trailSeconds, t, points) : null
+      trail.visible = this.options.trails && !!path && path.length > 1
+      if (!path) continue
+      this.paths.set(k, path)
+      const buffer = new Float32Array(path.length * 3)
+      path.forEach((q, i) => {
+        scenePoint(q.ric, p).toArray(buffer, i * 3)
+        this.pathExtent = Math.max(this.pathExtent, norm(q.ric))
+      })
+      trail.geometry.dispose()
+      trail.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(buffer, 3))
+    }
   }
 
   private colorOf(k: number): string {
@@ -329,57 +363,54 @@ export class RicScene {
     }
   }
 
-  /** Axes, their labels and the in-track/cross-track grid, sized to `limit` metres. */
+  /** Size the axes, ticks and grid to `limit` metres; materials persist, so no shader recompiles. */
   private drawFrame(limit: number): void {
     this.limit = limit
-    dispose(this.frame)
-    this.frame.clear()
     this.camera.near = limit / 1000
     this.camera.far = limit * 1000
     this.camera.updateProjectionMatrix()
     this.controls.minDistance = limit / 200
     this.controls.maxDistance = limit * 50
+    this.axes.scale.setScalar(limit)
 
-    if (this.options.grid) {
-      const ticks = niceTicks(-limit, limit, 8)
-      const lo = ticks[0]
-      const hi = ticks[ticks.length - 1]
-      const vertices: number[] = []
-      for (const v of ticks) {
-        vertices.push(...scenePoint([0, v, lo]).toArray(), ...scenePoint([0, v, hi]).toArray())
-        vertices.push(...scenePoint([0, lo, v]).toArray(), ...scenePoint([0, hi, v]).toArray())
-      }
-      this.frame.add(
-        new THREE.LineSegments(
-          new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3)),
-          new THREE.LineBasicMaterial({ color: '#a8d8ff', transparent: true, opacity: 0.12, depthWrite: false }),
-        ),
-      )
-      const step = ticks.length > 1 ? ticks[1] - ticks[0] : limit
-      const note = label(`grid ${tickLabel(step, limit)}`, 'rgba(168, 216, 255, 0.55)')
-      note.position.copy(scenePoint([0, hi, lo]))
-      note.center.set(1, -0.4)
-      this.frame.add(note)
+    const ticks = niceTicks(-limit, limit, 8)
+    const lo = ticks[0]
+    const hi = ticks[ticks.length - 1]
+    const vertices: number[] = []
+    for (const v of ticks) {
+      vertices.push(...scenePoint([0, v, lo]).toArray(), ...scenePoint([0, v, hi]).toArray())
+      vertices.push(...scenePoint([0, lo, v]).toArray(), ...scenePoint([0, hi, v]).toArray())
     }
+    this.grid.geometry.dispose()
+    this.grid.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+    this.grid.visible = this.options.grid
 
+    // Distances along each axis, both directions, so the scale reads from any viewpoint.
+    for (const tick of [...this.ticks.children]) tick.removeFromParent()
+    for (const axis of AXES)
+      for (const v of niceTicks(-limit, limit, 6)) {
+        if (v === 0) continue
+        const tick = label(tickLabel(v, limit), axis.color, false, 0.6)
+        tick.position.copy(scenePoint([axis.ric[0] * v, axis.ric[1] * v, axis.ric[2] * v]))
+        tick.center.set(-0.12, 0.5)
+        this.ticks.add(tick)
+      }
+  }
+
+  /** Arrows, dashed negative halves and names of the three axes, one unit long. */
+  private buildAxes(): void {
     for (const axis of AXES) {
       const dir = scenePoint(axis.ric).normalize()
-      this.frame.add(new THREE.ArrowHelper(dir, new THREE.Vector3(), limit, axis.color, limit * 0.07, limit * 0.03))
+      this.axes.add(new THREE.ArrowHelper(dir, new THREE.Vector3(), 1, axis.color, 0.07, 0.03))
       const back = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), dir.clone().multiplyScalar(-limit)]),
-        new THREE.LineDashedMaterial({
-          color: axis.color,
-          transparent: true,
-          opacity: 0.4,
-          dashSize: limit / 40,
-          gapSize: limit / 40,
-        }),
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), dir.clone().negate()]),
+        new THREE.LineDashedMaterial({ color: axis.color, transparent: true, opacity: 0.4, dashSize: 0.025, gapSize: 0.025 }),
       )
       back.computeLineDistances()
-      this.frame.add(back)
+      this.axes.add(back)
       const name = label(axis.label, axis.color, true)
-      name.position.copy(dir.multiplyScalar(limit * 1.1))
-      this.frame.add(name)
+      name.position.copy(dir.multiplyScalar(1.1))
+      this.axes.add(name)
     }
   }
 

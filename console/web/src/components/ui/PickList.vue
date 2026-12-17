@@ -2,6 +2,7 @@
 import { Search, X } from 'lucide-vue-next'
 import { computed, ref } from 'vue'
 import type { PickItem } from './pick'
+import { useWindowed } from './windowed'
 
 /** A searchable, scrollable checklist; `modelValue` is the checked keys, in item order. */
 
@@ -22,6 +23,11 @@ const visible = computed(() => {
 const rows = computed(() =>
   visible.value.map((item, n) => ({ item, heading: item.group && item.group !== visible.value[n - 1]?.group })),
 )
+const listEl = ref<HTMLElement | null>(null)
+// Headings break the one-height rule, so grouped lists render whole.
+const grouped = computed(() => props.items.some((i) => i.group))
+const { range } = useWindowed(listEl, () => (grouped.value ? 0 : rows.value.length))
+const shownRows = computed(() => (grouped.value ? rows.value : rows.value.slice(range.value.start, range.value.end)))
 
 function set(keys: Iterable<string>): void {
   const want = new Set(keys)
@@ -61,12 +67,14 @@ function setVisible(on: boolean): void {
       <button class="link" @click="setVisible(false)">None</button>
     </div>
     <slot name="header" />
-    <ul class="list" :style="{ maxHeight }" role="listbox" aria-multiselectable="true">
+    <ul ref="listEl" class="list" :style="{ maxHeight }" role="listbox" aria-multiselectable="true">
       <li v-if="!rows.length" class="none">Nothing matches “{{ query }}”.</li>
-      <template v-for="{ item, heading } in rows" :key="item.key">
+      <li v-if="range.top" class="spacer" role="presentation" :style="{ height: `${range.top}px` }" />
+      <template v-for="{ item, heading } in shownRows" :key="item.key">
         <li v-if="heading" class="group" role="presentation">{{ item.group }}</li>
         <li
           class="row"
+          data-row
           role="option"
           :aria-selected="checked.has(item.key)"
           :class="{ off: !checked.has(item.key) }"
@@ -84,6 +92,7 @@ function setVisible(on: boolean): void {
           <button class="only" :aria-label="`Only ${item.label}`" @click.stop="set([item.key])">only</button>
         </li>
       </template>
+      <li v-if="range.bottom" class="spacer" role="presentation" :style="{ height: `${range.bottom}px` }" />
     </ul>
   </div>
 </template>
@@ -245,6 +254,9 @@ function setVisible(on: boolean): void {
 .row:hover .only,
 .row:focus-visible .only {
   visibility: visible;
+}
+.spacer {
+  padding: 0;
 }
 .none {
   padding: 8px;

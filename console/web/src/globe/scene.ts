@@ -12,8 +12,9 @@ import { mesh } from 'topojson-client'
 import type { GeometryCollection, Topology } from 'topojson-specification'
 import countries from 'world-atlas/countries-50m.json'
 import { apply, densify, fromRic, splitAtSeams, norm, normalize, ricBasis, scale, sub, toRic, type Mat3, type Vec3 } from './math'
+import { relativeAtSample } from './relative'
 import { epochDate } from './time'
-import type { Track } from './track'
+import type { Track, TrackSample } from './track'
 
 ;(window as unknown as { CESIUM_BASE_URL: string }).CESIUM_BASE_URL = '/cesium/'
 
@@ -37,7 +38,12 @@ export const SPACECRAFT_COLORS = ['#5fb3ff', '#ffb454', '#7ee787', '#ff7b9c', '#
 const LINE = '#a8d8ff'
 const STATION = '#4fd1c5'
 const AXIS_COLORS = ['#ff6b7a', '#7ee787', '#5fb3ff']
-const TRAIL_POINTS = 1200
+/** Trail and lead points across the whole fleet; each line gets between 100 and 1200. */
+const TRAIL_BUDGET = 150_000
+const linePoints = (lines: number) => Math.max(100, Math.min(1200, Math.floor(TRAIL_BUDGET / Math.max(1, lines))))
+const REBUILD_MS = 250
+/** Earth-fixed positions per sample and spacecraft; samples never change. */
+const fixedCache = new WeakMap<TrackSample, Vec3[]>()
 
 interface Picked {
   kind: 'spacecraft'
@@ -59,8 +65,19 @@ export class GlobeScene {
   private readonly points: Cesium.PointPrimitiveCollection
   private readonly labels: Cesium.LabelCollection
   private readonly lines: Cesium.PolylineCollection
+  /** Trail heads change every frame; their own collection keeps the trails' buffers untouched. */
+  private readonly headLines: Cesium.PolylineCollection
   private readonly handler: Cesium.ScreenSpaceEventHandler
   private trails: Cesium.Polyline[] = []
+  /** From each trail's last sample to the spacecraft; it moves every frame, the trail does not. */
+  private heads: Cesium.Polyline[] = []
+  /** The samples each Earth-fixed trail and lead was last built from, and its last sample. */
+  private trailKeys: string[] = []
+  private trailEnds: number[] = []
+  /** Wall-clock ms of the last trail rebuild; rebuilds wait `REBUILD_MS` so fast playback stays smooth. */
+  private rebuiltAt = 0
+  private mayRebuild = true
+  private rebuilt = false
   private leads: Cesium.Polyline[] = []
   private craft: Cesium.PointPrimitive[] = []
   private craftLabels: Cesium.Label[] = []
@@ -121,6 +138,7 @@ export class GlobeScene {
     scene.screenSpaceCameraController.maximumZoomDistance = 2e8
     this.points = scene.primitives.add(new Cesium.PointPrimitiveCollection())
     this.lines = scene.primitives.add(new Cesium.PolylineCollection())
+    this.headLines = scene.primitives.add(new Cesium.PolylineCollection())
     this.labels = scene.primitives.add(new Cesium.LabelCollection())
     this.handler = new Cesium.ScreenSpaceEventHandler(scene.canvas)
     this.handler.setInputAction((e: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
@@ -149,6 +167,7 @@ export class GlobeScene {
     this.points.removeAll()
     this.labels.removeAll()
     this.lines.removeAll()
+    this.headLines.removeAll()
     this.accessLines.clear()
     const parsed = epochDate(track.header.epoch)
     this.epoch = parsed ? Cesium.JulianDate.fromDate(parsed) : Cesium.JulianDate.fromIso8601('2000-01-01T12:00:00Z')
@@ -184,6 +203,17 @@ export class GlobeScene {
         }),
       }),
     )
+    this.heads = track.header.spacecraft.map((_, k) =>
+      this.headLines.add({
+        width: 1.6,
+        show: false,
+        material: Cesium.Material.fromType('Color', {
+          color: color(SPACECRAFT_COLORS[k % SPACECRAFT_COLORS.length], 0.85),
+        }),
+      }),
+    )
+    this.trailKeys = track.header.spacecraft.map(() => '')
+    this.trailEnds = track.header.spacecraft.map(() => 0)
     this.leads = track.header.spacecraft.map((_, k) =>
       this.lines.add({
         width: 1.2,
@@ -246,6 +276,8 @@ export class GlobeScene {
     const styleChanged = options.style !== this.options.style || options.grid !== this.options.grid
     if (options.frame !== this.options.frame) this.cameraFrame = null
     this.options = { ...options }
+    // Other frames draw over the same lines, so Earth-fixed trails rebuild after any change.
+    this.trailKeys = this.trailKeys.map(() => '')
     if (styleChanged) this.applyStyle()
   }
 
@@ -303,6 +335,11 @@ export class GlobeScene {
 
     const ref = Math.min(this.reference, states.length - 1)
     const refBasis = ricBasis(states[ref].r, states[ref].v)
+    const lines = o.trails ? states.filter((_, k) => o.frame !== 'ric' || k === ref || !this.ricHidden.has(k)).length : 0
+    const points = linePoints(lines)
+    const now = performance.now()
+    this.mayRebuild = now - this.rebuiltAt >= REBUILD_MS || this.trailKeys.every((key) => !key)
+    this.rebuilt = false
     states.forEach((_, k) => {
       const position = asCartesian(fixed[k])
       const point = this.craft[k]
@@ -316,10 +353,12 @@ export class GlobeScene {
       label.position = position
       label.show = o.labels && shown
       this.trails[k].show = o.trails && shown
+      this.heads[k].show = false
       this.leads[k].show = false
-      if (o.trails && shown) this.drawTrail(k, t, pfix, refBasis, states[ref].r)
+      if (o.trails && shown) this.drawTrail(k, t, pfix, refBasis, states[ref].r, points)
     })
 
+    if (this.rebuilt) this.rebuiltAt = now
     this.drawStations(t, fixed)
     this.placeCamera(pfix, states, fixed, ref, refBasis)
     this.drawAxes(pfix, states, fixed)
@@ -327,15 +366,32 @@ export class GlobeScene {
     this.scene.requestRender()
   }
 
-  private drawTrail(k: number, t: number, pfix: Mat3, refBasis: ReturnType<typeof ricBasis>, refR: Vec3): void {
+  private drawTrail(
+    k: number,
+    t: number,
+    pfix: Mat3,
+    refBasis: ReturnType<typeof ricBasis>,
+    refR: Vec3,
+    points: number,
+  ): void {
     const track = this.track!
     const o = this.options
+    const n = track.header.spacecraft.length
+    /** Sample `i`'s Earth-fixed position, computed once per sample. */
+    const fixedAt = (i: number): Vec3 => {
+      const sample = track.samples[i]
+      let row = fixedCache.get(sample)
+      if (!row) fixedCache.set(sample, (row = new Array<Vec3>(n)))
+      return (row[k] ??= apply(track.pfix(sample.t), track.stateAt(k, i).r))
+    }
     const toWorld = (i: number | null, at: number): Vec3 => {
+      if (i !== null && o.frame === 'fixed') return fixedAt(i)
+      // RIC: the relative position in the reference's frame at that time, drawn in today's frame.
+      if (i !== null && o.frame === 'ric') return apply(pfix, add3(refR, fromRic(refBasis, relativeAtSample(track, this.reference, k, i))))
       const s = i === null ? track.state(k, at) : track.stateAt(k, i)
       const time = i === null ? at : track.samples[i].t
       if (o.frame === 'fixed') return apply(track.pfix(time), s.r)
       if (o.frame === 'inertial') return apply(pfix, s.r)
-      // RIC: the relative position in the reference's frame at that time, drawn in today's frame.
       const ref = this.reference
       const r = i === null ? track.state(ref, at) : track.stateAt(ref, i)
       const ric = toRic(ricBasis(r.r, r.v), sub(s.r, r.r))
@@ -343,17 +399,57 @@ export class GlobeScene {
     }
     const line = (from: number, to: number, end: number): Cesium.Cartesian3[] => {
       const [a, b] = track.between(from, to)
-      const step = Math.max(1, Math.ceil((b - a) / TRAIL_POINTS))
+      // A power-of-two stride on fixed indices picks the same samples as time moves, so caches hit.
+      const step = 2 ** Math.ceil(Math.log2(Math.max(1, (b - a) / points)))
       const out: Cesium.Cartesian3[] = []
-      for (let i = a; i < b; i += step) out.push(asCartesian(toWorld(i, 0)))
+      for (let i = Math.ceil(a / step) * step; i < b; i += step) out.push(asCartesian(toWorld(i, 0)))
       out.push(asCartesian(toWorld(null, end)))
       return out
+    }
+    if (o.frame === 'fixed') {
+      this.drawFixedTrail(k, t, points, fixedAt)
+      return
     }
     const past = [asCartesian(toWorld(null, Math.max(t - o.trailSeconds, track.start!))), ...line(t - o.trailSeconds, t, t)]
     this.trails[k].positions = past
     const leadEnd = Math.min(t + o.trailSeconds / 2, track.end!)
     this.leads[k].show = leadEnd > t
     if (leadEnd > t) this.leads[k].positions = [asCartesian(toWorld(null, t)), ...line(t, leadEnd, leadEnd)]
+  }
+
+  /**
+   * An Earth-fixed trail and lead from recorded samples only, rebuilt when the samples change;
+   * the head joins the last sample to the spacecraft each frame.
+   */
+  private drawFixedTrail(k: number, t: number, points: number, fixedAt: (i: number) => Vec3): void {
+    const track = this.track!
+    const o = this.options
+    const aligned = (from: number, to: number): number[] => {
+      const [a, b] = track.between(from, to)
+      const step = 2 ** Math.ceil(Math.log2(Math.max(1, (b - a) / points)))
+      const out: number[] = []
+      for (let i = Math.ceil(a / step) * step; i < b; i += step) out.push(i)
+      return out
+    }
+    const past = aligned(t - o.trailSeconds, t)
+    if (!past.length) past.push(track.index(t))
+    const last = past[past.length - 1]
+    const leadEnd = Math.min(t + o.trailSeconds / 2, track.end!)
+    const future = leadEnd > t ? aligned(t, leadEnd) : []
+    const key = `${past[0]}:${last}:${future.at(-1)}`
+    if (key !== this.trailKeys[k] && (this.mayRebuild || !this.trailKeys[k])) {
+      this.trailKeys[k] = key
+      this.trailEnds[k] = last
+      this.rebuilt = true
+      this.trails[k].positions = past.map((i) => asCartesian(fixedAt(i)))
+      this.leads[k].positions = [last, ...future].map((i) => asCartesian(fixedAt(i)))
+    }
+    this.trails[k].show = this.trails[k].positions.length > 1
+    this.leads[k].show = this.leads[k].positions.length > 1
+    // Between rebuilds the head runs from the trail's own last sample, so the line stays joined.
+    const end = Math.min(this.trailEnds[k], track.samples.length - 1)
+    this.heads[k].show = true
+    this.heads[k].positions = [asCartesian(fixedAt(end)), asCartesian(apply(track.pfix(t), track.state(k, t).r))]
   }
 
   private drawStations(t: number, fixed: Vec3[]): void {
