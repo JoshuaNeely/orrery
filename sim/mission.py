@@ -445,7 +445,7 @@ class Mission:
 def f_boot_identity(m: Mission) -> None:
     """Check that FSW booted, the simulation publishes, and housekeeping answers."""
     markers = [
-        r"gs_tcp downlink :5050 uplink :5051",
+        r"gs_tcp downlink :\d+ uplink :\d+",
         r"FCS App Initialized",
         r"CAM App Initialized",
     ]

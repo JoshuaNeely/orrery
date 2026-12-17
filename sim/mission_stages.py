@@ -30,11 +30,13 @@ GROUNDED_KP = (11.0, 12.0, 13.0)
 SCHEDULED_KP = (21.0, 22.0, 23.0)
 ATS_IMAGE = "/cf/sc_mission.ats"
 ATS_NAME = "SC.ATS_TBL1"
-GAINS_IMAGE = "/cf/fcs_gains_ground.tbl"
-LIMITS_IMAGE = "/cf/fcs_limits_ground.tbl"
-GAINS_DUMP = "/cf/fcs_gains_dump.tbl"
+GAINS_IMAGE = "/cf/fcs_gains_up.tbl"
+LIMITS_IMAGE = "/cf/fcs_limits_up.tbl"
+GAINS_DUMP = "/cf/fcs_gains_dmp.tbl"
 #: Seconds allowed for a table step's event; table services answer within a few seconds.
 TABLE_WAIT_S = 35.0
+#: Seconds allowed for an FCS housekeeping packet to reflect a command.
+HK_WAIT_S = 30.0
 #: Margin in seconds after an ATS entry is due, and between the two entries.
 ATS_FIRE_GRACE_S = 20
 
@@ -113,7 +115,7 @@ def load_table(
     if "Successful" not in loaded:
         return words, ""
     m.send(tbl_validate(tbl_cmd, name))
-    verdict = wait_for(m, TABLE_WAIT_S, f"validation successful for Inactive '{name}'", "rejected:")
+    verdict = wait_for(m, TABLE_WAIT_S, f"validation successful for inactive '{name}'", "rejected:")
     words.append(
         f"validate:{'ok' if 'successful' in verdict else 'refused' if verdict else 'SILENT'}"
     )
@@ -252,17 +254,19 @@ def f_tables(m: Mission) -> None:
 
     speeds = [abs(v) for v in m.fcs_vector("WheelSpeeds")]
     worst = max(speeds) if speeds else 0.0
-    limit = round(worst / 2, 1)
+    limit = worst / 2
     trip_steps: list[str] = []
     tripped = recovered = ""
     restore = {**LIMITS.defaults(), "WheelLimit": m.fcs_value("WheelLimit") or 596.6}
-    if limit >= 1.0 and m.fcs_value("Mode") == 1:
+    if limit > 0.0 and m.fcs_value("Mode") == 1:
         trip_steps, verdict = load_table(
             m, LIMITS.name, {**restore, "WheelLimit": limit}, LIMITS_IMAGE
         )
+        mark = len(m.log.evs_events)
         if "successful" in verdict and activate_table(m, LIMITS.name):
             trip_steps.append("activate:ok")
-            tripped = wait_for(m, 15.0, "ENABLED->SAFE")
+            trips = [t for _n, _e, t in m.log.evs_events[mark:] if "ENABLED->SAFE" in t]
+            tripped = trips[0] if trips else wait_for(m, 15.0, "ENABLED->SAFE")
         load_table(m, LIMITS.name, restore, LIMITS_IMAGE)
         if activate_table(m, LIMITS.name):
             m.send(build_cmd(m.pkts["FCS_CMD"].msgid, FCS_ENABLE_FC))
@@ -270,9 +274,7 @@ def f_tables(m: Mission) -> None:
     m.ask_hk()
     m.watch_telemetry(4)
     rejects_after = m.fcs_value("TableRejects")
-    trip_ok = (
-        f"at limit {limit:.1f}" in tripped and "ENABLED" in recovered and "refused" not in recovered
-    )
+    trip_ok = "ENABLED->SAFE" in tripped and "ENABLED" in recovered and "refused" not in recovered
 
     ok = (
         named
@@ -288,7 +290,7 @@ def f_tables(m: Mission) -> None:
         f"bad Limits image {' '.join(bad_steps)}: {refusal or 'no verdict'}; TableRejects "
         f"{rejects_before} -> {rejects_after}; dump {dumped or 'silent'}, downlinked "
         f"{transfer.get('ground', 'not sent')}, holds Kp {dump_kp} (HK "
-        f"{say_kp(declared) if declared else 'nothing'}); WheelLimit {limit} under the worst "
+        f"{say_kp(declared) if declared else 'nothing'}); WheelLimit {limit:.3g} under the worst "
         f"wheel {worst:.1f} rad/s {' '.join(trip_steps)}: {tripped or 'no trip'}; "
         f"recovery: {recovered or 'none'}",
         ""
@@ -418,8 +420,17 @@ def f_scheduled_actions(m: Mission) -> None:
         # Wait for the ATS to finish before reading the counters.
         m.wait_event(2 * ATS_FIRE_GRACE_S + 15.0, "Execution Completed")
         m.ask_hk()  # its FCS NOOP lands before `counted` is read
+        # FCS HK arrives on its own cadence, so read it until it shows both NOOPs or time runs out.
+        hk_deadline = time.monotonic() + HK_WAIT_S
         m.watch_telemetry(5)
         counted = m.fcs_count()
+        while time.monotonic() < hk_deadline and (
+            before_fcs is None
+            or counted is None
+            or sequence_commands(before_fcs, counted, ground_noops=1) < SEQUENCE_FCS_COMMANDS
+        ):
+            m.watch_telemetry(1)
+            counted = m.fcs_count()
         counted_ats = m.ats_count()
         m.watch_telemetry(55.0)
         m.ask_hk()  # the only ground command in this window

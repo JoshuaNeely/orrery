@@ -35,6 +35,8 @@ SPACECRAFT_ID = 0x42  # targets.cmake SPACECRAFT_ID, as elf2cfetbl writes it
 PROCESSOR_ID = 1
 DESCRIPTION_BYTES = 32
 TABLE_NAME_BYTES = 40
+#: The description cFE TBL writes into every DUMP file.
+DUMP_DESCRIPTION = "Table Dump Image"
 
 #: Wheel trip point as a fraction of the slowest wheel's rated speed.
 WHEEL_LIMIT_FRACTION = 0.95
@@ -263,6 +265,9 @@ def read_file(data: bytes) -> TableImage:
     name = data[76:head].split(b"\0", 1)[0].decode(errors="replace")
     spec = spec_for(name)
     body = data[head : head + nbytes]
+    # cFE leaves a dump's Offset field uninitialized; a dump always holds the whole table.
+    if description == DUMP_DESCRIPTION:
+        offset = 0
     if offset != 0 or nbytes != spec.size or len(body) != nbytes:
         raise TableError(
             f"{name}: a partial image ({nbytes} B at {offset}); need {spec.size} B at 0"

@@ -124,7 +124,7 @@ static void FCS_ApplyTable(uint8 Which, const void *Active, uint64 InForceFrame)
         FCS_AppData.HkTlm.Payload.LimitsCrc  = FCS_TblCrc("FCS." FCS_LIMITS_TBL_NAME);
         FCS_AppData.HkTlm.Payload.LimitsUpdates++;
         CFE_EVS_SendEvent(FCS_TBL_UPDATE_INF_EID, CFE_EVS_EventType_INFORMATION,
-                          "FCS.Limits in force from frame %llu: wheel %.1f rad/s, stall %u, age %u, "
+                          "FCS.Limits in force from frame %llu: wheel %g rad/s, stall %u, age %u, "
                           "burn %g N/%g s, CRC 0x%08X",
                           (unsigned long long)InForceFrame, FCS_AppData.Limits.WheelLimit,
                           (unsigned int)FCS_AppData.Limits.SensorStallBeats,

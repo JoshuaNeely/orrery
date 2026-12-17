@@ -11,6 +11,7 @@ import pytest
 from codegen.emit_tables import default_header, macro, vehicle_header
 from control.plan import plan_scenario
 from sim.fsw_tables import (
+    DUMP_DESCRIPTION,
     GAINS,
     LIMITS,
     TABLES,
@@ -87,6 +88,18 @@ def test_an_image_round_trips_and_names_its_table() -> None:
     assert struct.unpack_from(">3I", image, 0) == (0x63464531, 8, 64)
     decoded = read_file(image)
     assert (decoded.name, decoded.description, decoded.values) == ("FCS.Gains", "drill", values)
+
+
+def test_a_dump_reads_despite_the_offset_cfe_leaves_unset() -> None:
+    """A DUMP decodes despite stray bytes in Offset and the name tail; a load image does not."""
+    image = bytearray(build_image(GAINS.name, {"Kp": [11.0, 12.0, 13.0]}, description="x"))
+    image[64:72] = bytes.fromhex("ba969d680000759c")
+    image[115] = 0x75
+    with pytest.raises(TableError, match="partial image"):
+        read_file(bytes(image))
+    image[32:64] = DUMP_DESCRIPTION.encode().ljust(32, b"\0")
+    dumped = read_file(bytes(image))
+    assert (dumped.name, dumped.values) == ("FCS.Gains", {"Kp": [11.0, 12.0, 13.0]})
 
 
 def test_a_refused_value_is_named_unless_unchecked() -> None:
