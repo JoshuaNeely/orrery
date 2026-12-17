@@ -218,3 +218,19 @@ def test_the_cli_builds_table_files_for_a_ground_load(tmp_path: Path) -> None:
     wdt = (out / "lc_def_wdt.tbl").read_bytes()
     assert wdt[-4928:].find(struct.pack("<f", 200.0)) == fp.WDT_ENTRY.size * 0 + 16
     assert (out / "lc_def_adt.tbl").stat().st_size > 14784
+
+
+@pytest.mark.parametrize(
+    ("c_name", "xml_name"),
+    [
+        ("ORRERY_LC_SAMPLE_AP_TOPICID", "LC_SAMPLE_AP_TOPICID"),
+        ("ORRERY_SC_SEND_HK_TOPICID", "SC_SEND_HK_TOPICID"),
+    ],
+)
+def test_the_c_topics_fcs_sends_on_match_the_eds(c_name: str, xml_name: str) -> None:
+    """The LC sample and SC housekeeping topics fcs uses equal the EDS topic offsets."""
+    header = (INC / "orrery_topicids.h").read_text(encoding="utf-8")
+    xml = (MISSION_DEFS / "cfe-topicids.xml").read_text(encoding="utf-8")
+    c_value = re.search(rf"#define {c_name}\s+(\d+)", header)
+    xml_value = re.search(rf'name="{xml_name}"\s+value="[^"]*\+ (\d+)"', xml)
+    assert c_value and xml_value and c_value.group(1) == xml_value.group(1)

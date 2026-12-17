@@ -462,12 +462,23 @@ static void FCS_StepAck(const BskSensorFrame_Payload_t *Sensor)
  */
 
 #if ORRERY_FAULT_PROTECTION
-/** Publish this frame's FCS_MON_TLM, then ask LC to sample every actionpoint against it. */
+/**
+ * Publish this frame's FCS_MON_TLM, then ask LC to sample every actionpoint against it.
+ * The first frame also requests SC housekeeping, which starts SC's boot RTS (LC active).
+ */
 static void FCS_SendMonitor(const BskSensorFrame_Payload_t *Sensor)
 {
-    FcsMonTlm_t           Mon;
-    OrreryLcSampleApCmd_t Sample;
-    CFE_Status_t          Status;
+    FcsMonTlm_t             Mon;
+    OrreryLcSampleApCmd_t   Sample;
+    CFE_MSG_CommandHeader_t ScHk;
+    CFE_Status_t            Status;
+
+    if (FCS_AppData.SensorFramesReceived == 1)
+    {
+        memset(&ScHk, 0, sizeof(ScHk));
+        CFE_MSG_Init(CFE_MSG_PTR(ScHk), CFE_SB_ValueToMsgId(ORRERY_SC_SEND_HK_MID), sizeof(ScHk));
+        CFE_SB_TransmitMsg(CFE_MSG_PTR(ScHk), true);
+    }
 
     memset(&Mon, 0, sizeof(Mon));
     CFE_MSG_Init(CFE_MSG_PTR(Mon.TelemetryHeader), CFE_SB_ValueToMsgId(FCS_MON_TLM_MID), sizeof(Mon));

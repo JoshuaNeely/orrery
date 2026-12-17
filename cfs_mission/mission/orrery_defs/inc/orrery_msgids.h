@@ -100,6 +100,9 @@
 /** \brief SC wakeup (bsk_link -> sc, one per sensor frame) */
 #define ORRERY_SC_WAKEUP_MID (SAMPLE_CPU1_CMD_MID_BASE + ORRERY_SC_WAKEUP_TOPICID)
 
+/** \brief SC housekeeping request (fcs -> sc, first frame of a fault-protection vehicle) */
+#define ORRERY_SC_SEND_HK_MID (SAMPLE_CPU1_CMD_MID_BASE + ORRERY_SC_SEND_HK_TOPICID)
+
 /** \brief FCS fault-protection monitor (fcs -> lc, one per sensor frame) */
 #define FCS_MON_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_FCS_MON_TLM_TOPICID)
 
