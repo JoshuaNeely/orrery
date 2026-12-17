@@ -178,6 +178,21 @@ def test_events_validate_and_a_misnamed_target_is_located(client: TestClient) ->
     assert errors and errors[0]["path"][:2] == ["events", 0], errors
 
 
+def test_an_uplink_event_naming_a_missing_field_is_an_error_at_its_event(
+    client: TestClient,
+) -> None:
+    """The problems panel shows an uplink whose payload field the mission EDS lacks."""
+    text = client.get("/api/scenarios/examples/pair_cam").json()["text"]
+    bad = (
+        text + '\n[[events]]\nat = 5.0\n\n[events.action]\nkind = "uplink"\nvehicle = "chief"\n'
+        'packet = "FCS_SET_CONTROL_MODE"\n\n[events.action.args]\nOwner = 1\n'
+    )
+    report = client.post("/api/validate", json={"text": bad, "stem": "pair_cam"}).json()
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert errors and "no payload field 'Owner'" in errors[0]["message"], errors
+    assert errors[0]["path"][:2] == ["events", 0], errors[0]
+
+
 def test_objectives_validate_and_a_bad_reference_is_located(client: TestClient) -> None:
     """``[[objectives]]`` passes the editor's check; one naming a missing event is an error."""
     text = client.get("/api/scenarios/examples/pair_cam").json()["text"]

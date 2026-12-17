@@ -9,17 +9,15 @@ carried out by control, which owns the flight computers.
 
 from __future__ import annotations
 
-import dataclasses
 import math
-import re
 import socket
-import struct
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from sim import ground_commands
 from sim.faults import (
     Catalogue,
     check_clear,
@@ -36,7 +34,6 @@ from sim.run_control import Refused, RunControl
 from sim.scenario_events import ScenarioEvent, Timeline, check
 
 if TYPE_CHECKING:
-    from codegen.eds_model import Packet
     from sim.forge_scenario.body import ForgeBody
     from sim.lockstep import LockstepDriver
 
@@ -81,81 +78,6 @@ def _command(msgid: int, fc: int, payload: bytes = b"") -> bytes:
     return build_cmd(msgid, fc, payload)
 
 
-def _packets() -> dict[str, Packet]:
-    """Return every mission command and telemetry packet by name."""
-    from codegen.eds2cosmos import build_eds
-    from sim.ground_probe import CFS, MISSION_DEFS
-
-    return {p.name: p for p in build_eds(CFS, MISSION_DEFS).packets()}
-
-
-def dispatched(packet: Packet, fc: int) -> Packet:
-    """The packet with the payload its function code dispatches, e.g. CF_CMD fc 3."""
-    names = {code: name for name, code in packet.function_codes.items()}
-    leaves = packet.subtype_payloads.get(names.get(fc, ""), [])
-    return dataclasses.replace(packet, items=[*packet.items, *leaves]) if leaves else packet
-
-
-def payload_bytes(packet: Packet, args: dict[str, Any]) -> bytes:
-    """Pack a command's payload from named fields; a list fills an array, unnamed fields are 0.
-
-    Raises:
-        Refused: A name the payload lacks, a state name the field lacks, or a value that
-            does not fit.
-    """
-    from codegen.eds_model import Leaf
-
-    out = bytearray()
-    used: set[str] = set()
-    for item in packet.items:
-        if ".Payload." not in item.name:
-            continue
-        field = item.name.split(".Payload.", 1)[1]
-        base, index = field, None
-        array = re.match(r"^(.*)_(\d+)$", field)
-        if array is not None and field not in args:
-            base, index = array.group(1), int(array.group(2))
-        value: Any = 0
-        if field in args:
-            value, used = args[field], used | {field}
-        elif index is not None and isinstance(args.get(base), list):
-            values = args[base]
-            used |= {base}
-            value = values[index] if index < len(values) else 0
-        width = item.bits // 8
-        if not isinstance(item, Leaf):
-            out += bytes(width)
-            continue
-        if item.cbase == "string":
-            text = value.encode() if isinstance(value, str) else b""
-            if len(text) >= width:
-                raise Refused(f"{packet.name} {field} holds {width - 1} characters, not {value!r}")
-            out += text.ljust(width, b"\0")
-            continue
-        if isinstance(value, str):
-            states = {name: number for number, name in item.states.items()}
-            if value not in states:
-                raise Refused(
-                    f"{packet.name} {field} has no state {value!r}; states: {sorted(states)}"
-                )
-            value = states[value]
-        order = ">" if item.big_endian else "<"
-        try:
-            if item.cbase == "float":
-                out += struct.pack(order + {4: "f", 8: "d"}[width], float(value))
-            else:
-                out += int(value).to_bytes(
-                    width, "big" if item.big_endian else "little", signed=item.cbase == "int"
-                )
-        except (OverflowError, ValueError, KeyError) as exc:
-            raise Refused(f"{packet.name} {field} = {value!r} does not fit: {exc}") from exc
-    unknown = sorted(set(args) - used)
-    if unknown:
-        fields = [i.name.split(".Payload.", 1)[1] for i in packet.items if ".Payload." in i.name]
-        raise Refused(f"{packet.name} has no payload field {unknown[0]!r}; fields: {fields}")
-    return bytes(out)
-
-
 class Instructor:
     """Applies instructor commands to a world's spacecraft and runs its scenario timeline."""
 
@@ -187,7 +109,6 @@ class Instructor:
         self.timeline = Timeline(events)
         self.uplinks = uplinks or {}
         self.sessions: dict[str, GroundSession] = {}
-        self._packets: dict[str, Packet] | None = None
         self._watch_next = 0.0
 
     def attach(self, control: RunControl) -> None:
@@ -268,8 +189,10 @@ class Instructor:
 
     def _uplink(self, command: dict[str, Any]) -> dict[str, Any]:
         cmd = self._checked(check_uplink, command)
-        packet = self._packet(cmd["packet"])
-        payload = payload_bytes(dispatched(packet, cmd["fc"]), cmd.get("args", {}))
+        try:
+            packet, payload = ground_commands.encode(cmd["packet"], cmd["fc"], cmd.get("args", {}))
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
         return self._send(cmd["vehicle"], packet.msgid, cmd["fc"], payload)
 
     def _pointing(self, command: dict[str, Any]) -> dict[str, Any]:
@@ -282,16 +205,9 @@ class Instructor:
             values = mode.pack(cmd.get("params", {}), [b.name for b in self.bodies])
         except PointingError as exc:
             raise Refused(f"{body.name}: {exc}") from exc
-        packet = self._packet("FCS_SET_POINTING")
+        packet = ground_commands.packets()["FCS_SET_POINTING"]
         sent = self._send(body.name, packet.msgid, 0, set_pointing_payload(mode.id, values))
         return {**sent, "mode_id": mode.id, "values": values}
-
-    def _packet(self, name: str) -> Packet:
-        if self._packets is None:
-            self._packets = _packets()
-        if name not in self._packets:
-            raise Refused(f"the mission EDS has no command packet {name!r}")
-        return self._packets[name]
 
     def _send(self, vehicle: str, msgid: int, fc: int, payload: bytes) -> dict[str, Any]:
         """Uplink one command through ``vehicle``'s ground station, which numbers it."""

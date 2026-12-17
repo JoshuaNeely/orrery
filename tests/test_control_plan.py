@@ -79,3 +79,33 @@ def test_a_lesson_plans_and_an_event_naming_a_missing_part_is_refused(tmp_path: 
     )
     with pytest.raises(PlanError, match="event 1: chief has no component 'rw4'; it has rw1"):
         plan_scenario(path)
+
+
+@pytest.mark.parametrize(
+    ("action", "why"),
+    [
+        ('packet = "FCS_NO_SUCH_CMD"\n', "no command packet 'FCS_NO_SUCH_CMD'"),
+        ('packet = "DS_CMD"\nfc = 99\n', "DS_CMD has no function code 99"),
+        ('packet = "PAYLOAD_COLLECT"\n\n[events.action.args]\nTargt = 1\n', "no payload field"),
+    ],
+)
+def test_an_uplink_event_misnaming_its_command_is_refused_at_plan_time(
+    tmp_path: Path, action: str, why: str
+) -> None:
+    """A packet, function code or field the mission EDS lacks stops the plan, not the run."""
+    path = tmp_path / "bad_uplink.toml"
+    path.write_text(
+        (SCENARIOS / "chief.toml").read_text(encoding="utf-8")
+        + '\n[[events]]\nat = 5.0\n\n[events.action]\nkind = "uplink"\nvehicle = "chief"\n'
+        + action,
+        encoding="utf-8",
+    )
+    with pytest.raises(PlanError, match=f"event 1: .*{why}"):
+        plan_scenario(path)
+
+
+def test_the_ds_close_all_command_is_in_the_dictionary() -> None:
+    """DS CloseAllCmd (function code 18) is a DS_CMD code despite its place in the upstream EDS."""
+    from sim.ground_commands import packets
+
+    assert packets()["DS_CMD"].function_codes["CloseAllCmd"] == 18

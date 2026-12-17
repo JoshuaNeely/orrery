@@ -13,13 +13,13 @@ from sim import forge_scenario as fz
 from sim.eds_link import PayloadCommand
 from sim.faults import catalogue, check_fault
 from sim.forge_scenario.payload import COLLECT, FREE, STOP
-from sim.instructor import _packets, dispatched, payload_bytes
+from sim.ground_commands import dispatched, payload_bytes
+from sim.ground_commands import packets as command_packets
 from sim.parts import equipment_bit
 from sim.payload import PayloadError, mode_ids
 from sim.payload import sections as payload_sections
 from sim.recorder import Recorder, RecorderError, filters
 from sim.recorder import sections as recorder_sections
-from sim.run_control import Refused
 
 REPO = Path(__file__).resolve().parents[1]
 LESSON = REPO / "sim" / "scenarios" / "lesson_payload_ops.toml"
@@ -135,7 +135,7 @@ def test_hk_copies_only_from_apps_the_vehicle_runs() -> None:
 
 def test_an_uplink_of_a_dispatched_command_packs_that_codes_payload() -> None:
     """CF_CMD fc 3 packs PlaybackDirCmd: class, keep, channel, priority, entity, two paths."""
-    packet = dispatched(_packets()["CF_CMD"], 3)
+    packet = dispatched(command_packets()["CF_CMD"], 3)
     args = {
         "cfdp_class": 1,
         "keep": 0,
@@ -153,8 +153,8 @@ def test_an_uplink_of_a_dispatched_command_packs_that_codes_payload() -> None:
 
 def test_text_longer_than_its_field_is_refused() -> None:
     """A path that leaves no room for its terminating NUL does not fit."""
-    packet = dispatched(_packets()["CF_CMD"], 3)
-    with pytest.raises(Refused, match="holds 63 characters"):
+    packet = dispatched(command_packets()["CF_CMD"], 3)
+    with pytest.raises(ValueError, match="holds 63 characters"):
         payload_bytes(packet, {"src_filename": "/" + "x" * 63})
 
 

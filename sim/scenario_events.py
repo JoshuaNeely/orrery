@@ -25,6 +25,7 @@ from bskforge.loader import (
 from bskforge.schema import ScenarioConfig
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
+from sim import ground_commands
 from sim.faults import Catalogue, check_command
 
 #: The scenario section this module owns.
@@ -251,7 +252,10 @@ def parse(raw: list[Any]) -> list[ScenarioEvent]:
 
 
 def check(events: list[ScenarioEvent], found: Catalogue) -> list[tuple[int, str]]:
-    """Return (index, message) for every event whose target this scenario lacks."""
+    """Return (index, message) for every event whose target this scenario lacks.
+
+    An uplink must name a command packet, function code and payload fields of the mission EDS.
+    """
     problems: list[tuple[int, str]] = []
     seen: set[str] = set()
     for index, event in enumerate(events):
@@ -268,9 +272,15 @@ def check(events: list[ScenarioEvent], found: Catalogue) -> list[tuple[int, str]
                 )
             )
         try:
-            check_command(event.command(), found)
+            command = check_command(event.command(), found)
         except ValueError as exc:
             problems.append((index, str(exc)))
+            continue
+        if command["kind"] == "uplink" and ground_commands.available():
+            try:
+                ground_commands.encode(command["packet"], command["fc"], command.get("args", {}))
+            except ValueError as exc:
+                problems.append((index, str(exc)))
     return problems
 
 

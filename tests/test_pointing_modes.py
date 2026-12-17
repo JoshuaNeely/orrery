@@ -18,7 +18,8 @@ import pytest
 from codegen import emit_tables
 from sim import forge_scenario as fz
 from sim.eds_link import PointingCommand, _lib, available, entry
-from sim.instructor import _packets, payload_bytes
+from sim.ground_commands import packets as command_packets
+from sim.ground_commands import payload_bytes
 from sim.pointing_modes import (
     SET_POINTING_LAYOUT,
     PointingError,
@@ -28,7 +29,6 @@ from sim.pointing_modes import (
     default_mode_id,
     set_pointing_payload,
 )
-from sim.run_control import Refused
 from sim.scenario_events import load_config
 
 REPO = Path(__file__).resolve().parents[1]
@@ -96,7 +96,7 @@ def test_unknown_modes_and_counts_are_refused() -> None:
 
 def test_the_set_pointing_payload_matches_the_cosmos_layout() -> None:
     """The packer, the generic uplink packer and the EDS packet agree byte for byte."""
-    packet = _packets()["FCS_SET_POINTING"]
+    packet = command_packets()["FCS_SET_POINTING"]
     payload = set_pointing_payload(2, HOLD)
     assert len(payload) == SET_POINTING_LAYOUT.size == packet.total_bytes() - 8 == 56
     assert payload == struct.pack("<BB6x6d", 2, 3, *HOLD, 0.0, 0.0, 0.0)
@@ -106,13 +106,13 @@ def test_the_set_pointing_payload_matches_the_cosmos_layout() -> None:
 
 def test_the_generic_uplink_packer_takes_state_names_and_refuses_unknown_fields() -> None:
     """``args`` fields are EDS names; enumerated fields take their state names."""
-    packet = _packets()["FCS_SET_CONTROL_MODE"]
+    packet = command_packets()["FCS_SET_CONTROL_MODE"]
     assert payload_bytes(packet, {"ControlMode": "POINTING", "Mode": "DISABLE"}) == struct.pack(
         "<BB6xQ", 1, 2, 0
     )
-    with pytest.raises(Refused, match="no payload field 'Owner'"):
+    with pytest.raises(ValueError, match="no payload field 'Owner'"):
         payload_bytes(packet, {"Owner": 1})
-    with pytest.raises(Refused, match="Mode has no state 'GROUND'"):
+    with pytest.raises(ValueError, match="Mode has no state 'GROUND'"):
         payload_bytes(packet, {"Mode": "GROUND"})
 
 
