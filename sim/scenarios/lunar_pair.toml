@@ -19,8 +19,6 @@
 # - Optics: chief's 2.0 m bus through 0.01 rad on 512 px is about
 #   2.0 / range / 0.01 * 512 px wide (37 px at 2.8 km, 18 px at 5.6 km). Image
 #   brightness depends on which face is lit, not on range.
-# - No planet limb is in view, so horizonOpNav logs "singular 3x3 matrix
-#   inverse" each frame; it does not affect the run.
 # - The equatorial ground station is in view for only part of the pass.
 
 [simulation]

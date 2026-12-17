@@ -10,9 +10,13 @@ from typing import Any
 
 import numpy as np
 import pytest
+from Basilisk.architecture import messaging
+from Basilisk.fswAlgorithms import horizonOpNav
+from Basilisk.utilities import SimulationBaseClass, macros
 from bskforge import load_scenario
 
 import sim.forge_scenario as fz
+from sim.forge_scenario.camera import OPNAV_NOISE_SF
 
 REPO = Path(__file__).resolve().parents[1]
 CAMERA_SCENARIO = REPO / "sim" / "scenarios" / "camera_ops.toml"
@@ -57,9 +61,45 @@ def test_the_camera_world_builds_its_estimators() -> None:
         "Earth's celestial index is what the scene's limb findings carry;"
         " another index silently navigates by a different body's radius"
     )
+    assert horizon.noiseSF == OPNAV_NOISE_SF > 0, f"pixel noise scale {horizon.noiseSF}"
     assert recorder is not None, "the knowledge output was never recorded"
     assert image_recorder is not None, "the captured monitor was never wired"
     assert body.sim_time_s == 0.0  # built, never run
+
+
+def test_a_limb_fit_with_the_configured_noise_has_a_finite_covariance() -> None:
+    """A limb fit at OPNAV_NOISE_SF publishes a nonzero covariance for a clean limb arc."""
+    sim = SimulationBaseClass.SimBaseClass()
+    sim.CreateNewProcess("p").addTask(sim.CreateNewTask("t", macros.sec2nano(1)))
+    horizon = horizonOpNav.horizonOpNav()
+    horizon.noiseSF = OPNAV_NOISE_SF
+    horizon.planetTarget = fz.OPNAV_PLANET_TARGET
+    sim.AddModelToTask("t", horizon)
+    camera = messaging.CameraConfigMsgPayload()
+    camera.fieldOfView = 0.5
+    camera.resolution = [512, 512]
+    limb = messaging.OpNavLimbMsgPayload()
+    limb.valid = 1
+    limb.numLimbPoints = 200
+    angles = np.linspace(0.0, np.pi, 200, endpoint=False)
+    arc = np.column_stack([256 + 100 * np.cos(angles), 256 + 100 * np.sin(angles)])
+    limb.limbPoints = arc.reshape(-1).tolist()
+    inputs = (
+        messaging.CameraConfigMsg().write(camera),
+        messaging.OpNavLimbMsg().write(limb),
+        messaging.NavAttMsg().write(messaging.NavAttMsgPayload()),
+    )
+    horizon.cameraConfigInMsg.subscribeTo(inputs[0])
+    horizon.limbInMsg.subscribeTo(inputs[1])
+    horizon.attInMsg.subscribeTo(inputs[2])
+    recorder = horizon.opNavOutMsg.recorder()
+    sim.AddModelToTask("t", recorder)
+    sim.InitializeSimulation()
+    sim.ConfigureStopTime(0)
+    sim.ExecuteSimulation()
+    covariance = np.asarray(recorder.covar_C[-1]).reshape(3, 3)
+    assert np.all(np.isfinite(covariance)), f"covariance {covariance}"
+    assert np.all(np.diag(covariance) > 0), f"covariance diagonal {np.diag(covariance)}"
 
 
 def test_the_estimator_is_told_where_the_vehicle_is_pointing() -> None:

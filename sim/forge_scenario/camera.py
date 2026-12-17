@@ -21,6 +21,9 @@ from sim.forge_scenario.common import ForgeError, VehicleBase
 
 # The celestial id this Basilisk's message stream assigns Earth (CAM).
 OPNAV_PLANET_TARGET = 2
+# horizonOpNav pixel-noise scale; its default 0 gives every limb point infinite weight, so
+# the covariance inverse fails on every fit.
+OPNAV_NOISE_SF = 1.0
 
 
 class CameraMixin(VehicleBase):
@@ -122,6 +125,7 @@ class CameraMixin(VehicleBase):
             horizon.cameraConfigInMsg.subscribeTo(cam_module.cameraConfigOutMsg)
             horizon.attInMsg.subscribeTo(att_msg)
             horizon.planetTarget = OPNAV_PLANET_TARGET
+            horizon.noiseSF = OPNAV_NOISE_SF
             task = f"{self.name}OpNavTask{suffix}"
             process = ctx.ensure_process(DYN_PROCESS, priority=3)
             process.addTask(ctx.sim.CreateNewTask(task, macros.sec2nano(cam.render_rate)))
