@@ -37,6 +37,7 @@ Optional ground station:
 ```bash
 scripts/cosmos_stack.sh    # fetch COSMOS at the cosmos.lock pin, start it, load the
                            # orrery plugin; then open http://localhost:2900
+docker compose -f compose.yml -f compose.cosmos.yml up -d   # let runs install their targets
 ```
 
 ## How a launch works

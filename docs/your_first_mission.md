@@ -40,7 +40,8 @@ uv run python -m control down                          # stop; the world logs it
 ```
 
 To watch from a ground station, run `scripts/cosmos_stack.sh`. COSMOS starts
-at http://localhost:2900 with targets `SAT_CHIEF` and `SAT_DEPUTY`.
+at http://localhost:2900 with targets `SAT_CHIEF` and `SAT_DEPUTY`; each run then
+installs the targets of the scenario it flies.
 
 ## Copy the nearest example
 
@@ -144,8 +145,8 @@ The launch output shows each step:
 - `gs_tcp downlink :5050`: the ground link is open.
 
 Use `python -m control status` while it flies and `python -m control down` when done.
-`scripts/regen_defs.sh sim/scenarios/my_first_spacecraft.toml` writes the
-COSMOS definitions for `SAT_WREN` and its equipment screen.
+With COSMOS up, the run installs `SAT_WREN` and `TRUTH_WREN` with wren's screens,
+limits and procedures (`cosmos: COSMOS ready` in the run log).
 
 ## The file, block by block
 

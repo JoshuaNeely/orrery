@@ -156,8 +156,8 @@ Services find each other by name (`world`, `link`, `render`, `fsw-0`, …). The 
 each spacecraft's simulation link; a slot's core connects to `tcp://world:<port>`.
 
 The `link` service publishes every slot's ground ports (downlink 5050+2n, uplink
-5051+2n, CFDP 5060 for slot 0 and 5300+n for the rest) to the host, so COSMOS connects
-as it always has. Each emulator dials its spacecraft's `gs_tcp` on the radio ports
+5051+2n, CFDP 5060 for slot 0 and 5300+n for the rest) to the host, where COSMOS's
+`SAT_<NAME>_INT` and `CFDP_<NAME>_INT` interfaces dial them. Each emulator dials its spacecraft's `gs_tcp` on the radio ports
 (5400+2n, 5401+2n) and `cf_tcp` on 5500+n of the flight computer that hosts the slot,
 which publishes no ports. It reads the world's access result
 from the truth channel (`tcp://world:5590+20n`) once per tick and publishes its own
@@ -270,13 +270,12 @@ first count. On a vehicle with fault protection, LC housekeeping gains an
 `[actionpoint]` table; no timer requests LC housekeeping, so send `LC_SEND_HK`
 to refresh it.
 
-`scripts/regen_defs.sh [scenario ...]` writes the colours into the STATE lines
-of `<target>_tlm_def.txt` and the bounds into `<target>_tlm_limits.txt` beside it,
-one per vehicle; the last scenario naming a vehicle wins. To change a limit, edit
-the registry row (or the scenario), run `scripts/regen_defs.sh`, bump
-`GEM_VERSION` in `scripts/cosmos_stack.sh` and reload the plugin.
+`codegen/emit_plugin.py` writes the colours into the STATE lines of
+`<target>_tlm_def.txt` and the bounds into `<target>_tlm_limits.txt` beside it, one
+per vehicle, from the scenario being flown. To change a limit, edit the registry row
+(or the scenario) and fly: the run installs the changed plugin.
 
-The same run writes each vehicle's Script Runner procedures into
+The same generation writes each vehicle's Script Runner procedures into
 `targets/<target>/procedures/` from the templates in `codegen/procedures/`:
 `safe_mode_entry`, `safe_mode_recovery`, `wheel_check`, `contact_pass` (run at
 AOS: resyncs the ground command count, proves a NOOP, lists out-of-limits items)
@@ -288,6 +287,36 @@ sends `SafeCmd`; `safe_mode_recovery` ends SAFE and re-arms every fired
 actionpoint whose condition has cleared. `lc_control` shows, enables or disables
 actionpoints (`LC_ACTION`, `LC_RULE`) or resets LC's counters. `python -m sim.run_procedure SAT_CHIEF contact_pass` runs one without
 the browser.
+
+### COSMOS follows the scenario
+
+COSMOS serves the targets of the scenario that flies. While the firmware builds, `control`
+generates that scenario's plugin (`sim/cosmos_ground.py`, `codegen/emit_plugin.py`):
+`SAT_<NAME>` and `TRUTH_<NAME>` per spacecraft, named after the vehicle, with its limits,
+procedures and screens, and one `CFDP_<NAME>` engine, target and interface per spacecraft
+in OpenC3's CFDP plugin, each dialling the vehicle's CFDP ground port on `link`. The gem
+version ends in a digest of the generated files: if COSMOS already serves that gem, the
+step only lists plugins; otherwise it replaces the orrery and CFDP plugins, about 50 s for
+both on a two-spacecraft scenario and 66 s for twenty spacecraft, whose 60 targets and 20
+engines add about 2 GB to COSMOS's operator. Replacing a plugin empties its targets'
+current values. When the plugin is reused, every item of the run's targets still out of
+limits from an earlier flight has its limits disabled and enabled again, which clears its
+state until its packet next arrives; the values themselves stay until then and COSMOS
+shows them as stale. The run record's `cosmos` field (`state` `ready`, `failed`, `absent`
+or `off`) and the `cosmos` log lines report the result. COSMOS is never required: when it
+does not answer the run flies without it, and boot waits for it at most 300 s. `control`
+finds COSMOS at `OPENC3_URL`; `compose.cosmos.yml` points it at the COSMOS that
+`scripts/cosmos_stack.sh` starts, whose gateway listens on the host's loopback only.
+
+Generated plugins, rather than one target per slot with limits pushed through the API,
+because a trainee reads `SAT_SPARROW`, not `SLOT_3`, in every tool, and because
+procedures, screens and table layouts differ per vehicle; a slot-generic plugin would
+still need per-run procedures. Installing at plan time keeps the deployment fixed: COSMOS
+is reached over its HTTP API like any ground client and no container changes.
+`cosmos_plugin/` holds the plugin for `pair_ops`, which `scripts/cosmos_stack.sh` installs
+and `scripts/regen_defs.sh` rewrites from the EDS; the CFDP plugin gem is OpenC3's
+(`ORRERY_CFDP_GEM`, default `cosmos_plugin/openc3-cosmos-cfdp-0.1.0.gem`), and without it
+COSMOS has no CFDP route.
 
 ## Kubernetes
 
