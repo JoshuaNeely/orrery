@@ -624,8 +624,10 @@ class LinkEmulator:
             self._listen_down.fileno(): ("accept-down", 0),
             self._listen_up.fileno(): ("accept-up", 0),
         }
-        for fd in self.ground_up:
-            sockets[fd] = ("ground-up", fd)
+        # Ground bytes wait in their sockets until the radio connects, so none is lost to boot.
+        if self.radio_up is not None:
+            for fd in self.ground_up:
+                sockets[fd] = ("ground-up", fd)
         for fd in self.ground_down:
             sockets[fd] = ("ground-down", fd)
         if self.radio_down is not None:
@@ -635,8 +637,6 @@ class LinkEmulator:
             sockets[self.radio_cfdp.sock.fileno()] = ("radio-cfdp", 0)
             if self.ground_cfdp is not None and len(self.radio_cfdp.out) < CFDP_RADIO_BACKLOG:
                 sockets[self.ground_cfdp.sock.fileno()] = ("ground-cfdp", 0)
-        elif self.ground_cfdp is not None:
-            sockets[self.ground_cfdp.sock.fileno()] = ("ground-cfdp", 0)
         for fd in sockets:
             poller.register(fd, zmq.POLLIN)
         ready = dict(poller.poll(timeout_ms))

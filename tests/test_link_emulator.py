@@ -310,3 +310,44 @@ def test_cfdp_follows_each_direction_of_the_link(bench: _Bench) -> None:
     bench.tick(0)
     assert bench.cfdp_up(ack) == ack, "a dropped PDU came back after reacquisition"
     assert bench.emulator.counts == (2, 2, 2, 2)
+
+
+def test_ground_commands_wait_for_the_radio(tmp_path: Path, free_ports: FreePorts) -> None:
+    """A command sent before gs_tcp is reachable is delivered once the radio connects."""
+    down, up, truth, state, radio_down, radio_up, cfdp, radio_cfdp = free_ports(8)
+    block = dataclasses.replace(
+        ports(0),
+        downlink=down,
+        uplink=up,
+        truth=truth,
+        link_state=state,
+        radio_downlink=radio_down,
+        radio_uplink=radio_up,
+        cfdp=cfdp,
+        radio_cfdp=radio_cfdp,
+    )
+    emulator = LinkEmulator("chief", block, "127.0.0.1", "127.0.0.1", None, "127.0.0.1")
+    thread = threading.Thread(target=emulator.run, daemon=True)
+    thread.start()
+    command = gcc_link.stamp(1) + build_cmd(0x1882, 0)
+    ground = socket.create_connection(("127.0.0.1", up), timeout=5)
+    ground.sendall(command)
+    time.sleep(0.3)
+    gs_down = socket.create_server(("127.0.0.1", radio_down))
+    gs_up = socket.create_server(("127.0.0.1", radio_up))
+    gs_up.settimeout(5)
+    gs_down.settimeout(5)
+    try:
+        tlm, _ = gs_down.accept()
+        radio, _ = gs_up.accept()
+        radio.settimeout(2)
+        assert _read(radio) == command, "the command sent before the radio connected was lost"
+        assert emulator.counts[:2] == (1, 0)
+        radio.close()
+        tlm.close()
+    finally:
+        emulator.request_stop()
+        thread.join(timeout=5)
+        ground.close()
+        gs_down.close()
+        gs_up.close()
