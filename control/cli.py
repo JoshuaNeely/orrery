@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
@@ -21,6 +22,8 @@ LINK_MODES = ("enforce", "force-link", "outage", "uplink-loss", "downlink-loss")
 REPO = Path(__file__).resolve().parents[1]
 SCENARIOS = REPO / "sim" / "scenarios"
 TERMINAL = {"succeeded", "failed", "stopped", "interrupted"}
+#: Wait before reopening a run's event stream that closed early.
+REOPEN_S = 0.5
 
 
 class CliError(Exception):
@@ -63,17 +66,26 @@ class Client:
         return json.loads(raw) if raw else None
 
     def events(self, run_id: str) -> Iterator[tuple[str, dict[str, Any]]]:
-        """Yield a run's events, replayed from its start, until it ends."""
-        with self._open("GET", f"/api/runs/{run_id}/events", None, None) as response:
-            kind = "message"
-            for raw in response:
-                line = raw.decode("utf-8").rstrip("\r\n")
-                if line.startswith("event: "):
-                    kind = line[7:]
-                elif line.startswith("data: "):
-                    yield kind, json.loads(line[6:])
-                    if kind == "end":
-                        return
+        """Yield a run's events from its start until the run ends.
+
+        A stream that closes while the run is still going is reopened after the last event.
+        """
+        last = 0
+        while True:
+            path = f"/api/runs/{run_id}/events?since={last}"
+            with self._open("GET", path, None, None) as response:
+                kind = "message"
+                for raw in response:
+                    line = raw.decode("utf-8").rstrip("\r\n")
+                    if line.startswith("id: ") and line[4:].isdigit():
+                        last = int(line[4:])
+                    elif line.startswith("event: "):
+                        kind = line[7:]
+                    elif line.startswith("data: ") and kind != "end":
+                        yield kind, json.loads(line[6:])
+            if self.call("GET", f"/api/runs/{run_id}")["status"] in TERMINAL:
+                return
+            time.sleep(REOPEN_S)
 
 
 def scenario_file(name: str) -> Path:

@@ -7,6 +7,7 @@ given. Routes live under ``/api`` so the console can forward them unchanged.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 import tempfile
@@ -86,22 +87,37 @@ def _equipment(options: EquipmentOptions | None) -> dict[str, Any]:
     return options.model_dump(exclude_defaults=True) if options else {}
 
 
-async def _sse(channel: Channel, since: int, request: Request) -> AsyncIterator[str]:
+async def _sse(
+    channel: Channel, since: int, request: Request, keep_alive_s: float = 15.0
+) -> AsyncIterator[str]:
     stream = channel.subscribe(since)
     yield "retry: 2000\n\n"
-    while True:
-        try:
-            event = await asyncio.wait_for(anext(stream), timeout=15)
-        except TimeoutError:
-            if await request.is_disconnected():
+    # The pending read outlives each keep-alive: cancelling it would close the subscription.
+    pending: asyncio.Future[Any] | None = None
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.ensure_future(anext(stream))
+            done, _ = await asyncio.wait({pending}, timeout=keep_alive_s)
+            if not done:
+                if await request.is_disconnected():
+                    return
+                yield ": keep-alive\n\n"
+                continue
+            try:
+                event = pending.result()
+            except StopAsyncIteration:
+                yield "event: end\ndata: {}\n\n"
                 return
-            yield ": keep-alive\n\n"
-            continue
-        except StopAsyncIteration:
-            yield "event: end\ndata: {}\n\n"
-            return
-        payload = json.dumps(event.data, separators=(",", ":"))
-        yield f"id: {event.seq}\nevent: {event.kind}\ndata: {payload}\n\n"
+            pending = None
+            payload = json.dumps(event.data, separators=(",", ":"))
+            yield f"id: {event.seq}\nevent: {event.kind}\ndata: {payload}\n\n"
+    finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+                await pending
+        await stream.aclose()
 
 
 def _track_routes(

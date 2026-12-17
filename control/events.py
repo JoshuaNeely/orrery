@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any
 
@@ -49,7 +49,7 @@ class Channel:
             queue.put_nowait(None)
         self._subscribers.clear()
 
-    async def subscribe(self, since: int = 0) -> AsyncIterator[Event]:
+    async def subscribe(self, since: int = 0) -> AsyncGenerator[Event]:
         """Yield buffered events after ``since``, then live ones until the channel closes."""
         queue: asyncio.Queue[Event | None] = asyncio.Queue()
         backlog = [e for e in self._buffer if e.seq > since]

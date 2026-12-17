@@ -464,3 +464,31 @@ def test_a_flight_serves_its_stored_grade_and_regrades_to_the_same(tmp_path: Pat
     listed = client.get("/api/flights").json()["flights"][0]["flight"]
     assert listed["run_status"] == "ok"
     assert listed["grade"] == {"met": 1, "total": 1, "score": 100.0, "passed": True}
+
+
+class _Connected:
+    """A request whose client never disconnects."""
+
+    async def is_disconnected(self) -> bool:
+        return False
+
+
+def test_a_quiet_spell_keeps_the_event_stream_open() -> None:
+    """Events published after a keep-alive still reach the subscriber, then the end."""
+    from control.api import _sse
+    from control.events import Channel
+
+    async def follow() -> list[str]:
+        channel = Channel()
+        stream = _sse(channel, 0, cast(Any, _Connected()), keep_alive_s=0.05)
+        out = [await anext(stream)]
+        out.append(await anext(stream))
+        channel.publish("log", {"line": "after the quiet spell"})
+        channel.close()
+        out += [chunk async for chunk in stream]
+        return out
+
+    chunks = asyncio.run(follow())
+    assert chunks[1] == ": keep-alive\n\n", chunks
+    assert any("after the quiet spell" in c for c in chunks), chunks
+    assert chunks[-1].startswith("event: end"), chunks
