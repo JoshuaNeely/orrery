@@ -215,11 +215,11 @@ class Instructor:
             raise Refused(str(exc)) from exc
 
     def _kill_app(self, index: int, app: str) -> None:
-        """Ask the spacecraft's bsk_link to delete ``app``."""
+        """Ask the spacecraft's bsk_link to delete ``app``; cFE names it in capitals."""
         sockets = self.driver.channels[index].sockets
         if not sockets:
             raise Refused(f"{self.bodies[index].name} has no flight software link in this world")
-        name = app.encode("ascii")[:SIM_FAULT_NAME_BYTES].ljust(SIM_FAULT_NAME_BYTES, b"\0")
+        name = app.upper().encode("ascii")[:SIM_FAULT_NAME_BYTES].ljust(SIM_FAULT_NAME_BYTES, b"\0")
         sockets["sensor"].send_multipart([TOPIC_SIM_FAULT, name])
 
     # ---- every tick ------------------------------------------------------------------

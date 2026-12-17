@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -43,6 +45,18 @@ _CHIEF_DOC: dict[str, Any] = {
         }
     ]
 }
+
+
+def test_the_instructor_imports_first_in_a_fresh_interpreter() -> None:
+    """A ground script can import sim.instructor before sim.forge_scenario."""
+    done = subprocess.run(
+        [sys.executable, "-c", "import sim.instructor"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=Path(__file__).resolve().parent.parent,
+    )
+    assert done.returncode == 0, f"importing sim.instructor failed: {done.stderr[-400:]}"
 
 
 _RW_FAIL = {"kind": "fault", "vehicle": "chief", "component": "rw1", "fault": "fail"}

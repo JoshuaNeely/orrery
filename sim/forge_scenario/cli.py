@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import math
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -14,7 +14,6 @@ from sim.fleet import add_link_args, resolve_endpoints, scenario_spacecraft, sce
 from sim.forge_scenario.common import DEFAULT_SCENARIO
 from sim.forge_scenario.equipment import announce_equipment_injections, resolve_equipment_knobs
 from sim.forge_scenario.world import ForgeFleet, ForgeScenario
-from sim.instructor import Instructor
 from sim.lockstep import (
     ACK_TIMEOUT_S,
     LockStalled,
@@ -26,6 +25,9 @@ from sim.lockstep import (
 from sim.parts import REPO
 from sim.run_control import RunControl
 from sim.viz_record import write_manifest
+
+if TYPE_CHECKING:
+    from sim.instructor import Instructor
 
 DESCRIPTION = "A bskforge TOML simulation driven by the orrery lockstep loop."
 
@@ -253,6 +255,8 @@ def _attach_control(
     Without ``--control`` the timeline runs, on a control channel with no socket.
     ``uplinks`` maps each spacecraft to its ground uplink port on ``--link-host``.
     """
+    from sim.instructor import Instructor
+
     instructor = Instructor(
         world.track_bodies(),
         world.driver,
