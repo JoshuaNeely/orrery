@@ -1,8 +1,8 @@
-"""Build and summarise a finished flight's record: the world's verdict, digests and stores.
+"""Build and summarise a finished flight's record: the run status, digests and stores.
 
 The control service collects the world's exit code, log and camera stores and calls
 ``build_report``; ``report.json`` is written last, so its presence means the record is
-complete. The result follows the exit code; the log's closing lines are kept as context.
+complete. The run status follows the exit code; the log's closing lines are kept as context.
 Camera store paths come from ``mkdtemp`` and may contain uppercase letters.
 """
 
@@ -28,6 +28,9 @@ _PACE = re.compile(r"pace: declared (\S+), achieved (\S+) sim-s per wall-s")
 _STOPPED = re.compile(r"stopped on request at sim time (\d+) s")
 _MARKERS = ("FLEET RUN OK", "DETUMBLE OK", "DETUMBLE FAILED", "LOCKSTEP STALL")
 _LINK_KEYS = ("stale", "foreign", "bad", "retransmits")
+#: Flight-record folders holding each spacecraft's flight software and space link logs.
+ONBOARD_DIR = "onboard"
+LINK_DIR = "link"
 
 
 def parse_closing(text: str) -> dict[str, Any]:
@@ -63,8 +66,8 @@ def parse_closing(text: str) -> dict[str, Any]:
     return facts
 
 
-def result_for(exit_code: int | None, markers: list[str]) -> str:
-    """Map the exit code to a result; a hung run is reported as `stalled`."""
+def run_status_for(exit_code: int | None, markers: list[str]) -> str:
+    """Map the exit code to a run status; a hung run is reported as `stalled`."""
     if exit_code == 0:
         return "ok"
     if any("LOCKSTEP STALL" in marker for marker in markers):
@@ -72,19 +75,39 @@ def result_for(exit_code: int | None, markers: list[str]) -> str:
     return "failed"
 
 
-def healthy_for(result: str, link: dict[str, int] | None) -> bool | None:
+def healthy_for(run_status: str, link: dict[str, int] | None) -> bool | None:
     """Return True when the run exited ok with zero stale, foreign and bad lockstep frames.
 
     The world exits 0 regardless of these counters. None when no counters were printed.
     """
     if link is None:
         return None
-    return result == "ok" and link["stale"] == 0 and link["foreign"] == 0 and link["bad"] == 0
+    return run_status == "ok" and link["stale"] == 0 and link["foreign"] == 0 and link["bad"] == 0
 
 
 def sim_sha256(path: Path) -> str:
     """Hash the scenario file so the summary identifies the exact configuration run."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def split_run_log(run_log: Path, out: Path, vehicles: list[str]) -> None:
+    """Write each spacecraft's flight software and space link lines from a run log.
+
+    Lines go to ``onboard/<vehicle>.log`` and ``link/<vehicle>.log`` in the record.
+    """
+    sources = {name: (ONBOARD_DIR, name) for name in vehicles}
+    sources.update({f"link-{name}": (LINK_DIR, name) for name in vehicles})
+    lines: dict[tuple[str, str], list[str]] = {where: [] for where in sources.values()}
+    if run_log.is_file():
+        for line in run_log.read_text("utf-8", errors="replace").splitlines():
+            source, _, text = line.partition("\t")
+            if source in sources:
+                lines[sources[source]].append(text)
+    for (folder, name), kept in lines.items():
+        (out / folder).mkdir(parents=True, exist_ok=True)
+        (out / folder / f"{name}.log").write_text(
+            "".join(f"{text}\n" for text in kept), encoding="utf-8"
+        )
 
 
 def write_report(out: Path, payload: dict[str, Any]) -> Path:
@@ -110,7 +133,7 @@ def build_report(
     ``world`` carries ``id``, ``exit_code``, ``finished_utc`` and ``declared_duration``.
     """
     closing = parse_closing(log)
-    result = result_for(world.get("exit_code"), closing["markers"])
+    run_status = run_status_for(world.get("exit_code"), closing["markers"])
     return {
         "flight": {
             "sim": str(scenario),
@@ -120,8 +143,8 @@ def build_report(
             "world_id": world.get("id", ""),
             "exit_code": world.get("exit_code"),
             "finished_utc": world.get("finished_utc", ""),
-            "result": result,
-            "healthy": healthy_for(result, closing["link"]),
+            "run_status": run_status,
+            "healthy": healthy_for(run_status, closing["link"]),
             "stamp_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         },
         "world": closing,
@@ -136,7 +159,7 @@ def summary_line(payload: dict[str, Any]) -> str:
     frames = sum(int(store.get("files", 0)) for store in payload["store"])
     size = sum(int(store.get("bytes", 0)) for store in payload["store"])
     link = payload["world"]["link"] or {}
-    parts = [f"rc={flight['exit_code']}", f"result={flight['result']}"]
+    parts = [f"rc={flight['exit_code']}", f"run_status={flight['run_status']}"]
     if flight.get("healthy") is False:
         parts.append("UNHEALTHY")
     if flight["sim_time_s"] is not None:
@@ -145,6 +168,10 @@ def summary_line(payload: dict[str, Any]) -> str:
         parts.append(f"frames={frames} ({size // 1024} KiB)")
     parts += [f"{key}={value}" for key, value in link.items()]
     parts.append(f"digests={len(payload['world']['digests'])}")
+    grade = payload.get("grade") or {}
+    if grade.get("passed") is not None:
+        outcome = "PASSED" if grade["passed"] else "FAILED"
+        parts.append(f"grade={outcome}({grade['met']}/{grade['total']})")
     return " ".join(parts)
 
 

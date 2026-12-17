@@ -40,6 +40,7 @@ from control.track import (
     rows_bytes,
 )
 from sim.faults import catalogue_json
+from sim.grading import grade_flight
 
 _FLIGHT = re.compile(r"^[A-Za-z0-9_-]+-\d{8}T\d{6}Z$")
 STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -399,6 +400,20 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
         if not path.is_file():
             raise HTTPException(404, f"{name} has no report")
         return json.loads(path.read_text("utf-8"))
+
+    @app.get("/api/flights/{name}/grade")
+    def flight_grade(name: str, fresh: bool = False) -> dict[str, Any]:
+        """Return the grade stored in the flight's report, or one graded now from its record."""
+        where = flight_dir(name)
+        stored: dict[str, Any] | None = None
+        path = where / "report.json"
+        if path.is_file():
+            stored = json.loads(path.read_text("utf-8")).get("grade")
+        if fresh or stored is None:
+            graded = grade_flight(where)
+            same = None if stored is None else graded == stored
+            return {**graded, "source": "graded", "matches_stored": same}
+        return {**stored, "source": "stored"}
 
     # ---- system --------------------------------------------------------------------
 

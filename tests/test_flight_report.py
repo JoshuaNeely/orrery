@@ -17,7 +17,8 @@ from sim.flight_report import (
     healthy_for,
     main,
     parse_closing,
-    result_for,
+    run_status_for,
+    split_run_log,
     summary_line,
     write_report,
 )
@@ -99,17 +100,17 @@ def test_the_summary_refuses_to_call_a_stale_run_clean() -> None:
 
 
 def test_a_stall_is_never_called_a_finish() -> None:
-    """result_for maps exit code and markers to ok, stalled or failed."""
-    assert result_for(0, ["FLEET RUN OK"]) == "ok"
-    assert result_for(2, ["LOCKSTEP STALL"]) == "stalled"
-    assert result_for(2, []) == "failed"
-    assert result_for(None, []) == "failed"
+    """run_status_for maps exit code and markers to ok, stalled or failed."""
+    assert run_status_for(0, ["FLEET RUN OK"]) == "ok"
+    assert run_status_for(2, ["LOCKSTEP STALL"]) == "stalled"
+    assert run_status_for(2, []) == "failed"
+    assert run_status_for(None, []) == "failed"
 
 
 def test_the_summary_says_frames_only_when_there_are_frames() -> None:
     """The summary line omits the frame count when no store was copied."""
     payload = {
-        "flight": {"exit_code": 0, "result": "ok", "sim_time_s": None},
+        "flight": {"exit_code": 0, "run_status": "ok", "sim_time_s": None},
         "world": {
             "link": {"stale": 0, "foreign": 0, "bad": 0, "retransmits": 0},
             "digests": {"chief": "1" * 64},
@@ -118,7 +119,7 @@ def test_the_summary_says_frames_only_when_there_are_frames() -> None:
     }
     line = summary_line(payload)
     assert "frames" not in line
-    assert "result=ok" in line and "stale=0" in line and "digests=1" in line
+    assert "run_status=ok" in line and "stale=0" in line and "digests=1" in line
 
 
 def test_show_reads_a_written_report_back(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
@@ -126,7 +127,7 @@ def test_show_reads_a_written_report_back(tmp_path: Path, capsys: pytest.Capture
     side = write_report(tmp_path, _payload())
     assert main([str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    assert "result=ok" in out and "stale=0" in out and str(side) in out
+    assert "run_status=ok" in out and "stale=0" in out and str(side) in out
 
 
 def test_a_failed_write_leaves_the_previous_report_whole(
@@ -142,7 +143,7 @@ def test_a_failed_write_leaves_the_previous_report_whole(
 
     monkeypatch.setattr(Path, "write_text", broken)
     with pytest.raises(OSError):
-        write_report(tmp_path, {**_payload(), "result": "changed"})
+        write_report(tmp_path, {**_payload(), "run_status": "changed"})
     monkeypatch.undo()
     assert side.read_text(encoding="utf-8") == before, "a failed write truncated report.json"
 
@@ -163,7 +164,7 @@ def test_a_report_records_a_lost_frame_store_rather_than_hiding_it(tmp_path: Pat
 
     payload = build_report(scenario=sim, world=_END, log=FLEET_LOG, stores=lost, spacecraft=[])
 
-    assert payload["flight"]["result"] == "ok"
+    assert payload["flight"]["run_status"] == "ok"
     assert payload["flight"]["sim_sha256"] and len(payload["flight"]["sim_sha256"]) == 64
     assert payload["store"] == lost
     assert payload["world"]["digests"]["chief"] == "1" * 64
@@ -183,7 +184,7 @@ def _payload() -> dict[str, Any]:
     return {
         "flight": {
             "exit_code": 0,
-            "result": "ok",
+            "run_status": "ok",
             "sim_time_s": 2700,
             "finished_utc": "2026-12-11T17:05:12Z",
         },
@@ -193,3 +194,25 @@ def _payload() -> dict[str, Any]:
         },
         "store": [{"camera": "0", "files": 135, "bytes": 424_000}],
     }
+
+
+def test_the_summary_shows_the_grade_apart_from_the_run_status() -> None:
+    """A graded report's summary names the grade separately from the run status."""
+    payload = _payload()
+    assert "grade" not in summary_line(payload)
+    payload["grade"] = {"met": 2, "total": 3, "score": 50.0, "passed": False}
+    line = summary_line(payload)
+    assert "run_status=ok" in line and "grade=FAILED(2/3)" in line, line
+
+
+def test_the_run_log_splits_into_onboard_and_link_logs(tmp_path: Path) -> None:
+    """Each spacecraft's flight software and link lines land in their own record files."""
+    run_log = tmp_path / "run.log"
+    run_log.write_text(
+        "world\tworld line\nchief\tEVS Port1 fsw line\nlink-chief\tlink line\n"
+        "deputy\tother craft\n",
+        encoding="utf-8",
+    )
+    split_run_log(run_log, tmp_path, ["chief"])
+    assert (tmp_path / "onboard" / "chief.log").read_text() == "EVS Port1 fsw line\n"
+    assert (tmp_path / "link" / "chief.log").read_text() == "link line\n"

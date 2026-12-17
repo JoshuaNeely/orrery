@@ -25,6 +25,7 @@ from control.config import Settings
 from control.events import Channel
 from control.frames import dump_frames
 from sim.faults import Catalogue, catalogue, check_command
+from sim.grading import grade_summary
 from sim.run_control import EVENTS_FILE
 from sim.scenario_events import load_config
 
@@ -595,21 +596,20 @@ class RunManager:
 
 
 def read_flight_summary(flight_dir: str | None) -> dict[str, Any] | None:
-    """Return the ``flight`` section of a flight record's summary file, if one was written."""
+    """Return a flight record's ``flight`` section with its grade summary, if one was written."""
     if not flight_dir:
         return None
-    for name in ("report.json", "receipt.json"):
-        path = Path(flight_dir) / name
-        if path.is_file():
-            try:
-                data = json.loads(path.read_text("utf-8"))
-            except ValueError:
-                return None
-            flight = data.get("flight")
-            if not isinstance(flight, dict):
-                return None
-            # report.json names the verdict "result"; receipt.json names it "verdict".
-            if "verdict" not in flight and "result" in flight:
-                flight = {**flight, "verdict": flight["result"]}
-            return flight
-    return None
+    path = Path(flight_dir) / "report.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except ValueError:
+        return None
+    flight = data.get("flight")
+    if not isinstance(flight, dict):
+        return None
+    grade = data.get("grade")
+    if isinstance(grade, dict):
+        flight = {**flight, "grade": grade_summary(grade)}
+    return flight

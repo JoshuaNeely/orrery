@@ -432,3 +432,35 @@ def test_a_path_needs_a_tolerance(client: TestClient) -> None:
     assert following.status_code == 200, (
         f"a following camera is served, got {following.status_code}"
     )
+
+
+def test_a_flight_serves_its_stored_grade_and_regrades_to_the_same(tmp_path: Path) -> None:
+    """/grade returns the grade report.json holds; ?fresh=true grades the record again."""
+    from sim.grading import grade_flight
+
+    settings = _settings(tmp_path)
+    flight = settings.flights_dir / "drill-20261217T000000Z"
+    flight.mkdir(parents=True)
+    (flight / "drill.toml").write_text(
+        '[[spacecraft]]\nname = "chief"\n\n[[objectives]]\nid = "calm"\n'
+        'description = "Stay calm"\nkind = "limit"\nquantity = "rate_dps"\nat_most = 1.0\n',
+        encoding="utf-8",
+    )
+    header = {"format": "orrery-samples", "version": 1, "time_origin_s": 0.0}
+    rows = [json.dumps({**header, "spacecraft": ["chief"]})] + [
+        json.dumps({"t": float(t), "chief": {"omega": [0.001, 0.0, 0.0], "sigma": [0, 0, 0]}})
+        for t in range(5)
+    ]
+    (flight / "samples.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    stored = grade_flight(flight)
+    report = {"flight": {"run_status": "ok"}, "grade": stored}
+    (flight / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    client = _app(tmp_path, FakeBackend())
+
+    got = client.get(f"/api/flights/{flight.name}/grade").json()
+    assert got["source"] == "stored" and got["passed"] is True, got
+    again = client.get(f"/api/flights/{flight.name}/grade", params={"fresh": "true"}).json()
+    assert again["source"] == "graded" and again["matches_stored"] is True, again
+    listed = client.get("/api/flights").json()["flights"][0]["flight"]
+    assert listed["run_status"] == "ok"
+    assert listed["grade"] == {"met": 1, "total": 1, "score": 100.0, "passed": True}

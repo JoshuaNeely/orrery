@@ -13,6 +13,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from sim.grading import format_grade
+
 #: Link modes the link emulator accepts (``sim.link_emulator.MODES``).
 LINK_MODES = ("enforce", "force-link", "outage", "uplink-loss", "downlink-loss")
 
@@ -129,12 +131,22 @@ def _follow(client: Client, run_id: str, until_flying: bool) -> dict[str, Any]:
     return client.call("GET", f"/api/runs/{run_id}")
 
 
+def _grade_word(summary: dict[str, Any] | None) -> str:
+    """Return a grade summary as a few words, or '' for a flight with no objectives."""
+    if not summary or summary.get("passed") is None:
+        return ""
+    outcome = "PASSED" if summary["passed"] else "FAILED"
+    return f"grade {outcome} {summary.get('met')}/{summary.get('total')}"
+
+
 def _result(record: dict[str, Any]) -> int:
     flight = record.get("flight") or {}
+    grade = _grade_word(flight.get("grade"))
     print(
         f"run {record['id']} {record['status']}"
         + (f": {record['error']}" if record.get("error") else "")
-        + (f"; verdict {flight.get('verdict')}" if flight else "")
+        + (f"; run status {flight.get('run_status')}" if flight else "")
+        + (f"; {grade}" if grade else "")
         + (f"; record {record['flight_dir']}" if record.get("flight_dir") else "")
     )
     return 0 if record["status"] == "succeeded" else 1
@@ -234,10 +246,29 @@ def cmd_flights(client: Client, _args: argparse.Namespace) -> int:
         summary = flight.get("flight") or {}
         frames = sum(flight.get("cameras", {}).values())
         print(
-            f"{flight['name']:<40} {summary.get('verdict', '?'):<8}"
+            f"{flight['name']:<40} {summary.get('run_status', '?'):<8}"
             f" t={summary.get('sim_time_s')} frames={frames}"
+            + (f"  {grade}" if (grade := _grade_word(summary.get("grade"))) else "")
         )
     return 0
+
+
+def cmd_grade(client: Client, args: argparse.Namespace) -> int:
+    """Show a flight's grade against its scenario's objectives; exit 1 when it fails."""
+    name = args.flight
+    if name is None:
+        flights = client.call("GET", "/api/flights")["flights"]
+        if not flights:
+            raise CliError("no flight records")
+        name = max((f["name"] for f in flights), key=lambda n: n.rsplit("-", 1)[-1])
+    query = "?fresh=true" if args.regrade else ""
+    result = client.call("GET", f"/api/flights/{name}/grade{query}")
+    print(f"flight {name} ({result.get('source')})")
+    print("\n".join(format_grade(result)))
+    if args.regrade and result.get("matches_stored") is not None:
+        same = "matches" if result["matches_stored"] else "DIFFERS FROM"
+        print(f"regraded from the record: {same} the grade stored in report.json")
+    return 1 if result.get("passed") is False else 0
 
 
 def cmd_contact(client: Client, args: argparse.Namespace) -> int:
@@ -412,6 +443,12 @@ def _parser() -> argparse.ArgumentParser:
         ("resume", cmd_resume),
     ):
         sub.add_parser(verb, help=func.__doc__).set_defaults(func=func)
+    p = sub.add_parser("grade", help=cmd_grade.__doc__)
+    p.add_argument("flight", nargs="?", help="a flight record name; the newest by default")
+    p.add_argument(
+        "--regrade", action="store_true", help="grade the record again, not read report.json"
+    )
+    p.set_defaults(func=cmd_grade)
     p = sub.add_parser("plan", help=cmd_plan.__doc__)
     p.add_argument("scenario")
     p.set_defaults(func=cmd_plan)

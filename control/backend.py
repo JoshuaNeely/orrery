@@ -37,10 +37,14 @@ from control.config import Settings
 from control.plan import PlanError, RunPlan, VehiclePlan, plan_scenario
 from control.runs import BuildState, Outcome, RunBusy, RunContext, RunError, SlotMissing
 from control.track import TRACK_DIR
-from sim.flight_report import build_report, parse_closing, write_report
+from sim.flight_report import build_report, parse_closing, split_run_log, write_report
+from sim.grading import grade_flight
 from sim.run_control import EVENTS_FILE
+from sim.samples import SAMPLES_FILE
 from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
 
+#: Wall seconds the log followers get to read the last lines before the record is written.
+FOLLOW_SETTLE_S = 1.0
 #: How long a core may take to report its scenario startup table and ground ports.
 BOOT_TIMEOUT = 120
 _TABLE = re.compile(r"startup table: scenario table")
@@ -529,7 +533,7 @@ class ServicesBackend:
     async def _collect(
         self, ctx: RunContext, plan: RunPlan, flight: _Flight, exit_code: int | None
     ) -> str:
-        """Write the flight record: world log, scenario, camera stores and report.json."""
+        """Write the flight record: logs, samples, scenario, camera stores, grade, report.json."""
         stamp = dt.datetime.now(dt.UTC)
         out = self.settings.flights_dir / f"{plan.stem}-{stamp:%Y%m%dT%H%M%SZ}"
         out.mkdir(parents=True, exist_ok=True)
@@ -540,6 +544,10 @@ class ServicesBackend:
         (out / "world.log").write_text(log, encoding="utf-8")
         with contextlib.suppress(AgentError):
             (out / EVENTS_FILE).write_bytes(await self.world.events())
+        with contextlib.suppress(AgentError):
+            (out / SAMPLES_FILE).write_bytes(await self.world.samples())
+        await asyncio.sleep(FOLLOW_SETTLE_S)
+        split_run_log(ctx.run_dir / "run.log", out, [v.name for v in plan.vehicles])
         scenario = out / f"{plan.stem}.toml"
         shutil.copyfile(ctx.scenario_path, scenario)
         stores: list[dict[str, Any]] = []
@@ -587,6 +595,7 @@ class ServicesBackend:
             spacecraft=spacecraft,
         )
         (out / "firmware.json").write_text(json.dumps(flight.stamps, indent=2), encoding="utf-8")
+        payload["grade"] = grade_flight(out)
         write_report(out, payload)
         ctx.log("control", f"flight record: {out}")
         return str(out)
