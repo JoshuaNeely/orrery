@@ -6,6 +6,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from codegen.emit_startup import load_apps, select_apps
@@ -131,8 +132,8 @@ def test_eps_and_thermal_tables_take_the_pdu_section() -> None:
     values = scenario_defaults(LESSON, "chief")
     shed = values[SHED.name]
     assert shed["ShedPriority"] == [0, 0, 0, 2, 1, 0, 0, 0]
-    assert shed["ShedBelowSoc"] == [0.0, 0.0, 0.0, 0.2, 0.3, 0.0, 0.0, 0.0]
-    assert shed["RestoreAboveSoc"] == [0.0, 0.0, 0.0, 0.4, 0.6, 0.0, 0.0, 0.0]
+    assert shed["ShedBelowSoc"] == [0.0, 0.0, 0.0, 0.08, 0.3, 0.0, 0.0, 0.0]
+    assert shed["RestoreAboveSoc"] == [0.0, 0.0, 0.0, 0.3, 0.6, 0.0, 0.0, 0.0]
     assert values[SETPOINTS.name] == {
         "LowC": [0.0, 0.0, 0.0, 0.0],
         "HighC": [8.0, 0.0, 0.0, 0.0],
@@ -227,6 +228,18 @@ def test_open_torquers_apply_no_dipole(world: fz.ForgeScenario) -> None:
     assert body.torquer_dipoles == [0.0, 0.0, 0.0]
 
 
+def test_unpowered_wheels_spin_down_without_a_kick(world: fz.ForgeScenario) -> None:
+    """With the wheels switch open every wheel slows toward rest and none is kicked."""
+    world.run_to(20.0)
+    before = np.abs(world.body.wheel_speeds)
+    _command(world, "wheels", on=False)
+    world.run_to(world.sim_time_s + 5.0)
+    after = np.abs(world.body.wheel_speeds)
+    assert before.max() > 1.0, f"wheels barely turning before the switch: {before}"
+    assert np.all(after <= before + 0.05), f"a wheel sped up: {before} -> {after}"
+    assert after.max() < 0.1, f"wheels still turning after 5 s unpowered: {after}"
+
+
 def test_the_flight_computer_switch_never_opens(world: fz.ForgeScenario) -> None:
     """OFF to the housekeeping switch is refused and counted."""
     _command(world, "obc", on=False)
@@ -253,7 +266,7 @@ def _nearly_empty(tmp_path: Path) -> Path:
     """The lesson started in the middle of the shadow with 216 J in the battery."""
     text = LESSON.read_text(encoding="utf-8")
     edited = (
-        text.replace("initial_fraction = 0.45", "initial_fraction = 0.002")
+        text.replace("initial_fraction = 0.65", "initial_fraction = 0.002")
         .replace("position = [1780157.4, -4125499.8, -5207150.5]", "position = [6.878e6, 0.0, 0.0]")
         .replace("velocity = [7359.97, 1224.61, 1545.69]", "velocity = [0.0, 4731.6, 5972.2]")
     )

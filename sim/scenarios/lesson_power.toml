@@ -1,14 +1,15 @@
 # lesson_power: a 12 kg smallsat in a 500 km orbit that spends 38 % of each
 # revolution in Earth's shadow. With every load on, the bus draws more over an orbit than
 # the array gives: the payload has to be shed in eclipse. eps sheds it onboard below 30 %
-# charge and closes it again above 60 %; the thermal app holds the battery between 0 and
+# charge and closes it above 60 %; the thermal app holds the battery between 0 and
 # 8 deg C with a heater through the eclipse. Unattended, the battery never empties.
 #
-# Instructor drills: degrade the array (`control inject chief array degrade 0.5`) and
-# eps sheds the torquers too in the next eclipse; disable shedding (load_shed,
-# PDU_ACTION=disable) and the battery empties in the first eclipse: the undervoltage
-# cutoff opens every non-essential switch and power_up brings them back once the charge
-# returns.
+# Instructor drills: disable shedding (load_shed, PDU_ACTION=disable) and the battery
+# empties late in the first eclipse: the undervoltage cutoff opens every non-essential
+# switch, the zone cools with its heater held open, and power_up closes the switches after
+# the cutoff releases. Degrade the array after the first eclipse
+# (`control inject chief array degrade 0.5`) and the payload stays shed; at 0.3 eps
+# sheds the torquers too and the bus still browns out in the second eclipse.
 #
 #   uv run python -m control run lesson_power
 
@@ -83,7 +84,7 @@ omega_BN_B = [0.0, 0.0, 0.0]
 
 [spacecraft.power.battery]
 capacity_ws = 108000.0  # J (30 W-h)
-initial_fraction = 0.45
+initial_fraction = 0.65
 
 [spacecraft.power.array]
 nHat_B = [1.0, 0.0, 0.0]
@@ -259,8 +260,8 @@ name = "torquers"
 kind = "torquers"
 device = "torquers"
 shed_priority = 2
-shed_below = 0.2
-restore_above = 0.4
+shed_below = 0.08
+restore_above = 0.3
 
 [[pdu.chief.switch]]
 name = "payload"
@@ -288,7 +289,7 @@ at = 0.0
 
 [events.action]
 kind = "note"
-text = "45 % charge, everything on, eclipse in 110 s"
+text = "65 % charge, everything on, eclipse in 110 s"
 
 # --- objectives --------------------------------------------------------------------
 
