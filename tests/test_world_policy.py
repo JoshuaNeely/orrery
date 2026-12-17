@@ -49,6 +49,7 @@ KERNELS_BODIES = {
     "pair_ops.toml": ["earth", "moon", "sun"],
     "sat_train.toml": ["earth", "moon", "sun"],
     "lesson_detumble.toml": ["earth", "sun"],
+    "lesson_power.toml": ["earth", "sun"],
     "momentum_unload.toml": ["earth", "sun"],
 }
 

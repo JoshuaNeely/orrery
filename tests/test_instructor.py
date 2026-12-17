@@ -76,6 +76,7 @@ def test_components_take_scenario_names_and_bskforge_default_names() -> None:
         "st",
         "css1",
         "battery",
+        "array",
         "fsw",
     ]
 

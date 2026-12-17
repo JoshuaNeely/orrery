@@ -33,6 +33,7 @@ FLOWN_ORDER = [
     "authority",
     "guidance",
     "torquers",
+    "pdu",
 ]
 
 

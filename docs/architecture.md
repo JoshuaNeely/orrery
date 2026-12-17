@@ -192,6 +192,35 @@ actionpoint is PASSIVE until the ground re-arms it.
 actionpoints; `build ... --set RULE.KEY=VALUE` writes LC table images for a
 ground load (`LC.LC_WDT`, `LC.LC_ADT`) through the cFE table steps above.
 
+### Power and thermal
+
+A scenario's `[pdu.<vehicle>]` puts the vehicle's loads on named switches of a
+simulated power distribution unit (`sim/pdu.py`): the flight computer
+(`housekeeping`), `wheels`, `torquers`, `camera`, `transponder`, `heater` and
+plain `load` switches, each but the first two kinds carrying a
+`[[spacecraft.power.loads.devices]]` draw. An open switch stops the draw and the
+function: unpowered wheels take no torque and spin down, torquers apply no
+dipole, the camera takes no frames, an unpowered transponder leaves the link dark
+(`NO TRANSPONDER`), and a heater stops warming its thermal node. The world
+publishes `BSK_LINK_PDU_STATE_TLM` every frame and applies switch commands at
+tick boundaries: a command stamped with frame F lands at the boundary after
+frame F + 1, so the same decisions replay on the same ticks. When the battery is
+empty and the bus draws more than the array gives, the undervoltage cutoff opens
+every non-essential switch; it releases at `cutoff_release` charge and the opened
+switches stay open until commanded.
+
+The vehicle then runs two apps. `eps` owns the PDU: it sends the ground's
+`EPS_SWITCH` commands (an essential switch needs `ARM` first; the flight
+computer's switch never opens), sheds loads in `EPS.Shed` priority order when the
+charge stays below a switch's threshold, closes them above its restore
+threshold, and reports the bus in `EPS_HK_TLM`. Load shedding belongs to `eps`,
+not LC: it is a table-driven power rule, and one owner means a shed load cannot
+be closed by a thermostat behind its back. `thermal` runs one thermostat per
+`THERMAL.Setpoints` heater on the zone's gauge and asks `eps` to switch it;
+`eps` refuses to close a heater it holds shed. The `load_shed`, `power_up` and
+`heater_control` procedures drive both from COSMOS, and the instructor can
+degrade the solar array or stick a switch open or closed.
+
 ## Networking
 
 Services find each other by name (`world`, `link`, `render`, `fsw-0`, …). The world binds

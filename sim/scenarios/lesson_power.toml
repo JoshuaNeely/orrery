@@ -1,0 +1,330 @@
+# lesson_power: a 12 kg smallsat in a 500 km orbit that spends 38 % of each
+# revolution in Earth's shadow. With every load on, the bus draws more over an orbit than
+# the array gives: the payload has to be shed in eclipse. eps sheds it onboard below 30 %
+# charge and closes it again above 60 %; the thermal app holds the battery between 0 and
+# 8 deg C with a heater through the eclipse. Unattended, the battery never empties.
+#
+# Instructor drills: degrade the array (`control inject chief array degrade 0.5`) and
+# eps sheds the torquers too in the next eclipse; disable shedding (load_shed,
+# PDU_ACTION=disable) and the battery empties in the first eclipse: the undervoltage
+# cutoff opens every non-essential switch and power_up brings them back once the charge
+# returns.
+#
+#   uv run python -m control run lesson_power
+
+# [[events]], [[objectives]] and [pdu] belong to orrery; bskforge skips them.
+external_sections = ["events", "objectives", "pdu"]
+
+[simulation]
+name = "lesson: power that constrains"
+duration = 8000.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+# The Sun lies on inertial -X at this epoch, so Earth's shadow lies on +X.
+epoch = "2026-09-22 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[world.sun]
+position = [-1.501336e11, 3.251692e9, 1.410326e9]
+
+[environment]
+
+[environment.magnetic_field]
+type = "centered_dipole"
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+
+[spacecraft.hub]
+mass = 12.0
+
+[spacecraft.hub.inertia]
+ixx = 0.25
+iyy = 0.20
+izz = 0.15
+
+# 500 km circular, inclined 51.6 deg, with the Sun line in the orbit plane: 2150 s of
+# each 5677 s orbit in shadow. It starts 75 deg before the shadow axis and enters
+# eclipse near t = 110 s, leaves it near t = 2260 s and enters again near t = 5790 s.
+[spacecraft.orbit]
+type = "rv"
+
+[spacecraft.orbit.rv]
+position = [1780157.4, -4125499.8, -5207150.5]
+velocity = [7359.97, 1224.61, 1545.69]
+
+# Body +X (the array) on the Sun from the start.
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 1.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+# --- power -------------------------------------------------------------------------
+# 0.12 m^2 at 28 % gives 46 W facing the Sun. Every load on draws 33 W, more over an
+# orbit than the array gives; without the payload the bus draws 13 W.
+
+[spacecraft.power]
+
+[spacecraft.power.battery]
+capacity_ws = 108000.0  # J (30 W-h)
+initial_fraction = 0.45
+
+[spacecraft.power.array]
+nHat_B = [1.0, 0.0, 0.0]
+area_m2 = 0.12
+efficiency = 0.28
+
+[spacecraft.power.loads]
+housekeeping_w = 6.0
+wheels = true
+wheel_base_w = 0.5
+
+[[spacecraft.power.loads.devices]]
+name = "radio"
+power_w = 4.0
+
+[[spacecraft.power.loads.devices]]
+name = "torquers"
+power_w = 1.5
+
+[[spacecraft.power.loads.devices]]
+name = "payload"
+power_w = 20.0
+
+[[spacecraft.power.loads.devices]]
+name = "heater"
+power_w = 6.0
+
+# --- thermal: the battery and its thermometer ----------------------------------------
+# The battery sits behind a small radiator on the sunward face. In sunlight it settles
+# near 13 deg C; in shadow it cools toward -56 deg C unless the heater warms it.
+
+[spacecraft.thermal]
+
+[[spacecraft.thermal.sensors]]
+name = "bat_zone"
+initial_temperature_C = 12.0
+mass_kg = 0.3
+specific_heat = 900.0
+area_m2 = 0.02
+emissivity = 0.80
+absorptivity = 0.15
+normal_B = [1.0, 0.0, 0.0]
+dissipated_power_W = 2.0
+
+[[spacecraft.thermal.gauges]]
+name = "battery_gauge"
+reads = "bat_zone"
+noise_sigma_C = 0.2
+rng_seed = 7
+
+# --- actuators: three small wheels and three magnetorquer rods ---------------------
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 2.0e-5
+
+[[spacecraft.effectors.wheels]]
+direction_B = [1.0, 0.0, 0.0]
+max_speed = 400.0
+max_torque = 2.0e-4
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 1.0, 0.0]
+max_speed = 400.0
+max_torque = 2.0e-4
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.0, 1.0]
+max_speed = 400.0
+max_torque = 2.0e-4
+jitter_model = "none"
+
+[[spacecraft.effectors]]
+type = "mtb"
+
+[[spacecraft.effectors.bars]]
+name = "mtb_x"
+direction_B = [1.0, 0.0, 0.0]
+max_dipole = 1.0
+
+[[spacecraft.effectors.bars]]
+name = "mtb_y"
+direction_B = [0.0, 1.0, 0.0]
+max_dipole = 1.0
+
+[[spacecraft.effectors.bars]]
+name = "mtb_z"
+direction_B = [0.0, 0.0, 1.0]
+max_dipole = 1.0
+
+# --- sensors -----------------------------------------------------------------------
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css1"
+boresight_B = [1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css2"
+boresight_B = [-1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "magnetometer"
+name = "mag"
+noise_sigma = 1.0e-8
+
+# --- onboard pointing ----------------------------------------------------------------
+
+[spacecraft.fsw]
+default_mode = "sun_safe"
+
+[[spacecraft.fsw.modes]]
+name = "sun_safe"
+
+[spacecraft.fsw.modes.guidance]
+type = "sunSafePoint"
+sun_axis_B = [1.0, 0.0, 0.0]
+
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 0.004
+p = 0.03
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- power distribution --------------------------------------------------------------
+# The flight computer and the radio are essential: they ride through the undervoltage
+# cutoff. The payload sheds first, the torquers second.
+
+[pdu.chief]
+bus_voltage_full_v = 8.4
+bus_voltage_empty_v = 6.0
+cutoff_release = 0.1
+shed_enable = true
+
+[[pdu.chief.switch]]
+name = "obc"
+kind = "housekeeping"
+essential = true
+
+[[pdu.chief.switch]]
+name = "radio"
+kind = "transponder"
+device = "radio"
+essential = true
+
+[[pdu.chief.switch]]
+name = "wheels"
+kind = "wheels"
+
+[[pdu.chief.switch]]
+name = "torquers"
+kind = "torquers"
+device = "torquers"
+shed_priority = 2
+shed_below = 0.2
+restore_above = 0.4
+
+[[pdu.chief.switch]]
+name = "payload"
+kind = "load"
+device = "payload"
+shed_priority = 1
+shed_below = 0.3
+restore_above = 0.6
+
+[[pdu.chief.switch]]
+name = "bat_heater"
+kind = "heater"
+device = "heater"
+initially_on = false
+zone = "bat_zone"
+gauge = "battery_gauge"
+low_c = 0.0
+high_c = 8.0
+
+# --- timeline ----------------------------------------------------------------------
+
+[[events]]
+id = "start"
+at = 0.0
+
+[events.action]
+kind = "note"
+text = "45 % charge, everything on, eclipse in 110 s"
+
+# --- objectives --------------------------------------------------------------------
+
+[[objectives]]
+id = "no-brownout"
+description = "The undervoltage cutoff never trips"
+kind = "brownout"
+at_most = 0
+required = true
+
+[[objectives]]
+id = "charge-floor"
+description = "The battery never falls under 5 % charge"
+kind = "limit"
+quantity = "battery_percent"
+at_least = 5.0
+required = true
+
+[[objectives]]
+id = "battery-warm"
+description = "The battery stays above -2 deg C through the eclipses"
+kind = "limit"
+quantity = "zone_temp_c"
+zone = "bat_zone"
+at_least = -2.0
+required = true
+
+[[objectives]]
+id = "shed-onboard"
+description = "eps sheds the payload onboard when the charge runs low"
+kind = "load_shed"
+at_least = 1
+
+[[objectives]]
+id = "payload-duty"
+description = "The payload is on for at least 40 % of the run"
+kind = "duty"
+switch = "payload"
+at_least_percent = 40.0
