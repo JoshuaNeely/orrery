@@ -3,7 +3,8 @@
 A component is named as the scenario names it: sensors by their ``name``, wheels,
 thrusters and magnetorquer rods by their ``name`` or ``rw1``/``thr1``/``mtb1``… in
 declaration order, ``battery`` and ``array`` for ``[spacecraft.power]``, each
-``[pdu.<vehicle>]`` switch by its ``name``, and ``fsw`` for the flight computer. Every
+``[pdu.<vehicle>]`` switch by its ``name``, ``instrument`` and ``storage`` for
+``[payload.<vehicle>]``, and ``fsw`` for the flight computer. Every
 run-control command an instructor or a scenario sends is checked here before the world
 applies it, so an unknown target is refused with the names that exist.
 """
@@ -17,6 +18,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from sim.payload import Payload
     from sim.pdu import Pdu
 
 #: Link modes the link emulator applies (``sim.link_emulator.MODES``).
@@ -53,6 +55,8 @@ FAULTS: dict[str, dict[str, str | None]] = {
     "battery": {"degrade": "fraction of capacity"},
     "solar_array": {"degrade": "fraction of output"},
     "switch": {"stuck": None, "stuck_on": None},
+    "instrument": {"stuck_off": None},
+    "storage": {"partition_fail": "partition"},
     "fsw": {"app_kill": None, "reset": None},
 }
 
@@ -70,6 +74,7 @@ FAULT_HELP = {
     "degrade": "scales the battery capacity; charge above it is lost",
     "app_kill": "deletes one cFS app; ground restarts it with ES START_APP",
     "reset": "processor reset: the core restarts and keeps its CDS and store",
+    "partition_fail": "the storage partition (1-based) loses its data and keeps none",
 }
 
 #: Help text where a fault means something else on this kind of component.
@@ -78,6 +83,7 @@ KIND_FAULT_HELP = {
     ("torquer", "stuck"): "the rod holds the dipole it applied when the fault started",
     ("solar_array", "degrade"): "scales the array's conversion efficiency",
     ("switch", "stuck"): "the switch holds its position against commands and the cutoff",
+    ("instrument", "stuck_off"): "the instrument produces no data when commanded to collect",
     ("switch", "stuck_on"): "the switch closes and stays closed (a heater stuck on)",
 }
 
@@ -139,10 +145,12 @@ def _attr(obj: object, key: str, default: object = None) -> Any:  # noqa: ANN401
     return getattr(obj, key, default)
 
 
-def vehicle_components(spacecraft: object, pdu: Pdu | None = None) -> dict[str, Component]:
+def vehicle_components(
+    spacecraft: object, pdu: Pdu | None = None, payload: Payload | None = None
+) -> dict[str, Component]:
     """Return one spacecraft's components from its bskforge section (model or TOML table).
 
-    ``pdu`` adds the vehicle's PDU switches.
+    ``pdu`` adds the vehicle's PDU switches and ``payload`` its instrument and storage.
     """
     out: dict[str, Component] = {}
 
@@ -183,18 +191,29 @@ def vehicle_components(spacecraft: object, pdu: Pdu | None = None) -> dict[str, 
         add(Component("array", "solar_array"))
     for index, switch in enumerate(pdu.switch if pdu is not None else []):
         add(Component(switch.name, "switch", index))
+    if payload is not None:
+        add(Component("instrument", "instrument"))
+        add(Component("storage", "storage"))
     add(Component("fsw", "fsw"))
     return out
 
 
-def catalogue(spacecraft: list[Any], pdus: Mapping[str, Pdu] | None = None) -> Catalogue:
+def catalogue(
+    spacecraft: list[Any],
+    pdus: Mapping[str, Pdu] | None = None,
+    payloads: Mapping[str, Payload] | None = None,
+) -> Catalogue:
     """Return every spacecraft's components, keyed by spacecraft name.
 
-    ``pdus`` holds each vehicle's ``[pdu.<vehicle>]`` section, for its switches.
+    ``pdus`` holds each vehicle's ``[pdu.<vehicle>]`` section, for its switches, and
+    ``payloads`` its ``[payload.<vehicle>]`` section.
     """
     found = pdus or {}
+    carried = payloads or {}
     return {
-        str(_attr(sc, "name")): vehicle_components(sc, found.get(str(_attr(sc, "name"))))
+        str(_attr(sc, "name")): vehicle_components(
+            sc, found.get(str(_attr(sc, "name"))), carried.get(str(_attr(sc, "name")))
+        )
         for sc in spacecraft
     }
 
@@ -269,6 +288,8 @@ def check_fault(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
             raise ValueError(f"torque_limit must be positive, not {scalar:g}")
         if fault == "degrade" and scalar is not None and not 0 < scalar <= 1:
             raise ValueError(f"degrade is a fraction in (0, 1], not {scalar:g}")
+        if fault == "partition_fail" and (scalar is None or scalar < 1 or scalar != int(scalar)):
+            raise ValueError(f"partition_fail names a partition, 1 or more, not {value!r}")
         out["value"] = value
     elif fault == "fail" and value is not None:
         if not isinstance(value, float) or value < 0:

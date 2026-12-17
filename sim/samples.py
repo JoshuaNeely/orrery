@@ -7,7 +7,12 @@
                          "wheel_rads": 12.5, "wheels_rads": [12.5, -3.1, 0.4], "fcs_mode": 1,
                          "pointing_mode": "sun_safe", "pointing_error_deg": 3.2,
                          "pdu": {"undervoltage": false, "trips": 0, "on": ["obc", "payload"]},
-                         "zones_c": {"battery": 4.1}}}
+                         "zones_c": {"battery": 4.1},
+                         "payload": {"collecting": true, "target": "delta", "pointed": true,
+                                     "storage_fill_percent": 12.5, "stored_bits": 250000.0,
+                                     "failed_partition": null},
+                         "downlink": {"rate_bps": 64000.0, "utilisation": 0.4,
+                                      "rate_dropped": 0, "queued_bytes": 0}}}
 
 ``t`` is on the clock ``events.jsonl`` uses. ``omega`` (rad/s, body) and ``sigma`` (MRP) are
 truth; ``battery`` is the state of charge as a fraction, ``wheel_rads`` the fastest wheel
@@ -18,6 +23,11 @@ and ``wheels_rads`` each wheel's signed speed; a quantity the spacecraft lacks i
 error to its reference, null without ``[[spacecraft.fsw.modes]]``.
 ``pdu`` holds the undervoltage cutoff, its trip count and the closed switches, null without
 ``[pdu.<vehicle>]``; ``zones_c`` each body-mounted thermal node's true temperature [deg C].
+``payload`` holds whether the instrument produces data, over which target, whether truth
+points at that target within ``max_error_deg``, and the storage fill, null without
+``[payload.<vehicle>]``. ``downlink`` is the link emulator's rate cap in force, the share
+of it used over the last second and the telemetry frames it dropped, null before the
+emulator reports.
 """
 
 from __future__ import annotations
@@ -59,7 +69,29 @@ def body_sample(body: ForgeBody, fcs_mode: int | None) -> dict[str, Any]:
         "pointing_error_deg": pointing_error,
         "pdu": pdu_sample(body),
         "zones_c": {name: round(t, 3) for name, t in body.zone_temperatures().items()},
+        "payload": payload_sample(body, pointing_error),
+        "downlink": body.downlink_load,
     }
+
+
+def payload_sample(body: ForgeBody, pointing_error: float | None) -> dict[str, Any] | None:
+    """The payload's collection and storage fill, or None without a payload.
+
+    ``pointed`` holds while the active pointing mode is the collected target's and the
+    true attitude error is within the payload's ``max_error_deg``.
+    """
+    payload = body.payload
+    if payload is None:
+        return None
+    facts = body.payload_facts()
+    target = body.payload_target()
+    facts["pointed"] = (
+        target is not None
+        and body.pointing_mode == target.mode
+        and pointing_error is not None
+        and pointing_error <= payload.max_error_deg
+    )
+    return facts
 
 
 def pdu_sample(body: ForgeBody) -> dict[str, Any] | None:

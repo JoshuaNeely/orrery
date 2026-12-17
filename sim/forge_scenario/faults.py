@@ -25,6 +25,7 @@ from Basilisk.utilities import macros
 
 from sim.faults import FAIL_FRICTION_NM, FAIL_FRICTION_RATIO, Component, vehicle_components
 from sim.forge_scenario.common import ForgeError, VehicleBase
+from sim.payload import Payload
 from sim.pdu import Pdu
 
 #: A deadband no motor command reaches, so a failed wheel takes no torque [N m].
@@ -82,9 +83,10 @@ class FaultMixin(VehicleBase):
         ctx: Any,  # noqa: ANN401 - bskforge SimContext (SWIG types inside)
         sc_cfg: Any,  # noqa: ANN401 - bskforge SpacecraftSection
         pdu: Pdu | None = None,
+        payload: Payload | None = None,
     ) -> None:
         """Name this vehicle's components and find the Basilisk modules their faults touch."""
-        self._components = vehicle_components(sc_cfg, pdu)
+        self._components = vehicle_components(sc_cfg, pdu, payload)
         powered = getattr(sc_cfg, "power", None) is not None
         self._array_panel = ctx.modules_by_tag.get(f"{self.name}_array") if powered else None
         self._array_efficiency = (

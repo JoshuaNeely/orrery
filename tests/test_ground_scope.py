@@ -7,6 +7,7 @@ without a camera gets no CAM commands, and one without fault protection no LC pa
 from __future__ import annotations
 
 import functools
+import re
 
 import pytest
 
@@ -41,8 +42,9 @@ def _scope(scenario: str, vehicle: str, extra: frozenset[str] = frozenset()) -> 
 
 
 def test_a_declared_camera_scopes_to_exactly_the_shipped_dictionary() -> None:
-    """A camera vehicle that also runs LC, eps and thermal reproduces the committed definitions."""
-    cmd_text, tlm_text = _scope("camera_ops.toml", "chief", frozenset({"lc", "eps", "thermal"}))
+    """A camera vehicle running every optional app reproduces the committed definitions."""
+    extra = frozenset({"lc", "eps", "thermal", "ds", "fm", "hk", "payload"})
+    cmd_text, tlm_text = _scope("camera_ops.toml", "chief", extra)
     assert cmd_text == (SHIPPED / "sat_chief_cmd_def.txt").read_text(encoding="utf-8")
     assert tlm_text == (SHIPPED / "sat_chief_tlm_def.txt").read_text(encoding="utf-8")
 
@@ -69,25 +71,42 @@ PDU_COMMANDS = (
     "THERMAL_SEND_HK",
     "THERMAL_SET_CONTROL",
 )
+PAYLOAD_COMMANDS = ("PAYLOAD_CMD", "PAYLOAD_COLLECT", "PAYLOAD_SEND_HK")
+#: Apps a ``[recorder.<vehicle>]`` starts, by command prefix.
+RECORDER_PREFIXES = ("DS_", "FM_", "HK_")
+#: HK packets of the camera, LC, eps, thermal, payload, DS, FM and HK.
+LOST_TLM = 18
 
 
 def test_the_undeclared_vehicle_loses_exactly_the_camera_authority() -> None:
-    """A vehicle without a camera, LC or PDU loses exactly their commands and HK packets.
+    """A vehicle without a camera, LC, PDU, recorder or payload loses exactly their packets.
 
     Generic bsk_link frames such as CamState stay defined.
     """
     catalog_cmd, catalog_tlm = emit_cosmos(list(_packets()))
     bare_cmd, bare_tlm = _scope("chief.toml", "chief")
-    for name in CAM_COMMANDS + LC_COMMANDS + PDU_COMMANDS:
+    recorder = tuple(
+        name
+        for name in re.findall(r"\nCOMMAND SAT_CHIEF (\w+) ", catalog_cmd)
+        if name.startswith(RECORDER_PREFIXES)
+    )
+    assert recorder, "the catalogue carries no DS, FM or HK commands"
+    for name in CAM_COMMANDS + LC_COMMANDS + PDU_COMMANDS + PAYLOAD_COMMANDS + recorder:
         assert f"COMMAND SAT_CHIEF {name} " in catalog_cmd
         assert f"COMMAND SAT_CHIEF {name} " not in bare_cmd
     assert "TELEMETRY SAT_CHIEF CAM_HK_TLM " in catalog_tlm
     assert "TELEMETRY SAT_CHIEF CAM_HK_TLM " not in bare_tlm
     assert "TELEMETRY SAT_CHIEF LC_HK_TLM " not in bare_tlm
     assert "TELEMETRY SAT_CHIEF EPS_HK_TLM " not in bare_tlm
-    lost = len(CAM_COMMANDS) + len(LC_COMMANDS) + len(PDU_COMMANDS)
+    lost = (
+        len(CAM_COMMANDS)
+        + len(LC_COMMANDS)
+        + len(PDU_COMMANDS)
+        + len(PAYLOAD_COMMANDS)
+        + len(recorder)
+    )
     assert catalog_cmd.count("\nCOMMAND ") - bare_cmd.count("\nCOMMAND ") == lost
-    assert catalog_tlm.count("\nTELEMETRY ") - bare_tlm.count("\nTELEMETRY ") == 4
+    assert catalog_tlm.count("\nTELEMETRY ") - bare_tlm.count("\nTELEMETRY ") == LOST_TLM
     assert "TELEMETRY SAT_CHIEF BSK_LINK_CAM_STATE_TLM " in bare_tlm
     assert "TELEMETRY SAT_CHIEF CAM_HK_TLM " in _scope("camera_record.toml", "chief")[1]
 

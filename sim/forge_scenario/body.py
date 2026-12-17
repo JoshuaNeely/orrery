@@ -17,15 +17,24 @@ from sim.forge_scenario.equipment import EQUIPMENT_HASH, EQUIPMENT_ROWS
 from sim.forge_scenario.faults import FaultMixin
 from sim.forge_scenario.frames import FrameMixin
 from sim.forge_scenario.guidance import GuidanceMixin
+from sim.forge_scenario.payload import PayloadMixin
 from sim.forge_scenario.pdu import PduMixin
 from sim.forge_scenario.torquers import TorquerMixin
 from sim.lockstep import Truth
 from sim.parts import declared_id_masks, declared_mask, declared_types_mask, mount_rule_violations
+from sim.payload import Payload
 from sim.pdu import Pdu
 
 
 class ForgeBody(
-    CameraMixin, FaultMixin, EffectorMixin, TorquerMixin, GuidanceMixin, FrameMixin, PduMixin
+    CameraMixin,
+    FaultMixin,
+    EffectorMixin,
+    TorquerMixin,
+    GuidanceMixin,
+    FrameMixin,
+    PduMixin,
+    PayloadMixin,
 ):
     """One bskforge-built vehicle: commands in, sensor frames and truth out.
 
@@ -42,11 +51,12 @@ class ForgeBody(
         gyro_bias_rads: np.ndarray = GYRO_BIAS_RADS,
         control_period_s: float | None = None,
         pdu: Pdu | None = None,
+        payload: Payload | None = None,
     ) -> None:
         """Fix effector order and subscribe to the vehicle's messages.
 
-        The simulation must be built but not yet initialized. ``pdu`` is the vehicle's
-        ``[pdu.<vehicle>]`` section, if the scenario declares one.
+        The simulation must be built but not yet initialized. ``pdu`` and ``payload`` are the
+        vehicle's ``[pdu.<vehicle>]`` and ``[payload.<vehicle>]`` sections, if declared.
         """
         bundle = ctx.bundles[sc_cfg.name]
         self.name = sc_cfg.name
@@ -111,12 +121,13 @@ class ForgeBody(
             raise ForgeError(f"{self.name}: {violations[0]}")
 
         self._wire_sensor_reads(sc_cfg)
-        self._wire_faults(ctx, sc_cfg, pdu)
+        self._wire_faults(ctx, sc_cfg, pdu, payload)
         self._bias = np.asarray(gyro_bias_rads, dtype=float)
         self._noise_sigma = gyro_noise_sigma_rads
         self._rng = np.random.default_rng(seed)
         self._wire_cameras(ctx, cams)
         self._wire_pdu(ctx, sc_cfg, pdu)
+        self._wire_payload(ctx, payload, pdu)
 
     def write_torque(self, torque: np.ndarray) -> None:
         """Write this tick's switches, torque and rod commands; zero is written too.
@@ -125,6 +136,7 @@ class ForgeBody(
         positive motor torque applies ``-gsHat*u`` to the body.
         """
         self.pdu_boundary()
+        self.payload_boundary()
         values = torque.astype(float).tolist()
         if self._authority.get("wheels") == AUTHORITY_ONBOARD:
             # An onboard algorithm owns the wheels; count the ignored command.

@@ -9,6 +9,7 @@ carried out by control, which owns the flight computers.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 import socket
@@ -88,6 +89,13 @@ def _packets() -> dict[str, Packet]:
     return {p.name: p for p in build_eds(CFS, MISSION_DEFS).packets()}
 
 
+def dispatched(packet: Packet, fc: int) -> Packet:
+    """The packet with the payload its function code dispatches, e.g. CF_CMD fc 3."""
+    names = {code: name for name, code in packet.function_codes.items()}
+    leaves = packet.subtype_payloads.get(names.get(fc, ""), [])
+    return dataclasses.replace(packet, items=[*packet.items, *leaves]) if leaves else packet
+
+
 def payload_bytes(packet: Packet, args: dict[str, Any]) -> bytes:
     """Pack a command's payload from named fields; a list fills an array, unnamed fields are 0.
 
@@ -117,6 +125,12 @@ def payload_bytes(packet: Packet, args: dict[str, Any]) -> bytes:
         width = item.bits // 8
         if not isinstance(item, Leaf):
             out += bytes(width)
+            continue
+        if item.cbase == "string":
+            text = value.encode() if isinstance(value, str) else b""
+            if len(text) >= width:
+                raise Refused(f"{packet.name} {field} holds {width - 1} characters, not {value!r}")
+            out += text.ljust(width, b"\0")
             continue
         if isinstance(value, str):
             states = {name: number for number, name in item.states.items()}
@@ -255,7 +269,7 @@ class Instructor:
     def _uplink(self, command: dict[str, Any]) -> dict[str, Any]:
         cmd = self._checked(check_uplink, command)
         packet = self._packet(cmd["packet"])
-        payload = payload_bytes(packet, cmd.get("args", {}))
+        payload = payload_bytes(dispatched(packet, cmd["fc"]), cmd.get("args", {}))
         return self._send(cmd["vehicle"], packet.msgid, cmd["fc"], payload)
 
     def _pointing(self, command: dict[str, Any]) -> dict[str, Any]:

@@ -27,6 +27,7 @@ from sim.eds_link import (
     CamConfig,
     ControlModeCommand,
     DipoleCommand,
+    PayloadCommand,
     PduCommand,
     PointingCommand,
     StepAck,
@@ -34,6 +35,7 @@ from sim.eds_link import (
     decode_cam_config,
     decode_dipole_command,
     decode_mode_command,
+    decode_payload_command,
     decode_pdu_command,
     decode_pointing_command,
     decode_step_ack,
@@ -59,6 +61,7 @@ TOPIC_CONTROL_MODE = b"MODE"
 TOPIC_POINTING = b"POINT"
 TOPIC_DIPOLE = b"DIPOLE"
 TOPIC_PDU = b"PDU"
+TOPIC_PAYLOAD = b"PAYLOAD"
 TOPIC_TRUTH = b"TRUTH"
 # Ground-station access truth, on the truth socket; the gateway maps TRUTH=1, TRUTH_CONTACT=2.
 TOPIC_TRUTH_CONTACT = b"TRUTH_CONTACT"
@@ -225,6 +228,7 @@ class LockstepChannel:
     pointing_sink: Callable[[PointingCommand], str] | None = None
     dipole_sink: Callable[[DipoleCommand], None] | None = None
     pdu_sink: Callable[[PduCommand], None] | None = None
+    payload_sink: Callable[[PayloadCommand], None] | None = None
     # Takes the newest link emulator state received before a tick, at the start of that tick.
     link_state_sink: Callable[[bytes], None] | None = None
     sockets: dict[str, zmq.Socket] = field(default_factory=dict)
@@ -239,6 +243,7 @@ class LockstepChannel:
     pointing_frames: int = 0  # pointing-mode frames received
     dipole_frames: int = 0  # magnetorquer dipole frames received
     pdu_frames: int = 0  # PDU switch commands received
+    payload_frames: int = 0  # payload commands received
     fcs_mode: int | None = None  # FCS mode in the last step ack for the current frame
     rate_history: list[tuple[float, float]] = field(default_factory=list)
     torque_history: list[tuple[float, np.ndarray]] = field(default_factory=list)
@@ -285,6 +290,7 @@ class LockstepDriver:
         pointing_sink: Callable[[PointingCommand], str] | None = None,
         dipole_sink: Callable[[DipoleCommand], None] | None = None,
         pdu_sink: Callable[[PduCommand], None] | None = None,
+        payload_sink: Callable[[PayloadCommand], None] | None = None,
         link_state_sink: Callable[[bytes], None] | None = None,
         truth_contact_provider: Callable[[], bytes] | None = None,
         time_origin_s: float = 0.0,
@@ -325,6 +331,7 @@ class LockstepDriver:
                     pointing_sink=pointing_sink,
                     dipole_sink=dipole_sink,
                     pdu_sink=pdu_sink,
+                    payload_sink=payload_sink,
                     link_state_sink=link_state_sink,
                     truth_contact_provider=truth_contact_provider,
                 )
@@ -678,6 +685,12 @@ class LockstepDriver:
                     ch.pdu_frames += 1
                     if ch.pdu_sink is not None:
                         ch.pdu_sink(switch)
+                    continue
+                if topic == TOPIC_PAYLOAD:
+                    order = decode_payload_command(body)
+                    ch.payload_frames += 1
+                    if ch.payload_sink is not None:
+                        ch.payload_sink(order)
                     continue
                 if topic == TOPIC_CMD:
                     cmd = decode_torque_command(body)

@@ -33,6 +33,7 @@ __all__ = [
     "NavState",
     "OnboardState",
     "OpNavState",
+    "PayloadCommand",
     "PduCommand",
     "PointingCommand",
     "PowerState",
@@ -51,6 +52,7 @@ __all__ = [
     "decode_nav_state",
     "decode_onboard_state",
     "decode_opnav_state",
+    "decode_payload_command",
     "decode_pdu_command",
     "decode_pointing_command",
     "decode_power_state",
@@ -802,6 +804,47 @@ def encode_pdu_command(
     obj["Switch"] = switch
     obj["State"] = state
     obj["Source"] = source
+    return lib.PackedObject(obj)
+
+
+@dataclass(frozen=True)
+class PayloadCommand:
+    """A decoded ``BSK_LINK/PayloadCommand`` frame: collect, stop or free stored data.
+
+    ``frame`` is the newest sensor frame the payload app had seen; ``target`` is 1-based.
+    """
+
+    sim_time_s: float
+    frame: int
+    action: int
+    target: int
+    bits: float
+
+
+def decode_payload_command(payload: bytes) -> PayloadCommand:
+    """Decode the body of a ``BSK_LINK/PayloadCommand`` frame."""
+    lib = _lib()
+    obj = entry("BSK_LINK/PayloadCommand")(lib.PackedObject(payload))
+    return PayloadCommand(
+        sim_time_s=float(obj["SimTimeS"]()),
+        frame=int(obj["Frame"]()),
+        action=int(obj["Action"]()),
+        target=int(obj["Target"]()),
+        bits=float(obj["Bits"]()),
+    )
+
+
+def encode_payload_command(
+    sim_time_s: float, frame: int, action: int, target: int, bits: float = 0.0
+) -> Any:  # noqa: ANN401 - stub-less C extension
+    """Build a packed ``BSK_LINK/PayloadCommand`` for tests; the payload app sends the real ones."""
+    lib = _lib()
+    obj = entry("BSK_LINK/PayloadCommand")()
+    obj["SimTimeS"] = sim_time_s
+    obj["Frame"] = frame
+    obj["Action"] = action
+    obj["Target"] = target
+    obj["Bits"] = bits
     return lib.PackedObject(obj)
 
 

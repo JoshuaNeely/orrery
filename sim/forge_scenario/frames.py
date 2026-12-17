@@ -25,7 +25,7 @@ class FrameMixin(VehicleBase):
     _wheel_sub: Any
     _num_wheels: int
     _contact_pairs: list[tuple[str, Any]]
-    _contact_rf: dict[str, tuple[Any, float | None, Any]]
+    _contact_rf: dict[str, tuple[Any, float | None, Any, list[tuple[float, float]]]]
     _transponder_rng: np.random.Generator
     _transponder_locked: bool
     _transponder_locks: int
@@ -66,6 +66,7 @@ class FrameMixin(VehicleBase):
         self._transponder_locked = False
         self._transponder_locks = 0
         self._link_mode = "enforce"
+        self._downlink_load: dict[str, float] | None = None
         for station, _ in self._contact_pairs:
             budget = ctx.link_budgets.get((station, self.name))
             if budget is None:
@@ -415,11 +416,23 @@ class FrameMixin(VehicleBase):
             {"SimTimeS": float(sim_time_s), "Frame": int(frame), **self._access()},
         )
 
+    @property
+    def downlink_load(self) -> dict[str, float] | None:
+        """The link emulator's downlink rate, utilisation and rate drops; None before any."""
+        return self._downlink_load
+
     def apply_link_state(self, payload: bytes, sim_time_s: float, frame: int) -> None:
         """Take the instructor mode from a link emulator ``LinkState`` for this tick on."""
         if len(payload) != struct.calcsize(LINK_STATE_FMT):
             return
-        index = struct.unpack_from("<Q", payload)[0]
+        fields = struct.unpack(LINK_STATE_FMT, payload)
+        self._downlink_load = {
+            "rate_bps": float(fields[10]),
+            "queued_bytes": float(fields[11]),
+            "rate_dropped": float(fields[12]),
+            "utilisation": round(float(fields[13]), 4),
+        }
+        index = fields[0]
         mode = MODES[index] if index < len(MODES) else "enforce"
         if mode == self._link_mode:
             return

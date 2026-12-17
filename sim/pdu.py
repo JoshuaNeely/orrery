@@ -13,7 +13,8 @@ battery trips the undervoltage cutoff. A vehicle without it keeps power observat
     shed_below = 0.4
 
 Switch kinds tie a switch to a function: ``housekeeping`` (the flight computer, always
-on), ``wheels``, ``torquers``, ``camera``, ``transponder``, ``heater`` and ``load``.
+on), ``wheels``, ``torquers``, ``camera``, ``transponder``, ``heater``, ``payload`` (the
+``[payload.<vehicle>]`` instrument) and ``load``.
 The ``shed_*``, ``restore_above`` and heater setpoint fields are the default EPS.Shed and
 THERMAL.Setpoints table values; the flight software owns them once it boots.
 """
@@ -34,13 +35,15 @@ MAX_SWITCHES = 8
 #: Heaters the THERMAL.Setpoints table carries.
 MAX_HEATERS = 4
 #: Kinds that name a ``[[spacecraft.power.loads.devices]]`` entry for their draw.
-DEVICE_KINDS = frozenset({"torquers", "camera", "transponder", "heater", "load"})
+DEVICE_KINDS = frozenset({"torquers", "camera", "transponder", "heater", "load", "payload"})
 #: Kinds a vehicle has at most one switch of.
-SINGLE_KINDS = frozenset({"housekeeping", "wheels", "torquers", "camera", "transponder"})
+SINGLE_KINDS = frozenset({"housekeeping", "wheels", "torquers", "camera", "transponder", "payload"})
 #: Who asked for a switch change (``BSK_LINK/PduCommand`` ``Source``).
 SOURCES = {1: "ground", 2: "shed", 3: "restore", 4: "thermostat"}
 
-Kind = Literal["housekeeping", "wheels", "torquers", "camera", "transponder", "heater", "load"]
+Kind = Literal[
+    "housekeeping", "wheels", "torquers", "camera", "transponder", "heater", "load", "payload"
+]
 
 
 class PduError(ValueError):
