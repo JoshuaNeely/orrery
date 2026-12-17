@@ -400,7 +400,7 @@ TRUTH_LINK_CONTAINER = "BSK_LINK/LinkState"
 TRUTH_PKG = "BSK_LINK"
 TRUTH_PACKET_ID = 1  # truth state
 TRUTH_CONTACT_PACKET_ID = 2  # ground contact state
-TRUTH_LINK_PACKET_ID = 3  # gateway contact-gating state
+TRUTH_LINK_PACKET_ID = 3  # link emulator state
 TRUTH_HEADER_BYTES = 4
 
 
@@ -456,8 +456,8 @@ def emit_cosmos_truth(
         target,
         "LINK_STATE_TLM",
         TRUTH_LINK_PACKET_ID,
-        "the gateway's own link state, generated here and never onboard - "
-        "'am I force-linked?' at a glance; flows only while the wire is open",
+        "the ground link emulator's state: instructor mode, each direction open "
+        "or closed, frame counts - ground-only stream (provenance: never on cFS)",
     )
     return "\n".join(lines) + "\n"
 

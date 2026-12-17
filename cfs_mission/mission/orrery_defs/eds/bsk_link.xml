@@ -178,9 +178,9 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Basilisk -> ground: ground-station access, published in and out of contact. Aggregated over
-           the vehicle's stations: Visible is the OR, geometry comes from the best station.
-           No onboard subscriber; station names stay on the ground. -->
+      <!-- Basilisk -> ground: ground-station access on the truth stream (packet id 2), published in and
+           out of contact. Aggregated over the vehicle's stations: Visible is the OR, geometry comes from
+           the best station. No TopicId: it never enters cFS; the link emulator reads it. -->
       <ContainerDataType name="ContactState" shortDescription="Ground access result for one sim instant (union across referenced stations)">
         <EntryList>
           <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
@@ -210,32 +210,66 @@
         </EntryList>
       </ContainerDataType>
 
-      <!-- Gateway state, sent by the gateway on the truth stream as packet id 3 only while the link is
-           open. No TopicId: it never enters cFS. -->
-      <ContainerDataType name="LinkState" shortDescription="Gateway link-contact state (ground-owned, bypass indicator)">
+      <!-- Link emulator state, on the truth stream as packet id 3. No TopicId: it never enters cFS. -->
+      <ContainerDataType name="LinkState" shortDescription="Ground link emulator state: instructor mode, each direction open or closed, frame counts">
         <EntryList>
-          <Entry name="ForceLinked" type="uint64" shortDescription="1 = force-link bypass is engaged: packets flow regardless of the result">
+          <Entry name="Mode" type="uint64" shortDescription="instructor mode; ENFORCE follows the world's access result">
             <States>
               <State name="ENFORCE" value="0" />
               <State name="FORCE-LINK" value="1" />
+              <State name="OUTAGE" value="2" />
+              <State name="UPLINK LOSS" value="3" />
+              <State name="DOWNLINK LOSS" value="4" />
             </States>
           </Entry>
-          <Entry name="ContactSource" type="uint64" shortDescription="who spoke last: 0=enforce default, 1=boot env, 2=flag file">
-            <States>
-              <State name="DEFAULT" value="0" />
-              <State name="BOOT ENV" value="1" />
-              <State name="FLAG FILE" value="2" />
-            </States>
-          </Entry>
-          <Entry name="LastVisible" type="uint64" shortDescription="the latest access result this gateway saw (0 during a force-linked blackout)">
+          <Entry name="Access" type="uint64" shortDescription="the latest access result the emulator read (DarkCode 0)">
             <States>
               <State name="OUT OF CONTACT" value="0" />
               <State name="IN CONTACT" value="1" />
             </States>
           </Entry>
-          <Entry name="ResultSimTimeS" type="float64" shortDescription="sim time of that result [s]" />
-          <Entry name="RowsSeen" type="uint64" shortDescription="contact rows received from the world since boot" />
-          <Entry name="FramesDropped" type="uint64" shortDescription="truth frames suppressed out of contact since boot" />
+          <Entry name="UplinkOpen" type="uint64" shortDescription="1 = command frames reach the spacecraft">
+            <States>
+              <State name="CLOSED" value="0" />
+              <State name="OPEN" value="1" />
+            </States>
+          </Entry>
+          <Entry name="DownlinkOpen" type="uint64" shortDescription="1 = telemetry frames reach the ground">
+            <States>
+              <State name="CLOSED" value="0" />
+              <State name="OPEN" value="1" />
+            </States>
+          </Entry>
+          <Entry name="ResultSimTimeS" type="float64" shortDescription="sim time of the latest access result [s]" />
+          <Entry name="RowsSeen" type="uint64" shortDescription="access results read from the world since start" />
+          <Entry name="UplinkPassed" type="uint64" shortDescription="command frames passed to the spacecraft" />
+          <Entry name="UplinkDropped" type="uint64" shortDescription="command frames dropped while the uplink was closed" />
+          <Entry name="DownlinkPassed" type="uint64" shortDescription="telemetry frames passed to the ground" />
+          <Entry name="DownlinkDropped" type="uint64" shortDescription="telemetry frames dropped while the downlink was closed" />
+        </EntryList>
+      </ContainerDataType>
+
+      <!-- Basilisk -> cFS: what the spacecraft's transponder observes of the uplink carrier. Lock and
+           state follow the access result; the CNR estimate carries receiver noise. -->
+      <ContainerDataType name="TransponderState" shortDescription="Transponder receiver: carrier lock, CNR estimate and receiver state">
+        <EntryList>
+          <Entry name="SimTimeS" type="float64" shortDescription="sim time [s]" />
+          <Entry name="Frame" type="uint64" shortDescription="sim frame counter" />
+          <Entry name="CarrierLock" type="uint64" shortDescription="1 = the uplink receiver is locked to a carrier">
+            <States>
+              <State name="NO LOCK" value="0" />
+              <State name="LOCKED" value="1" />
+            </States>
+          </Entry>
+          <Entry name="ReceiverState" type="uint64" shortDescription="receiver state word">
+            <States>
+              <State name="NO SIGNAL" value="0" />
+              <State name="ACQUIRING" value="1" />
+              <State name="LOCKED" value="2" />
+            </States>
+          </Entry>
+          <Entry name="CnrEstDb" type="float64" shortDescription="receiver CNR estimate [dB], with measurement noise; near 0 with no signal" />
+          <Entry name="LockCount" type="uint64" shortDescription="carrier lock acquisitions since start" />
         </EntryList>
       </ContainerDataType>
 
@@ -475,9 +509,9 @@
         </EntryList>
       </ContainerDataType>
 
-      <ContainerDataType name="ContactStateTlm" baseType="CFE_HDR/TelemetryHeader">
+      <ContainerDataType name="TransponderStateTlm" baseType="CFE_HDR/TelemetryHeader">
         <EntryList>
-          <Entry name="Payload" type="ContactState" />
+          <Entry name="Payload" type="TransponderState" />
         </EntryList>
       </ContainerDataType>
 
@@ -691,9 +725,9 @@
               <GenericTypeMap name="TelemetryDataType" type="SunAspectTlm" />
             </GenericTypeMapSet>
           </Interface>
-          <Interface name="CONTACT_STATE_TLM" shortDescription="Software bus ingested ground access result (union across referenced stations; no onboard reader)" type="CFE_SB/Telemetry">
+          <Interface name="TRANSPONDER_STATE_TLM" shortDescription="Software bus ingested transponder receiver state (carrier lock, CNR estimate)" type="CFE_SB/Telemetry">
             <GenericTypeMapSet>
-              <GenericTypeMap name="TelemetryDataType" type="ContactStateTlm" />
+              <GenericTypeMap name="TelemetryDataType" type="TransponderStateTlm" />
             </GenericTypeMapSet>
           </Interface>
           <Interface name="POWER_STATE_TLM" shortDescription="Software bus ingested electrical budget (battery, solar array and loads; no onboard reader)" type="CFE_SB/Telemetry">
@@ -789,7 +823,7 @@
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="NavStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_NAV_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="FuelStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_FUEL_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="SunAspectTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_SUN_ASPECT_TLM_TOPICID}" />
-            <Variable type="BASE_TYPES/uint16" readOnly="true" name="ContactStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_CONTACT_STATE_TLM_TOPICID}" />
+            <Variable type="BASE_TYPES/uint16" readOnly="true" name="TransponderStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_TRANSPONDER_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="PowerStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_POWER_STATE_TLM_TOPICID}" />
           <Variable type="BASE_TYPES/uint16" readOnly="true" name="ThermalStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_THERMAL_STATE_TLM_TOPICID}" />
             <Variable type="BASE_TYPES/uint16" readOnly="true" name="HingeStateTlmTopicId" initialValue="${CFE_MISSION/BSK_LINK_HINGE_STATE_TLM_TOPICID}" />
@@ -814,7 +848,7 @@
             <ParameterMap interface="NAV_STATE_TLM" parameter="TopicId" variableRef="NavStateTlmTopicId" />
             <ParameterMap interface="FUEL_STATE_TLM" parameter="TopicId" variableRef="FuelStateTlmTopicId" />
             <ParameterMap interface="SUN_ASPECT_TLM" parameter="TopicId" variableRef="SunAspectTlmTopicId" />
-            <ParameterMap interface="CONTACT_STATE_TLM" parameter="TopicId" variableRef="ContactStateTlmTopicId" />
+            <ParameterMap interface="TRANSPONDER_STATE_TLM" parameter="TopicId" variableRef="TransponderStateTlmTopicId" />
             <ParameterMap interface="POWER_STATE_TLM" parameter="TopicId" variableRef="PowerStateTlmTopicId" />
           <ParameterMap interface="THERMAL_STATE_TLM" parameter="TopicId" variableRef="ThermalStateTlmTopicId" />
             <ParameterMap interface="HINGE_STATE_TLM" parameter="TopicId" variableRef="HingeStateTlmTopicId" />

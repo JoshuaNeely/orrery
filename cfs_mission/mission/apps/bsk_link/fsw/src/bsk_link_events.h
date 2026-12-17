@@ -35,7 +35,7 @@
 #define BSK_LINK_BURN_INF_EID            29 /* burn frame forwarded to the sim     */
 #define BSK_LINK_WAKE_INF_EID            30 /* sequencer woken on the frame edge    */
 #define BSK_LINK_WAKE_ERR_EID            31 /* sequencer wake refused by the bus     */
-#define BSK_LINK_CONTACT_INF_EID         32 /* basilisk ground access (contact)      */
+#define BSK_LINK_TRANSPONDER_INF_EID     32 /* transponder receiver state            */
 #define BSK_LINK_POWER_STATE_INF_EID     34 /* basilisk electrical budget (power)    */
 #define BSK_LINK_TIME_SET_INF_EID        35 /* clock set accepted, agrees with frame */
 #define BSK_LINK_TIME_SET_ERR_EID        36 /* clock cmd refused (mode/dir/schema)   */

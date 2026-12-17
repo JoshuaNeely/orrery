@@ -585,27 +585,23 @@ _Static_assert(sizeof(BskOnboardState_Payload_t) == 128, "OnboardState payload d
 _Static_assert(sizeof(BskNavState_Payload_t) == 64, "NavState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskFuelState_Payload_t) == 48, "FuelState payload drift vs bsk_link.xml");
 
-/* BSK_LINK/ContactState: ground-station access across this vehicle's stations, for the ground only.
+/* BSK_LINK/TransponderState: the transponder's view of the uplink carrier.
  * Every field is an 8-byte scalar. */
 typedef struct
 {
-    double   SimTimeS;         /* sim time [s]                       */
-    uint64   Frame;            /* sim frame counter                  */
-    uint64   Visible;          /* 1 = a referenced station is up     */
-    double   BestElevationDeg; /* best-station elevation, deg        */
-    double   SlantRangeKm;     /* slant range to that station [km]   */
-    double   CnrDb;            /* downlink CNR [dB]; 0 = no RF       */
-    double   MarginDb;         /* CNR minus declared floor [dB]      */
-    double   RxPowerDbw;       /* received power at site [dBW]       */
-    double   FsplDb;           /* free-space path loss [dB]          */
-    uint64   DarkCode;         /* 0 LINK / 1 BELOW HORIZON / 2 BELOW MARGIN */
-} __attribute__((packed)) BskContactState_Payload_t;
+    double   SimTimeS;      /* sim time [s]                               */
+    uint64   Frame;         /* sim frame counter                          */
+    uint64   CarrierLock;   /* 1 = uplink receiver locked                 */
+    uint64   ReceiverState; /* 0 NO SIGNAL / 1 ACQUIRING / 2 LOCKED       */
+    double   CnrEstDb;      /* receiver CNR estimate [dB], with noise     */
+    uint64   LockCount;     /* carrier lock acquisitions since start      */
+} __attribute__((packed)) BskTransponderState_Payload_t;
 
 typedef struct
 {
-    CFE_MSG_TelemetryHeader_t    TelemetryHeader;
-    BskContactState_Payload_t    Payload;
-} BskContactStateTlm_t;
+    CFE_MSG_TelemetryHeader_t        TelemetryHeader;
+    BskTransponderState_Payload_t    Payload;
+} BskTransponderStateTlm_t;
 
 /* BSK_LINK/PowerState: electrical budget from the simulation, for the ground only.
  * Basilisk sign convention: loads are negative, so array + housekeeping + wheels = net. */
@@ -626,7 +622,7 @@ typedef struct
     BskPowerState_Payload_t      Payload;
 } BskPowerStateTlm_t;
 
-_Static_assert(sizeof(BskContactState_Payload_t) == 80, "ContactState payload drift vs bsk_link.xml");
+_Static_assert(sizeof(BskTransponderState_Payload_t) == 48, "TransponderState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskPowerState_Payload_t) == 56, "PowerState payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskTorqueCmd_Payload_t) == 40, "TorqueCommand payload drift vs bsk_link.xml");
 _Static_assert(sizeof(BskStepAck_Payload_t) == 24, "StepAck payload drift vs bsk_link.xml");

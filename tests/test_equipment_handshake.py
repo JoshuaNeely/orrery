@@ -134,7 +134,7 @@ def test_declared_mask_reads_the_manifest_not_the_wire() -> None:
 
 
 def test_infrastructure_rows_are_assigned_directly_never_by_type() -> None:
-    """The contact row is set only by a direct claim (a ground station reference), never by a type.
+    """The transponder row is set only by a direct claim (a station reference), never by type.
 
     An override takes precedence, and a claim naming an unknown row is ignored.
     """
@@ -146,12 +146,12 @@ def test_infrastructure_rows_are_assigned_directly_never_by_type() -> None:
         return 1 << NAMES.index(name)
 
     every_type = sorted({t for row in rows for t in row.bskforge_types})
-    assert declared_mask(every_type, None, rows) & bit("contact") == 0
-    assert declared_mask([], None, rows, claims=["contact"]) == bit("contact")
-    assert declared_mask(["gpsReceiver"], None, rows, claims=["contact"]) == (
-        bit("gnss") | bit("contact")
+    assert declared_mask(every_type, None, rows) & bit("transponder") == 0
+    assert declared_mask([], None, rows, claims=["transponder"]) == bit("transponder")
+    assert declared_mask(["gpsReceiver"], None, rows, claims=["transponder"]) == (
+        bit("gnss") | bit("transponder")
     )
-    assert declared_mask([], {"contact": False}, rows, claims=["contact"]) == 0
+    assert declared_mask([], {"transponder": False}, rows, claims=["transponder"]) == 0
     assert declared_mask([], None, rows, claims=["no_such_row"]) == 0
 
 

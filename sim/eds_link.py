@@ -32,6 +32,7 @@ __all__ = [
     "StepAck",
     "ThermalState",
     "TorqueCommand",
+    "TransponderState",
     "available",
     "decode_burn_command",
     "decode_contact_state",
@@ -46,6 +47,7 @@ __all__ = [
     "decode_step_ack",
     "decode_thermal_state",
     "decode_torque_command",
+    "decode_transponder_state",
     "encode_burn_command",
     "encode_container",
     "encode_equipment_manifest",
@@ -246,16 +248,20 @@ def _registry_sizes() -> dict[str, int]:
     return {p.eds_container: p.container_bytes for p in load_registry() if p.implemented}
 
 
-def encode_container(type_name: str, values: dict[str, float | int | tuple[float, ...]]) -> bytes:
-    """Pack one registry part's EDS container from a dict of schema field names.
+#: Truth-stream containers with no registry row, by payload bytes.
+TRUTH_CONTAINER_BYTES = {"BSK_LINK/ContactState": 80}
 
-    Raises LinkUnavailable if the packed length differs from the registry's declared bytes.
+
+def encode_container(type_name: str, values: dict[str, float | int | tuple[float, ...]]) -> bytes:
+    """Pack one registry part's or truth container from a dict of schema field names.
+
+    Raises LinkUnavailable if the packed length differs from the declared bytes.
     """
-    sizes = _registry_sizes()
+    sizes = {**_registry_sizes(), **TRUTH_CONTAINER_BYTES}
     if type_name not in sizes:
         raise LinkUnavailable(
-            f"{type_name} is not an implemented registry container - observability codecs "
-            "come from registry/parts.toml"
+            f"{type_name} is not an implemented registry container or a truth container - "
+            "observability codecs come from registry/parts.toml"
         )
     lib = _lib()
     obj = entry(type_name)()
@@ -369,6 +375,32 @@ def decode_contact_state(payload: bytes) -> ContactState:
         rx_power_dbw=obj["RxPowerDbw"](),
         fspl_db=obj["FsplDb"](),
         dark_code=obj["DarkCode"](),
+    )
+
+
+@dataclass(frozen=True)
+class TransponderState:
+    """A decoded ``BSK_LINK/TransponderState`` frame (uplink receiver)."""
+
+    sim_time_s: float
+    frame: int
+    carrier_lock: int
+    receiver_state: int
+    cnr_est_db: float
+    lock_count: int
+
+
+def decode_transponder_state(payload: bytes) -> TransponderState:
+    """Decode the body of a ``BSK_LINK/TransponderState`` frame."""
+    lib = _lib()
+    obj = entry("BSK_LINK/TransponderState")(lib.PackedObject(payload))
+    return TransponderState(
+        sim_time_s=obj["SimTimeS"](),
+        frame=obj["Frame"](),
+        carrier_lock=obj["CarrierLock"](),
+        receiver_state=obj["ReceiverState"](),
+        cnr_est_db=obj["CnrEstDb"](),
+        lock_count=obj["LockCount"](),
     )
 
 

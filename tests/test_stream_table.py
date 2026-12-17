@@ -24,7 +24,7 @@ FLOWN_ORDER = [
     "opnav",
     "camstate",
     "fuel",
-    "contact",
+    "transponder",
     "sunaspect",
     "power",
     "thermal",

@@ -183,14 +183,14 @@ class ForgeBody(CameraMixin, EffectorMixin, FrameMixin):
     def declared_equipment(self, override: dict[str, bool] | None = None) -> int:
         """Return this vehicle's installed-equipment bitmask.
 
-        A row is set when the scenario declares any bskforge type it covers; contact and
+        A row is set when the scenario declares any bskforge type it covers; transponder and
         authority, which have no bskforge type, are set when the vehicle has them.
         ``override`` forces rows on or off for acceptance tests.
         """
         claims = [
             name
             for name, present in (
-                ("contact", self.has_sim_contact),
+                ("transponder", self.has_sim_transponder),
                 ("authority", self.has_authority_table),
             )
             if present

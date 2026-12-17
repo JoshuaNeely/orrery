@@ -216,25 +216,25 @@ consumer = "bsk_link"
 subscribers = []                       # no onboard app reads fuel
 
 [[part]]
-name = "contact"
-display = "Ground station access (visibility, elevation and range, on the bus)"
+name = "transponder"
+display = "Transponder (uplink carrier lock, CNR estimate and receiver state, on the bus)"
 implemented = true
 # No bskforge_type: present when the vehicle references a [[ground_station]].
-bsk_output_msg = "accessOutMsg"          # Basilisk groundLocation; the row carries the union over stations
-zmq_topic = "CONTACTSTATE"
+bsk_output_msg = "accessOutMsg"          # Basilisk groundLocation and LinkBudget, best station
+zmq_topic = "TRANSPONDER"
 stream_slot = 7
-presence = "sim_contact"
-provider = "contact_state"
-eds_container = "BSK_LINK/ContactState"
-container_bytes = 80                   # includes CnrDb, MarginDb, RxPowerDbw, FsplDb, DarkCode
+presence = "sim_transponder"
+provider = "transponder_state"
+eds_container = "BSK_LINK/TransponderState"
+container_bytes = 48                   # CarrierLock, ReceiverState, CnrEstDb, LockCount
 topic_offset = 218                     # 217 is the EquipmentState handshake frame
-topic_name = "BSK_LINK_CONTACT_STATE_TLM_TOPICID"
-mid_name = "BSK_LINK_CONTACT_STATE_TLM"
-evs_info = "BSK_LINK_CONTACT_INF_EID"
+topic_name = "BSK_LINK_TRANSPONDER_STATE_TLM_TOPICID"
+mid_name = "BSK_LINK_TRANSPONDER_STATE_TLM"
+evs_info = "BSK_LINK_TRANSPONDER_INF_EID"
 evs_info_id = 32
-evs_label = "access result"
+evs_label = "transponder"
 consumer = "bsk_link"
-subscribers = []                       # no onboard app reads contact state
+subscribers = []                       # no onboard app reads the transponder yet
 
 [[part]]
 name = "sunaspect"

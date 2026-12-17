@@ -27,8 +27,8 @@
 /* part: fuel - Fuel tank state (mass, pressure and temperature, on the bus) */
 #define CFE_MISSION_BSK_LINK_FUEL_STATE_TLM_TOPICID 216
 
-/* part: contact - Ground station access (visibility, elevation and range, on the bus) */
-#define CFE_MISSION_BSK_LINK_CONTACT_STATE_TLM_TOPICID 218
+/* part: transponder - Transponder (uplink carrier lock, CNR estimate and receiver state, on the bus) */
+#define CFE_MISSION_BSK_LINK_TRANSPONDER_STATE_TLM_TOPICID 218
 
 /* part: sunaspect - sun aspect (coarse sun sensor cosines, on the bus) */
 #define CFE_MISSION_BSK_LINK_SUN_ASPECT_TLM_TOPICID 219

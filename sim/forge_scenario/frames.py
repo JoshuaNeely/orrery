@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import zlib
 from typing import Any
 
 import numpy as np
@@ -11,14 +12,20 @@ from bskforge.schema.comm import site_antenna_tag
 from sim.eds_link import encode_container
 from sim.forge_scenario.common import ForgeError, VehicleBase
 
+#: Standard deviation of the transponder's CNR estimate [dB].
+TRANSPONDER_CNR_SIGMA_DB = 0.5
+
 
 class FrameMixin(VehicleBase):
-    """The ``ForgeBody`` part that reads sensor, power, thermal, hinge, link and contact state."""
+    """The ``ForgeBody`` part that reads sensor, power, thermal, hinge, link and access state."""
 
     _wheel_sub: Any
     _num_wheels: int
     _contact_pairs: list[tuple[str, Any]]
     _contact_rf: dict[str, tuple[Any, float | None, Any]]
+    _transponder_rng: np.random.Generator
+    _transponder_locked: bool
+    _transponder_locks: int
     _power: dict[str, Any] | None
     _thermal: list[Any]
     _hinge: list[Any]
@@ -44,6 +51,12 @@ class FrameMixin(VehicleBase):
         # Downlink budget per linked station: (LinkBudget, CNR floor, site antenna). Only the
         # derived margin goes on the wire; the budget applies no forces.
         self._contact_rf: dict[str, tuple[Any, float | None, Any]] = {}
+        # Transponder receiver noise, seeded per vehicle so runs repeat.
+        self._transponder_rng = np.random.default_rng(
+            zlib.crc32(f"transponder:{self.name}".encode())
+        )
+        self._transponder_locked = False
+        self._transponder_locks = 0
         for station, _ in self._contact_pairs:
             budget = ctx.link_budgets.get((station, self.name))
             if budget is None:
@@ -171,6 +184,11 @@ class FrameMixin(VehicleBase):
         return bool(self._contact_pairs)
 
     @property
+    def has_sim_transponder(self) -> bool:
+        """Whether this vehicle has a transponder, which it carries for any ground station."""
+        return self.has_sim_contact
+
+    @property
     def has_sim_downlink(self) -> bool:
         """Whether the TOML declared ``[[downlinks]]`` for this vehicle."""
         return bool(self._downlinks)
@@ -296,14 +314,13 @@ class FrameMixin(VehicleBase):
             )
         return frames
 
-    def contact_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
-        """Pack one ``ContactState`` from the groundLocation and link-budget modules.
+    def _access(self) -> dict[str, float | int]:
+        """Return this tick's access result over the referenced stations.
 
         Visible is true if any station has access; geometry and RF fields come from the
         highest-elevation station, with 0 for unmeasured RF (never NaN, so fields compare
         equal). DarkCode: 0 in contact, 1 below horizon, 2 below the declared CNR floor.
         """
-        assert self._contact_pairs, "contact_state_bytes without a referenced station"
         results = [(station, msg.read()) for station, msg in self._contact_pairs]
         best_station, best = max(results, key=lambda pair: float(pair[1].elevation))
         visible = any(bool(v.hasAccess) for _, v in results)
@@ -325,19 +342,49 @@ class FrameMixin(VehicleBase):
                     margin_db = cnr_db - floor
                     if visible and margin_db < 0.0:
                         dark_code = 2
+        return {
+            "Visible": 1 if visible else 0,
+            "BestElevationDeg": math.degrees(float(best.elevation)),
+            "SlantRangeKm": float(best.slantRange) / 1000.0,
+            "CnrDb": cnr_db,
+            "MarginDb": margin_db,
+            "RxPowerDbw": rx_dbw,
+            "FsplDb": fspl_db,
+            "DarkCode": dark_code,
+        }
+
+    def contact_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
+        """Pack one truth ``ContactState`` from the groundLocation and link-budget modules."""
+        assert self._contact_pairs, "contact_state_bytes without a referenced station"
         return encode_container(
             "BSK_LINK/ContactState",
+            {"SimTimeS": float(sim_time_s), "Frame": int(frame), **self._access()},
+        )
+
+    def transponder_state_bytes(self, sim_time_s: float, frame: int) -> bytes:
+        """Pack one ``TransponderState``: what the onboard receiver observes of the uplink.
+
+        The receiver locks when the access result is LINK, acquires while a station is
+        above the horizon below its CNR floor, and hears nothing otherwise. The CNR estimate
+        is the link budget's CNR (0 with no signal) plus receiver noise.
+        """
+        assert self._contact_pairs, "transponder_state_bytes without a referenced station"
+        access = self._access()
+        state = 2 if access["DarkCode"] == 0 else 1 if access["Visible"] else 0
+        if state == 2 and not self._transponder_locked:
+            self._transponder_locks += 1
+        self._transponder_locked = state == 2
+        signal = float(access["CnrDb"]) if state else 0.0
+        noise = float(self._transponder_rng.normal(0.0, TRANSPONDER_CNR_SIGMA_DB))
+        return encode_container(
+            "BSK_LINK/TransponderState",
             {
                 "SimTimeS": float(sim_time_s),
                 "Frame": int(frame),
-                "Visible": 1 if visible else 0,
-                "BestElevationDeg": math.degrees(float(best.elevation)),
-                "SlantRangeKm": float(best.slantRange) / 1000.0,
-                "CnrDb": cnr_db,
-                "MarginDb": margin_db,
-                "RxPowerDbw": rx_dbw,
-                "FsplDb": fspl_db,
-                "DarkCode": dark_code,
+                "CarrierLock": 1 if state == 2 else 0,
+                "ReceiverState": state,
+                "CnrEstDb": signal + noise,
+                "LockCount": self._transponder_locks,
             },
         )
 

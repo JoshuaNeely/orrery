@@ -11,12 +11,6 @@
 #define GS_TCP_CMD_INJECT_ERR_EID  6 /* received frame failed SB inject      */
 #define GS_TCP_NO_CLIENT_INF_EID   7 /* first telemetry byte with no peer    */
 #define GS_TCP_STRAY_RX_ERR_EID    8 /* command bytes seen on the telemetry port */
-#define GS_TCP_CONTACT_CUT_EID        9 /* loss of signal: downlink stops         */
-#define GS_TCP_CONTACT_OPEN_EID      10 /* acquisition of signal: downlink resumes */
-#define GS_TCP_CONTACT_FLAG_EID      11 /* force-link bypass state changed       */
-#define GS_TCP_UPLINK_REFUSED_EID 12 /* command frame refused out of contact  */
-#define GS_TCP_CONTACT_BOOT_EID      13 /* contact mode at boot: enforced/forced    */
-#define GS_TCP_DARK_NOTE_EID      14 /* no-contact reason changed               */
 #define GS_TCP_TX_STALL_ERR_EID   15 /* downlink backlog full: reader behind  */
 #define GS_TCP_PACE_INF_EID       16 /* downlink loop: longest gap, biggest burst */
 #define GS_TCP_GCC_STAMP_EID      17 /* first uplink frame carrying a ground count  */

@@ -1,8 +1,9 @@
-"""CONTACTSTATE from the simulation side, without flight software.
+"""The access result and the transponder row from the simulation side, without flight software.
 
-A vehicle referencing ground stations gets one frame per tick from groundLocation's
-AccessMsgs: visible is the OR over stations, geometry and RF come from the best station.
-A vehicle referencing none publishes no frame. Geometry: equatorial 600 km circular orbit.
+A vehicle referencing ground stations gets one truth access row and one transponder row per
+tick from groundLocation's AccessMsgs: visible is the OR over stations, geometry and RF come
+from the best station. A vehicle referencing none publishes neither. Geometry: equatorial
+600 km circular orbit.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ from bskforge.loader import validate_scenario
 
 from codegen.eds_sources import CFS
 from sim import forge_scenario as fz
-from sim.eds_link import available, decode_contact_state
+from sim.eds_link import available, decode_contact_state, decode_transponder_state
+from sim.forge_scenario.frames import TRANSPONDER_CNR_SIGMA_DB
 from sim.parts import equipment_bit
 
 pytestmark = [
@@ -113,13 +115,13 @@ class TestAbsenceRule:
     """A vehicle with no ground station publishes no contact frame."""
 
     def test_no_reference_no_frame_no_claim(self) -> None:
-        """No access messages, no CONTACTSTATE observer, and no equipment bit."""
+        """No access messages, no TRANSPONDER observer, and no equipment bit."""
         body, ctx = fly_first_vehicle(doc([vehicle("sc1", 0.0, [])]))
         assert result_msgs(ctx, "sc1") == []
         assert body.has_sim_contact is False
         observers = fz.sim_observers(body, lambda: (0.0, 0))
-        assert "CONTACTSTATE" not in observers
-        assert body.declared_equipment() & equipment_bit("contact") == 0
+        assert "TRANSPONDER" not in observers
+        assert body.declared_equipment() & equipment_bit("transponder") == 0
 
 
 class TestResult:
@@ -129,7 +131,7 @@ class TestResult:
         """Directly overhead: visible, elevation near 90 deg, range near altitude."""
         body, _ = fly_first_vehicle(doc([vehicle("sc1", 0.0, ["site"])], [station("site", 0.0)]))
         assert body.has_sim_contact is True
-        assert body.declared_equipment() & equipment_bit("contact") != 0
+        assert body.declared_equipment() & equipment_bit("transponder") != 0
         frame = decode_contact_state(body.contact_state_bytes(1.0, 1))
         assert frame.visible == 1
         assert frame.best_elevation_deg > 80.0
@@ -326,3 +328,48 @@ class TestMixedStrengthUnion:
         frame = decode_contact_state(body.contact_state_bytes(1.0, 1))
         assert frame.visible == 0
         assert frame.dark_code == 1
+
+
+class TestTransponder:
+    """The onboard transponder row: lock and receiver state follow access, the CNR is noisy."""
+
+    @staticmethod
+    def _tie(floor: float) -> dict:
+        return {
+            "station": "site",
+            "min_cnr_db": floor,
+            "antenna": {"directivity_db": 30.0, "tx_power": 100.0},
+        }
+
+    def test_in_contact_locks_once_and_reads_a_noisy_cnr(self) -> None:
+        """Overhead with a link: LOCKED, one acquisition, a CNR estimate near the budget's."""
+        body, _ = fly_first_vehicle(
+            doc(
+                [vehicle("sc1", 0.0, ["site"], tie=self._tie(20.0))],
+                [station("site", 0.0, radio=True)],
+            )
+        )
+        truth = decode_contact_state(body.contact_state_bytes(1.0, 1))
+        rows = [decode_transponder_state(body.transponder_state_bytes(1.0, k)) for k in (1, 2, 3)]
+        assert [(r.carrier_lock, r.receiver_state, r.lock_count) for r in rows] == [(1, 2, 1)] * 3
+        errors = [r.cnr_est_db - truth.cnr_db for r in rows]
+        assert all(abs(e) < 5 * TRANSPONDER_CNR_SIGMA_DB for e in errors)
+        assert len(set(errors)) == 3, "the CNR estimate carries no noise"
+
+    def test_below_margin_acquires_without_lock(self) -> None:
+        """Visible but under the CNR floor: ACQUIRING, no lock."""
+        body, _ = fly_first_vehicle(
+            doc(
+                [vehicle("sc1", 0.0, ["site"], tie=self._tie(1.0e6))],
+                [station("site", 0.0, radio=True)],
+            )
+        )
+        row = decode_transponder_state(body.transponder_state_bytes(1.0, 1))
+        assert (row.carrier_lock, row.receiver_state, row.lock_count) == (0, 1, 0)
+
+    def test_below_the_horizon_hears_nothing(self) -> None:
+        """On the far side: NO SIGNAL, no lock, a CNR estimate of noise around zero."""
+        body, _ = fly_first_vehicle(doc([vehicle("sc1", 180.0, ["site"])], [station("site", 0.0)]))
+        row = decode_transponder_state(body.transponder_state_bytes(1.0, 1))
+        assert (row.carrier_lock, row.receiver_state, row.lock_count) == (0, 0, 0)
+        assert abs(row.cnr_est_db) < 5 * TRANSPONDER_CNR_SIGMA_DB

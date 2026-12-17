@@ -23,7 +23,7 @@
  * EquipmentManifest; a mismatch means one side is stale, which no size check
  * can see (a stale binary is perfectly self-consistent). Rebuild:
  * uv run python -m codegen.emit_frames, then cfs_mission/build.sh. */
-#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0x1f2cdca8u
+#define BSK_LINK_EQUIPMENT_REGISTRY_HASH 0xb3d4a6eeu
 
 typedef struct
 {
@@ -68,10 +68,10 @@ static const BskLink_WorldFrameDef_t BskLink_WorldFrames[BSK_LINK_FRAME_ROWS] = 
       /* evs */ 48, 22 /* BSK_LINK_FUEL_INF_EID */,
       "fuel state",
       /* id */ NULL, -1 },
-    /* name: contact - Ground station access (visibility, elevation and range, on the bus) */
-    { "CONTACTSTATE", "BSK_LINK/ContactState", BSK_LINK_CONTACT_STATE_TLM_MID,
-      /* evs */ 80, 32 /* BSK_LINK_CONTACT_INF_EID */,
-      "access result",
+    /* name: transponder - Transponder (uplink carrier lock, CNR estimate and receiver state, on the bus) */
+    { "TRANSPONDER", "BSK_LINK/TransponderState", BSK_LINK_TRANSPONDER_STATE_TLM_MID,
+      /* evs */ 48, 32 /* BSK_LINK_TRANSPONDER_INF_EID */,
+      "transponder",
       /* id */ NULL, -1 },
     /* name: sunaspect - sun aspect (coarse sun sensor cosines, on the bus) */
     { "SUNASPECT", "BSK_LINK/SunAspect", BSK_LINK_SUN_ASPECT_TLM_MID,

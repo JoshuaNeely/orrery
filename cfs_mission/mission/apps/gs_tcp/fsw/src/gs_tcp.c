@@ -6,10 +6,11 @@
  * complete CCSDS command packets from the ground onto the SB. New messages
  * reach COSMOS by regenerating the table, not by editing this app.
  *
- * Uplink (:5051) and downlink (:5050) are separate ports; bytes received on
- * the downlink port are counted and discarded. Framing is plain CCSDS, using
- * the primary header length field. The only payloads read are
- * BSK_LINK/ContactState (ground contact) and the uplink command-count prefix.
+ * A plain radio interface: uplink and downlink are separate ports, reached by
+ * the ground link emulator, which decides what crosses the space link. Bytes
+ * received on the downlink port are counted and discarded. Framing is plain
+ * CCSDS, using the primary header length field. The only payload read is the
+ * uplink command-count prefix.
  */
 
 #include "gs_tcp_app.h"
@@ -29,9 +30,6 @@
 #include "orrery_msgids.h"
 #include "orrery_port.h"
 #include "cfe_time.h"
-#include "orrery_part_msgids.h"
-
-#include <stdio.h>
 
 GS_TCP_AppData_t GS_TCP_AppData;
 
@@ -41,184 +39,6 @@ static union
     CFE_SB_Buffer_t Buf;
     uint8           Bytes[CFE_MISSION_SB_MAX_SB_MSG_SIZE];
 } GS_TCP_TxScratch;
-
-/* -------------------------------------------------------------------------- */
-/*
- * Ground contact. The simulation publishes CONTACTSTATE (horizon and link
- * margin); out of contact the downlink stops and uplink frames are refused.
- * The flight software is unaffected.
- *
- * A vehicle with no ground station never sends a contact row, so both links
- * stay open. A debug bypass keeps the link open regardless; precedence is
- * flag file (re-read at 1 Hz) > boot env ORRERY_LINK_CONTACT > enforce. A missing
- * file defers to the env; an unparsable file means enforce.
- */
-
-/* In contact if no contact row has arrived yet, DarkCode is 0 (LINK), or bypass is set. */
-static bool GS_TCP_InContact(void)
-{
-    return !GS_TCP_AppData.ContactSeen || GS_TCP_AppData.ContactDark == 0 ||
-           GS_TCP_AppData.Bypass;
-}
-
-/* No-contact reason name, matching the ground definition's <States>. */
-static const char *GS_TCP_DarkWord(uint64 Code)
-{
-    switch (Code) {
-        case 0:
-            return "LINK";
-        case 1:
-            return "BELOW HORIZON";
-        case 2:
-            return "BELOW MARGIN";
-        default:
-            return "UNKNOWN DARK";
-    }
-}
-
-/*
- * Read the bypass flag file: true = force-link. \p Absent is set when no path
- * is configured or the file is missing; an unparsable file means enforce.
- */
-static bool GS_TCP_ReadFlag(bool *Absent)
-{
-    FILE *File;
-    char  Line[96];
-    char  Token[32];
-
-    *Absent = true;
-    if (GS_TCP_AppData.FlagPath[0] == '\0')
-    {
-        return false;
-    }
-    File = fopen(GS_TCP_AppData.FlagPath, "r");
-    if (File == NULL)
-    {
-        return false;
-    }
-    *Absent = false;
-    Token[0] = '\0';
-    if (fgets(Line, sizeof(Line), File) != NULL)
-    {
-        sscanf(Line, "%31s", Token);
-    }
-    fclose(File);
-    return (strcmp(Token, "force-link") == 0);
-}
-
-static void GS_TCP_SetBypass(bool Bypass, uint8 Source, const char *Why)
-{
-    if (Bypass == GS_TCP_AppData.Bypass)
-    {
-        /* No change: record the source but send no event. */
-        if (Source != 0)
-        {
-            GS_TCP_AppData.BypassSource = Source;
-        }
-        return;
-    }
-    GS_TCP_AppData.Bypass       = Bypass;
-    GS_TCP_AppData.BypassSource = (Source != 0) ? Source : GS_TCP_AppData.BypassSource;
-    if (!GS_TCP_InContact())
-    {
-        GS_TCP_AppData.LastBlackout = 0; /* re-arm the uplink refusal event */
-    }
-    CFE_EVS_SendEvent(GS_TCP_CONTACT_FLAG_EID, CFE_EVS_EventType_INFORMATION,
-                      "CONTACT bypass %s (%s): %s", Bypass ? "ENGAGED" : "released",
-                      GS_TCP_AppData.BypassSource == 2 ? "flag file" : "boot env", Why);
-}
-
-/* Re-read the bypass flag file at most once per second. */
-static void GS_TCP_ServiceContactFlag(void)
-{
-    time_t Now    = time(NULL);
-    bool   Absent = true;
-    bool   Force;
-
-    if (Now == GS_TCP_AppData.LastFlagCheck)
-    {
-        return;
-    }
-    GS_TCP_AppData.LastFlagCheck = Now;
-    Force                        = GS_TCP_ReadFlag(&Absent);
-    if (Absent)
-    {
-        return; /* boot env setting stands */
-    }
-    GS_TCP_SetBypass(Force, 2, Force ? "comms forced while the horizon may disagree"
-                                     : "back to the result");
-}
-
-static void GS_TCP_ClearAllTxFifos(void);
-
-/*
- * Update contact state from a CONTACTSTATE row before the row is forwarded,
- * so the row reporting loss of signal is dropped and the one reporting
- * acquisition is sent.
- */
-static void GS_TCP_ServiceContactState(const CFE_SB_Buffer_t *BufPtr, CFE_MSG_Size_t Size)
-{
-    const BskContactStateTlm_t *Row;
-    CFE_SB_MsgId_t              MsgId;
-    bool                        WasOpen;
-    bool                        NowOpen;
-
-    if (CFE_MSG_GetMsgId(&BufPtr->Msg, &MsgId) != CFE_SUCCESS ||
-        !CFE_SB_MsgId_Equal(MsgId, CFE_SB_ValueToMsgId(BSK_LINK_CONTACT_STATE_TLM_MID)))
-    {
-        return;
-    }
-    if (Size < sizeof(BskContactStateTlm_t))
-    {
-        return; /* short row: ignore */
-    }
-    Row = (const BskContactStateTlm_t *)BufPtr;
-
-    WasOpen            = GS_TCP_InContact();
-    GS_TCP_AppData.ContactRows++;
-    if (GS_TCP_AppData.ContactSeen && (GS_TCP_AppData.ContactDark != 0) &&
-        (Row->Payload.DarkCode != 0) &&
-        (GS_TCP_AppData.ContactDark != Row->Payload.DarkCode))
-    {
-        /* Still out of contact, but the reason changed: report it only. */
-        CFE_EVS_SendEvent(GS_TCP_DARK_NOTE_EID, CFE_EVS_EventType_INFORMATION,
-                          "CONTACT dark REASON %s -> %s (cnr=%.1f dB, margin=%.1f dB)",
-                          GS_TCP_DarkWord(GS_TCP_AppData.ContactDark),
-                          GS_TCP_DarkWord(Row->Payload.DarkCode), Row->Payload.CnrDb,
-                          Row->Payload.MarginDb);
-    }
-    GS_TCP_AppData.ContactVisible = (Row->Payload.Visible != 0);
-    GS_TCP_AppData.ContactDark    = Row->Payload.DarkCode;
-    if (!GS_TCP_AppData.ContactSeen)
-    {
-        GS_TCP_AppData.ContactSeen = true;
-        CFE_EVS_SendEvent(GS_TCP_CONTACT_OPEN_EID, CFE_EVS_EventType_INFORMATION,
-                          "CONTACT armed: the bus now speaks of the horizon");
-    }
-    NowOpen = GS_TCP_InContact();
-    if (WasOpen && !NowOpen)
-    {
-        GS_TCP_AppData.BlackoutCount++;
-        GS_TCP_AppData.LastBlackout = 0; /* re-arm the uplink refusal event */
-        GS_TCP_ClearAllTxFifos();        /* drop queued downlink too */
-        CFE_EVS_SendEvent(GS_TCP_CONTACT_CUT_EID, CFE_EVS_EventType_INFORMATION,
-                          "CONTACT LOST (%s): downlink silenced, uplink refused "
-                          "(cnr=%.1f dB, margin=%.1f dB, el=%.2f deg, range=%.0f km, "
-                          "row=%lu)",
-                          GS_TCP_DarkWord(Row->Payload.DarkCode), Row->Payload.CnrDb,
-                          Row->Payload.MarginDb, Row->Payload.BestElevationDeg,
-                          Row->Payload.SlantRangeKm,
-                          (unsigned long)GS_TCP_AppData.ContactRows);
-    }
-    else if (!WasOpen && NowOpen)
-    {
-        CFE_EVS_SendEvent(GS_TCP_CONTACT_OPEN_EID, CFE_EVS_EventType_INFORMATION,
-                          "CONTACT ACQUIRED: downlink and uplink restored (cnr=%.1f dB, "
-                          "el=%.2f deg, blackouts=%lu)",
-                          Row->Payload.CnrDb, Row->Payload.BestElevationDeg,
-                          (unsigned long)GS_TCP_AppData.BlackoutCount);
-    }
-}
 
 /* -------------------------------------------------------------------------- */
 
@@ -302,19 +122,6 @@ static void GS_TCP_TxClear(GS_TCP_Client_t *Client)
 {
     Client->TxHead = 0;
     Client->TxTail = 0;
-}
-
-/**
- * Discard every downlink backlog, so nothing is sent after loss of signal.
- */
-static void GS_TCP_ClearAllTxFifos(void)
-{
-    size_t Slot;
-
-    for (Slot = 0; Slot < GS_TCP_MAX_CLIENTS; Slot++)
-    {
-        GS_TCP_TxClear(&GS_TCP_AppData.TlmClients[Slot]);
-    }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -640,23 +447,7 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
         GS_TCP_AppData.StationNext =
             (GS_TCP_AppData.StationNext + 1u) & GS_TCP_GCC_MAX;
 
-        if (!GS_TCP_InContact())
-        {
-            /* Out of contact: consume the frame silently (RESYNC included), with one
-             * event per loss of signal. The count rule does not apply. */
-            GS_TCP_AppData.UplinkRefused++;
-            if (GS_TCP_AppData.LastBlackout == 0)
-            {
-                GS_TCP_AppData.LastBlackout = time(NULL);
-                CFE_EVS_SendEvent(GS_TCP_UPLINK_REFUSED_EID, CFE_EVS_EventType_INFORMATION,
-                                  "CONTACT refused an uplink frame (msgid=%04X): out of "
-                                  "contact, %s (refused=%lu)",
-                                  (unsigned int)((Client->Partial[0] << 8) | Client->Partial[1]),
-                                  GS_TCP_DarkWord(GS_TCP_AppData.ContactDark),
-                                  (unsigned long)GS_TCP_AppData.UplinkRefused);
-            }
-        }
-        else if (!Stamped)
+        if (!Stamped)
         {
             /* Frames without a count are refused; the event names each msgid once per boot. */
             GS_TCP_AppData.GccBare++;
@@ -769,8 +560,6 @@ static void GS_TCP_AcquireClients(int ListenFd, GS_TCP_Client_t *Pool, const cha
 static void GS_TCP_ServiceTcp(void)
 {
     size_t Slot;
-
-    GS_TCP_ServiceContactFlag();
 
     GS_TCP_AcquireClients(GS_TCP_AppData.TlmListenFd, GS_TCP_AppData.TlmClients, "downlink",
                           &GS_TCP_AppData.TlmClientCount);
@@ -954,19 +743,6 @@ static int32 GS_TCP_AppInit(void)
     GS_TCP_AppData.TlmPort = ORRERY_PortFromEnv("ORRERY_TLM_PORT", GS_TCP_TLM_PORT);
     GS_TCP_AppData.CmdPort = ORRERY_PortFromEnv("ORRERY_CMD_PORT", GS_TCP_CMD_PORT);
 
-    /* Contact bypass: the env sets the boot value; the flag file, if configured, overrides it. */
-    {
-        const char *Contact = getenv("ORRERY_LINK_CONTACT");
-        const char *Flag    = getenv("ORRERY_LINK_CONTACT_FILE");
-
-        GS_TCP_AppData.Bypass       = (Contact != NULL && strcmp(Contact, "force-link") == 0);
-        GS_TCP_AppData.BypassSource = GS_TCP_AppData.Bypass ? 1 : 0;
-        if (Flag != NULL && Flag[0] != '\0')
-        {
-            strncpy(GS_TCP_AppData.FlagPath, Flag, sizeof(GS_TCP_AppData.FlagPath) - 1);
-        }
-    }
-
     GS_TCP_AppData.TlmListenFd = GS_TCP_BindListener(GS_TCP_AppData.TlmPort);
     GS_TCP_AppData.CmdListenFd = GS_TCP_BindListener(GS_TCP_AppData.CmdPort);
     if (GS_TCP_AppData.TlmListenFd < 0 || GS_TCP_AppData.CmdListenFd < 0)
@@ -984,11 +760,6 @@ static int32 GS_TCP_AppInit(void)
                       "gs_tcp downlink :%u uplink :%u, subscribed %lu/%u MsgIds from EDS table",
                       (unsigned int)GS_TCP_AppData.TlmPort, (unsigned int)GS_TCP_AppData.CmdPort,
                       (unsigned long)Subscribed, (unsigned int)ORRERY_MID_COUNT);
-
-    /* Separate event so EVS text truncation cannot cut off the flag path. */
-    CFE_EVS_SendEvent(GS_TCP_CONTACT_BOOT_EID, CFE_EVS_EventType_INFORMATION,
-                      "CONTACT boot: %s; flag %s", GS_TCP_AppData.Bypass ? "FORCE-LINK" : "enforce",
-                      GS_TCP_AppData.FlagPath[0] != '\0' ? GS_TCP_AppData.FlagPath : "unset");
 
     return CFE_SUCCESS;
 }
@@ -1044,16 +815,7 @@ static int GS_TCP_ServicePipe(CFE_SB_PipeId_t Pipe, int Timeout, uint64 *Empty, 
                 GS_TCP_ForwardEvents(CFE_SB_POLL, Empty, Odd);
             }
 
-            /* update contact state first: this row may change it */
-            GS_TCP_ServiceContactState(BufPtr, PacketSize);
-            if (GS_TCP_InContact())
-            {
-                GS_TCP_Broadcast((const uint8 *)&BufPtr->Msg, (size_t)PacketSize);
-            }
-            else
-            {
-                GS_TCP_AppData.ContactDrops++;
-            }
+            GS_TCP_Broadcast((const uint8 *)&BufPtr->Msg, (size_t)PacketSize);
         }
         Rows++;
     }
@@ -1229,17 +991,12 @@ void GS_TCP_AppMain(void)
     }
 
     CFE_ES_WriteToSysLog("GS_TCP exit: connects=%lu injected=%lu bad=%lu stray_downlink=%lu "
-                         "link[rows=%lu drops=%lu refused=%lu blackouts=%lu] "
                          "loop[drained=%llu burst=%u away_peak_ms=%u span_peak_ms=%u "
                          "work_peak_ms=%u]\n",
                          (unsigned long)GS_TCP_AppData.ConnectCount,
                          (unsigned long)GS_TCP_AppData.RxTotalCount,
                          (unsigned long)GS_TCP_AppData.RxBadTotal,
                          (unsigned long)GS_TCP_AppData.StrayDownlinkRxBytes,
-                         (unsigned long)GS_TCP_AppData.ContactRows,
-                         (unsigned long)GS_TCP_AppData.ContactDrops,
-                         (unsigned long)GS_TCP_AppData.UplinkRefused,
-                         (unsigned long)GS_TCP_AppData.BlackoutCount,
                          (unsigned long long)RowsDrained, (unsigned int)BurstPeak,
                          (unsigned int)AwayPeakMs, (unsigned int)SpanPeakMs,
                          (unsigned int)WorkPeakMs);

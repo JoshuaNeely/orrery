@@ -77,9 +77,6 @@ _Static_assert(GS_TCP_PIPE_DEPTH <= OS_QUEUE_MAX_DEPTH,
 #define GS_TCP_VCC_ROW_SECS     5u          /* GS_TCP_VCC_TLM period; SEND_VCC and
                                              * resync send extra rows                 */
 
-/** Max flag-file path length (env ORRERY_LINK_CONTACT_FILE) */
-#define GS_TCP_FLAG_PATH_MAX 256
-
 /** \} */
 
 /* --------------------------------------------------------------------------
@@ -135,21 +132,6 @@ typedef struct
     uint32   RxBadTotal;
     uint32   StrayDownlinkRxBytes; /* bytes written to the telemetry port: ignored */
     uint32   DropNoClientCount;    /* telemetry dropped with no downlink peer  */
-
-    /* --- ground contact: enforced only after the first contact row arrives.
-     */
-    bool     ContactSeen;    /* first contact row received                  */
-    bool     ContactVisible; /* latest row: in contact (valid once ContactSeen) */
-    uint64   ContactDark;    /* latest row's no-contact reason (0 LINK / 1 horizon / 2 margin) */
-    bool     Bypass;         /* force-link debug override                   */
-    uint8    BypassSource;   /* 0=enforce default 1=boot env 2=flag file     */
-    char     FlagPath[GS_TCP_FLAG_PATH_MAX]; /* env ORRERY_LINK_CONTACT_FILE    */
-    time_t   LastFlagCheck;  /* flag file is re-read at ~1 Hz                */
-    time_t   LastBlackout;   /* rate-limits the refused-uplink event         */
-    uint32   ContactRows;    /* contact rows read off the bus                 */
-    uint32   ContactDrops;      /* telemetry packets dropped out of contact      */
-    uint32   UplinkRefused;  /* command frames refused out of contact         */
-    uint32   BlackoutCount;  /* transitions to loss of signal, this boot      */
 
     /* --- ground command count; RESYNC is exempt by msgid. */
     uint32 Vcc;              /* last count accepted                          */

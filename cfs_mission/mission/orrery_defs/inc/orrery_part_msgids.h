@@ -29,8 +29,8 @@
 /** \brief Fuel tank state (mass, pressure and temperature, on the bus) (part "fuel") */
 #define BSK_LINK_FUEL_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_FUEL_STATE_TLM_TOPICID)
 
-/** \brief Ground station access (visibility, elevation and range, on the bus) (part "contact") */
-#define BSK_LINK_CONTACT_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_CONTACT_STATE_TLM_TOPICID)
+/** \brief Transponder (uplink carrier lock, CNR estimate and receiver state, on the bus) (part "transponder") */
+#define BSK_LINK_TRANSPONDER_STATE_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_TRANSPONDER_STATE_TLM_TOPICID)
 
 /** \brief sun aspect (coarse sun sensor cosines, on the bus) (part "sunaspect") */
 #define BSK_LINK_SUN_ASPECT_TLM_MID (SAMPLE_CPU1_TLM_MID_BASE + CFE_MISSION_BSK_LINK_SUN_ASPECT_TLM_TOPICID)
