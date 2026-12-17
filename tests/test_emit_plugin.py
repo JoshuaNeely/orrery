@@ -1,0 +1,125 @@
+"""The COSMOS plugin generated per scenario: targets, ports, limits, gem and digest."""
+
+from __future__ import annotations
+
+import gzip
+import io
+import re
+import shutil
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from codegen import emit_plugin
+from sim.fleet import cfdp_route, scenario_vehicles
+
+REPO = Path(__file__).resolve().parents[1]
+SCENARIOS = REPO / "sim" / "scenarios"
+
+
+@pytest.fixture(scope="module")
+def pair(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The pair_ops plugin generated from a copy of the scenario outside the repo."""
+    root = tmp_path_factory.mktemp("pair")
+    scenario = root / "pair_ops.toml"
+    shutil.copy(SCENARIOS / "pair_ops.toml", scenario)
+    emit_plugin.write_plugin(scenario, root / "plugin")
+    return root / "plugin"
+
+
+def test_the_committed_plugin_is_the_generated_pair_ops_plugin(pair: Path) -> None:
+    """cosmos_plugin/ holds exactly what control installs for pair_ops."""
+    committed = emit_plugin.gem_files(emit_plugin.PLUGIN)
+    assert committed == emit_plugin.gem_files(pair), "file lists differ; run regen_defs.sh"
+    for rel in committed:
+        assert (emit_plugin.PLUGIN / rel).read_bytes() == (pair / rel).read_bytes(), (
+            f"{rel} differs from the generated pair_ops plugin; run scripts/regen_defs.sh"
+        )
+    assert emit_plugin.digest(pair) == emit_plugin.digest(emit_plugin.PLUGIN)
+
+
+def test_targets_and_interfaces_are_named_for_the_vehicles(tmp_path: Path) -> None:
+    """A 20-vehicle fleet gets SAT_ and TRUTH_ targets per vehicle on its slot's ports."""
+    vehicles = emit_plugin.write_plugin(SCENARIOS / "sat_train.toml", tmp_path)
+    targets = sorted(p.name for p in (tmp_path / "targets").iterdir())
+    names = [v.name.upper() for v in vehicles]
+    assert targets == sorted([f"SAT_{n}" for n in names] + [f"TRUTH_{n}" for n in names])
+    text = (tmp_path / "plugin.txt").read_text()
+    ports = dict(re.findall(r"^INTERFACE (\S+) \S+ <%= ground_host %> (\d+) \d+", text, re.M))
+    for v in vehicles:
+        assert ports[f"{v.cosmos_target}_INT"] == str(v.ports.uplink)
+        assert ports[f"{v.truth_target}_INT"] == str(v.ports.truth_tcp)
+
+
+def test_renamed_defs_name_only_their_own_target(tmp_path: Path) -> None:
+    """Every TELEMETRY and COMMAND line of a vehicle's defs names that vehicle's target."""
+    emit_plugin.write_plugin(SCENARIOS / "fuel.toml", tmp_path)
+    defs = tmp_path / "targets" / "SAT_BURN" / "cmd_tlm"
+    heads = re.findall(r"^(?:TELEMETRY|COMMAND) (\S+) ", _read(defs), re.M)
+    assert heads and set(heads) == {"SAT_BURN"}, f"defs name {sorted(set(heads))}"
+
+
+def _read(folder: Path) -> str:
+    return "".join(p.read_text() for p in sorted(folder.glob("*_def.txt")))
+
+
+def test_limits_follow_the_flown_vehicles_fuel(tmp_path: Path) -> None:
+    """A vehicle's fuel limits scale from its own tank, not pair_ops'."""
+    emit_plugin.write_plugin(SCENARIOS / "fuel.toml", tmp_path)
+    limits = (tmp_path / "targets/SAT_BURN/cmd_tlm/sat_burn_tlm_limits.txt").read_text()
+    assert "# bounds: fuel_mass 0.05" in limits, limits[:400]
+
+
+def test_procedures_carry_the_vehicles_cfdp_engine(pair: Path) -> None:
+    """The deputy's procedures name the deputy's CFDP engine and interface."""
+    route = cfdp_route(scenario_vehicles(SCENARIOS / "pair_ops.toml")[1])
+    text = (pair / "targets/SAT_DEPUTY/procedures/fcs_table_load.py").read_text()
+    assert f"CFDP_INTERFACE = {route.interface!r}" in text
+    assert f'CFDP_ENGINE = ["{route.microservice}", "{route.prefix}", {route.port}]' in text
+
+
+def test_the_digest_follows_content_not_the_scenario_path(pair: Path, tmp_path: Path) -> None:
+    """The same scenario at another path packs the same version; another scenario does not."""
+    emit_plugin.write_plugin(SCENARIOS / "pair_ops.toml", tmp_path / "same")
+    emit_plugin.write_plugin(SCENARIOS / "fuel.toml", tmp_path / "other")
+    assert emit_plugin.gem_version(tmp_path / "same") == emit_plugin.gem_version(pair)
+    assert emit_plugin.gem_version(tmp_path / "other") != emit_plugin.gem_version(pair)
+
+
+def test_the_gem_carries_the_plugin_and_names_its_version(pair: Path, tmp_path: Path) -> None:
+    """The gem is a RubyGems tar of every plugin file whose spec names the version."""
+    gem = emit_plugin.build_gem(pair, tmp_path)
+    version = emit_plugin.gem_version(pair)
+    assert gem.name == f"openc3-cosmos-orrery-{version}.gem"
+    with tarfile.open(gem) as outer:
+        names = outer.getnames()
+        metadata = gzip.decompress(_member(outer, "metadata.gz")).decode()
+        data = _member(outer, "data.tar.gz")
+    assert names == ["metadata.gz", "data.tar.gz", "checksums.yaml.gz"]
+    assert f"  version: {version}\n" in metadata
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as inner:
+        packed = sorted(inner.getnames())
+    assert packed == sorted(p.as_posix() for p in emit_plugin.gem_files(pair))
+    assert emit_plugin.build_gem(pair, tmp_path / "again").read_bytes() == gem.read_bytes()
+
+
+def _member(tar: tarfile.TarFile, name: str) -> bytes:
+    member = tar.extractfile(name)
+    assert member is not None, f"the gem has no {name}"
+    return member.read()
+
+
+def test_cfdp_plugin_has_one_engine_per_vehicle_on_its_ground_port() -> None:
+    """Each vehicle's engine dials its own CFDP ground port with 2-byte transaction ids."""
+    vehicles = scenario_vehicles(SCENARIOS / "pair_ops.toml")
+    text = "\n".join(emit_plugin.cfdp_plugin_lines(vehicles, "/root"))
+    for v in vehicles:
+        r = cfdp_route(v)
+        block = text[text.index(f"MICROSERVICE CFDP {r.microservice}") :]
+        block = block[: block.index("MAP_TARGET")]
+        assert f"PORT {r.port}" in block and f"ROUTE_PREFIX {r.prefix}" in block
+        assert f"OPTION cmd_info {r.target} CFDP_PDU PDU" in block
+        assert f"INTERFACE {r.interface} tcpip_client_interface.rb" in block
+        assert f" {v.ports.cfdp} {v.ports.cfdp} " in block
+        assert block.count("OPTION sequence_number_length 1") == 2

@@ -1,4 +1,4 @@
-deputy truth-vs-knowledge comparison. Hand-written operator UI -
+# deputy truth-vs-knowledge comparison. Hand-written operator UI -
 # screens are not wire definitions; the generated-defs rule governs cmd/tlm.
 # Provenance (docs/data_provenance.md): LEFT column = Basilisk truth, via
 # the ground gateway, never through the satellite. RIGHT column = what the
@@ -61,7 +61,23 @@ SCREEN AUTO AUTO 1.0
     END
   END
 
+  HORIZONTALBOX
+    TBOX "Tank: the world's books (truth)"
+      LABELVALUE TRUTH_DEPUTY TRUTH_STATE_TLM FUEL_SPENT_KG "spent [kg]"
+      LABELVALUE TRUTH_DEPUTY TRUTH_STATE_TLM FUEL_REMAINING_KG "remaining [kg]"
+      LABELVALUE TRUTH_DEPUTY TRUTH_STATE_TLM FUEL_TICKS_STARVED "ticks starved"
+      LABELVALUE TRUTH_DEPUTY TRUTH_STATE_TLM FUEL_TICKS_THROTTLED "ticks throttled"
+    END
+    TBOX "Tank log (0x08D8 via cFS)"
+      LABELVALUE SAT_DEPUTY BSK_LINK_FUEL_STATE_TLM FUEL_SPENT_KG "spent [kg]"
+      LABELVALUE SAT_DEPUTY BSK_LINK_FUEL_STATE_TLM FUEL_REMAINING_KG "remaining [kg]"
+      LABELVALUE SAT_DEPUTY BSK_LINK_FUEL_STATE_TLM TICKS_STARVED "ticks starved"
+      LABELVALUE SAT_DEPUTY BSK_LINK_FUEL_STATE_TLM TICKS_THROTTLED "ticks throttled"
+    END
+  END
+
   LABELLINE "the gap between the columns IS the boundary: |difference| rides the gyro bias + noise, never zero"
   LABELLINE "orbit rows: caches hold their own instants - the check aligns epochs; |Δv| visible here rides receiver bias (~cm/s)"
+  LABELLINE "tank rows are the degenerate check: one log seen on two wires, sampled not derived - any delta is a sampling bug; silence (never received) means no tank was declared, not an empty one"
 
 END

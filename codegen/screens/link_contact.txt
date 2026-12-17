@@ -1,0 +1,46 @@
+# @VEHICLE@ - space link at a glance. Hand-written operator UI; the generated-defs rule
+# governs cmd/tlm.
+#
+# The left box is the ground link emulator, which carries every frame between
+# COSMOS and the spacecraft: its instructor mode, whether each direction is open,
+# and the frames it passed or dropped. The right box is the world's access result,
+# which the emulator follows in ENFORCE mode. Both ride the truth stream, which is
+# never gated, so this screen stays live through an outage.
+#
+# The control is the shell or the console, never a command: a closed uplink would
+# refuse it.
+#   uv run python -m control contact @VEHICLE@ <enforce|force-link|outage|uplink-loss|downlink-loss> [note]
+
+SCREEN AUTO AUTO 1.0
+
+  LABELLINE "@VEHICLE@ - space link: what the emulator passes (left) and what the world's geometry allows (right)"
+
+  HORIZONTALBOX
+    TBOX "Link emulator (ground side, id 3)"
+      LABELVALUE @TRUTH@ LINK_STATE_TLM MODE "instructor mode"
+      LABELVALUE @TRUTH@ LINK_STATE_TLM ACCESS "access result it follows"
+      LABELVALUE @TRUTH@ LINK_STATE_TLM UPLINK_OPEN "uplink"
+      LABELVALUE @TRUTH@ LINK_STATE_TLM DOWNLINK_OPEN "downlink"
+      LABELVALUE @TRUTH@ LINK_STATE_TLM RESULT_SIM_TIME_S "at sim time [s]"
+      LABELVALUE @TRUTH@ LINK_STATE_TLM ROWS_SEEN "access rows read"
+      LABELVALUE @TRUTH@ LINK_STATE_TLM UPLINK_PASSED "commands passed"
+      LABELVALUE @TRUTH@ LINK_STATE_TLM UPLINK_DROPPED "commands dropped"
+      LABELVALUE @TRUTH@ LINK_STATE_TLM DOWNLINK_PASSED "telemetry passed"
+      LABELVALUE @TRUTH@ LINK_STATE_TLM DOWNLINK_DROPPED "telemetry dropped"
+    END
+    TBOX "Access result (the world's row, every tick)"
+      LABELVALUE @TRUTH@ CONTACT_STATE_TLM SIM_TIME_S "sim time [s]"
+      LABELVALUE @TRUTH@ CONTACT_STATE_TLM VISIBLE "union over referenced sites"
+      LABELVALUE @TRUTH@ CONTACT_STATE_TLM BEST_ELEVATION_DEG "best site elevation [deg]"
+      LABELVALUE @TRUTH@ CONTACT_STATE_TLM SLANT_RANGE_KM "slant range [km]"
+      LABELVALUE @TRUTH@ CONTACT_STATE_TLM CNR_DB "downlink CNR [dB], 0 = no RF"
+      LABELVALUE @TRUTH@ CONTACT_STATE_TLM MARGIN_DB "CNR minus declared floor [dB]"
+      LABELVALUE @TRUTH@ CONTACT_STATE_TLM RX_POWER_DBW "received power [dBW]"
+      LABELVALUE @TRUTH@ CONTACT_STATE_TLM FSPL_DB "free-space path loss [dB]"
+      LABELVALUE @TRUTH@ CONTACT_STATE_TLM DARK_CODE "why the link is closed"
+    END
+  END
+
+  LABELLINE "The spacecraft sees only its transponder: @SAT@ BSK_LINK_TRANSPONDER_STATE_TLM (carrier lock, CNR estimate)"
+
+END

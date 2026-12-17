@@ -15,6 +15,7 @@ import pytest
 
 from sim.fleet import (
     Vehicle,
+    cfdp_route,
     flight_interface,
     ports,
     sat_target,
@@ -123,8 +124,17 @@ def test_interface_names_follow_the_plugin_convention() -> None:
     """Interface names follow the plugin convention."""
     base = scenario_vehicles(REPO / "sim" / "scenarios" / "pair_ops.toml")
     assert [(flight_interface(v), truth_interface(v)) for v in base] == [
-        ("GS_TCP_INT", "TRUTH_CHIEF_INT"),
-        ("GS_TCP2_INT", "TRUTH_DEPUTY_INT"),
+        ("SAT_CHIEF_INT", "TRUTH_CHIEF_INT"),
+        ("SAT_DEPUTY_INT", "TRUTH_DEPUTY_INT"),
+    ]
+
+
+def test_every_vehicle_has_its_own_cfdp_engine_on_its_slots_ground_port() -> None:
+    """Each vehicle's CFDP route is named for it and its engine port follows its slot."""
+    routes = [cfdp_route(v) for v in scenario_vehicles(REPO / "sim/scenarios/pair_ops.toml")]
+    assert [(r.target, r.interface, r.microservice, r.prefix, r.port) for r in routes] == [
+        ("CFDP_CHIEF", "CFDP_CHIEF_INT", "CFDP_CHIEF", "/cfdp-chief", 2910),
+        ("CFDP_DEPUTY", "CFDP_DEPUTY_INT", "CFDP_DEPUTY", "/cfdp-deputy", 2911),
     ]
 
 

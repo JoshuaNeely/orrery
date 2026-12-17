@@ -5,7 +5,8 @@ Instance N = ``[[spacecraft]]`` block index. Ground (the link emulator): telemet
 0 and 5300+N for the rest; truth TCP 5150+2N. Radio (reached only by the link emulator):
 gs_tcp downlink 5400+2N, uplink 5401+2N, cf_tcp 5500+N. Link: sensor 5580+20N, cmd 5581+20N,
 truth 5590+20N, echo 5591+20N, link emulator state 5592+20N. COSMOS targets:
-SAT_<NAME>, TRUTH_<SUFFIX>.
+SAT_<NAME>, TRUTH_<NAME> and CFDP_<NAME>, each with an interface named ``<target>_INT``;
+the vehicle's ground CFDP engine answers on 2910+N.
 """
 
 from __future__ import annotations
@@ -29,6 +30,11 @@ RADIO_BASE = 5400
 RADIO_CFDP_BASE = 5500
 GROUND_STRIDE = 2
 LINK_STRIDE = 20
+#: Port of instance 0's ground CFDP engine inside COSMOS; instance N uses CFDP_ENGINE_BASE+N.
+CFDP_ENGINE_BASE = 2910
+#: CFDP entity ids: the ground engine and every spacecraft's CF.
+GROUND_ENTITY = 23
+SPACECRAFT_ENTITY = 25
 
 
 @dataclass(frozen=True)
@@ -148,13 +154,37 @@ def scenario_vehicles(path: str | Path, port_base: int = 0) -> list[Vehicle]:
 
 
 def flight_interface(vehicle: Vehicle) -> str:
-    """Return the COSMOS flight interface name: ``GS_TCP_INT``, then ``GS_TCP2_INT``, ..."""
-    return "GS_TCP_INT" if vehicle.instance == 0 else f"GS_TCP{vehicle.instance + 1}_INT"
+    """Return the COSMOS flight interface name (``SAT_CHIEF_INT``)."""
+    return f"{vehicle.cosmos_target}_INT"
 
 
 def truth_interface(vehicle: Vehicle) -> str:
     """Return the COSMOS interface name for a vehicle's truth relay."""
     return f"{vehicle.truth_target}_INT"
+
+
+@dataclass(frozen=True)
+class CfdpRoute:
+    """One vehicle's ground CFDP engine: COSMOS target, interface and microservice."""
+
+    target: str
+    interface: str
+    microservice: str
+    prefix: str
+    port: int
+    entity: int = SPACECRAFT_ENTITY
+
+
+def cfdp_route(vehicle: Vehicle) -> CfdpRoute:
+    """Return the ground CFDP engine that carries a vehicle's files (``CFDP_CHIEF``)."""
+    target = "CFDP_" + vehicle.cosmos_target.removeprefix("SAT_")
+    return CfdpRoute(
+        target=target,
+        interface=f"{target}_INT",
+        microservice=target,
+        prefix="/" + target.lower().replace("_", "-"),
+        port=CFDP_ENGINE_BASE + vehicle.instance,
+    )
 
 
 def add_link_args(parser: argparse.ArgumentParser) -> None:

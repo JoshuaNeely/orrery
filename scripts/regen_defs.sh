@@ -1,73 +1,31 @@
 #!/usr/bin/env bash
-# Regenerate COSMOS defs for a scenario's fleet.
+# Regenerate the COSMOS reference defs and the default plugin.
 #
-#   scripts/regen_defs.sh [scenario.toml ...]   default: sim/scenarios/pair_ops.toml
+#   scripts/regen_defs.sh
 #
-# Each vehicle gets SAT_<NAME> and TRUTH_<NAME> defs under
-# cosmos_plugin/targets/<TARGET>/cmd_tlm/, generated from the one EDS source.
-# gs_tcp's rs_mid_table.h is written once, from SAT_CHIEF.
-# Afterwards, bump GEM_VERSION in scripts/cosmos_stack.sh and reload the plugin.
+# eds2cosmos writes the reference defs (SAT_CHIEF, TRUTH_CHIEF) from the EDS and
+# gs_tcp's rs_mid_table.h; codegen/emit_plugin then writes the plugin for
+# sim/scenarios/pair_ops.toml into cosmos_plugin/, every other target renamed from
+# the reference. control generates the same plugin for whichever scenario flies.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 
-SCENARIOS=("${@:-sim/scenarios/pair_ops.toml}")
-targets="$(uv run python - "${SCENARIOS[@]}" <<'EOF'
-import sys
+DEFAULT_SCENARIO=sim/scenarios/pair_ops.toml
+EDS=(--cfs cfs_mission/cFS --mission-defs cfs_mission/mission/orrery_defs/eds)
 
-from sim.fleet import scenario_vehicles
+echo "--- reference defs SAT_CHIEF and TRUTH_CHIEF ---"
+uv run python -m codegen.eds2cosmos "${EDS[@]}" --target SAT_CHIEF \
+    --out-cosmos cosmos_plugin/targets/SAT_CHIEF/cmd_tlm
+uv run python -m codegen.eds2cosmos "${EDS[@]}" --emit-truth --target TRUTH_CHIEF \
+    --out-cosmos cosmos_plugin/targets/TRUTH_CHIEF/cmd_tlm
+uv run python -m codegen.eds2cosmos "${EDS[@]}" \
+    --out-c cfs_mission/mission/apps/gs_tcp/fsw/src/rs_mid_table.h
 
-seen = []
-for path in sys.argv[1:]:
-    for v in scenario_vehicles(path):
-        for target in (v.cosmos_target, v.truth_target):
-            if target not in seen:
-                seen.append(target)
-print(" ".join(seen))
-EOF
-)"
+echo "--- default plugin for $DEFAULT_SCENARIO ---"
+uv run python -m codegen.emit_plugin --scenario "$DEFAULT_SCENARIO" --out cosmos_plugin
 
-for pair in $targets; do
-    case "$pair" in
-        TRUTH_*)
-            # truth targets get telemetry only, no commands
-            echo "--- defs for COSMOS target $pair ---"
-            uv run python -m codegen.eds2cosmos \
-                --cfs cfs_mission/cFS \
-                --mission-defs cfs_mission/mission/orrery_defs/eds \
-                --emit-truth --target "$pair" \
-                --out-cosmos "cosmos_plugin/targets/$pair/cmd_tlm"
-            ;;
-        *)
-            echo "--- defs for COSMOS target $pair ---"
-            uv run python -m codegen.eds2cosmos \
-                --cfs cfs_mission/cFS \
-                --mission-defs cfs_mission/mission/orrery_defs/eds \
-                --target "$pair" \
-                --out-cosmos "cosmos_plugin/targets/$pair/cmd_tlm"
-            # the C table is written once, from SAT_CHIEF
-            if [ "$pair" = "SAT_CHIEF" ]; then
-                uv run python -m codegen.eds2cosmos \
-                    --cfs cfs_mission/cFS \
-                    --mission-defs cfs_mission/mission/orrery_defs/eds \
-                    --out-c cfs_mission/mission/apps/gs_tcp/fsw/src/rs_mid_table.h
-            fi
-            ;;
-    esac
-done
-
-# Generated equipment screens, limits and procedures, checked against the defs
-# above; the last scenario naming a vehicle wins. Hand-written screens are untouched.
-for path in "${SCENARIOS[@]}"; do
-    echo "--- screens for $path ---"
-    uv run python -m codegen.emit_screens --scenario "$path"
-    echo "--- limits and procedures for $path ---"
-    uv run python -m codegen.emit_limits --scenario "$path"
-    uv run python -m codegen.emit_procedures --scenario "$path"
-done
-
-echo "regen complete: $targets"
 # A changed C table means the built firmware is stale.
 if git -C "$REPO" status --short \
         cfs_mission/mission/apps/gs_tcp/fsw/src/rs_mid_table.h 2>/dev/null | grep -q .; then

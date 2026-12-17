@@ -1,0 +1,55 @@
+# @VEHICLE@ - the ground command count, as the spacecraft keeps it. Hand-written operator UI.
+#
+# GS_TCP_VCC_TLM comes from gs_tcp at boot, on every resync, on every SEND_VCC and every
+# 5 s. It is the spacecraft's account of the ground.
+#
+# The ground station (the link service) numbers every command it sends this vehicle, from
+# COSMOS and from scripted uplinks alike: one count per vehicle. COSMOS sends commands
+# unnumbered. gs_tcp obeys a command only when its count is VCC + 1.
+#
+# A refusal means a numbered command was lost: sent while the uplink was closed (out of
+# contact, or an instructor outage), or the flight software restarted. Commands sent while
+# the uplink is closed still spend their count.
+#
+# THE CURE: resync, then send.
+#     cmd("@SAT@", "GS_TCP_RESYNC")      from COSMOS or a procedure (contact_pass)
+#     python -m control resync @VEHICLE@        from the instructor's terminal
+# The station numbers the resync like any command and the spacecraft takes that count as
+# its baseline; the next command is obeyed. It needs the uplink open.
+#
+# The command reply says WRITTEN, never OBEYED: a refused command and an obeyed one look
+# the same there. This row is the result.
+
+SCREEN AUTO AUTO 1.0
+
+  LABELLINE "@VEHICLE@ - the ground command count: the vehicle's own account of this ground"
+
+  HORIZONTALBOX
+    TBOX "The window (what the spacecraft will obey next)"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM VCC "last ground count obeyed"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM STATION_NEXT "a valid station would be writing THIS number now"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM ENFORCEMENT "1 = strict: obey iff gcc == vcc + 1"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM RESYNCS "re-baselines granted since boot"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM MET_SECS_AT_BOOT "MET when this boot's window opened"
+    END
+    TBOX "The bill (who owes for the refusals)"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM ACCEPTED "stamped frames obeyed since boot"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM GCC_LOST "refused OUT OF WINDOW: no stamper would save these"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM GCC_STATION "refused for WANT of a number: the station's bill"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM REJECTED_TAGGED "all numbered refusals"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM REJECTED_BARE "all unnumbered refusals"
+    END
+    TBOX "The newest refusal (which one of mine died?)"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM LAST_BAD_GCC "the count that frame carried"
+      LABELVALUE @SAT@ GS_TCP_VCC_TLM LAST_BAD_MSG_ID "the message it carried (decimal; the console says 0x...)"
+    END
+  END
+
+  LABELLINE "IN STEP means VCC + 1 = STATION_NEXT; a refusal names its own command on the right"
+  LABELLINE "GCC_LOST climbing: commands were lost out of contact or the flight software restarted - resync with GS_TCP_RESYNC"
+  LABELLINE "GCC_STATION climbing: frames arrived with no count, which the ground station never sends"
+  LABELLINE "the row NEVER RECEIVED is the downlink being dark - not a count of zero"
+  LABELLINE "the reply says WRITTEN, never OBEYED: a refused command looks like an accepted one there - this row is the result"
+  LABELLINE "CURE: GS_TCP_RESYNC (or python -m control resync) - the station's next count becomes the baseline; it needs the uplink open"
+
+END

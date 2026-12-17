@@ -42,6 +42,8 @@ class FakeCosmos:
         self.sent: list[tuple[str, dict]] = []
         self.on_cmd: Callable[[str, dict], None] = lambda _name, _params: None
         self.uploads: dict[str, bytes] = {}
+        self.connected: list[str] = []
+        self.cfdp_calls: list[dict[str, Any]] = []
 
     def tlm(self, ref: str) -> Any:  # noqa: ANN401 - telemetry is any type
         """Return one value; ``ref`` is "TARGET PACKET ITEM"."""
@@ -75,7 +77,7 @@ class FakeCosmos:
             wait_check=self.wait_check,
             wait=lambda *_a, **_k: None,
             wait_packet=lambda *_a, **_k: True,
-            connect_interface=lambda *_a, **_k: None,
+            connect_interface=lambda name, *_a, **_k: self.connected.append(name),
             get_out_of_limits=lambda: [[self.target, "FCS_HK_TLM", "MODE", "RED"]],
             get_limits=lambda _t, _p, _i: {"DEFAULT": [-596.6, -502.4, 502.4, 596.6]},
         )
@@ -101,7 +103,12 @@ def run(
     monkeypatch.setitem(sys.modules, "openc3.utilities.bucket", bucket)
     if cfdp:
         client = types.ModuleType("cfdp")
-        client.__dict__["cfdp_put"] = lambda **_k: (1, {"file_status": "FILESTORE_SUCCESS"})
+
+        def cfdp_put(**kwargs: Any) -> tuple[int, dict[str, str]]:  # noqa: ANN401 - fake API
+            fake.cfdp_calls.append(kwargs)
+            return 1, {"file_status": "FILESTORE_SUCCESS"}
+
+        client.__dict__["cfdp_put"] = cfdp_put
         monkeypatch.setitem(sys.modules, "cfdp", client)
     else:
         monkeypatch.setitem(sys.modules, "cfdp", None)
@@ -319,12 +326,25 @@ def test_a_refused_table_is_aborted_not_activated(monkeypatch: pytest.MonkeyPatc
     assert [p for p, _ in fake.sent] == ["CFE_TBL_LOAD", "CFE_TBL_VALIDATE", "CFE_TBL_ABORT_LOAD"]
 
 
-def test_a_target_without_a_cfdp_route_refuses_the_upload(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only slot 0 has a COSMOS CFDP route; the deputy's procedure says so and sends nothing."""
+def test_each_vehicle_uploads_through_its_own_cfdp_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deputy's table load uses CFDP_DEPUTY's interface and engine, not the chief's."""
     fake = FakeCosmos("SAT_DEPUTY", _tbl_values())
-    with pytest.raises(RuntimeError, match="no CFDP route"):
-        run(fake, "fcs_table_load.py", monkeypatch)
-    assert fake.sent == [] and fake.uploads == {}
+
+    def vehicle(packet: str, _params: dict) -> None:
+        if packet == "CFE_TBL_VALIDATE":
+            fake.values["CFE_TBL_HK_TLM VALIDATION_COUNTER"] = 3
+        if packet == "CFE_TBL_ACTIVATE":
+            fake.values["FCS_HK_TLM LIMITS_UPDATES"] = 2
+
+    fake.on_cmd = vehicle
+    run(fake, "fcs_table_load.py", monkeypatch)
+    assert fake.connected == ["CFDP_DEPUTY_INT"]
+    [call] = fake.cfdp_calls
+    route = (call["microservice_name"], call["prefix"], call["port"])
+    assert route == ("CFDP_DEPUTY", "/cfdp-deputy", 2911), f"deputy upload went through {route}"
+    assert call["destination_entity_id"] == 25
 
 
 def test_table_defaults_are_the_vehicles_build_defaults() -> None:
@@ -332,7 +352,7 @@ def test_table_defaults_are_the_vehicles_build_defaults() -> None:
     from sim.fsw_tables import scenario_defaults
 
     scenario = REPO / "sim" / "scenarios" / "pair_ops.toml"
-    block = emit_procedures.generated_block(scenario, "chief", 0)
+    block = emit_procedures.generated_block(scenario, "chief")
     namespace: dict[str, Any] = {}
     exec(block, namespace)
     for name, table in namespace["TABLES"].items():

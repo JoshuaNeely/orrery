@@ -8,7 +8,7 @@ Environment (Script Runner "Environment"):
   POINTING_WAIT_S   seconds to wait for FCS_HK_TLM POINTING_STATE CONVERGED; 0 skips
 FCS checks the mode and every value: a refusal shows as POINTING_REFUSED and the
 procedure fails. Success is POINTING_ACCEPTED moving and POINTING_MODE naming the mode.
-MODES comes from the scenario regen_defs.sh ran with: ids follow the scenario's mode order.
+MODES comes from the flown scenario: ids follow its mode order.
 """
 
 import json
@@ -18,7 +18,8 @@ from openc3.script import cmd, tlm, wait, wait_check  # ty: ignore[missing-modul
 
 TARGET = "SAT_CHIEF"
 # begin generated: per-vehicle CFDP route, table layouts and defaults, and pointing modes
-CFDP_INTERFACE = "CFDP_INT"
+CFDP_INTERFACE = "CFDP_CHIEF_INT"
+CFDP_ENGINE = ["CFDP_CHIEF", "/cfdp-chief", 2910]
 CF_ENTITY = 25
 TABLES: dict[str, dict] = {}
 VEHICLES = ["chief", "deputy"]
