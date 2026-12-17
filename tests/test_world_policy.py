@@ -41,6 +41,7 @@ KERNELS_BODIES = {
     "hinge_probe.toml": ["earth", "moon", "sun"],
     "downlink_probe.toml": ["earth", "moon", "sun"],
     "lunar_pair.toml": ["earth", "moon", "sun"],
+    "lesson_wheel_failure.toml": ["earth", "moon", "sun"],
     "lunar_speed.toml": ["earth", "moon", "sun"],
     "thermal_probe.toml": ["earth", "moon", "sun"],
     "pair_ops.toml": ["earth", "moon", "sun"],
