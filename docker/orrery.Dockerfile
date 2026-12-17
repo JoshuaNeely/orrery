@@ -40,6 +40,10 @@ RUN EDSLINK_PYTHON=/usr/bin/python3 EDSLINK_BUILD_DIR=/tmp/edslink \
         EDSLINK_DIST=/opt/orrery/eds-dist bash edslink/build.sh \
     && rm -rf /tmp/edslink
 
+# ---- the cFS EDS packages, without the rest of the core ----------------------------------
+FROM source AS cfs-eds
+RUN find cfs_mission/cFS -path '*/eds/*.xml' -print0 | tar --null -cf /tmp/cfs-eds.tar -T -
+
 # ---- the firmware service ---------------------------------------------------------------
 FROM source AS firmware
 # USER is part of cFE's compiled-in build identity; a fixed value keeps builds reproducible.
@@ -100,5 +104,8 @@ RUN python -m sim.kernels
 COPY --from=eds --chown=orrery /opt/orrery/eds-dist /opt/edslink/dist
 COPY --chown=orrery . .
 COPY --from=web --chown=orrery /web/dist console/web/dist
+# Uplink encoding, the [[events]] uplink check and generated definitions read these.
+COPY --from=cfs-eds --chown=orrery /tmp/cfs-eds.tar /tmp/cfs-eds.tar
+RUN tar -xf /tmp/cfs-eds.tar && rm /tmp/cfs-eds.tar
 EXPOSE 8400 8470 8491
 CMD ["python", "-m", "control", "serve"]
