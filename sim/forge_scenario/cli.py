@@ -24,6 +24,7 @@ from sim.lockstep import (
 )
 from sim.parts import REPO
 from sim.run_control import RunControl
+from sim.samples import SampleRecorder
 from sim.viz_record import write_manifest
 
 if TYPE_CHECKING:
@@ -148,6 +149,13 @@ def _parser() -> argparse.ArgumentParser:
         help="append every applied run-control command to PATH as JSON lines",
     )
     ap.add_argument(
+        "--samples",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="write each spacecraft's truth and FCS mode at every tick to PATH (sim/samples.py)",
+    )
+    ap.add_argument(
         "--clock-offset",
         type=float,
         default=0.0,
@@ -266,6 +274,15 @@ def _attach_control(
     control = RunControl(args.control or None, args.events)
     world.driver.attach_control(control)
     instructor.attach(control)
+    if args.samples is not None:
+        driver = world.driver
+        recorder = SampleRecorder(
+            args.samples,
+            world.track_bodies(),
+            lambda: [ch.fcs_mode for ch in driver.channels],
+            driver.time_origin_s,
+        )
+        driver.tick_listeners.append(recorder.tick)
     if not args.quiet:
         if args.control:
             print(f"run control on {args.control}", flush=True)

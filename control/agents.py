@@ -224,6 +224,11 @@ class World:
         raw = await _call(self.client, "GET", f"{self.url}/run/events.jsonl", timeout=30)
         return raw if isinstance(raw, bytes) else b""
 
+    async def samples(self) -> bytes:
+        """Return each spacecraft's per-tick samples (``sim/samples.py``)."""
+        raw = await _call(self.client, "GET", f"{self.url}/run/samples.jsonl", timeout=120)
+        return raw if isinstance(raw, bytes) else b""
+
     def log_url(self) -> str:
         """Return the world log endpoint."""
         return f"{self.url}/run/log"

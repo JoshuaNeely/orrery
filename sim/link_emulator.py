@@ -3,11 +3,12 @@
 Listens on the vehicle's ground ports (downlink 5050+2N, uplink 5051+2N, CFDP 5060 or
 5300+N), dials gs_tcp's and cf_tcp's radio ports on the flight computer, and passes whole
 CCSDS frames and CFDP PDUs only while their direction is open. A closed direction drops
-them; nothing is queued. The world's access result arrives once per tick on the truth
-channel, after the world's link order: the instructor's link mode and whether the run is
-paused. Frames between two ticks take the state of the earlier one. While the run is
-paused, ground bytes wait unread in their sockets and pass in order on resume, so a held
-spacecraft executes nothing.
+them; nothing is queued. Each Finished PDU that passes is logged with its transaction, so
+the flight record shows which file transfers completed. The world's access result arrives
+once per tick on the truth channel, after the world's link order: the instructor's link
+mode and whether the run is paused. Frames between two ticks take the state of the earlier
+one. While the run is paused, ground bytes wait unread in their sockets and pass in order on
+resume, so a held spacecraft executes nothing.
 
 The link state goes out every tick on a PUB socket as ``TRUTH_LINK``, which the truth
 gateway relays to the ground as packet id 3.
@@ -55,8 +56,30 @@ CFDP_SEGMENT_MAX = 4 + 1024
 CFDP_RADIO_BACKLOG = 64 << 10
 #: A ground client that falls this far behind is dropped; a partial frame would desync it.
 CLIENT_BACKLOG_MAX = 16 << 20
+#: CFDP file directive code of a Finished PDU.
+CFDP_FIN = 0x05
 RADIO_RETRY_S = 1.0
 STATS_S = 30.0
+
+
+def cfdp_finished(segment: bytes) -> tuple[int, int, int, int] | None:
+    """Return (source entity, sequence number, condition, delivery) of a Finished PDU.
+
+    ``segment`` is a whole cf_tcp segment; anything else, or a short PDU, returns None.
+    Condition 0 is no error; delivery 0 is data complete.
+    """
+    pdu = segment[CFDP_LEN_BYTES + 4 :]
+    if len(pdu) < 4 or pdu[0] & 0x10:
+        return None
+    eid_len = ((pdu[3] >> 4) & 0x07) + 1
+    seq_len = (pdu[3] & 0x07) + 1
+    at = 4 + eid_len + seq_len + eid_len
+    if len(pdu) < at + 2 or pdu[at] != CFDP_FIN:
+        return None
+    source = int.from_bytes(pdu[4 : 4 + eid_len], "big")
+    seq = int.from_bytes(pdu[4 + eid_len : 4 + eid_len + seq_len], "big")
+    flags = pdu[at + 1]
+    return source, seq, flags >> 4, (flags >> 2) & 0x01
 
 
 def link_open(mode: str, access_seen: bool, in_contact: bool) -> tuple[bool, bool]:
@@ -543,6 +566,7 @@ class LinkEmulator:
         for segment in segments:
             if self.pass_frame(self.down, segment, cfdp=True) and self.ground_cfdp is not None:
                 self.ground_cfdp.out += segment
+                self._note_finished(segment, "to the spacecraft")
 
     def _read_cfdp_ground(self) -> None:
         """Read PDUs from the ground client and pass each one the uplink allows."""
@@ -573,6 +597,20 @@ class LinkEmulator:
                     self._log("CFDP PDU passed but cf_tcp is not connected: lost")
                 continue
             self.radio_cfdp.out += segment
+            self._note_finished(segment, "to the ground")
+
+    def _note_finished(self, segment: bytes, where: str) -> None:
+        """Log a passed Finished PDU: the receiver's verdict on one file transfer."""
+        finished = cfdp_finished(segment)
+        if finished is None:
+            return
+        source, seq, condition, delivery = finished
+        ok = condition == 0 and delivery == 0
+        result = "delivered" if ok else f"failed (condition {condition})"
+        self._log(
+            f"CFDP file {result} {where}: transaction {source}:{seq} "
+            f"(sim {self.result_sim_time_s:.1f} s)"
+        )
 
     def _flush(self) -> None:
         """Write pending bytes to every peer without blocking."""

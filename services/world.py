@@ -40,6 +40,7 @@ from services.agent import (
     stop_all,
 )
 from sim.run_control import EVENTS_FILE, send_command
+from sim.samples import SAMPLES_FILE
 from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
 
 log = logging.getLogger("orrery.world")
@@ -152,6 +153,11 @@ class Run:
         """The applied run-control commands, one JSON line each."""
         return self.root / EVENTS_FILE
 
+    @property
+    def samples(self) -> Path:
+        """Each spacecraft's truth and FCS mode at every tick."""
+        return self.root / SAMPLES_FILE
+
     def describe(self) -> dict[str, Any]:
         """Return the run's state for an API response."""
         world = self.world.describe() if self.world else None
@@ -249,6 +255,7 @@ class World:
         argv += ["--duration", "inf" if duration is None else f"{float(duration):g}", "--zmq"]
         argv += ["--track", str(run.track)]
         argv += ["--control", run.control_endpoint, "--events", str(run.events)]
+        argv += ["--samples", str(run.samples)]
         pace = body.get("pace", 1.0)
         if pace is not None:
             argv += ["--pace", f"{float(pace):g}"]
@@ -337,6 +344,13 @@ def build_server(world: World) -> Server:
     def events(_: Request) -> Reply:
         path = world.current().events
         return Reply(body=path.read_bytes() if path.is_file() else b"", content_type="text/plain")
+
+    @server.route("GET", "/run/samples.jsonl")
+    def samples(_: Request) -> Reply:
+        path = world.current().samples
+        if not path.is_file():
+            raise HttpError(HTTPStatus.NOT_FOUND, "the run wrote no samples")
+        return Reply(file=path, content_type="text/plain")
 
     @server.route("GET", "/run/log")
     def world_log(request: Request) -> Reply:

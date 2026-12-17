@@ -1,0 +1,93 @@
+"""Per-tick samples: each spacecraft's truth and FCS mode at every tick, for grading.
+
+``samples.jsonl`` starts with a header line, then holds one line per tick:
+
+    {"format": "orrery-samples", "version": 1, "time_origin_s": 0.0, "spacecraft": ["chief"]}
+    {"t": 1.0, "chief": {"omega": [...], "sigma": [...], "battery": 0.6, "fuel_kg": null,
+                         "wheel_rads": 12.5, "fcs_mode": 1}}
+
+``t`` is on the clock ``events.jsonl`` uses. ``omega`` (rad/s, body) and ``sigma`` (MRP) are
+truth; ``battery`` is the state of charge as a fraction, ``wheel_rads`` the fastest wheel;
+a quantity the spacecraft lacks is null. ``fcs_mode`` is what the flight software's step ack
+reported for the tick (0 disabled, 1 enabled, 2 safe), null without lockstep.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterator, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from sim.forge_scenario.body import ForgeBody
+
+FORMAT = "orrery-samples"
+VERSION = 1
+#: The samples file name, in the world's workspace and in the flight record.
+SAMPLES_FILE = "samples.jsonl"
+
+
+def body_sample(body: ForgeBody, fcs_mode: int | None) -> dict[str, Any]:
+    """Return one spacecraft's sample for the current tick."""
+    truth = body.truth()
+    speeds = body.wheel_speeds
+    fuel = body.fuel_remaining_kg()
+    return {
+        "omega": [float(v) for v in truth.omega_bn_b],
+        "sigma": [float(v) for v in truth.sigma_bn],
+        "battery": body.battery_fraction(),
+        "fuel_kg": None if fuel is None else float(fuel),
+        "wheel_rads": None if speeds is None else float(np.max(np.abs(speeds))),
+        "fcs_mode": fcs_mode,
+    }
+
+
+class SampleRecorder:
+    """Append one line per tick to ``samples.jsonl``; a tick listener of the lockstep driver."""
+
+    def __init__(
+        self,
+        path: Path,
+        bodies: Sequence[ForgeBody],
+        fcs_modes: Callable[[], Sequence[int | None]],
+        time_origin_s: float,
+    ) -> None:
+        """Write the header; ``fcs_modes`` returns each body's last reported FCS mode."""
+        self.path = path
+        self.bodies = list(bodies)
+        self.fcs_modes = fcs_modes
+        header = {
+            "format": FORMAT,
+            "version": VERSION,
+            "time_origin_s": float(time_origin_s),
+            "spacecraft": [body.name for body in self.bodies],
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(header) + "\n", encoding="utf-8")
+
+    def tick(self, sim_time_s: float) -> None:
+        """Append the tick's line."""
+        modes = list(self.fcs_modes())
+        row: dict[str, Any] = {"t": float(sim_time_s)}
+        for body, mode in zip(self.bodies, modes, strict=True):
+            row[body.name] = body_sample(body, mode)
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row, separators=(",", ":")) + "\n")
+
+
+def read_samples(path: Path) -> tuple[dict[str, Any], Iterator[dict[str, Any]]]:
+    """Return a samples file's header and an iterator over its tick lines.
+
+    Raises ValueError when the header is missing or names another format.
+    """
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines:
+        raise ValueError(f"{path} is empty")
+    header = json.loads(lines[0])
+    if header.get("format") != FORMAT or header.get("version") != VERSION:
+        raise ValueError(f"{path} is not an {FORMAT} v{VERSION} file")
+    rows = (json.loads(line) for line in lines[1:] if line.strip())
+    return header, rows

@@ -224,6 +224,7 @@ class LockstepChannel:
     cam_configs: int = 0  # camera configs received
     burn_frames: int = 0  # burn frames received
     mode_frames: int = 0  # control-mode frames received
+    fcs_mode: int | None = None  # FCS mode in the last step ack for the current frame
     rate_history: list[tuple[float, float]] = field(default_factory=list)
     torque_history: list[tuple[float, np.ndarray]] = field(default_factory=list)
     external_torque_history: list[tuple[float, np.ndarray | None]] = field(default_factory=list)
@@ -640,6 +641,7 @@ class LockstepDriver:
                 continue
             if isinstance(cmd, StepAck):
                 if cmd.frame == frame:
+                    ch.fcs_mode = cmd.mode
                     return torque_for_frame
                 if cmd.frame < frame:
                     ch.stale_torques += 1
