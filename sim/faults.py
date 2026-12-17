@@ -243,6 +243,11 @@ def check_clear(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
     """Return a ``clear`` command in canonical form; without ``fault`` it clears them all."""
     vehicle = _vehicle(command, found)
     component = _component(command, vehicle, found)
+    if component.kind == "fsw":
+        raise ValueError(
+            f"flight software faults on {vehicle} do not clear: the ground restarts a killed "
+            f"app with ES START_APP, or send `inject {vehicle} fsw reset`"
+        )
     fault = command.get("fault")
     out: dict[str, Any] = {"kind": "clear", "vehicle": vehicle, "component": component.name}
     if fault is not None:

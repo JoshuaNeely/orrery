@@ -162,11 +162,6 @@ class Instructor:
 
     def _clear(self, command: dict[str, Any]) -> dict[str, Any]:
         cmd = self._checked(check_clear, command)
-        if cmd["component"] == "fsw":
-            raise Refused(
-                "flight software faults are not cleared by the world: the ground restarts a "
-                "killed app (ES START_APP), or send fault reset"
-            )
         body = self.bodies[self.index[cmd["vehicle"]]]
         result = body.clear_fault(cmd["component"], cmd.get("fault"))
         return {k: v for k, v in result.items() if k not in ("vehicle", "component")}

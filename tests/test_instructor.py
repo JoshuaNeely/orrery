@@ -107,6 +107,17 @@ def test_a_fault_command_comes_back_in_canonical_form() -> None:
     assert "fault" not in clear
 
 
+@pytest.mark.parametrize("fault", [None, "reset", "app_kill"])
+def test_a_flight_software_clear_is_refused_naming_the_reset_command(fault: str | None) -> None:
+    """Clearing an fsw fault is refused before the world, naming `inject <vehicle> fsw reset`."""
+    command = {"kind": "clear", "vehicle": "chief", "component": "fsw"}
+    if fault is not None:
+        command["fault"] = fault
+    with pytest.raises(ValueError, match=r"`inject chief fsw reset`") as refused:
+        check_command(command, catalogue(_CHIEF_DOC["spacecraft"]))
+    assert "ES START_APP" in str(refused.value)
+
+
 def test_an_event_needs_exactly_one_trigger_and_a_known_action() -> None:
     """``at`` and ``when`` are exclusive; an unknown action kind is a schema error."""
     note = {"kind": "note", "text": "hi"}
