@@ -29,6 +29,8 @@ from sim.pdu import Pdu
 
 #: A deadband no motor command reaches, so a failed wheel takes no torque [N m].
 FAILED_DEADBAND_NM = 1.0e9
+#: Bearing drag on an unpowered wheel, as a fraction of its torque limit.
+UNPOWERED_FRICTION_RATIO = 0.1
 #: Basilisk's nominal magnetometer axis state.
 MAG_NOMINAL = 0
 
@@ -188,7 +190,7 @@ class FaultMixin(VehicleBase):
         u_min, u_max, friction = self._wheel_nominal[index]
         if not self.powered("wheels"):
             u_min = FAILED_DEADBAND_NM
-            friction += FAIL_FRICTION_NM
+            friction += UNPOWERED_FRICTION_RATIO * u_max
         elif "fail" in active:
             u_min = FAILED_DEADBAND_NM
             extra = active["fail"].get("value")
