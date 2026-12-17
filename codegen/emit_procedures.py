@@ -19,9 +19,10 @@ from pathlib import Path
 from codegen.emit_screens import PLUGIN, REPO
 from codegen.emit_startup import load_apps, select_apps
 from sim import fault_protection as fp
-from sim.fleet import cfdp_route, sat_target, scenario_vehicles
+from sim.fleet import GROUND_ENTITY, cfdp_route, sat_target, scenario_vehicles
 from sim.fsw_tables import TABLES, scenario_defaults
 from sim.parts import load_registry
+from sim.payload import vehicle_payload
 from sim.pdu import vehicle_pdu
 from sim.pointing_modes import catalogue
 from sim.scenario_events import load_config
@@ -36,7 +37,7 @@ class ProcedureError(ValueError):
 
 
 def generated_block(scenario: Path, vehicle: str) -> str:
-    """The per-vehicle block: CFDP route, tables, modes, SAFE mode, actionpoints, switches."""
+    """The per-vehicle block: CFDP route, tables, modes, protection, switches, targets."""
     defaults = scenario_defaults(scenario, vehicle)
     apps = {row.name for row in select_apps(load_apps(), load_registry(), scenario, vehicle)}
     tables = {
@@ -45,7 +46,7 @@ def generated_block(scenario: Path, vehicle: str) -> str:
             "fields": [[f.name, f.ctype, f.count] for f in spec.fields],
             "defaults": defaults[name],
             "upload": Path(spec.file).stem + "_up.tbl",
-            "packet": f"{name.split('.', 1)[0]}_HK_TLM",
+            "packet": spec.packet or f"{name.split('.', 1)[0]}_HK_TLM",
             "hk": name.split(".", 1)[1].upper(),
         }
         for name, spec in TABLES.items()
@@ -56,6 +57,7 @@ def generated_block(scenario: Path, vehicle: str) -> str:
         f"CFDP_INTERFACE = {route.interface!r}",
         f"CFDP_ENGINE = {json.dumps([route.microservice, route.prefix, route.port])}",
         f"CF_ENTITY = {route.entity!r}",
+        f"GROUND_ENTITY = {GROUND_ENTITY!r}",
         "TABLES: dict[str, dict] = {",
     ]
     for name, table in tables.items():
@@ -78,7 +80,8 @@ def generated_block(scenario: Path, vehicle: str) -> str:
         entry = f'{{"number": {rule.number}, "enabled": {rule.enabled}}}'
         lines.append(f"    {json.dumps(rule.name)}: {entry},")
     lines.append("}")
-    pdu = vehicle_pdu(tomllib.loads(scenario.read_text(encoding="utf-8")), vehicle)
+    doc = tomllib.loads(scenario.read_text(encoding="utf-8"))
+    pdu = vehicle_pdu(doc, vehicle)
     lines.append("SWITCHES: dict[str, dict] = {")
     for slot, switch in enumerate(pdu.switch if pdu is not None else [], start=1):
         entry = {"slot": slot, "kind": switch.kind, "essential": switch.essential}
@@ -86,6 +89,12 @@ def generated_block(scenario: Path, vehicle: str) -> str:
     lines.append("}")
     heaters = [s.name for s in pdu.heaters] if pdu is not None else []
     lines.append(f"HEATERS: list[str] = {json.dumps(heaters)}")
+    payload = vehicle_payload(doc, vehicle)
+    lines.append("PAYLOAD_TARGETS: dict[str, dict] = {")
+    for slot, target in enumerate(payload.target if payload is not None else [], start=1):
+        entry = {"slot": slot, "mode": target.mode}
+        lines.append(f"    {json.dumps(target.name)}: {json.dumps(entry)},")
+    lines.append("}")
     return "\n".join(lines) + "\n"
 
 

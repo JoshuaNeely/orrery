@@ -19,6 +19,8 @@
 #     fraction  bounds as fractions of `scale`, used when the vehicle declares it
 #     offset    for "heater_setpoints": [below low, below low, above high,
 #               above high] in deg C
+#     target    "SAT" (default) or "TRUTH": the vehicle's COSMOS target the packet
+#               belongs to
 #   [actionpoint]  colours of the LC actionpoint state and result items
 
 schema_version = 1
@@ -310,3 +312,25 @@ items = ["ZONE_TEMP_C_0", "ZONE_TEMP_C_1", "ZONE_TEMP_C_2", "ZONE_TEMP_C_3"]
 default = [-100.0, -100.0, 150.0, 150.0]
 scale = "heater_setpoints"
 offset = [-5.0, -1.0, 1.0, 5.0]
+
+# --- payload storage and the downlink ---------------------------------------------
+# Storage fills while the payload collects and empties as products reach the ground;
+# a full store stops collection. Utilisation near 1 means the rate cap holds the
+# downlink back: telemetry beyond the transmitter buffer is dropped.
+
+[[limit]]
+packet = "PAYLOAD_HK_TLM"
+items = ["STORAGE_FILL_PERCENT"]
+default = [-1.0, -0.5, 80.0, 95.0]
+
+[[limit]]
+target = "TRUTH"
+packet = "LINK_STATE_TLM"
+items = ["DOWNLINK_UTILISATION"]
+default = [-1.0, -0.5, 0.9, 0.99]
+
+[[limit]]
+target = "TRUTH"
+packet = "LINK_STATE_TLM"
+items = ["RATE_DROPPED"]
+default = [-1.0, -0.5, 0.5, 1000.0]

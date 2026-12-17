@@ -13,6 +13,7 @@ from sim.debrief import (
     limit_entries,
     link_entries,
     onboard_entries,
+    playback_entries,
     vehicle_limits,
     vehicle_series,
 )
@@ -88,6 +89,38 @@ def test_link_entries_mark_each_direction_lost_and_acquired() -> None:
         (120.0, "uplink lost", "warning"),
         (150.0, "downlink acquired", "info"),
         (160.5, "file delivered", "info"),
+    ], got
+
+
+def test_rate_changes_and_buffer_drops_reach_the_timeline() -> None:
+    """A downlink rate step is information; telemetry dropped at the rate cap is a warning."""
+    lines = [
+        "[link chief] downlink rate 32000 -> 512000 bit/s at sim 400.0 s (margin 21.3 dB)",
+        "[link chief] transmitter buffer full (32000 B at 32000 bit/s): telemetry frames are "
+        "dropped (sim 410.0 s)",
+    ]
+    got = [(e["t"], e["title"], e["severity"]) for e in link_entries("chief", lines, 0)]
+    assert got == [
+        (400.0, "downlink rate 32000 -> 512000 bit/s", "info"),
+        (410.0, "rate cap: telemetry dropped", "warning"),
+    ], got
+
+
+def test_each_played_back_file_lands_at_its_first_recorded_packet() -> None:
+    """Played-back rows give one entry per file, timed by the onboard clock."""
+    rows = [
+        {"file": "hk0001.rec", "packet": "EPS_HK_TLM", "t": 102.0},
+        {"file": "hk0001.rec", "packet": "FCS_HK_TLM", "t": 104.0},
+        {"file": "hk0002.rec", "packet": "EPS_HK_TLM", "t": 222.0},
+    ]
+    got = [(e["t"], e["title"], e["detail"]) for e in playback_entries("chief", rows, 100.0)]
+    assert got == [
+        (
+            2.0,
+            "recorded 2 packets over 2..4 s, played back",
+            "hk0001.rec: EPS_HK_TLM x1, FCS_HK_TLM x1",
+        ),
+        (122.0, "recorded 1 packets over 122..122 s, played back", "hk0002.rec: EPS_HK_TLM x1"),
     ], got
 
 

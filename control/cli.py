@@ -287,6 +287,34 @@ def cmd_grade(client: Client, args: argparse.Namespace) -> int:
     return 1 if result.get("passed") is False else 0
 
 
+def cmd_recorded(client: Client, args: argparse.Namespace) -> int:
+    """Show the telemetry the recorder kept and the ground played back, from a flight record."""
+    name = args.flight
+    if name is None:
+        flights = client.call("GET", "/api/flights")["flights"]
+        if not flights:
+            raise CliError("no flight records")
+        name = max((f["name"] for f in flights), key=lambda n: n.rsplit("-", 1)[-1])
+    query = "?rows=true" if args.rows else ""
+    result = client.call("GET", f"/api/flights/{name}/recorded{query}")
+    vehicles = result.get("vehicles", {})
+    if not vehicles:
+        print(f"flight {name}: nothing played back")
+        return 0
+    for vehicle, got in vehicles.items():
+        span = (
+            f"{got['first_s']:.0f}..{got['last_s']:.0f} s"
+            if got.get("first_s") is not None
+            else "no packets"
+        )
+        print(f"{vehicle}: {got['rows']} packets in {len(got['files'])} files, {span}")
+        for packet, count in got["packets"].items():
+            print(f"  {packet:<28} {count}")
+        for row in got.get("decoded", []):
+            print(json.dumps(row))
+    return 0
+
+
 def cmd_contact(client: Client, args: argparse.Namespace) -> int:
     """Set the link mode of a spacecraft of the active run, from its next tick."""
     active = _active(client)
@@ -470,6 +498,10 @@ def _parser() -> argparse.ArgumentParser:
         "--regrade", action="store_true", help="grade the record again, not read report.json"
     )
     p.set_defaults(func=cmd_grade)
+    p = sub.add_parser("recorded", help=cmd_recorded.__doc__)
+    p.add_argument("flight", nargs="?", help="a flight record name; the newest by default")
+    p.add_argument("--rows", action="store_true", help="print every decoded packet as JSON")
+    p.set_defaults(func=cmd_recorded)
     p = sub.add_parser("plan", help=cmd_plan.__doc__)
     p.add_argument("scenario")
     p.set_defaults(func=cmd_plan)

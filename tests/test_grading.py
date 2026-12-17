@@ -60,6 +60,7 @@ def _record(
     onboard: list[str] | None = None,
     link: list[str] | None = None,
     pointing: list[tuple[str, float]] | None = None,
+    payload: list[dict[str, Any] | None] | None = None,
 ) -> Path:
     """Write a flight record with one sample per second, the kick event firing at t=10 s."""
     out = tmp_path / "flight"
@@ -78,6 +79,7 @@ def _record(
             "fcs_mode": None if modes is None else modes[i],
             "pointing_mode": None if pointing is None else pointing[i][0],
             "pointing_error_deg": None if pointing is None else pointing[i][1],
+            "payload": None if payload is None else payload[i],
         }
         lines.append(json.dumps({"t": float(i), "chief": sample}))
     (out / "samples.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -342,6 +344,95 @@ def test_downlinked_files_are_counted_once_each(tmp_path: Path) -> None:
     assert result["status"] == "met" and result["measured"] == 2.0 and result["decided_s"] == 6.0
 
 
+def test_a_downlink_source_prefix_counts_only_files_from_that_directory(tmp_path: Path) -> None:
+    """Only transfers whose onboard name starts with the prefix count toward the objective."""
+    link = [
+        "[link chief] CFDP file delivered to the ground: transaction 25:1 (sim 4.0 s) "
+        "/cf/down/hk00000001.rec (1200 B) kept as hk00000001.rec",
+        "[link chief] CFDP file delivered to the ground: transaction 25:2 (sim 5.0 s) "
+        "/cf/products/alpha_0001.img (40000 B) kept as alpha_0001.img",
+        "[link chief] CFDP file delivered to the ground: transaction 25:3 (sim 6.0 s)",
+    ]
+    out = _record(
+        tmp_path,
+        _objective(
+            id="p", description="d", kind="downlink", at_least=1, source_prefix="/cf/products/"
+        ),
+        [0.0] * 10,
+        link=link,
+    )
+    result = _only(grade_flight(out))
+    assert result["status"] == "met", result
+    assert result["measured"] == 1.0, f"one product delivered, measured {result['measured']}"
+    assert result["decided_s"] == 5.0
+
+
+def _collecting(target: str, pointed: bool, fill: float = 10.0) -> dict[str, Any]:
+    return {"collecting": True, "target": target, "pointed": pointed, "storage_fill_percent": fill}
+
+
+IDLE = {"collecting": False, "target": None, "pointed": False, "storage_fill_percent": 10.0}
+
+
+def test_collection_off_target_past_the_grace_misses(tmp_path: Path) -> None:
+    """Four seconds collecting while not pointed misses a 3 s grace and names the target."""
+    payload = [IDLE] * 2 + [_collecting("alpha", True)] * 4 + [_collecting("alpha", False)] * 4
+    out = _record(
+        tmp_path,
+        _objective(id="p", description="d", kind="pointed_collection", grace_s=3.0),
+        [0.0] * 10,
+        payload=[*payload],
+    )
+    result = _only(grade_flight(out))
+    assert result["status"] == "missed", result
+    assert result["measured"] == 4.0, f"longest stretch 4 s, measured {result['measured']}"
+    assert any("alpha while NOT POINTED" in line for line in result["evidence"])
+
+
+def test_a_stop_landing_within_the_grace_is_excused(tmp_path: Path) -> None:
+    """One tick off target before the stop lands meets the objective."""
+    payload = [IDLE] + [_collecting("bravo", True)] * 6 + [_collecting("bravo", False)] + [IDLE] * 2
+    out = _record(
+        tmp_path,
+        _objective(id="p", description="d", kind="pointed_collection", grace_s=3.0, at_least_s=5.0),
+        [0.0] * 10,
+        payload=[*payload],
+    )
+    result = _only(grade_flight(out))
+    assert result["status"] == "met", result
+    assert result["measured"] == 1.0
+
+
+def test_too_little_time_on_target_misses(tmp_path: Path) -> None:
+    """Collecting on target for less than at_least_s misses."""
+    payload = [IDLE] * 8 + [_collecting("alpha", True)] * 2
+    out = _record(
+        tmp_path,
+        _objective(id="p", description="d", kind="pointed_collection", grace_s=3.0, at_least_s=5.0),
+        [0.0] * 10,
+        payload=[*payload],
+    )
+    result = _only(grade_flight(out))
+    assert result["status"] == "missed", result
+    assert any("fewer than 5 s" in line for line in result["evidence"])
+
+
+def test_storage_fill_is_a_limit_quantity(tmp_path: Path) -> None:
+    """A storage fill past at_most misses its limit."""
+    payload = [_collecting("alpha", True, fill=10.0 * i) for i in range(10)]
+    out = _record(
+        tmp_path,
+        _objective(
+            id="s", description="d", kind="limit", quantity="storage_fill_percent", at_most=75.0
+        ),
+        [0.0] * 10,
+        payload=[*payload],
+    )
+    result = _only(grade_flight(out))
+    assert result["status"] == "missed", result
+    assert result["measured"] == 90.0
+
+
 def test_required_objectives_decide_the_grade_and_weights_the_score(tmp_path: Path) -> None:
     """A missed weighted objective lowers the score; only a missed required one fails it."""
     objectives = _objective(
@@ -398,6 +489,8 @@ def test_the_sample_recorder_writes_rows_the_grader_reads(tmp_path: Path) -> Non
         pointing_mode="nadir",
         has_pdu=False,
         zone_temperatures=lambda: {"panel": 12.5},
+        payload=None,
+        downlink_load=None,
     )
     path = tmp_path / "samples.jsonl"
     recorder = SampleRecorder(path, [body], lambda: [1], 100.0)  # ty: ignore[invalid-argument-type]
@@ -411,6 +504,7 @@ def test_the_sample_recorder_writes_rows_the_grader_reads(tmp_path: Path) -> Non
     assert row["chief"]["battery"] == 0.5 and row["chief"]["fuel_kg"] is None
     assert row["chief"]["pointing_mode"] == "nadir" and row["chief"]["pointing_error_deg"] == 2.5
     assert row["chief"]["pdu"] is None and row["chief"]["zones_c"] == {"panel": 12.5}
+    assert row["chief"]["payload"] is None and row["chief"]["downlink"] is None
 
 
 def _fin(condition: int, delivery: int = 0) -> bytes:

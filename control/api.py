@@ -43,6 +43,7 @@ from control.track import (
 from sim.debrief import flight_timeline
 from sim.faults import catalogue_json
 from sim.grading import grade_flight
+from sim.playback import recorded, summary
 
 _FLIGHT = re.compile(r"^[A-Za-z0-9_-]+-\d{8}T\d{6}Z$")
 STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -436,6 +437,18 @@ def create_app(settings: Settings | None = None, backend: ServicesBackend | None
     def flight_debrief(name: str) -> dict[str, Any]:
         """Return the flight's debrief timeline, plotted series and limits, from its record."""
         return flight_timeline(flight_dir(name))
+
+    @app.get("/api/flights/{name}/recorded")
+    def flight_recorded(name: str, rows: bool = False) -> dict[str, Any]:
+        """Return the telemetry the recorder kept and the ground played back, per spacecraft."""
+        played = recorded(flight_dir(name))
+        return {
+            "flight": name,
+            "vehicles": {
+                vehicle: {**summary(kept), "decoded": kept} if rows else summary(kept)
+                for vehicle, kept in played.items()
+            },
+        }
 
     # ---- system --------------------------------------------------------------------
 

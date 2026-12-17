@@ -81,7 +81,7 @@ def test_limits_are_their_own_golden() -> None:
 
 
 def test_truth_defs_are_their_own_golden(eds: Eds) -> None:
-    """Each truth target has exactly one tlm def file, equal to the generator's output."""
+    """Each truth target has a tlm def and no cmd def; the tlm def is the generator's output."""
     for target in TRUTH_TARGETS:
         text = emit_cosmos_truth(
             eds.leaf(TRUTH_CONTAINER, TRUTH_PKG),
@@ -90,8 +90,8 @@ def test_truth_defs_are_their_own_golden(eds: Eds) -> None:
             link_items=eds.leaf(TRUTH_LINK_CONTAINER, TRUTH_PKG),
         )
         on_disk = {path.name: path.read_text(encoding="utf-8") for path in _defs(target)}
-        assert list(on_disk) == [f"{target.lower()}_tlm_def.txt"], "the truth side has no cmd def"
-        assert next(iter(on_disk.values())) == text
+        assert f"{target.lower()}_cmd_def.txt" not in on_disk, "the truth side has no cmd def"
+        assert on_disk.get(f"{target.lower()}_tlm_def.txt") == text, f"{target} tlm def is stale"
 
 
 def test_the_c_tables_are_theirs_too(eds: Eds) -> None:

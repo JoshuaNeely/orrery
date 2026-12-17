@@ -39,6 +39,7 @@ Quantity = Literal[
     "wheel_speed_rads",
     "fuel_used_kg",
     "zone_temp_c",
+    "storage_fill_percent",
 ]
 UNITS: dict[str, str] = {
     "attitude_error_deg": "deg",
@@ -48,6 +49,7 @@ UNITS: dict[str, str] = {
     "wheel_speed_rads": "rad/s",
     "fuel_used_kg": "kg",
     "zone_temp_c": "deg C",
+    "storage_fill_percent": "%",
 }
 
 
@@ -206,10 +208,13 @@ class DownlinkObjective(_Objective):
 
     Attributes:
         at_least: Fewest CFDP transfers the ground must confirm complete.
+        source_prefix: Count only files whose onboard path starts with this, e.g.
+            ``/cf/products/``.
     """
 
     kind: Literal["downlink"] = "downlink"
     at_least: int = Field(ge=1)
+    source_prefix: str | None = Field(default=None, pattern=r"^/")
 
 
 class BrownoutObjective(_Objective):
@@ -255,6 +260,20 @@ class DutyObjective(_Windowed):
     at_least_percent: float = Field(ge=0.0, le=100.0)
 
 
+class PointedCollectionObjective(_Objective):
+    """The payload collects only while pointed at its target: ``kind = "pointed_collection"``.
+
+    Attributes:
+        grace_s: Longest stretch of collection off target that is excused [s]; the payload
+            app's stop lands on the tick after the one it decided on.
+        at_least_s: Shortest time collecting on target over the run [s].
+    """
+
+    kind: Literal["pointed_collection"] = "pointed_collection"
+    grace_s: float = Field(default=3.0, ge=0.0)
+    at_least_s: float = Field(default=0.0, ge=0.0)
+
+
 Objective = Annotated[
     LimitObjective
     | HoldObjective
@@ -264,7 +283,8 @@ Objective = Annotated[
     | DownlinkObjective
     | BrownoutObjective
     | LoadShedObjective
-    | DutyObjective,
+    | DutyObjective
+    | PointedCollectionObjective,
     Field(discriminator="kind"),
 ]
 

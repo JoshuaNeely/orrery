@@ -60,13 +60,15 @@ def test_fcs_safe_is_red_and_enabled_green() -> None:
 
 
 def test_every_limit_names_an_item_of_the_shipped_defs() -> None:
-    """Every [[limit]] item exists in each flight target's generated tlm defs."""
+    """Every [[limit]] item exists in the generated tlm defs of each target it names."""
     _colors, rules = load_registry()
     for target in TARGETS:
-        defs = read_tlm_packets(PLUGIN / "targets" / target / "cmd_tlm")
-        for rule in rules:
-            for item in rule.items:
-                assert item in defs[rule.packet].items, f"{target} {rule.packet} {item}"
+        for kind in ("SAT", "TRUTH"):
+            name = target.replace("SAT_", f"{kind}_", 1)
+            defs = read_tlm_packets(PLUGIN / "targets" / name / "cmd_tlm")
+            for rule in (r for r in rules if r.target == kind):
+                for item in rule.items:
+                    assert item in defs[rule.packet].items, f"{name} {rule.packet} {item}"
 
 
 def test_wheel_limits_follow_the_slowest_wheel(tmp_path: Path) -> None:

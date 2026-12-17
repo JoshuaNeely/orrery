@@ -1,6 +1,7 @@
 """Generate each vehicle's COSMOS limits from registry/limits.toml and its scenario.
 
-Writes `cmd_tlm/<target>_tlm_limits.txt` beside the target's generated defs. The
+Writes `cmd_tlm/<target>_tlm_limits.txt` beside the target's generated defs, for the
+flight target and, for rows with `target = "TRUTH"`, the vehicle's truth target. The
 name sorts after `<target>_tlm_def.txt`, which COSMOS must load first. A limit
 names only items that exist in those defs. State colours are not written here:
 `codegen/eds2cosmos` emits them on the STATE lines (`state_colors`), except the LC
@@ -21,12 +22,14 @@ from typing import Any
 
 from codegen.emit_screens import PLUGIN, REPO, DefItems, read_tlm_packets
 from sim import fault_protection as fp
-from sim.fleet import sat_target
+from sim.fleet import sat_target, truth_target
 from sim.pdu import Pdu, sections
 
 REGISTRY = REPO / "registry" / "limits.toml"
 COLORS = ("GREEN", "YELLOW", "RED")
 SCALES = ("wheel_max_speed", "fuel_mass", "bus_voltage_full", "heater_setpoints")
+#: Which of a vehicle's COSMOS targets a row's packet belongs to.
+TARGETS = ("SAT", "TRUTH")
 
 #: (packet, item) -> {state name: colour}
 StateColors = Mapping[tuple[str, str], Mapping[str, str]]
@@ -53,6 +56,7 @@ class LimitRule:
     scale: str | None = None
     fraction: Bounds | None = None
     offset: Bounds | None = None
+    target: str = "SAT"
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,7 @@ class Limit:
     item: str
     bounds: Bounds
     source: str
+    target: str = "SAT"
 
 
 def _bounds(raw: object, where: str) -> Bounds:
@@ -100,6 +105,9 @@ def load_registry(path: Path = REGISTRY) -> tuple[StateColors, list[LimitRule]]:
         key = "offset" if scale == "heater_setpoints" else "fraction"
         if (scale is None) != (key not in row):
             raise LimitsError(f"{where}: scale {scale!r} goes with `{key}`")
+        target = str(row.get("target", "SAT"))
+        if target not in TARGETS:
+            raise LimitsError(f"{where}: target must be one of {TARGETS}, got {target!r}")
         rules.append(
             LimitRule(
                 packet=str(row["packet"]),
@@ -108,6 +116,7 @@ def load_registry(path: Path = REGISTRY) -> tuple[StateColors, list[LimitRule]]:
                 scale=scale,
                 fraction=_bounds(row["fraction"], where) if "fraction" in row else None,
                 offset=_bounds(row["offset"], where) if "offset" in row else None,
+                target=target,
             )
         )
     return colors, rules
@@ -177,9 +186,8 @@ def resolve(rules: list[LimitRule], scales: Mapping[str, float]) -> list[Limit]:
         else:
             bounds, source = rule.default, "registry default"
         for item in rule.items:
-            out.append(
-                Limit(rule.packet, item, (bounds[0], bounds[1], bounds[2], bounds[3]), source)
-            )
+            four = (bounds[0], bounds[1], bounds[2], bounds[3])
+            out.append(Limit(rule.packet, item, four, source, rule.target))
     return out
 
 
@@ -272,11 +280,18 @@ def render_scenario(
         if not defs_dir.is_dir():
             raise LimitsError(f"{vehicle}: no generated defs at {defs_dir}; run regen_defs.sh")
         limits = resolve(rules, scenario_scales(craft, pdus.get(vehicle)))
-        text = limits_text(target, vehicle, shown, limits, read_tlm_packets(defs_dir))
+        flight = [lim for lim in limits if lim.target == "SAT"]
+        text = limits_text(target, vehicle, shown, flight, read_tlm_packets(defs_dir))
         protection = fp.vehicle_rules(doc, vehicle)
         if protection:
             text += actionpoint_text(target, protection, actionpoint_colors(registry))
         out[limits_file(plugin, target)] = text
+        truth = [lim for lim in limits if lim.target == "TRUTH"]
+        truth_dir = plugin / "targets" / truth_target(target) / "cmd_tlm"
+        if truth and truth_dir.is_dir():
+            out[limits_file(plugin, truth_target(target))] = limits_text(
+                truth_target(target), vehicle, shown, truth, read_tlm_packets(truth_dir)
+            )
     return out
 
 

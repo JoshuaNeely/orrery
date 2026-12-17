@@ -6401,7 +6401,7 @@
     },
     "DownlinkObjective": {
       "additionalProperties": false,
-      "description": "Enough files reach the ground: ``kind = \"downlink\"``.\n\nAttributes:\n    at_least: Fewest CFDP transfers the ground must confirm complete.",
+      "description": "Enough files reach the ground: ``kind = \"downlink\"``.\n\nAttributes:\n    at_least: Fewest CFDP transfers the ground must confirm complete.\n    source_prefix: Count only files whose onboard path starts with this, e.g.\n        ``/cf/products/``.",
       "properties": {
         "id": {
           "pattern": "^[a-z0-9][a-z0-9_-]*$",
@@ -6447,6 +6447,20 @@
           "title": "At Least",
           "type": "integer",
           "x-doc": "Fewest CFDP transfers the ground must confirm complete."
+        },
+        "source_prefix": {
+          "anyOf": [
+            {
+              "pattern": "^/",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Prefix",
+          "x-doc": "Count only files whose onboard path starts with this, e.g. ``/cf/products/``."
         }
       },
       "required": [
@@ -6654,7 +6668,8 @@
             "battery_percent",
             "wheel_speed_rads",
             "fuel_used_kg",
-            "zone_temp_c"
+            "zone_temp_c",
+            "storage_fill_percent"
           ],
           "title": "Quantity",
           "type": "string",
@@ -6832,7 +6847,8 @@
             "battery_percent",
             "wheel_speed_rads",
             "fuel_used_kg",
-            "zone_temp_c"
+            "zone_temp_c",
+            "storage_fill_percent"
           ],
           "title": "Quantity",
           "type": "string",
@@ -7003,6 +7019,72 @@
       "type": "object",
       "x-summary": "EPS sheds loads a counted number of times: ``kind = \"load_shed\"``."
     },
+    "PointedCollectionObjective": {
+      "additionalProperties": false,
+      "description": "The payload collects only while pointed at its target: ``kind = \"pointed_collection\"``.\n\nAttributes:\n    grace_s: Longest stretch of collection off target that is excused [s]; the payload\n        app's stop lands on the tick after the one it decided on.\n    at_least_s: Shortest time collecting on target over the run [s].",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "vehicle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vehicle"
+        },
+        "weight": {
+          "default": 1.0,
+          "minimum": 0,
+          "title": "Weight",
+          "type": "number"
+        },
+        "required": {
+          "default": false,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "pointed_collection",
+          "default": "pointed_collection",
+          "title": "Kind",
+          "type": "string"
+        },
+        "grace_s": {
+          "default": 3.0,
+          "minimum": 0.0,
+          "title": "Grace S",
+          "type": "number",
+          "x-doc": "Longest stretch of collection off target that is excused [s]; the payload app's stop lands on the tick after the one it decided on."
+        },
+        "at_least_s": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "At Least S",
+          "type": "number",
+          "x-doc": "Shortest time collecting on target over the run [s]."
+        }
+      },
+      "required": [
+        "id",
+        "description"
+      ],
+      "title": "PointedCollectionObjective",
+      "type": "object",
+      "x-summary": "The payload collects only while pointed at its target: ``kind = \"pointed_collection\"``."
+    },
     "RecoverObjective": {
       "additionalProperties": false,
       "description": "A quantity is back under a threshold soon enough after an event: ``kind = \"recover\"``.\n\nAttributes:\n    quantity: What must recover.\n    zone: Thermal node of a ``zone_temp_c`` quantity.\n    below: Threshold, in the quantity's unit.\n    within_s: Simulated seconds allowed after the event fires.\n    after_event: The ``[[events]]`` id the clock starts from.\n    target_sigma_BN: Attitude the error is measured from (MRP); inertial by default.\n    in_mode: Count only samples taken in this pointing mode.",
@@ -7054,7 +7136,8 @@
             "battery_percent",
             "wheel_speed_rads",
             "fuel_used_kg",
-            "zone_temp_c"
+            "zone_temp_c",
+            "storage_fill_percent"
           ],
           "title": "Quantity",
           "type": "string",
@@ -7333,6 +7416,7 @@
             "hold": "#/$defs/HoldObjective",
             "limit": "#/$defs/LimitObjective",
             "load_shed": "#/$defs/LoadShedObjective",
+            "pointed_collection": "#/$defs/PointedCollectionObjective",
             "recover": "#/$defs/RecoverObjective",
             "safe_mode": "#/$defs/SafeModeObjective"
           },
@@ -7365,6 +7449,9 @@
           },
           {
             "$ref": "#/$defs/DutyObjective"
+          },
+          {
+            "$ref": "#/$defs/PointedCollectionObjective"
           }
         ]
       },

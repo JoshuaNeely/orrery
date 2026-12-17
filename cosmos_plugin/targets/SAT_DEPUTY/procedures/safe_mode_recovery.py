@@ -23,6 +23,7 @@ TARGET = "SAT_DEPUTY"
 CFDP_INTERFACE = 'CFDP_DEPUTY_INT'
 CFDP_ENGINE = ["CFDP_DEPUTY", "/cfdp-deputy", 2911]
 CF_ENTITY = 25
+GROUND_ENTITY = 23
 TABLES: dict[str, dict] = {
     "FCS.Gains": {
         "layout": "<3d",
@@ -48,6 +49,14 @@ TABLES: dict[str, dict] = {
         "packet": "FCS_HK_TLM",
         "hk": "MOMENTUM",
     },
+    "GS_TCP.Filter": {
+        "layout": "<16I16I",
+        "fields": [["MsgId", "u32", 16], ["Every", "u32", 16]],
+        "defaults": {"MsgId": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "Every": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+        "upload": "gs_tcp_flt_up.tbl",
+        "packet": "GS_TCP_VCC_TLM",
+        "hk": "FILTER",
+    },
 }
 VEHICLES = ["chief", "deputy"]
 MODES: dict[str, dict] = {
@@ -58,6 +67,8 @@ ACTIONPOINTS: dict[str, dict] = {
 SWITCHES: dict[str, dict] = {
 }
 HEATERS: list[str] = []
+PAYLOAD_TARGETS: dict[str, dict] = {
+}
 # end generated
 TIMEOUT_S = 30.0
 HOLD_S = 10.0

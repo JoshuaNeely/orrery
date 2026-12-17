@@ -3,10 +3,11 @@
 Built only from the record, like the grade: ``events.jsonl`` (scenario and instructor
 commands, faults, link modes, pause and pace, notes), each spacecraft's onboard event log
 (FCS modes, safe entries, LC actionpoints, RTS, slews, tables, command rejects), its link log
-(link open and closed, files delivered), EPS load sheds and the undervoltage cutoff, heater
-switching, the grade, and limit crossings derived from
-``samples.jsonl`` against ``registry/limits.toml``. Times are simulated seconds from the
-start of the run; add ``time_origin_s`` for the track's clock.
+(link open and closed, downlink rate changes and drops, files delivered), EPS load sheds and
+the undervoltage cutoff, heater switching, payload collections and products, the telemetry
+the recorder kept out of contact and the ground played back, the grade, and limit crossings
+derived from ``samples.jsonl`` against ``registry/limits.toml``. Times are simulated seconds
+from the start of the run; add ``time_origin_s`` for the track's clock.
 
     uv run python -m sim.debrief state/control/flights/<flight>
 """
@@ -29,16 +30,21 @@ from sim.fault_protection import AP_EVENT_BASE
 from sim.grading import _onboard_time, grade_flight, load_evidence, scenario_of
 from sim.objectives import load
 from sim.pdu import PduError, vehicle_pdu
+from sim.playback import recorded, summary
 from sim.truth_checks import _angle_gap_rad, _mrp_to_quat
 
 #: Most points per plotted series; longer series are thinned evenly.
 SERIES_MAX = 2000
 SEVERITIES = ("info", "warning", "critical")
-#: The limit rows the samples can be checked against: sample field, packet, item, label.
+#: The limit rows the samples can be checked against: sample field (``a.b`` reads a nested
+#: field), packet, item, label, unit.
 LIMITED = (
     ("wheel_rads", "BSK_LINK_ONBOARD_STATE_TLM", "WHEEL_SPEEDS_0", "fastest wheel", "rad/s"),
     ("battery", "BSK_LINK_POWER_STATE_TLM", "BATTERY_LEVEL_FRAC", "battery", "fraction"),
     ("fuel_kg", "BSK_LINK_FUEL_STATE_TLM", "FUEL_REMAINING_KG", "fuel remaining", "kg"),
+    ("payload.storage_fill_percent", "PAYLOAD_HK_TLM", "STORAGE_FILL_PERCENT", "storage", "%"),
+    ("downlink.utilisation", "LINK_STATE_TLM", "DOWNLINK_UTILISATION", "downlink use", "of rate"),
+    ("downlink.rate_dropped", "LINK_STATE_TLM", "RATE_DROPPED", "rate-cap drops", "frames"),
 )
 FCS_MODES = {0: "DISABLED", 1: "ENABLED", 2: "SAFE", 3: "DETUMBLE"}
 
@@ -120,6 +126,15 @@ ONBOARD: dict[tuple[str, int], Rule] = {
     ("THERMAL", 9): Rule("thermal", "info", _message("THERMAL ")),
     ("THERMAL", 10): Rule("thermal", "info", _message("THERMAL ")),
     ("THERMAL", 7): Rule("table", "warning", _message("table refused: ")),
+    ("PAYLOAD", 8): Rule("table", "info", _message("PAYLOAD ")),
+    ("PAYLOAD", 9): Rule("payload", "info", _message()),
+    ("PAYLOAD", 10): Rule("payload", "warning", _message()),
+    ("PAYLOAD", 11): Rule("payload", "info", _message()),
+    ("PAYLOAD", 12): Rule("payload", "info", _message()),
+    ("PAYLOAD", 13): Rule("payload", "warning", _message()),
+    ("PAYLOAD", 14): Rule("payload", "info", _message()),
+    ("PAYLOAD", 15): Rule("payload", "critical", _message()),
+    ("GS_TCP", 25): Rule("table", "info", _message("GS_TCP ")),
 }
 
 
@@ -194,6 +209,27 @@ def link_entries(vehicle: str, lines: list[str], origin_s: float) -> list[dict[s
             )
         elif text.startswith("CFDP file delivered"):
             out.append(_entry(t, vehicle, "link", "info", "file delivered", "link", detail=text))
+        elif text.startswith("downlink rate "):
+            title = text.split(" at sim ", 1)[0]
+            out.append(_entry(t, vehicle, "link", "info", title, "link", detail=text))
+        elif text.startswith("transmitter buffer full"):
+            title = "rate cap: telemetry dropped"
+            out.append(_entry(t, vehicle, "link", "warning", title, "link", detail=text))
+    return out
+
+
+def playback_entries(
+    vehicle: str, rows: list[dict[str, Any]], origin_s: float
+) -> list[dict[str, Any]]:
+    """One entry per played-back recorder file, at the onboard time of its first packet."""
+    out: list[dict[str, Any]] = []
+    for name in summary(rows)["files"]:
+        kept = [r for r in rows if r["file"] == name]
+        first, last = kept[0]["t"] - origin_s, kept[-1]["t"] - origin_s
+        packets = summary(kept)["packets"]
+        detail = f"{name}: " + ", ".join(f"{n} x{c}" for n, c in packets.items())
+        title = f"recorded {len(kept)} packets over {first:.0f}..{last:.0f} s, played back"
+        out.append(_entry(first, vehicle, "playback", "info", title, "playback", detail=detail))
     return out
 
 
@@ -336,7 +372,7 @@ def limit_entries(
         bounds = tuple(limit["bounds"])
         zone = "green"
         for t, row in zip(times, rows, strict=True):
-            value = row.get(field)
+            value = _field(row, field)
             if value is None:
                 continue
             now = _zone(float(value), bounds)
@@ -352,6 +388,14 @@ def limit_entries(
             out.append(_entry(t, vehicle, "limit", severity, title, "samples", detail=detail))
             zone = now
     return out
+
+
+def _field(row: dict[str, Any], field: str) -> Any:  # noqa: ANN401 - a sampled value
+    """A sample's field; ``a.b`` reads ``b`` of the table ``a``."""
+    value: Any = row
+    for part in field.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    return value
 
 
 def _thin(n: int) -> list[int]:
@@ -395,6 +439,9 @@ def vehicle_series(times: list[float], rows: list[dict[str, Any]]) -> dict[str, 
         ],
         "fcs_mode": [r.get("fcs_mode") for r in picked],
         "pointing_mode": [r.get("pointing_mode") for r in picked],
+        "storage_fill_percent": [_field(r, "payload.storage_fill_percent") for r in picked],
+        "downlink_utilisation": [_field(r, "downlink.utilisation") for r in picked],
+        "downlink_rate_bps": [_field(r, "downlink.rate_bps") for r in picked],
     }
 
 
@@ -423,6 +470,9 @@ def flight_timeline(flight_dir: Path) -> dict[str, Any]:
     for name in vehicles:
         entries += onboard_entries(name, evidence.onboard.get(name, []), origin)
         entries += link_entries(name, evidence.link.get(name, []), origin)
+    played = recorded(flight_dir)
+    for name, rows in played.items():
+        entries += playback_entries(name, rows, origin)
     grade = _stored_grade(flight_dir) or grade_flight(flight_dir)
     entries += grade_entries(grade, evidence.end_s)
     limits: dict[str, Any] = {}
@@ -434,7 +484,7 @@ def flight_timeline(flight_dir: Path) -> dict[str, Any]:
         limits[name] = vehicle_limits(scenario, name)
         entries += limit_entries(name, evidence.times, rows, limits[name])
         series[name] = vehicle_series(evidence.times, rows)
-    sources = ["events", "onboard", "link", "grade", "samples"]
+    sources = ["events", "onboard", "link", "playback", "grade", "samples"]
     entries.sort(key=lambda e: (e["t"], sources.index(e["source"])))
     for i, entry in enumerate(entries):
         entry["id"] = i
@@ -448,6 +498,7 @@ def flight_timeline(flight_dir: Path) -> dict[str, Any]:
         "grade": {k: grade.get(k) for k in ("met", "total", "score", "passed", "error")},
         "series": series,
         "limits": limits,
+        "recorded": {name: summary(rows) for name, rows in played.items()},
     }
 
 

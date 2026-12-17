@@ -34,6 +34,7 @@ from sim.objectives import (
     LimitObjective,
     LoadShedObjective,
     Objective,
+    PointedCollectionObjective,
     RecoverObjective,
     SafeModeObjective,
     load,
@@ -55,6 +56,7 @@ _SHED = re.compile(r"/EPS 11: (LOAD SHED: .*)$")
 _EVS_TIME = re.compile(r"EVS Port\d+ \d{4}-(\d{3})-(\d\d):(\d\d):(\d\d(?:\.\d+)?) ")
 _DELIVERED = re.compile(
     r"CFDP file delivered to the ground: transaction (\d+:\d+) \(sim ([0-9.]+) s\)"
+    r"(?: (\S+) \()?"
 )
 
 
@@ -161,6 +163,8 @@ def _quantity(
         return [None if r.get("battery") is None else 100.0 * r["battery"] for r in rows]
     if quantity == "wheel_speed_rads":
         return [r.get("wheel_rads") for r in rows]
+    if quantity == "storage_fill_percent":
+        return [(r.get("payload") or {}).get("storage_fill_percent") for r in rows]
     if quantity == "fuel_used_kg":
         start = next((r["fuel_kg"] for r in rows if r.get("fuel_kg") is not None), None)
         return [
@@ -490,21 +494,28 @@ def _downlink(objective: DownlinkObjective, vehicle: str, evidence: Evidence) ->
     if lines is None:
         why = f"the record has no link log for {vehicle}"
         return _result(objective, vehicle, "no data", target=target, evidence=[why])
-    files: dict[str, float] = {}
+    prefix = objective.source_prefix
+    files: dict[str, tuple[float, str]] = {}
     for line in lines:
-        if (match := _DELIVERED.search(line)) is not None:
-            files.setdefault(match.group(1), float(match.group(2)) - evidence.time_origin_s)
+        if (match := _DELIVERED.search(line)) is None:
+            continue
+        name = match.group(3) or ""
+        if prefix is not None and not name.startswith(prefix):
+            continue
+        t = float(match.group(2)) - evidence.time_origin_s
+        files.setdefault(match.group(1), (t, name))
     found = list(files.items())
     met = len(found) >= objective.at_least
+    noun = "files" if prefix is None else f"files from {prefix}"
     return _result(
         objective,
         vehicle,
         "met" if met else "missed",
         measured=float(len(found)),
         target=target,
-        decided_s=found[objective.at_least - 1][1] if met else evidence.end_s,
-        evidence=[f"{len(found)} files confirmed by the ground"]
-        + [f"transaction {txn} at t={_fmt(t)} s" for txn, t in found],
+        decided_s=found[objective.at_least - 1][1][0] if met else evidence.end_s,
+        evidence=[f"{len(found)} {noun} confirmed by the ground"]
+        + [f"transaction {txn} at t={_fmt(t)} s {name}".rstrip() for txn, (t, name) in found],
     )
 
 
@@ -593,6 +604,54 @@ def _duty(objective: DutyObjective, vehicle: str, evidence: Evidence) -> dict[st
     )
 
 
+def _pointed_collection(
+    objective: PointedCollectionObjective, vehicle: str, evidence: Evidence
+) -> dict[str, Any]:
+    rows = evidence.samples.get(vehicle, [])
+    target = f"off target <= {_fmt(objective.grace_s)} s at a time"
+    if not any(r.get("payload") for r in rows):
+        why = f"{vehicle}'s samples carry no payload (the scenario declares no [payload.{vehicle}])"
+        return _result(objective, vehicle, "no data", target=target, evidence=[why])
+    step = _sample_step(evidence.times)
+    stretches: list[tuple[float, float, str]] = []
+    on_target_s = 0.0
+    start: float | None = None
+    last_t = 0.0
+    name = ""
+    for t, row in zip(evidence.times, rows, strict=True):
+        payload = row.get("payload") or {}
+        off = bool(payload.get("collecting")) and not payload.get("pointed")
+        if payload.get("collecting") and payload.get("pointed"):
+            on_target_s += step
+        if off and start is None:
+            start, name = t, str(payload.get("target"))
+        if not off and start is not None:
+            stretches.append((start, last_t + step, name))
+            start = None
+        last_t = t
+    if start is not None:
+        stretches.append((start, last_t + step, name))
+    worst = max((b - a for a, b, _ in stretches), default=0.0)
+    over = [(a, b, n) for a, b, n in stretches if b - a > objective.grace_s + 1e-9]
+    short = on_target_s < objective.at_least_s
+    lines = [
+        f"{_fmt(on_target_s)} s collecting on target; "
+        f"{len(stretches)} stretches off target, the longest {_fmt(worst)} s"
+    ] + [f"t={_fmt(a)}..{_fmt(b)} s: collecting over {n} while NOT POINTED" for a, b, n in over]
+    if short:
+        lines.append(f"fewer than {_fmt(objective.at_least_s)} s collected on target")
+    return _result(
+        objective,
+        vehicle,
+        "missed" if over or short else "met",
+        measured=worst,
+        unit="s",
+        target=target,
+        decided_s=over[0][0] if over else evidence.end_s,
+        evidence=lines,
+    )
+
+
 _JUDGES: dict[type, Callable[[Any, str, Evidence], dict[str, Any]]] = {
     LimitObjective: _limit,
     HoldObjective: _hold,
@@ -603,6 +662,7 @@ _JUDGES: dict[type, Callable[[Any, str, Evidence], dict[str, Any]]] = {
     BrownoutObjective: _brownout,
     LoadShedObjective: _load_shed,
     DutyObjective: _duty,
+    PointedCollectionObjective: _pointed_collection,
 }
 
 

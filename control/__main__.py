@@ -6,6 +6,7 @@
     python -m control wait | down | status | plan | build | flights | contact | resync | reset
     python -m control inject chief rw1 fail       a fault at the active run's next tick
     python -m control clear | note | components | timeline
+    python -m control recorded [FLIGHT]           recorded telemetry the ground played back
 
 A scenario is a path, or a stem under ``sim/scenarios/``. ``ORRERY_CONTROL_URL``
 (default ``http://localhost:8400``) is where the client finds the service.
