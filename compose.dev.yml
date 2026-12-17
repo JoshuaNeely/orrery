@@ -1,6 +1,8 @@
 # Run this checkout's Python code in the services without rebuilding their images:
 #   docker compose -f compose.yml -f compose.dev.yml up -d
 # Flight-software source changes still need `docker compose build firmware`.
+# The sibling ../bskforge checkout replaces the image's pinned bskforge for the
+# services that import it.
 x-dev-env: &dev-env
   PYTHONDONTWRITEBYTECODE: "1"
 
@@ -8,21 +10,25 @@ services:
   control:
     volumes:
       - .:/opt/orrery:ro
+      - ../bskforge/src/bskforge:/opt/venv/lib/python3.12/site-packages/bskforge:ro
     environment:
       <<: *dev-env
   console:
     volumes:
       - .:/opt/orrery:ro
+      - ../bskforge/src/bskforge:/opt/venv/lib/python3.12/site-packages/bskforge:ro
     environment:
       <<: *dev-env
   world:
     volumes:
       - .:/opt/orrery:ro
+      - ../bskforge/src/bskforge:/opt/venv/lib/python3.12/site-packages/bskforge:ro
     environment:
       <<: *dev-env
   link:
     volumes:
       - .:/opt/orrery:ro
+      - ../bskforge/src/bskforge:/opt/venv/lib/python3.12/site-packages/bskforge:ro
     environment:
       <<: *dev-env
   render:
