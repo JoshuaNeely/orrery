@@ -3,6 +3,7 @@ import type {
   FirmwarePlan,
   FlightRecord,
   FrameIndex,
+  LinkMode,
   AccessEvent,
   PathQuery,
   TrackSummary,
@@ -130,6 +131,12 @@ export const api = {
     body: { scenario_id: string; etag?: string; run_until_stopped?: boolean } & Partial<RunOptions>,
   ) => request<RunRecord>('POST', '/api/runs', body),
   stopRun: (id: string) => request<RunRecord>('POST', `/api/runs/${enc(id)}/stop`),
+  pauseRun: (id: string) => request<RunRecord>('POST', `/api/runs/${enc(id)}/pause`),
+  resumeRun: (id: string) => request<RunRecord>('POST', `/api/runs/${enc(id)}/resume`),
+  setPace: (id: string, pace: number | null) =>
+    request<RunRecord>('POST', `/api/runs/${enc(id)}/pace`, { pace }),
+  setContact: (id: string, vehicle: string, state: LinkMode, note = '') =>
+    request<{ vehicles: string[]; state: LinkMode }>('POST', `/api/runs/${enc(id)}/contact`, { vehicle, state, note }),
   deleteRun: (id: string) => request<void>('DELETE', `/api/runs/${enc(id)}`),
   runScenario: (id: string) => request<{ text: string }>('GET', `/api/runs/${enc(id)}/scenario`),
   /** Each camera's frame count and frames; `last` keeps only the newest frames. */

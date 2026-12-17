@@ -9,7 +9,18 @@ import CameraGrid, { type CameraTile } from '@/components/run/CameraGrid.vue'
 import FrameViewer from '@/components/run/FrameViewer.vue'
 import LogView from '@/components/run/LogView.vue'
 import PhaseStepper from '@/components/run/PhaseStepper.vue'
-import { formatDuration, formatTime, secondsBetween, statusLabel, statusTone } from '@/components/run/status'
+import LinkModes from '@/components/run/LinkModes.vue'
+import {
+  currentPace,
+  estimateSimSeconds,
+  formatDuration,
+  formatTime,
+  paceLabel,
+  secondsBetween,
+  statusLabel,
+  statusTone,
+} from '@/components/run/status'
+import TimeControls from '@/components/run/TimeControls.vue'
 import Modal from '@/components/ui/Modal.vue'
 import { useEventStream } from '@/composables/useEventStream'
 import { isActive, useRunsStore } from '@/stores/runs'
@@ -131,14 +142,20 @@ const elapsed = computed(() => {
   return run.value ? secondsBetween(run.value.created, run.value.finished) : null
 })
 const flightProgress = computed(() => {
-  void now.value
   const r = run.value
-  const pace = r?.options.pace === undefined ? 1 : r.options.pace
-  if (!r?.phases.flying || !r.options.duration || pace === null) return null
-  const end = r.phases.collecting ?? r.finished ?? null
-  const seconds = Math.min(r.options.duration, (secondsBetween(r.phases.flying, end) ?? 0) * pace)
+  if (!r?.options.duration) return null
+  const flown = estimateSimSeconds(r, now.value)
+  if (flown === null) return null
+  const seconds = Math.min(r.options.duration, flown)
   return { seconds, fraction: seconds / r.options.duration }
 })
+const pace = computed(() => (run.value ? currentPace(run.value) : null))
+const paused = computed(() => active.value && run.value?.clock?.paused === true)
+
+function updated(next: RunRecord): void {
+  run.value = next
+  runs.upsert(next)
+}
 
 const cameraTiles = computed<CameraTile[]>(() => {
   const declared = (run.value?.cameras ?? []).map((c) => ({
@@ -224,13 +241,14 @@ async function showSnapshot(): Promise<void> {
             <div class="title-row">
               <h1 class="mono">{{ run.stem }}</h1>
               <span class="badge" :class="statusTone(run.status)">
-                <span v-if="active" class="dot pulse" />{{ statusLabel(run.status) }}
+                <span v-if="active && !paused" class="dot pulse" />{{ statusLabel(run.status) }}
               </span>
+              <span v-if="paused" class="badge badge-warning">paused at tick {{ run.clock?.tick }}</span>
             </div>
             <p>
               {{ run.title ?? 'Untitled' }} · started {{ formatTime(run.created) }} ·
               {{ formatDuration(elapsed) }} elapsed ·
-              {{ run.options.pace === null ? 'unpaced' : `${run.options.pace ?? 1}× pace` }}
+              {{ pace === null ? 'unpaced' : `${paceLabel(pace)} pace` }}
             </p>
           </div>
         </div>
@@ -238,6 +256,7 @@ async function showSnapshot(): Promise<void> {
           <RouterLink :to="`/runs/${encodeURIComponent(run.id)}/visualize`" class="btn btn-primary"><Orbit />Visualize</RouterLink>
           <button class="btn" @click="showSnapshot"><FileCode2 />Flown scenario</button>
           <RouterLink :to="`/scenarios/${run.scenario_id}`" class="btn">Open in editor</RouterLink>
+          <TimeControls v-if="active" :run="run" @updated="updated" />
           <button v-if="active" class="btn btn-danger" :disabled="stopping || run.status === 'finishing'" @click="stop">
             <Square />Stop
           </button>
@@ -258,9 +277,10 @@ async function showSnapshot(): Promise<void> {
         <div v-else-if="run.options.duration === null && run.phases.flying" class="faint">
           Runs until stopped.
         </div>
-        <div v-else-if="run.options.pace === null && run.phases.flying" class="faint">
+        <div v-else-if="pace === null && run.phases.flying" class="faint">
           Unpaced: the world log reports the pace achieved when the flight ends.
         </div>
+        <LinkModes v-if="run.status === 'flying'" :run="run" />
         <p v-if="run.error" class="run-error"><CircleAlert />{{ run.error }}</p>
         <div v-if="!active" class="result">
           <span v-if="run.flight?.verdict" class="badge" :class="run.flight.verdict === 'ok' ? 'badge-success' : 'badge-danger'">

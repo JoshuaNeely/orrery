@@ -103,6 +103,21 @@ export interface RunOptions {
   pace?: number | null
 }
 
+/** The flying world's time control; `tick` and `sim_time_s` are where the last command applied. */
+export interface RunClock {
+  paused: boolean
+  /** Simulated seconds per wall second; null runs unpaced. */
+  pace: number | null
+  tick: number | null
+  sim_time_s: number | null
+  /** When the last time command applied (UTC). */
+  at: string | null
+}
+
+/** Instructor link modes, as the link emulator names them. */
+export const LINK_MODES = ['enforce', 'force-link', 'outage', 'uplink-loss', 'downlink-loss'] as const
+export type LinkMode = (typeof LINK_MODES)[number]
+
 export interface FlightSummary {
   verdict?: string
   healthy?: boolean | null
@@ -133,6 +148,9 @@ export interface RunRecord {
   flight_dir: string | null
   flight: FlightSummary | null
   error: string | null
+  clock?: RunClock
+  /** Each spacecraft's instructor link mode, once one was set. */
+  links?: Record<string, LinkMode>
 }
 
 export interface Frame {
