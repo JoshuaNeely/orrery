@@ -11,12 +11,15 @@ decides and how each decision is enforced. For procedures, see
 | --- | --- | --- |
 | Simulation | Which devices exist. Without `[[camera]]` there is no camera, no renderer and no OPNAV provider. | `sim/forge_scenario/` builds the Basilisk simulation from the file alone. |
 | Sensor link | Which knowledge frames reach the flight software. | Rows in `registry/parts.toml` own topics; `LockstepChannel` refuses to stream a frame for a part the scenario did not mount. |
-| Ground contact | Which ground stations a spacecraft talks to, and so when its link is up. | `[[ground_station]]` defines sites and `ground_stations = [...]` references them. The world computes visibility every tick; `gs_tcp` and the truth gateway enforce it. With no station referenced, the link is always up. |
-| Link budget | Whether a visible pass is usable: a link can declare a CNR floor. | `[[spacecraft.link]]` declares the floor and the spacecraft antenna. Basilisk's `LinkBudget` measures the link and the world publishes the reason it is down (LINK, BELOW HORIZON, BELOW MARGIN); `gs_tcp` and the gateway act on that code only. |
+| Ground contact | Which ground stations a spacecraft talks to, and so when its link is up, and the light-time delay. | `[[ground_station]]` defines sites and `ground_stations = [...]` references them. The world computes visibility and light time every tick; the link service enforces them. With no station referenced, the link is always up. |
+| Link budget | Whether a visible pass is usable: a link can declare a CNR floor. | `[[spacecraft.link]]` declares the floor and the spacecraft antenna. Basilisk's `LinkBudget` measures the link and the world publishes the reason it is down (LINK, BELOW HORIZON, BELOW MARGIN); the link service acts on that code, and `rate_steps` set the downlink rate by margin. |
 | Message formats | The byte layout of every packet, flight and ground. | `codegen/eds2cosmos.py` generates COSMOS definitions and the `gs_tcp` MsgId table from the cFS EDS; `edslink` builds the simulator side from the same XML. EDS `<States>` become COSMOS state names such as `IN CONTACT`. |
 | Startup | Which flight-software apps cFE starts. | `codegen/emit_startup.py` writes a startup table per spacecraft; `container-start` boots it and logs which table it used. |
 | Ground dictionary | Which commands and packets COSMOS offers per spacecraft. | `codegen/eds2cosmos --scope-scenario` limits the dictionary to the apps that spacecraft starts. |
 | Compiled apps | Which apps are compiled into each spacecraft's firmware. | `codegen/emit_applist` writes a build fragment per spacecraft; `targets.cmake` compiles exactly that list. |
+| Firmware tables | Default FCS gains, limits and momentum settings, pointing modes, the downlink filter, the shed and heater tables, and LC and SC tables. | `codegen/emit_tables.py` writes `orrery_tables.h` per spacecraft; it is a provenance stamp input. |
+| Power, recording, payload, fault protection | Whether `eps`, `thermal`, DS, FM, HK, `payload` and LC run. | `[pdu.<vehicle>]`, `[recorder.<vehicle>]`, `[payload.<vehicle>]` and `[fault_protection.<vehicle>]` turn on the apps whose `when` names them in `registry/apps.toml`. |
+| Lessons | The instructor schedule and how the flight is graded. | `[[events]]` apply in the world at tick boundaries; `[[objectives]]` grade the flight record. |
 | Acceptance checks | Which checks each part must pass. | Every `[[part]]` row names its check, and the checks read the row. |
 
 Generators and checks read `registry/parts.toml`; `tests/test_parts.py`
@@ -28,8 +31,9 @@ checks every row against the topic tables, MsgIds, EVS ids and EDS containers.
 scenario's parts. A spacecraft without a camera does not start the camera app,
 so a startup bug cannot hide behind an idle app with zero counters.
 
-Baseline apps (`tick_sch`, `bsk_link`, `gs_tcp`, the file transfer apps) start
-on every spacecraft; `registry/apps.toml` marks them `when = "baseline"`.
+Baseline apps (`tick_sch`, `bsk_link`, `fcs`, `obc_hk`, `gs_tcp`, `cf_tcp`, `cf`
+and `sc`) start on every spacecraft; `registry/apps.toml` marks them
+`when = "baseline"`. The rest start when a part or a scenario section needs them.
 
 ## When a part needs its own app
 
