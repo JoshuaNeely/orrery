@@ -101,13 +101,14 @@ CONTROL_POLL_S = 0.1
 # Largest pace a run accepts, in sim seconds per wall second.
 PACE_MAX = 1000.0
 
-# Wall seconds a released uplink gets to reach the flight software before the tick it lands
-# on, as a scripted uplink does (sim/instructor.py UPLINK_SETTLE_S).
-UPLINK_LAND_S = 1.0
-# Longest wait for a link emulator to confirm it released the uplink due on a tick.
-UPLINK_RELEASE_WAIT_S = 2.0
-# ``LinkState`` field holding the next uplink arrival (0: none in flight).
+# Longest wait for a link emulator to report an uplink released and receipted by gs_tcp.
+UPLINK_RECEIPT_WAIT_S = 2.0
+# ``LinkState`` fields: uplink frames passed and dropped, the next uplink arrival (0: none in
+# flight), and command frames handed to gs_tcp that it has not receipted.
+LINK_STATE_UPLINK_PASSED = 6
+LINK_STATE_UPLINK_DROPPED = 7
 LINK_STATE_UPLINK_DUE = 17
+LINK_STATE_UNCONFIRMED = 18
 
 
 class LockStalled(RuntimeError):
@@ -249,6 +250,8 @@ class LockstepChannel:
     sockets: dict[str, zmq.Socket] = field(default_factory=dict)
     # Earliest uplink arrival the link emulator has reported and the driver has not landed.
     uplink_due_s: float | None = None
+    # The newest link emulator state, unpacked with ``LINK_STATE_FMT``.
+    link_state: tuple[Any, ...] | None = None
 
     stale_torques: int = 0  # torque or ack frames for an earlier frame number
     sensor_retransmits: int = 0  # sensor frames re-sent while waiting
@@ -759,14 +762,16 @@ class LockstepDriver:
                 ch.foreign_frames += 1
 
     @staticmethod
-    def _note_uplink_due(ch: LockstepChannel, payload: bytes) -> float | None:
-        """Keep the earliest uplink arrival a link state reports; return the one it reports."""
+    def _note_uplink_due(ch: LockstepChannel, payload: bytes) -> tuple[Any, ...] | None:
+        """Keep a link state and the earliest uplink arrival it reports; return its fields."""
         if len(payload) != struct.calcsize(LINK_STATE_FMT):
             return None
-        due = float(struct.unpack(LINK_STATE_FMT, payload)[LINK_STATE_UPLINK_DUE])
+        fields = struct.unpack(LINK_STATE_FMT, payload)
+        ch.link_state = fields
+        due = float(fields[LINK_STATE_UPLINK_DUE])
         if due > 0.0 and (ch.uplink_due_s is None or due < ch.uplink_due_s):
             ch.uplink_due_s = due
-        return due
+        return fields
 
     def _take_link_state(self, ch: LockstepChannel) -> None:
         """Hand the newest queued link emulator state to the channel's sink."""
@@ -785,13 +790,70 @@ class LockstepDriver:
         if newest is not None and ch.link_state_sink is not None:
             ch.link_state_sink(newest)
 
+    def _read_link(
+        self, ch: LockstepChannel, deadline: float, done: Callable[[tuple[Any, ...]], bool]
+    ) -> bool:
+        """Read link states until one satisfies ``done`` or ``deadline`` (monotonic) passes."""
+        sock = ch.sockets["link"]
+        while True:
+            left_ms = int((deadline - time.monotonic()) * 1000)
+            if not sock.poll(max(0, left_ms)):
+                return False
+            parts = sock.recv_multipart()
+            if len(parts) != 2 or parts[0] != TOPIC_TRUTH_LINK:
+                continue
+            fields = self._note_uplink_due(ch, parts[1])
+            if ch.link_state_sink is not None:
+                ch.link_state_sink(parts[1])
+            if fields is not None and done(fields):
+                return True
+
+    @staticmethod
+    def _uplink_frames(fields: tuple[Any, ...] | None) -> int:
+        """Uplink frames a link state reports passed or dropped."""
+        if fields is None:
+            return 0
+        return int(fields[LINK_STATE_UPLINK_PASSED]) + int(fields[LINK_STATE_UPLINK_DROPPED])
+
+    def uplink_mark(self, index: int) -> int | None:
+        """Read every queued link state and return its uplink frame count; None without a link."""
+        ch = self.channels[index]
+        if ch.sockets.get("link") is None:
+            return None
+        self._read_link(ch, time.monotonic(), lambda _fields: False)
+        return self._uplink_frames(ch.link_state)
+
+    def await_uplink(self, index: int, mark: int | None) -> bool:
+        """Wait until a frame past ``mark`` is in flight, dropped, or receipted by gs_tcp.
+
+        ``mark`` comes from :meth:`uplink_mark` before the send; None returns at once. The
+        wait ends within ``UPLINK_RECEIPT_WAIT_S``; returns whether the link confirmed it.
+        """
+        ch = self.channels[index]
+        if mark is None:
+            return True
+
+        def landed(fields: tuple[Any, ...]) -> bool:
+            return self._uplink_frames(fields) > mark and int(fields[LINK_STATE_UNCONFIRMED]) == 0
+
+        if ch.link_state is not None and landed(ch.link_state):
+            return True
+        if self._read_link(ch, time.monotonic() + UPLINK_RECEIPT_WAIT_S, landed):
+            return True
+        print(
+            f"{ch.name}: link emulator did not confirm the uplink within "
+            f"{UPLINK_RECEIPT_WAIT_S:g} s",
+            flush=True,
+        )
+        return False
+
     def _land_uplinks(self, sim_time_s: float) -> None:
-        """Release the uplink due by this tick and let it reach the flight software first.
+        """Release the uplink due by this tick and wait until gs_tcp has read it.
 
         A link emulator releases a frame on the first tick that reaches its arrival time;
-        the driver sends that tick's order ahead of the sensor frame, waits for the
-        emulator to report the frame gone and gives gs_tcp ``UPLINK_LAND_S``, so the
-        command lands on the same frame in every run.
+        the driver sends that tick's order ahead of the sensor frame and waits for a link
+        state with nothing due by this tick and nothing unreceipted, so the command is on
+        the bus before the sensor frame and lands on the same frame in every run.
         """
         landing = [
             (index, ch)
@@ -805,29 +867,22 @@ class LockstepDriver:
         for index, ch in landing:
             ch.uplink_due_s = None
             ch.sockets["truth"].send_multipart([TOPIC_LINK_ORDER, self._link_order(index)])
-        deadline = time.monotonic() + UPLINK_RELEASE_WAIT_S
+
+        def landed(fields: tuple[Any, ...]) -> bool:
+            due = float(fields[LINK_STATE_UPLINK_DUE])
+            released = due == 0.0 or due > sim_time_s + 1e-9
+            return released and int(fields[LINK_STATE_UNCONFIRMED]) == 0
+
+        deadline = time.monotonic() + UPLINK_RECEIPT_WAIT_S
         for _index, ch in landing:
-            sock = ch.sockets["link"]
-            released = False
-            while not released and time.monotonic() < deadline:
-                if not sock.poll(max(1, int((deadline - time.monotonic()) * 1000))):
-                    break
-                parts = sock.recv_multipart()
-                if len(parts) != 2 or parts[0] != TOPIC_TRUTH_LINK:
-                    continue
-                due = self._note_uplink_due(ch, parts[1])
-                if ch.link_state_sink is not None:
-                    ch.link_state_sink(parts[1])
-                released = due is not None and (due == 0.0 or due > sim_time_s + 1e-9)
-            if not released:
+            if not self._read_link(ch, deadline, landed):
                 print(
                     f"{ch.name}: link emulator did not confirm the uplink due by sim "
-                    f"{sim_time_s:.3f} s within {UPLINK_RELEASE_WAIT_S:g} s",
+                    f"{sim_time_s:.3f} s reached gs_tcp within {UPLINK_RECEIPT_WAIT_S:g} s",
                     flush=True,
                 )
             if ch.uplink_due_s is not None and ch.uplink_due_s <= sim_time_s + 1e-9:
                 ch.uplink_due_s = None
-        time.sleep(UPLINK_LAND_S)
 
     def control_tick(self) -> np.ndarray:
         """Run one tick: measure all, publish all, wait for all acks, apply all torques.

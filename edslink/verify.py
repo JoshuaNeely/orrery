@@ -96,9 +96,9 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "LockCount": 3,
         },
     ),
-    # Link emulator state on the truth stream; 144 B. Every field is 8 bytes.
+    # Link emulator state on the truth stream; 152 B. Every field is 8 bytes.
     "LinkState": (
-        "<QQQQdQQQQQdQQddQQd",
+        "<QQQQdQQQQQdQQddQQdQ",
         {
             "Mode": 3,
             "Access": 1,
@@ -118,6 +118,7 @@ CASES: dict[str, tuple[str, dict[str, tuple[float, ...] | float | int]]] = {
             "UplinkInFlight": 2,
             "DownlinkInFlight": 40,
             "UplinkDueS": 614.0,
+            "UplinkUnconfirmed": 1,
         },
     ),
     # Power state; 56 B, matching orrery_bus_msg.h. Loads are negative per Basilisk's convention.

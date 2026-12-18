@@ -10,7 +10,9 @@
  * the ground link emulator, which decides what crosses the space link. Bytes
  * received on the downlink port are counted and discarded. Framing is plain
  * CCSDS, using the primary header length field. The only payload read is the
- * uplink command-count prefix.
+ * uplink command-count prefix. After each read, an uplink client receives a
+ * 4-byte big-endian receipt: the whole frames read on its connection so far,
+ * each already on the bus or refused.
  */
 
 #include "gs_tcp_app.h"
@@ -543,6 +545,8 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
         ControlModeMsgId = (uint16)(((uint16)Client->Partial[0] << 8 | Client->Partial[1]) &
                             GS_TCP_GCC_MSGID_MASK);
 
+        Client->RxFrames++;
+
         /* The modelled station count advances once per frame read, accepted or refused.
          * tests/test_gcc_link.py counts the assignments to it. */
         GS_TCP_AppData.StationNext =
@@ -615,6 +619,32 @@ static void GS_TCP_ServiceUplinkRx(GS_TCP_Client_t *Client)
 /* -------------------------------------------------------------------------- */
 
 /**
+ * Send an uplink client its receipt when it has frames not yet receipted; a full socket retries
+ * on the next pass.
+ */
+static void GS_TCP_SendReceipt(GS_TCP_Client_t *Client)
+{
+    uint8   Receipt[4];
+    ssize_t Sent;
+
+    if (Client->Fd < 0 || Client->RxFrames == Client->RxReceipted)
+    {
+        return;
+    }
+    Receipt[0] = (uint8)(Client->RxFrames >> 24);
+    Receipt[1] = (uint8)(Client->RxFrames >> 16);
+    Receipt[2] = (uint8)(Client->RxFrames >> 8);
+    Receipt[3] = (uint8)Client->RxFrames;
+    Sent       = send(Client->Fd, Receipt, sizeof(Receipt), MSG_NOSIGNAL | MSG_DONTWAIT);
+    if (Sent == (ssize_t)sizeof(Receipt))
+    {
+        Client->RxReceipted = Client->RxFrames;
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+
+/**
  * Drain one listener's accept backlog into a client pool.
  */
 static void GS_TCP_AcquireClients(int ListenFd, GS_TCP_Client_t *Pool, const char *Role,
@@ -639,8 +669,10 @@ static void GS_TCP_AcquireClients(int ListenFd, GS_TCP_Client_t *Pool, const cha
         {
             if (Pool[Slot].Fd < 0)
             {
-                Pool[Slot].Fd      = ClientFd;
-                Pool[Slot].Backlog = 0;
+                Pool[Slot].Fd          = ClientFd;
+                Pool[Slot].Backlog     = 0;
+                Pool[Slot].RxFrames    = 0;
+                Pool[Slot].RxReceipted = 0;
                 (*PoolCount)++;
                 GS_TCP_AppData.ConnectCount++;
                 CFE_EVS_SendEvent(GS_TCP_CLIENT_CONNECT_INF_EID, CFE_EVS_EventType_INFORMATION,
@@ -685,6 +717,7 @@ static void GS_TCP_ServiceTcp(void)
         if (GS_TCP_AppData.CmdClients[Slot].Fd >= 0)
         {
             GS_TCP_ServiceUplinkRx(&GS_TCP_AppData.CmdClients[Slot]);
+            GS_TCP_SendReceipt(&GS_TCP_AppData.CmdClients[Slot]);
         }
     }
 }

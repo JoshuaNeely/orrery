@@ -161,7 +161,7 @@ def test_cfdp_segments_split_whole_and_refuse_a_bad_length() -> None:
 
 
 def test_link_state_packs_the_eds_layout() -> None:
-    """LinkState is eighteen 8-byte fields, mode first, in MODES order, the flight last."""
+    """LinkState is nineteen 8-byte fields, mode first, in MODES order, receipts last."""
     payload = pack_link_state(
         "downlink-loss",
         True,
@@ -172,8 +172,9 @@ def test_link_state_packs_the_eds_layout() -> None:
         (1, 2, 3, 4),
         (9600.0, 512, 7, 0.5),
         (1.25, 2, 40, 14.0),
+        3,
     )
-    assert len(payload) == struct.calcsize(LINK_STATE_FMT) == 144
+    assert len(payload) == struct.calcsize(LINK_STATE_FMT) == 152
     assert struct.unpack(LINK_STATE_FMT, payload) == (
         4,
         1,
@@ -193,6 +194,7 @@ def test_link_state_packs_the_eds_layout() -> None:
         2,
         40,
         14.0,
+        3,
     )
 
 
@@ -690,4 +692,38 @@ def test_a_link_state_names_the_delay_and_the_next_uplink_arrival(bench: _Bench)
             fields = struct.unpack(LINK_STATE_FMT, bench.state.recv_multipart()[1])
             if fields[15] == 1:
                 break
-    assert fields[14:] == (1.25, 1, 0, 2.25), fields
+    assert fields[14:] == (1.25, 1, 0, 2.25, 0), fields
+
+
+def _state_where(bench: _Bench, test: Callable[[tuple], bool]) -> tuple:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if bench.state.poll(200):
+            fields = struct.unpack(LINK_STATE_FMT, bench.state.recv_multipart()[1])
+            if test(fields):
+                return fields
+    raise AssertionError("no link state satisfied the test")
+
+
+def test_a_command_handed_to_gs_tcp_is_unconfirmed_until_its_receipt(bench: _Bench) -> None:
+    """A released command counts as unconfirmed until gs_tcp sends back its frame count."""
+    bench.tick(0)
+    command = build_cmd(0x1882, 0)
+    assert bench.uplink(command) == gcc_link.stamp(1) + command
+    assert _state_where(bench, lambda f: f[6] == 1)[18] == 1
+    bench.gs_up.sendall((1).to_bytes(4, "big"))
+    assert _state_where(bench, lambda f: f[18] == 0)[6] == 1
+    assert bench.emulator.up_unconfirmed == 0
+
+
+def test_a_receipt_split_across_reads_counts_once_whole(bench: _Bench) -> None:
+    """Receipt bytes are read as whole 4-byte counts, however TCP splits them."""
+    bench.tick(0)
+    for _ in range(2):
+        bench.uplink(build_cmd(0x1882, 0))
+    _state_where(bench, lambda f: f[18] == 2)
+    bench.gs_up.sendall(b"\0\0")
+    time.sleep(0.2)
+    assert bench.emulator.up_unconfirmed == 2
+    bench.gs_up.sendall(b"\0\x02")
+    _state_where(bench, lambda f: f[18] == 0)

@@ -111,6 +111,10 @@ typedef struct
     uint32 TxPackets; /* CCSDS packets streamed to this client (downlink)  */
     uint32 RxPackets; /* CCSDS packets injected from this client (uplink)  */
     uint32 RxBadCount;
+
+    /* Uplink clients only: whole frames read, and the count last sent back as a receipt. */
+    uint32 RxFrames;
+    uint32 RxReceipted;
 } GS_TCP_Client_t;
 
 typedef struct

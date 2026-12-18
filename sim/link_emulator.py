@@ -25,6 +25,10 @@ time plus the delay, never before the frame ahead of it in its direction, and is
 on the first tick whose sim time reaches that; frames already in flight arrive whatever the
 link does meanwhile. The downlink order is open check, transmitter buffer, then flight.
 
+gs_tcp answers every read on the radio uplink with a receipt, the frames it has read on that
+connection; the link state counts the command frames handed to the radio and not yet
+receipted, so the world can wait for a released command to reach the spacecraft's bus.
+
 The link state goes out every tick on a PUB socket as ``TRUTH_LINK``, which the truth
 gateway relays to the ground as packet id 3.
 
@@ -63,7 +67,7 @@ LINK_ORDER_FMT = "<QQQddd"
 #: ``BSK_LINK/ContactState``, as the world packs it.
 CONTACT_FMT = "<dQQddddddQdd"
 #: ``BSK_LINK/LinkState`` field order.
-LINK_STATE_FMT = "<QQQQdQQQQQdQQddQQd"
+LINK_STATE_FMT = "<QQQQdQQQQQdQQddQQdQ"
 #: A frame arrives on a tick whose sim time is within this of its arrival time [s].
 ARRIVAL_SLACK_S = 1e-9
 #: The logged one-way delay is refreshed when it moves this far [s].
@@ -77,6 +81,8 @@ PRIMARY_HDR = 6
 GCC_TAG_MASK = 0xF0
 GCC_TAG = 0xA0
 GCC_PREFIX_BYTES = 4
+#: gs_tcp's uplink receipt: frames read on the connection, 4 bytes big-endian.
+RECEIPT_BYTES = 4
 #: cf_tcp framing: 4-byte big-endian length (stream id plus PDU), 4-byte stream id, PDU.
 CFDP_LEN_BYTES = 4
 #: cf_tcp's largest segment body: the 4-byte stream id and a 1024-byte PDU.
@@ -249,6 +255,7 @@ def pack_link_state(
     counts: tuple[int, int, int, int],
     meter: tuple[float, int, int, float] = (0.0, 0, 0, 0.0),
     flight: tuple[float, int, int, float] = (0.0, 0, 0, 0.0),
+    unconfirmed: int = 0,
 ) -> bytes:
     """Encode ``BSK_LINK/LinkState``; ``counts``, ``meter`` and ``flight`` as on the emulator."""
     return struct.pack(
@@ -262,6 +269,7 @@ def pack_link_state(
         *counts,
         *meter,
         *flight,
+        unconfirmed,
     )
 
 
@@ -389,6 +397,10 @@ class LinkEmulator:
         self._delay_logged_s: float | None = None
         self.up_flight = InFlight()
         self.down_flight = InFlight()
+        # Command frames handed to gs_tcp on this radio connection, and its latest receipt.
+        self.up_handed = 0
+        self.up_receipted = 0
+        self._receipt_buffer = bytearray()
         # The ground command count of the last frame this station numbered.
         self.gcc = 0
         self.resyncs = 0
@@ -450,6 +462,11 @@ class LinkEmulator:
     def up_flight_cfdp_bytes(self) -> int:
         """CFDP bytes on their way to the spacecraft."""
         return sum(len(f.payload) for f in self.up_flight.queue if f.kind == "cfdp")
+
+    @property
+    def up_unconfirmed(self) -> int:
+        """Command frames handed to gs_tcp that it has not yet receipted."""
+        return max(0, self.up_handed - self.up_receipted)
 
     @property
     def delay_s(self) -> float:
@@ -560,6 +577,7 @@ class LinkEmulator:
             self._log(f"uplink command {flight.count} arrived but gs_tcp is not connected: lost")
             return
         self.radio_up.out += flight.payload
+        self.up_handed += 1
         self._log(
             f"uplink command {flight.count} arrived at sim {self.result_sim_time_s:.3f} s "
             f"(sent at sim {flight.sent_s:.3f} s, due {flight.arrival_s:.3f} s)"
@@ -699,6 +717,7 @@ class LinkEmulator:
                     self.counts,
                     self.meter,
                     self.flight,
+                    self.up_unconfirmed,
                 ),
             ]
         )
@@ -808,6 +827,7 @@ class LinkEmulator:
             self.radio_down = self._dial(self.block.radio_downlink)
         if self.radio_up is None:
             self.radio_up = self._dial(self.block.radio_uplink)
+            self._reset_receipts()
         if self.radio_down and self.radio_up:
             self._radio_warned = False
             self._log(
@@ -820,7 +840,39 @@ class LinkEmulator:
             if peer is not None:
                 peer.sock.close()
         self.radio_down = self.radio_up = None
+        self._reset_receipts()
         self._log(f"radio connection lost ({why}); reconnecting")
+        self._publish_state()
+
+    def _reset_receipts(self) -> None:
+        """Start a radio uplink connection with nothing handed and nothing receipted."""
+        self.up_handed = self.up_receipted = 0
+        self._receipt_buffer.clear()
+
+    def _read_receipts(self) -> None:
+        """Take gs_tcp's newest uplink receipt and publish the state when it moves."""
+        peer = self.radio_up
+        if peer is None:
+            return
+        try:
+            data = peer.sock.recv(4096)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as exc:
+            self._drop_radio(str(exc))
+            return
+        if not data:
+            self._drop_radio("gs_tcp closed the uplink")
+            return
+        self._receipt_buffer += data
+        whole = len(self._receipt_buffer) - len(self._receipt_buffer) % RECEIPT_BYTES
+        if whole == 0:
+            return
+        newest = int.from_bytes(self._receipt_buffer[whole - RECEIPT_BYTES : whole], "big")
+        del self._receipt_buffer[:whole]
+        if newest != self.up_receipted:
+            self.up_receipted = newest
+            self._publish_state()
 
     def _read_radio(self) -> None:
         """Read telemetry from gs_tcp and pass each whole frame the downlink allows."""
@@ -1059,6 +1111,8 @@ class LinkEmulator:
             sockets[fd] = ("ground-down", fd)
         if self.radio_down is not None:
             sockets[self.radio_down.sock.fileno()] = ("radio-down", 0)
+        if self.radio_up is not None:
+            sockets[self.radio_up.sock.fileno()] = ("radio-up", 0)
         sockets[self._listen_cfdp.fileno()] = ("accept-cfdp", 0)
         if self.radio_cfdp is not None:
             sockets[self.radio_cfdp.sock.fileno()] = ("radio-cfdp", 0)
@@ -1087,6 +1141,8 @@ class LinkEmulator:
                 self._read_ground_down(key)
             elif kind == "radio-down":
                 self._read_radio()
+            elif kind == "radio-up":
+                self._read_receipts()
             elif kind == "accept-cfdp":
                 self._accept_cfdp()
             elif kind == "ground-cfdp":

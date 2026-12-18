@@ -456,8 +456,11 @@ on the first tick that reaches it; frames in flight arrive whatever the link
 does meanwhile. A pause freezes frames in flight and the pace scales them.
 
 At the start of a tick that reaches an uplink arrival, the world orders the
-release, waits for the emulator to confirm it and gives `gs_tcp` a second, so
-the command lands on the same frame in every run. The truth stream is never
+release and waits until the emulator reports it released and `gs_tcp` has
+receipted it, so the command is on the bus before that tick's sensor frame in
+every run. `gs_tcp` answers each read on its radio uplink with the frames it has
+read, and `LinkState.UplinkUnconfirmed` counts frames handed to it and not yet
+receipted. A scripted uplink or resync waits the same way, at most 2 s. The truth stream is never
 delayed. `python -m control delay <vehicle> --fixed <s> | --scale <k>` overrides
 the delay from the next tick (`--scale 0` turns it off; neither option restores
 the light time), and the console's link panel shows the delay in force. CF's

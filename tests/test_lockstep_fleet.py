@@ -529,9 +529,17 @@ def test_a_pause_longer_than_the_ack_timeout_does_not_stall(tmp_path: Path) -> N
         driver.close()
 
 
-def _due_state(due_s: float) -> bytes:
+def _due_state(due_s: float, unconfirmed: int = 0, passed: int = 0) -> bytes:
     return pack_link_state(
-        "enforce", True, True, True, 0.0, 0, (0, 0, 0, 0), flight=(1.5, 1, 0, due_s)
+        "enforce",
+        True,
+        True,
+        True,
+        0.0,
+        0,
+        (passed, 0, 0, 0),
+        flight=(1.5, 1, 0, due_s),
+        unconfirmed=unconfirmed,
     )
 
 
@@ -556,34 +564,61 @@ def _link_bench(tmp_path: Path) -> tuple[LockstepDriver, LockstepChannel, zmq.So
     return driver, channel, pub, orders
 
 
-def test_an_uplink_due_by_a_tick_is_released_and_landed_before_its_sensor_frame(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The driver orders the release ahead of the tick, waits for it, then gives gs_tcp time."""
-    import sim.lockstep as lockstep
-
-    monkeypatch.setattr(lockstep, "UPLINK_LAND_S", 0.3)
+def test_an_uplink_due_by_a_tick_lands_once_gs_tcp_receipts_it(tmp_path: Path) -> None:
+    """The driver orders the release ahead of the tick and holds it until the receipt."""
     driver, channel, pub, orders = _link_bench(tmp_path)
     pub.send_multipart([TOPIC_TRUTH_LINK, _due_state(4.5)])
     time.sleep(0.2)
     released: list[float] = []
+    receipted_at: list[float] = []
 
     def emulator() -> None:
         if orders.poll(3000):
             order = read_link_order(orders.recv_multipart()[1])
             assert order is not None
             released.append(order.sim_time_s)
+            pub.send_multipart([TOPIC_TRUTH_LINK, _due_state(0.0, unconfirmed=1)])
+            time.sleep(0.3)
+            receipted_at.append(time.monotonic())
             pub.send_multipart([TOPIC_TRUTH_LINK, _due_state(0.0)])
 
     thread = threading.Thread(target=emulator)
     thread.start()
-    started = time.monotonic()
     driver.control_tick()
-    took = time.monotonic() - started
+    returned = time.monotonic()
     thread.join()
     assert released == [5.0], f"release orders seen: {released}"
-    assert took >= 0.3, f"the tick ran {took:.2f} s after the release, before the landing time"
+    assert receipted_at and returned >= receipted_at[0], "the tick ran before gs_tcp's receipt"
+    assert returned - receipted_at[0] < 0.5, "the tick waited past the receipt"
     assert channel.uplink_due_s is None
+    for sock in (pub, orders):
+        sock.close(linger=0)
+    driver.close()
+
+
+def test_a_scripted_uplink_waits_for_its_frame_to_be_counted_and_receipted(
+    tmp_path: Path,
+) -> None:
+    """await_uplink returns on the state whose frame count passed the mark with no receipt due."""
+    driver, _channel, pub, orders = _link_bench(tmp_path)
+    pub.send_multipart([TOPIC_TRUTH_LINK, _due_state(0.0, passed=3)])
+    time.sleep(0.2)
+    mark = driver.uplink_mark(0)
+    assert mark == 3
+
+    def emulator() -> None:
+        time.sleep(0.1)
+        pub.send_multipart([TOPIC_TRUTH_LINK, _due_state(0.0, unconfirmed=1, passed=4)])
+        time.sleep(0.2)
+        pub.send_multipart([TOPIC_TRUTH_LINK, _due_state(0.0, passed=4)])
+
+    thread = threading.Thread(target=emulator)
+    thread.start()
+    started = time.monotonic()
+    assert driver.await_uplink(0, mark)
+    took = time.monotonic() - started
+    thread.join()
+    assert 0.25 <= took < 1.5, f"await_uplink took {took:.2f} s"
     for sock in (pub, orders):
         sock.close(linger=0)
     driver.close()

@@ -296,6 +296,7 @@
           <Entry name="UplinkInFlight" type="uint64" shortDescription="command frames and CFDP PDUs on their way to the spacecraft" />
           <Entry name="DownlinkInFlight" type="uint64" shortDescription="telemetry frames and CFDP PDUs on their way to the ground" />
           <Entry name="UplinkDueS" type="float64" shortDescription="sim time the next uplink frame in flight arrives [s]; 0 = none in flight" />
+          <Entry name="UplinkUnconfirmed" type="uint64" shortDescription="command frames handed to the spacecraft radio that gs_tcp has not yet confirmed reading" />
         </EntryList>
       </ContainerDataType>
 

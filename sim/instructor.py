@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import math
 import socket
-import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -42,8 +41,6 @@ if TYPE_CHECKING:
 TOPIC_SIM_FAULT = b"SIM_FAULT"
 #: ``SIM_FAULT`` payload: the app name, NUL-padded to cFE's API name length.
 SIM_FAULT_NAME_BYTES = 20
-#: Wall time the world waits after a scripted uplink, so the command lands before the next tick.
-UPLINK_SETTLE_S = 1.0
 #: Simulated seconds between status lines for a spacecraft with active faults.
 WATCH_S = 10.0
 
@@ -188,9 +185,11 @@ class Instructor:
     def _resync(self, command: dict[str, Any]) -> dict[str, Any]:
         cmd = self._checked(check_resync, command)
         names = list(self.index) if cmd["vehicle"] == "all" else [cmd["vehicle"]]
+        marks = {name: self.driver.uplink_mark(self.index[name]) for name in names}
         orders = {name: self.driver.request_resync(self.index[name]) for name in names}
         # The resync reaches the spacecraft before the next tick, as an uplink does.
-        time.sleep(UPLINK_SETTLE_S)
+        for name in names:
+            self.driver.await_uplink(self.index[name], marks[name])
         return {"vehicles": names, "resyncs": orders}
 
     def _note(self, command: dict[str, Any]) -> dict[str, Any]:
@@ -226,13 +225,14 @@ class Instructor:
         session = self.sessions.get(vehicle)
         if session is None:
             session = self.sessions[vehicle] = GroundSession(*self.uplinks[vehicle])
+        mark = self.driver.uplink_mark(self.index[vehicle])
         try:
             sent = session.send(_command(msgid, fc, payload))
         except OSError as exc:
             session.close()
             raise Refused(f"the ground link of {vehicle} refused the uplink: {exc}") from exc
-        # The command reaches the spacecraft before the next tick, so the run repeats.
-        time.sleep(UPLINK_SETTLE_S)
+        # The command is in flight or on the bus before the next tick, so the run repeats.
+        self.driver.await_uplink(self.index[vehicle], mark)
         return {"sent": sent}
 
     def _checked(

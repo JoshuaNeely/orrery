@@ -162,6 +162,7 @@ def decode_link_state(payload: bytes) -> dict[str, object]:
         up_in_flight,
         down_in_flight,
         up_due,
+        up_unconfirmed,
     ) = struct.unpack(LINK_STATE_FMT, payload)
     return {
         "mode": MODES[mode] if mode < len(MODES) else f"unknown {mode}",
@@ -182,6 +183,7 @@ def decode_link_state(payload: bytes) -> dict[str, object]:
         "uplink_in_flight": up_in_flight,
         "downlink_in_flight": down_in_flight,
         "uplink_due_s": up_due,
+        "uplink_unconfirmed": up_unconfirmed,
     }
 
 
