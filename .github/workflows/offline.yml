@@ -9,6 +9,13 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   python:
     runs-on: ubuntu-latest
@@ -26,13 +33,21 @@ jobs:
           ref: ${{ vars.BSKFORGE_REF }}
           path: bskforge
       - name: Install
-        run: uv sync --locked
+        run: uv sync --locked --group console
       - name: Install the bskforge override
         if: vars.BSKFORGE_REF != ''
         # Moved out of the checkout, so lint and type checks never read its source.
         run: |
           mv bskforge "$RUNNER_TEMP/bskforge"
           uv pip install --no-deps "$RUNNER_TEMP/bskforge"
+      # The tests read the cFS EDS packages and the compiled EDS runtime.
+      - name: Fetch the pinned cFS core
+        run: scripts/fetch_cfs.sh
+      - name: Build the EDS runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends liblua5.4-dev
+          bash edslink/build.sh all
       - name: pytest
         run: uv run --no-sync pytest -q
       - name: ruff
