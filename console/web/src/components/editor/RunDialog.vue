@@ -3,12 +3,13 @@ import { CircleCheck, Download, Hammer, LoaderCircle, PlaneTakeoff } from 'lucid
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api, ApiError } from '@/api/client'
-import type { FirmwareBuild, RunRecord } from '@/api/types'
+import type { FirmwareBuild, Reservation, RunRecord } from '@/api/types'
 import Modal from '@/components/ui/Modal.vue'
 import { useEditorStore } from '@/stores/editor'
 import { useRunsStore } from '@/stores/runs'
 import FirmwarePanel from './FirmwarePanel.vue'
 import { parseCrew } from '@/components/run/crew'
+import PortsTable from '@/components/run/PortsTable.vue'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: []; started: [run: RunRecord] }>()
@@ -28,6 +29,24 @@ const crewText = ref('')
 const cosmosTruth = ref(true)
 const downloading = ref(false)
 
+/** The flight slots held for this flight; their ports are the ones COSMOS dials. */
+const reservation = ref<Reservation | null>(null)
+const reserving = ref(false)
+/** Renew the hold well inside its 30 minutes while the dialog stays open. */
+const RENEW_MS = 5 * 60 * 1000
+let renewing = 0
+watch(reservation, (held) => {
+  window.clearInterval(renewing)
+  if (!held) return
+  renewing = window.setInterval(async () => {
+    try {
+      if (reservation.value?.id === held.id) reservation.value = await api.renew(held.id)
+    } catch {
+      if (reservation.value?.id === held.id) reservation.value = null
+    }
+  }, RENEW_MS)
+})
+
 /** A firmware build started from this dialog, and the text it builds. */
 const build = ref<FirmwareBuild | null>(null)
 const buildText = ref('')
@@ -43,7 +62,10 @@ const declared = computed(() => {
 watch(
   () => props.open,
   (open) => {
-    if (!open) return
+    if (!open) {
+      releaseSlots()
+      return
+    }
     error.value = null
     duration.value = declared.value !== null ? String(declared.value) : '600'
     untilStopped.value = false
@@ -90,6 +112,31 @@ const building = computed(() => currentBuild.value?.state === 'building')
 const needsBuild = computed(() => !!editor.plan?.needs_build && !editor.planStale)
 const buildBlocked = computed(() => editor.plan?.vehicles.some((v) => v.status === 'blocked') ?? false)
 /** Every spacecraft has firmware for this text: the plan says so, or this dialog just built it. */
+/** Slots held and firmware built: the plugin can be downloaded and the run can fly. */
+const prepared = computed(() => !!reservation.value && firmwareReady.value)
+
+/** Hold slots for the scenario, then build any firmware it lacks. */
+async function prepare(): Promise<void> {
+  buildError.value = null
+  reserving.value = true
+  try {
+    if (!reservation.value) reservation.value = await api.reserve(editor.text, editor.stem)
+  } catch (err) {
+    buildError.value = err instanceof Error ? err.message : String(err)
+    return
+  } finally {
+    reserving.value = false
+  }
+  if (needsBuild.value && !building.value) await startBuild()
+}
+
+function releaseSlots(): void {
+  window.clearInterval(renewing)
+  const held = reservation.value
+  reservation.value = null
+  if (held) void api.release(held.id).catch(() => undefined)
+}
+
 const firmwareReady = computed(
   () =>
     currentBuild.value?.state === 'built' ||
@@ -124,13 +171,16 @@ function follow(): void {
     }
   }, 1000)
 }
-onBeforeUnmount(() => window.clearTimeout(poll))
+onBeforeUnmount(() => {
+  window.clearTimeout(poll)
+  releaseSlots()
+})
 
 async function downloadPlugin(): Promise<void> {
   downloading.value = true
   error.value = null
   try {
-    const blob = await api.cosmosPlugin(editor.text, editor.stem, cosmosTruth.value)
+    const blob = await api.cosmosPlugin(editor.text, editor.stem, cosmosTruth.value, reservation.value?.base ?? 0)
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -153,7 +203,7 @@ const wallEstimate = computed(() => {
 })
 
 async function launch(): Promise<void> {
-  if (durationError.value || paceError.value || crew.value.error || blocked.value) return
+  if (durationError.value || paceError.value || crew.value.error || blocked.value || !reservation.value) return
   busy.value = true
   error.value = null
   try {
@@ -171,11 +221,14 @@ async function launch(): Promise<void> {
       run_until_stopped: untilStopped.value,
       pace: pace.value,
       crew: crew.value.crew,
+      reservation: reservation.value.id,
     })
+    reservation.value = null
     runs.upsert(record)
     emit('started', record)
   } catch (err) {
     error.value = err instanceof ApiError || err instanceof Error ? err.message : String(err)
+    if (err instanceof ApiError && /prepare again/.test(err.message)) reservation.value = null
   } finally {
     busy.value = false
   }
@@ -280,7 +333,11 @@ async function launch(): Promise<void> {
       </div>
 
       <section class="step">
-        <h3><span class="num">1</span>Build the flight software</h3>
+        <h3><span class="num">1</span>Prepare the flight</h3>
+        <p class="hint faint">
+          Sets aside the ground ports this flight uses, and builds any flight software the scenario lacks. A
+          scenario gets the ports it had last time when they are free.
+        </p>
         <FirmwarePanel
           :plan="editor.plan"
           :loading="editor.planning"
@@ -291,13 +348,19 @@ async function launch(): Promise<void> {
           @refresh="editor.refreshPlan()"
         />
         <div class="step-action">
-          <p v-if="firmwareReady" class="done"><CircleCheck />Flight software ready.</p>
+          <p v-if="prepared" class="done">
+            <CircleCheck />Ready. The ports below are held for this flight while this dialog is open.
+          </p>
           <template v-else-if="building">
             <p class="faint"><LoaderCircle class="spin" />Building: a first build takes a few minutes.</p>
           </template>
           <template v-else>
-            <button class="btn btn-primary" :disabled="!needsBuild || buildBlocked || blocked" @click="startBuild">
-              <Hammer />Build flight software
+            <button
+              class="btn btn-primary"
+              :disabled="reserving || buildBlocked || blocked || !editor.plan || editor.planStale"
+              @click="prepare"
+            >
+              <LoaderCircle v-if="reserving" class="spin" /><Hammer v-else />Prepare
             </button>
             <p v-if="buildBlocked" class="faint">A spacecraft is blocked: fix the scenario first.</p>
           </template>
@@ -305,15 +368,16 @@ async function launch(): Promise<void> {
         </div>
       </section>
 
-      <section class="step" :class="{ waiting: !firmwareReady }">
+      <section class="step" :class="{ waiting: !prepared }">
         <h3><span class="num">2</span>Install the COSMOS plugin</h3>
+        <PortsTable v-if="reservation" :rows="reservation.vehicles" :truth="cosmosTruth" hide-slot />
         <p class="hint faint">
           The zip holds the plugin, the CFDP setup and a README with the install steps and the ports COSMOS dials.
           Set the plugin's <code>ground_host</code> to where your COSMOS reaches orrery when you install it. Skip this
           step to fly without COSMOS.
         </p>
         <div class="step-action">
-          <button class="btn" :disabled="!firmwareReady || downloading" @click="downloadPlugin">
+          <button class="btn" :disabled="!prepared || downloading" @click="downloadPlugin">
             <LoaderCircle v-if="downloading" class="spin" /><Download v-else />Download COSMOS plugin
           </button>
           <label class="toggle plain">
@@ -321,7 +385,7 @@ async function launch(): Promise<void> {
               class="switch"
               role="switch"
               :aria-checked="cosmosTruth"
-              :disabled="!firmwareReady"
+              :disabled="!prepared"
               @click="cosmosTruth = !cosmosTruth"
             />
             Include truth targets
@@ -336,12 +400,12 @@ async function launch(): Promise<void> {
       <p v-if="error" class="notice error">{{ error }}</p>
     </div>
     <template #footer>
-      <span v-if="!firmwareReady" class="faint save-note">Build the flight software first.</span>
+      <span v-if="!prepared" class="faint save-note">Prepare the flight first.</span>
       <span v-else-if="editor.dirty" class="faint save-note">Unsaved changes are saved first.</span>
       <button class="btn" @click="emit('close')">Cancel</button>
       <button
         class="btn btn-primary"
-        :disabled="busy || !!durationError || !!paceError || !!crew.error || blocked || !!runs.active || !firmwareReady"
+        :disabled="busy || !!durationError || !!paceError || !!crew.error || blocked || !!runs.active || !prepared"
         @click="launch"
       >
         <PlaneTakeoff />{{ editor.dirty ? 'Save and fly' : 'Fly' }}
