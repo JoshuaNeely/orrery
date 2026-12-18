@@ -46,13 +46,14 @@ NASA's apps, from the pinned cFS checkout unless noted:
 | `lc` | limit checker: watchpoints and actionpoints that start RTSs |
 | `cf` | CFDP file transfer |
 | `ds`, `fm`, `hk` | data storage, file manager, combined housekeeping packets |
+| `hs` | health and safety: app monitoring with restart or processor reset, the watchdog, CPU utilisation; tables generated from `registry/apps.toml` |
 
 ## Mission definitions
 
 | Path | Contents |
 | --- | --- |
 | `mission/orrery_defs/eds/` | the EDS message definitions: topic ids and one package per orrery app, the source for flight decoding, the simulator's database and ground definitions |
-| `mission/orrery_defs/tables/` | default tables for NASA apps: CF config, DS, HK copy, LC and SC RTSs |
-| `mission/orrery_defs/clock/` | the simulation clock cFE TIME latches in place of the host clock |
+| `mission/orrery_defs/tables/` | default tables for NASA apps: CF config, DS, HK copy, HS, LC and SC RTSs |
+| `mission/orrery_defs/clock/` | the simulation clock cFE TIME latches in place of the host clock, and the watchdog HS services |
 | `mission/orrery_defs/inc/` | shared headers: message and topic ids, frames, ports, the simulation clock; builds add the generated store and table headers |
 | `mission/orrery_defs/targets.cmake` | the CPUs and the app list, read from the generated fragment |

@@ -210,6 +210,7 @@ says what the trainee must achieve. Lessons in `sim/scenarios/`:
 | `lesson_power`, `power_link_drill` | Power budget, load switching, command count recovery |
 | `lesson_payload_ops` | Imaging, onboard recording, store-and-forward downlink over CFDP |
 | `lesson_lunar_delay` | Commanding across the light-time delay at lunar distance |
+| `lesson_health_safety` | HS restarting hung apps and resetting the processor when they stop responding |
 | `fault_protection_overspeed`, `module_telemetry` | LC fault protection; telemetry from any Basilisk module |
 
 ### Grading and debrief
@@ -261,10 +262,13 @@ needs them (`registry/apps.toml`).
 | `lc` | NASA | Limit checker: watchpoints and actionpoints that start RTSs |
 | `cf` | NASA | CFDP file transfer |
 | `ds`, `fm`, `hk` | NASA | Data storage, file manager, housekeeping packets |
+| `hs` | NASA | Health and safety: restarts a hung app or resets the processor, services the watchdog, reports CPU load |
 
 FCS gains, limits and momentum settings, the downlink filter and the shed
 table are cFE tables with per-spacecraft defaults from the scenario. Operators
-load, validate, activate and dump them from COSMOS. Only `gs_tcp` and `cf_tcp`
+load, validate, activate and dump them from COSMOS. They live in the critical
+data store, so a processor reset keeps the last loaded image and a power-on reset
+restores the defaults. Only `gs_tcp` and `cf_tcp`
 touch the network.
 
 ## Ground link
