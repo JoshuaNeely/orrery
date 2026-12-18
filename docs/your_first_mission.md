@@ -16,6 +16,16 @@ Everything else is derived from that file: the COSMOS command and telemetry
 definitions, the apps each flight computer boots, and which apps are compiled
 into each spacecraft's flight software.
 
+```mermaid
+flowchart LR
+  EDIT["write or copy<br/>a scenario"] --> PLAN["control plan"]
+  PLAN --> RUN["control run"]
+  RUN --> WATCH["watch: console,<br/>COSMOS"]
+  RUN --> REC["flight record"]
+  REC --> GRADE["grade and debrief"]
+  GRADE -. "edit and fly again" .-> EDIT
+```
+
 ## What you need
 
 Docker and [uv](https://docs.astral.sh/uv/). The image build fetches and
@@ -139,10 +149,12 @@ uv run python -m control up sim/scenarios/my_first_spacecraft.toml --until-stopp
 The launch output shows each step:
 
 - `wren: slot 0, downlink :5050 uplink :5051, apps …`: where it flies and what it runs.
-- `wren: building firmware …`: firmware is built for this spacecraft.
+- `wren: building firmware …`: firmware is built for this spacecraft, or
+  `firmware … is in the store` when an identical build exists.
 - `startup table: scenario table (wren)`: the flight software booted the app
   list derived from its hardware.
-- `gs_tcp downlink :5050`: the ground link is open.
+- `gs_tcp downlink :5400 uplink :5401`: the flight software's radio is up; the
+  link service carries it to the ground ports.
 
 Use `python -m control status` while it flies and `python -m control down` when done.
 With COSMOS up, the run installs `SAT_WREN` and `TRUTH_WREN` with wren's screens,
@@ -220,6 +232,22 @@ attitude history. An unchanged scenario gives the same digest every run.
 flight record with the world log, the report and the camera frames
 (`python -m control flights`, or Runs in the console).
 
+## Fly a lesson
+
+A lesson is a scenario with `[[events]]` (faults and commands on a schedule) and
+`[[objectives]]` (what the trainee must achieve). Fly one and read its grade:
+
+```bash
+uv run python -m control run lesson_wheel_failure
+uv run python -m control grade
+```
+
+While a run flies, `python -m control inject`, `pause`, `pace` and `contact`
+act as the instructor; the console's run page has the same controls. The
+[README](../README.md#training) lists the lessons and commands, and
+[adding a scenario](adding_a_scenario.md#lessons-events-and-objectives) shows how
+to write one.
+
 ## Errors
 
 | Message | Meaning |
@@ -230,6 +258,7 @@ flight record with the world log, the report and the camera frames
 | a missing-dependency error at `up` | a device needs an app the spacecraft cannot run; the message names both |
 | `run … is still flying` | another run is active; `python -m control down` stops it |
 | `the world is flying a run control did not start` | `python -m control reset` returns every service to idle |
+| `event N: the mission EDS has no command packet …` | an `[[events]]` uplink names a packet, function code or field that does not exist |
 | `no flight slot for …` | the scenario has more spacecraft than the flight computers offer slots |
 | the trajectory digest changed | the physics changed; see [data provenance](data_provenance.md) |
 
@@ -243,3 +272,5 @@ flight record with the world log, the report and the camera frames
   from the scenario and which from other files.
 - [Data provenance](data_provenance.md): truth versus onboard knowledge, and
   what the digests mean.
+- [Architecture](architecture.md): the services, a run, the flight software and
+  the ground link.
