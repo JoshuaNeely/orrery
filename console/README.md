@@ -1,9 +1,10 @@
 # orrery console
 
-A web console for orrery scenarios. It edits scenario files as blocks or as raw
+The instructor station for orrery. It edits scenario files as blocks or as raw
 TOML, checks them against bskforge's schema and orrery's launch rules as you
-type, predicts which flight-software builds a launch needs, flies the fleet, and
-shows every camera's frames live and afterwards.
+type, predicts which flight-software builds a launch needs, flies the fleet,
+drives the run as instructor, shows every camera's frames, and grades and
+debriefs each flight.
 
 The server is FastAPI (`console/`); the app is Vue 3 (`console/web/`). The
 console owns scenario files: editing, validation and the firmware outlook. It
@@ -39,8 +40,8 @@ cd console/web && npm run dev                  # http://127.0.0.1:5173
 | `ORRERY_CONSOLE_LIBRARY` | `$ORRERY_CONSOLE_DATA/scenarios` | where "My scenarios" are saved |
 | `ORRERY_CONSOLE_EXAMPLES_WRITABLE` | unset | `1` lets the console save over `sim/scenarios/` |
 
-The console has no authentication: keep it on loopback, or put it behind
-something that has.
+The console has no authentication: keep it on loopback, or put it behind a
+proxy that has.
 
 ## Editing
 
@@ -65,10 +66,11 @@ changed on disk by something else is never overwritten without asking.
 
 A spacecraft's firmware depends on its scenario in three ways:
 
-- the app list (`mission_applist_<vehicle>.cmake`): parts wake apps, so adding
-  a camera adds `cam`;
+- the app list (`mission_applist_<vehicle>.cmake`): parts and sections wake
+  apps, so adding a camera adds `cam` and a `[pdu.<vehicle>]` adds `eps`;
 - the onboard store header (`orrery_store.h`): every vehicle's `[[store]]`
   rows, plus the scenario file name when there are rows;
+- the table header (`orrery_tables.h`): the vehicle's default cFE tables;
 - the app-list choice marker in `build-<vehicle>/`.
 
 The firmware service stamps each build with a hash of those inputs, every
@@ -82,6 +84,14 @@ compiles nothing.
 
 ## Runs
 
+```mermaid
+flowchart LR
+  EDIT["Editor<br/>validate, firmware outlook"] -- "Fly" --> RUN["Run page<br/>instructor controls"]
+  RUN -- "run ends" --> FLIGHT["Flight record<br/>grade, debrief"]
+  FLIGHT --> VIS["Visualize"]
+  RUN --> VIS
+```
+
 One run flies at a time. A run is sent to control as the saved scenario text,
 after validation; control snapshots it, builds what firmware it needs, boots
 the renderer, the world and one core per spacecraft, and writes a flight record
@@ -91,6 +101,29 @@ of every camera is streamed to the run page as it arrives, and flight records,
 including those from terminal runs (`python -m control`), are browsable from
 the Runs page. The System page shows each service and flight slot, and resets
 the services when cores are left running outside a run.
+
+The run page is the instructor's:
+
+| Panel | Does |
+| --- | --- |
+| Time controls | pause, resume, and the pace (simulated seconds per wall second, or unpaced) |
+| Instructor | inject and clear faults on the scenario's components, add notes |
+| Link modes | each spacecraft's link mode, the one-way delay in force and its override |
+| Event timeline | commands and scenario events as they apply, and those still to fire |
+| Grade | the scenario's objectives, met or not, once the run ends |
+
+Each control calls the same `control` API as `python -m control`, and applies at
+the run's next tick.
+
+## Debrief
+
+A flight record's Debrief button opens its timeline beside the Visualize globe:
+instructor actions, mode changes, safe-mode entries, LC actionpoints, table
+loads, command rejects, link changes, objectives and limit crossings. Plots show
+wheel speed, momentum with unload spans shaded, battery, fuel and each module
+telemetry set. Filter by spacecraft, category and severity; selecting an entry
+or clicking a plot moves the globe and plots to that moment, and playback
+follows the current entry.
 
 ## Visualize
 
