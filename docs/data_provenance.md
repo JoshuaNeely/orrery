@@ -38,9 +38,10 @@ writes to the truth port and expects the refusal to be logged.
 | Actuator and environment bundle | `BSK_LINK_ONBOARD_STATE_TLM`, `OBC_HK_TLM` | the simulation's device messages each tick, mirrored by `obc_hk` | the FCS supervisor; counts against producers |
 | **Sensor readings** | `BSK_LINK_NAV_STATE_TLM` (0x08CF), `BSK_LINK_ATTITUDE_STATE_TLM` (0x08D0) | modelled instruments (`gpsReceiver`, `starTracker`), seeded, with the sigmas the scenario declares | must differ from truth at device scale and agree within bounds |
 | **Fuel tank state** | `BSK_LINK_FUEL_STATE_TLM` (0x08D8) | the simulation's `FuelTank` output message each tick, the same value truth reports. No app subscribes: the spacecraft has no fuel sensor | identical to the TRUTH rows; starved and throttled tick counts included; no tank means no frame |
-| **Transponder** | `BSK_LINK_TRANSPONDER_STATE_TLM` (0x08DA) | what the spacecraft's receiver observes of the uplink, from the world's access result for the referenced `[[ground_station]]`s: `CARRIER_LOCK`, `RECEIVER_STATE` (NO SIGNAL below the horizon, ACQUIRING above it but under the CNR floor, LOCKED in contact), `CNR_EST_DB` (the link budget's CNR, 0 with no signal, plus seeded noise of 0.5 dB) and `LOCK_COUNT`. No bskforge type, no subscriber yet | no station means no frame; `outage` and `uplink-loss` read NO SIGNAL, `force-link` reads LOCKED, from the first tick after the link emulator's state names the mode |
+| **Transponder** | `BSK_LINK_TRANSPONDER_STATE_TLM` (0x08DA) | what the spacecraft's receiver observes of the uplink, from the world's access result for the referenced `[[ground_station]]`s: `CARRIER_LOCK`, `RECEIVER_STATE` (NO SIGNAL below the horizon, ACQUIRING above it but under the CNR floor, LOCKED in contact), `CNR_EST_DB` (the link budget's CNR, 0 with no signal, plus seeded noise of 0.5 dB) and `LOCK_COUNT`. No bskforge type and no onboard subscriber | no station means no frame; `outage` and `uplink-loss` read NO SIGNAL, `force-link` reads LOCKED, from the first tick after the link emulator's state names the mode |
 | **Power** | `BSK_LINK_POWER_STATE_TLM` (0x08DC) | the Basilisk power modules' outputs each tick (battery `batPowerOutMsg`, panel and load `nodePowerOutMsg`) for a spacecraft with `[spacecraft.power]`; loads plus array sum to the battery net | Basilisk's sign convention (loads negative); before the first step the level is the declared capacity and initial charge; no power section means no frame; no subscriber, and digests are unchanged with or without the section |
 | **Ground contact** (ground only) | `CONTACT_STATE_TLM` (truth stream id 2, `BSK_LINK/ContactState`) | one Basilisk `groundLocation` per referenced `[[ground_station]]`, sampled each tick and combined per spacecraft (visible if any station sees it). With a `[[spacecraft.link]]`, the best station's `LinkBudget` adds `CNR_DB`, `MARGIN_DB` (against the declared floor), `RX_POWER_DBW`, `FSPL_DB`, and `DARK_CODE` (LINK / BELOW HORIZON / BELOW MARGIN) | computed every tick in and out of contact; no station means no row; a station without a link sends zeros in the RF fields. `NaN` is never sent |
+| **Module telemetry** | `BSK_LINK_MODULE_TELEMETRY_TLM` (`BSK_LINK/ModuleTelemetry`) | the output messages a scenario's `[[telemetry.<vehicle>]]` sets name, one frame per set per tick, up to 32 float64 values | simulation values without an error model, so no truth pair; the plan checks each named field against the module's message |
 | **Link state** (ground only) | `LINK_STATE_TLM` (truth stream id 3, `BSK_LINK/LinkState`) | produced by the **link emulator**: the instructor mode, the access result it follows, whether the uplink and downlink are open, frames passed and dropped each way, the downlink rate meter, the one-way delay in force, frames in flight each way and the next uplink arrival | sent every tick, and about twice a second for a spacecraft without a station |
 
 The access result **controls the space link**, on the ground: the link emulator
@@ -116,9 +117,10 @@ late. `ApplyFrame = 0`, or the unstamped length, keeps on-arrival behaviour.
    knowledge side by side so the gap (gyro bias plus noise, about 1e-5 to 1e-3
    rad/s) is visible. A control path that reads truth is a bug. The acceptance
    check requires truth and knowledge to differ and to agree within bounds.
-5. **Simulation control would be a separate channel.** Ground edits to the
-   simulation (fault injection, what-if runs) are not built; if added they get
-   their own ports, interface and audit trail, never a write to the truth port.
+5. **Simulation control is a separate channel.** Instructor commands (faults,
+   link modes, delay, pause and pace) reach the world through `control` and the
+   run-control socket (`sim/run_control.py`), are logged with their tick in
+   `events.jsonl`, and never write to the truth port or the flight link.
 6. **The spacecraft clock is the simulation clock.** cFE TIME latches the sim
    time of the newest frame in place of the host clock (`bsk_link` sets it
    before waking any app), so MET does not move between frames or while a run
@@ -150,7 +152,7 @@ definition.
 ## Kinds of value
 
 The interface says where a value came from. Each registry row is also one of
-three kinds. The registry has no field for this yet (see the end of this page),
+three kinds. The registry has no field for the kind (see the end of this page),
 so reviewers enforce it.
 
 - **measurement**: produced by the spacecraft's own hardware model (sensor,
@@ -187,7 +189,7 @@ battery means no frame.
 
 **None of these is a measurement.** `SimpleBattery`, `SimplePowerSink`,
 `SimpleSolarPanel`, `ReactionWheelPower` and `FuelTank` have no error model (no
-noise, bias, bounds or seed, as of `bsk 2.12.2`). These rows therefore carry no
+noise, bias, bounds or seed in Basilisk 2.12). These rows therefore carry no
 `truth_pair` check; only `gnss`, `attitude` and `opnav` do. Comparing a
 simulation value with itself would always pass.
 
@@ -201,8 +203,8 @@ A mission that wants a fuel or charge *reading* can:
    default seed, so instruments are correlated unless seeded). The bus then
    carries a measurement and the check compares it with `fuelMass`.
 
-Basilisk provides no such gauge. Until one exists, no fuel or charge row may
-claim to be a measurement.
+Basilisk provides no such gauge, so no fuel or charge row may claim to be a
+measurement.
 
 Battery **faults** (a refused load, a brownout) change what the spacecraft
 does; a faulty gauge changes only what the operator sees. They stay separate
