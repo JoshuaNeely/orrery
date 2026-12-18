@@ -6,6 +6,7 @@ check. bskforge is imported lazily so `sim.parts` works without it.
 
 from __future__ import annotations
 
+import types
 from typing import Union, get_args, get_origin
 
 
@@ -20,7 +21,7 @@ def schema_hardware_blocks() -> set[str]:
     blocks: set[str] = set()
     for variant in get_args(get_args(EffectorConfig)[0]):
         for name, member in variant.model_fields.items():
-            if get_origin(member.annotation) is not Union:
+            if get_origin(member.annotation) not in (Union, types.UnionType):
                 continue
             for arg in get_args(member.annotation):
                 if getattr(arg, "__module__", "") == effector_schema.__name__ and hasattr(
