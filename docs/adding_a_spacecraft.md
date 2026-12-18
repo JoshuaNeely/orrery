@@ -19,22 +19,29 @@ name = "relay"          # -> COSMOS targets SAT_RELAY and TRUTH_RELAY
 # ... copy the deputy block's [spacecraft.*] sections
 ```
 
-Ports for block N (`sim/fleet.py`): telemetry `5050+2N`, uplink `5051+2N`
-(from block 5 on, two higher: `5060` and `5061` belong to block 0's CFDP link),
-CFDP `5300+N` (block 0: `5060`) on the link service and `5500+N` on the flight
-computer, truth TCP `5150+2N`, sensor `5580+20N`, command `5581+20N`, truth ZMQ
-`5590+20N`. The third block (N=2) gets telemetry `5054`, uplink `5055`, truth
-TCP `5154`, sensor `5620` and command `5621`.
+Ports for block N (`sim/fleet.py`):
+
+| Port | Where | Block N |
+| --- | --- | --- |
+| telemetry, uplink | link service, published | `5050+2N`, `5051+2N` (from block 5 on, two higher: `5060` and `5061` belong to block 0's CFDP) |
+| CFDP | link service, published | `5060` for block 0, `5300+N` for the rest |
+| truth | world, published | `5150+2N` |
+| radio: `gs_tcp`, `cf_tcp` | flight computer, internal | `5400+2N`, `5401+2N`, `5500+N` |
+| sensor, command, truth ZMQ | world, internal | `5580+20N`, `5581+20N`, `5590+20N` |
+| COSMOS CFDP engine | COSMOS | `2910+N` |
+
+The third block (N=2) gets telemetry `5054`, uplink `5055`, truth `5154`,
+sensor `5620` and command `5621`.
 
 ## 2. Flight slots
 
 Block N flies in slot N. `compose.yml` declares the flight computers: `fsw-<i>`
-hosts slots `i*K … i*K+K-1` (`ORRERY_FSW_SLOTS=K`) and publishes their ground
-ports. `python -m control status` shows how many slots the services offer; a
-scenario with more spacecraft than slots is refused before anything builds.
-To fly more, raise `ORRERY_FSW_SLOTS` or add an `fsw-<i>` service, publish its
-slots' ground ports, list it in `control`'s `ORRERY_FSW_URLS`, and publish the
-world's truth ports for the new slots.
+hosts slots `i*K … i*K+K-1` (`ORRERY_FSW_SLOTS=K`). `python -m control status`
+shows how many slots the services offer; a scenario with more spacecraft than
+slots is refused before anything builds. To fly more, raise `ORRERY_FSW_SLOTS`
+or copy `fsw-1` with the next index and list it in `control`'s
+`ORRERY_FSW_URLS`, then widen the ground ports the `link` service publishes and
+the truth ports the `world` service publishes to cover the new slots.
 
 Spacecraft names must be lowercase letters, digits, `_` or `-`, starting with a
 letter or digit; the console and `control` reject others before launch.
