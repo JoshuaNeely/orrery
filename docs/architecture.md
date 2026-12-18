@@ -380,8 +380,9 @@ logs, reports and frames over HTTP, so no two services share a volume. The
 firmware store and build trees are `firmware`'s own volume. `console` reads
 scenarios from its own volume and everything about runs from `control`.
 
-Every image carries orrery's code. `compose.dev.yml` mounts this checkout over
-it for local development; `compose.gpu.yml` gives `render` the host GPU.
+Every image carries orrery's code and bskforge at its pinned tag. `compose.dev.yml`
+mounts this checkout and the sibling `../bskforge` over them for local development;
+`compose.gpu.yml` gives `render` the host GPU.
 
 ## Ground tools
 
@@ -456,7 +457,8 @@ is reached over its HTTP API like any ground client and no container changes.
 `cosmos_plugin/` holds the plugin for `pair_ops`, which `scripts/cosmos_stack.sh` installs
 and `scripts/regen_defs.sh` rewrites from the EDS; the CFDP plugin gem is OpenC3's
 (`ORRERY_CFDP_GEM`, default `cosmos_plugin/openc3-cosmos-cfdp-0.1.0.gem`), and without it
-COSMOS has no CFDP route.
+COSMOS has no CFDP route. No image carries the gem: `compose.cosmos.yml` mounts the
+directory that holds it (`ORRERY_CFDP_GEM_DIR`, default `cosmos_plugin/`) into `control`.
 
 ## Kubernetes
 

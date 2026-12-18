@@ -32,6 +32,11 @@ uv run python -m control status            # services, flight slots, the active 
 uv run python -m control down              # stop; the world prints its trajectory digest
 ```
 
+The images carry everything a run needs: Basilisk, bskforge at the tag
+`pyproject.toml` pins, the cFS core at `cfs_mission/cfs.lock`'s pin and the
+console. A fresh machine needs only the two commands above; no sibling checkout,
+editable install or `compose.dev.yml` is involved.
+
 Optional ground station:
 
 ```bash
@@ -39,6 +44,15 @@ scripts/cosmos_stack.sh    # fetch COSMOS at the cosmos.lock pin, start it, load
                            # orrery plugin; then open http://localhost:2900
 docker compose -f compose.yml -f compose.cosmos.yml up -d   # let runs install their targets
 ```
+
+COSMOS's CFDP route (file uplink and playback from COSMOS) needs OpenC3's
+`openc3-cosmos-cfdp` plugin gem, version 0.1.0. It is under OpenC3's Evaluation
+and Educational licence, so orrery neither commits it nor puts it in an image:
+get it from OpenC3 and put `openc3-cosmos-cfdp-0.1.0.gem` in `cosmos_plugin/`, or
+set `ORRERY_CFDP_GEM_DIR` to the directory that holds it; `compose.cosmos.yml`
+mounts that directory into `control`. A `control` run on the host reads the file
+named by `ORRERY_CFDP_GEM` instead. Without the gem runs fly with no CFDP from
+COSMOS, and lessons that grade a downlinked file fail.
 
 For development, `scripts/compose.sh` runs `docker compose` with every overlay a
 workstation needs: `compose.dev.yml`, and `compose.cosmos.yml` whenever COSMOS's
@@ -157,6 +171,10 @@ sees only its transponder (`BSK_LINK_TRANSPONDER_STATE_TLM`: carrier lock, a
 noisy CNR estimate, receiver state), which loses lock under `outage` and
 `uplink-loss` and locks under `force-link`, from the tick after the emulator
 applies the mode.
+Every frame that passes is in flight for the one-way light time to the best
+station (`python -m control delay` overrides it), so a command lands on a later
+tick than it was sent and the lunar lesson `lesson_lunar_delay` waits seconds
+for each answer.
 
 **Instructor faults and lessons.** `python -m control inject chief rw1 fail`
 stops a reaction wheel at the run's next tick; `clear chief rw1` restores it.
@@ -167,6 +185,40 @@ names them (`python -m control components` lists them). A scenario's
 lesson is a scenario file: `python -m control run lesson_wheel_failure`. Every
 command is logged with its tick and its source in the flight record's
 `events.jsonl`; `python -m control timeline` prints it.
+
+| Command (`python -m control …`) | Does, from the active run's next tick |
+| --- | --- |
+| `pause`, `resume` | hold the world before its next tick; resume at that tick |
+| `pace <rate\|unpaced>` | sim seconds per wall second; never changes the trajectory |
+| `inject <vehicle> <component> <fault> [value]` | apply a fault; `components` lists what takes which |
+| `clear <vehicle> <component> [fault]` | clear one fault, or every fault on the component |
+| `contact <vehicle\|all> <mode>` | link mode: `enforce`, `force-link`, `outage`, `uplink-loss`, `downlink-loss` |
+| `delay <vehicle> --fixed <s> \| --scale <k>` | override the one-way link delay; neither option restores the light time |
+| `resync <vehicle>` | the ground station resyncs the vehicle's command count |
+| `note <text>` | put an instructor note on the timeline |
+| `plan <scenario>`, `build <scenario>` | where each spacecraft flies and whether its firmware is built; build it |
+| `grade [flight]`, `recorded [flight]`, `timeline` | a flight's grade, its played-back recorder telemetry, its commands |
+
+The console's run page has the time controls, faults, notes and link modes.
+Lessons in `sim/scenarios/`: `lesson_wheel_failure`,
+`lesson_wheel_failure_pyramid`, `lesson_detumble`, `momentum_unload`,
+`momentum_unload_drag`, `lesson_power`, `power_link_drill`, `lesson_payload_ops`,
+`module_telemetry`, `lesson_lunar_delay` and `fault_protection_overspeed`.
+
+**Scenario sections orrery reads.** bskforge builds the physics from a
+scenario; orrery owns the sections a scenario lists in `external_sections`:
+
+| Section | What it adds |
+| --- | --- |
+| `[[events]]` | faults, link modes, delays, uplinks and pointing commands at a time or on a condition |
+| `[[objectives]]` | what the trainee must achieve; the flight is graded against them |
+| `[pdu.<vehicle>]` | power switches for the vehicle's loads ([architecture](docs/architecture.md#power-and-thermal)) |
+| `[recorder.<vehicle>]`, `[payload.<vehicle>]` | onboard recording and an imager ([architecture](docs/architecture.md#recorder-payload-and-downlink)) |
+| `[[telemetry.<vehicle>]]` | any Basilisk module's output as COSMOS telemetry ([adding a scenario](docs/adding_a_scenario.md#telemetry-from-a-module-added-by-class)) |
+| `[fault_protection.<vehicle>]` | LC fault-protection rules ([architecture](docs/architecture.md#fault-protection)) |
+
+Pointing modes are bskforge's `[[spacecraft.fsw.modes]]`
+([architecture](docs/architecture.md#pointing-modes-and-authority)).
 
 **Objectives and grading.** A scenario's `[[objectives]]` say what the trainee
 must achieve: a quantity kept within a bound (`limit`), held under a threshold
@@ -302,7 +354,7 @@ type.
 | `control/` | the control service and its terminal client (`python -m control`) |
 | `services/` | the agents inside the firmware, flight-computer, world, link and render services |
 | `console/` | the web console (FastAPI backend, Vue app in `console/web`) |
-| `scripts/` | `cosmos_stack.sh`, `smoke.sh` (live smoke flight), `mission.sh` (end-to-end check), `verify.sh` (all checks) |
+| `scripts/` | `cosmos_stack.sh`, `compose.sh` (docker compose with the workstation overlays), `smoke.sh` (live smoke flight), `mission.sh` (end-to-end check), `verify.sh` (all checks) |
 | `docs/` | [architecture](docs/architecture.md), [your first mission](docs/your_first_mission.md), [adding a scenario](docs/adding_a_scenario.md), [adding a sensor](docs/adding_a_sensor.md), [adding a spacecraft](docs/adding_a_spacecraft.md), [what the scenario decides](docs/what_the_scenario_rules.md), [data provenance](docs/data_provenance.md), and `ICD.xlsx` (generated interface control document) |
 | `tests/` | offline tests: units, wire formats, codegen idempotence, trajectory baselines |
 | `docker/` | image recipes, built by `docker compose build` |
