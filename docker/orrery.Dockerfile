@@ -19,9 +19,11 @@ FROM ${WOLFI} AS toolchain
 ARG PYTHON
 # cmake-3: the cFS tree declares cmake_minimum_required(VERSION 2.6.4), which CMake 4 rejects.
 # gcc-13-default: the GCC major Ubuntu 24.04 ships; the flight apps build with -Werror.
+# GNU coreutils, findutils, grep and sed: scripts/firmware.sh hashes with GNU options (grep -z).
 RUN apk add --no-cache \
         bash build-base ca-certificates-bundle cmake-3 coreutils expat-dev findutils \
-        gcc-13-default git gnutar lua5.4-dev pkgconf ${PYTHON} ${PYTHON}-dev zeromq-dev
+        gcc-13-default git gnutar grep lua5.4-dev pkgconf ${PYTHON} ${PYTHON}-dev sed \
+        zeromq-dev
 # Wolfi's GCC adds its openssf.spec (-O2, _FORTIFY_SOURCE, zeroed locals) to every call;
 # without it and with Ubuntu's two hardening defaults, cFS builds with Ubuntu's flags.
 # cFS's sedstool builds with -Werror and calls expat's deprecated XML_GetCurrentLineNumber.
