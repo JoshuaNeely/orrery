@@ -13,7 +13,7 @@ decodes exactly the packets the flight software and COSMOS use.
 
 ```bash
 uv run python -m codegen.eds_sources --write   # only when the EDS file list changes
-./edslink/build.sh                             # check -> prep -> build -> install
+bash edslink/build.sh all                      # check, prep, build, install, verify
 ```
 
 Needs `cmake`, a C compiler, `make`, and Lua >= 5.3 headers (`apt install
@@ -32,7 +32,7 @@ ready for ZMQ:
 from sim.eds_link import decode_torque_command, encode_sensor_frame
 
 sock.send_multipart([b"SENSOR", bytes(encode_sensor_frame(12.5, (-0.01, 0.0, 0.02), 401))])
-command = decode_torque_command(body)  # -> TorqueCommand(sim_time_s, torque_sum_b, frame)
+command = decode_torque_command(body)  # -> TorqueCommand
 ```
 
 The raw binding, for containers the wrapper does not cover:
@@ -58,13 +58,20 @@ enough; `LD_LIBRARY_PATH` is not needed.
 Calling a leaf returns a callable: `frame["Frame"]()` is an `int`, not the object.
 `db.IsContainer` and `db.keys()` are unreliable; use `db.Entry("PKG/Container")`.
 
-## Frames on the link
+## Containers on the link
 
-| Container | Size | Direction | Notes |
-| --- | --- | --- | --- |
-| `BSK_LINK/SensorFrame` | 40 B | Basilisk -> cFS | sim time, body rate (rad/s), frame counter — onboard knowledge only |
-| `BSK_LINK/TorqueCommand` | 40 B | cFS -> Basilisk | sim time, body torque (N m), frame counter |
-| `BSK_LINK/TruthState` | 112 B | Basilisk -> ground | ideal nav state; never routed through cFS (`TRUTH_<NAME>`) |
+`cfs_mission/mission/orrery_defs/eds/bsk_link.xml` defines every `BSK_LINK`
+container; `docs/ICD.xlsx` lists each one's fields and sizes.
+
+| Direction | Containers |
+| --- | --- |
+| world → cFS | `SensorFrame` and the registry rows' frames (`OnboardState`, `NavState`, `AttitudeState`, `PowerState`, `PduState`, `GuidanceState`, `ModuleTelemetry`, …), `EquipmentManifest` |
+| cFS → world | `StepAck`, `TorqueCommand`, `BurnCommand`, `ControlModeCommand`, `PointingCommand`, `DipoleCommand`, `PduCommand`, `PayloadCommand`, `CamConfig` |
+| world or link → ground only | `TruthState`, `ContactState`, `LinkState`: no TopicId, so they cannot exist inside cFS |
+
+`sim/eds_link.py` wraps the common ones (`encode_sensor_frame`,
+`decode_torque_command`, `decode_onboard_state`, …); `encode_container` packs
+any implemented registry container by name.
 
 NASA's reference harness for this pattern, including topic-to-MsgId lookup and
 header stamping through `CFE_MissionLib`, is
