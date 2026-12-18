@@ -191,9 +191,10 @@ controls.
 | `note <text>` | Put a note on the timeline |
 | `timeline` | The active run's commands and events |
 
-Faults apply to wheels, thrusters, the IMU, star tracker, sun sensors,
-magnetometer, GNSS receiver, battery, PDU loads, the payload and flight software
-apps, named as the scenario names them.
+Faults apply to wheels, thrusters, torquers, the IMU, star tracker, sun
+sensors, magnetometer, GNSS receiver, battery, solar array, PDU switches, the
+payload instrument and storage, and the flight software, named as the scenario
+names them ([fault list](docs/architecture.md#instructor-commands-and-scenario-events)).
 
 ### Lessons
 
@@ -225,9 +226,11 @@ flowchart LR
 
 - **Objectives.** A quantity kept within a bound (`limit`), held under a
   threshold for long enough (`hold`), or back under it soon enough after a
-  named event (`recover`); time in a pointing mode; safe-mode entries; rejected
-  ground commands; files downlinked; any value from module telemetry. Each has
-  a weight or `required = true`.
+  named event (`recover`), optionally counting only time in a pointing mode;
+  safe-mode entries, rejected ground commands, brownouts and load sheds; files
+  downlinked; switch duty; collection only while pointed. Quantities include
+  any value from module telemetry. Each has a weight or `required = true`
+  ([reference](docs/adding_a_scenario.md#lessons-events-and-objectives)).
 - **Grade.** Computed from the record alone and stored in `report.json`.
   `control grade [flight]` prints it, and `control grade --regrade` gives the
   same grade again. The grade is separate from the run status, which says only
