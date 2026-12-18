@@ -42,8 +42,10 @@ All images build from `docker/` with `docker compose build`. Every image
 carries the EdsLib library compiled from the mission EDS, so an EDS change
 needs the full `docker compose build`, not only the firmware image. Every image
 carries orrery's code and bskforge at its pinned tag; `compose.dev.yml` mounts
-this checkout and `../bskforge` over them, and `compose.gpu.yml` gives `render`
-the host GPU.
+this checkout and `../bskforge` over them, and `compose.gpu.yml` (through
+`/dev/dri`) or `compose.nvidia.yml` (through the NVIDIA Container Toolkit) gives
+`render` the host GPU. Wolfi's Mesa carries the lavapipe and radeon Vulkan
+drivers, so `compose.gpu.yml` serves AMD GPUs; Intel GPUs fall back to lavapipe.
 
 Every image builds from Chainguard's Wolfi base (`cgr.dev/chainguard/wolfi-base`),
 pinned by digest. `orrery-app`, `orrery-fsw` and `orrery-render` are `FROM scratch`
