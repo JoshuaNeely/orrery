@@ -10,6 +10,19 @@ byte layout, bus identity, the app that consumes it, and its acceptance check.
 Frame tables, headers, topic defines, COSMOS definitions, screens and the wire
 audit are generated from those two files.
 
+```mermaid
+flowchart LR
+  ROW["registry/parts.toml<br/>row"] --> GEN["codegen.emit_frames"]
+  XML["bsk_link.xml<br/>container"] --> EDS["edslink/build.sh<br/>sizes, database"]
+  XML --> E2C["eds2cosmos"]
+  SCEN["scenario<br/>mounts the device"] --> SIM
+  GEN --> SIM["world<br/>packs the frame"]
+  EDS --> SIM
+  GEN --> FW["firmware<br/>topic defines, digest"]
+  SIM -- "frame each tick" --> FW
+  E2C --> COSMOS["COSMOS definitions,<br/>screens"]
+```
+
 If this page disagrees with the tooling, the tooling is right and this page
 needs fixing.
 
@@ -19,9 +32,10 @@ needs fixing.
 | --- | --- | --- |
 | a sensor whose reading the flight software should see | **yes** | |
 | an actuator (wheels, torque rods, thrusters) | no, that is a command path | the control mode in flight software and its command definitions; the device itself goes in the spacecraft's `[[spacecraft.effectors]]` block |
-| a new flight-software app | no | add it to `targets.cmake` and `registry/apps.toml` |
+| a new flight-software app | no | C source under `cfs_mission/mission/apps/`, a row in `registry/apps.toml`, and its EDS package |
 | simulation timing frames (rates, the lockstep handshake, the torque frame) | no | these frames are fixed in code |
 | data only the ground may see, such as navigation truth | no | the truth gateway; its container has no topic, so no flight packet can carry it |
+| a Basilisk module's output the ground should see | no | a `[[telemetry.<vehicle>]]` set ([adding a scenario](adding_a_scenario.md#telemetry-from-a-module-added-by-class)) |
 
 Rules:
 
@@ -42,7 +56,8 @@ Rules:
    cannot model needs an upstream bskforge change first, because the parts
    registry, the equipment manifest and the truth check key on its type. A
    module that only changes the simulation can fly sooner as a
-   `[[spacecraft.modules]]` entry, but flight software sees none of its data.
+   `[[spacecraft.modules]]` entry; a `[[telemetry.<vehicle>]]` set sends its
+   outputs to the ground, but flight software sees none of its data.
 2. **Sizes are computed.** `container_bytes` must equal what the EDS database
    computes; `bash edslink/build.sh all` prints the real size and rejects a
    mismatch. Fix the XML, not the number.
@@ -196,7 +211,7 @@ Hardware declared as a spacecraft-level section (`[spacecraft.power]`,
 `instances` limit by hand. Spacecraft-level lists (`[[spacecraft.hinge]]`) have
 no `type` field; a non-empty list is the declaration.
 
-`encode_container` only accepts containers of implemented (`landed`) rows and
+`encode_container` only accepts containers of implemented rows and
 checks the packed length against the row. Publish order is insertion order,
 because the trajectory digest hashes the stream.
 
@@ -211,7 +226,7 @@ exists, not a flag.
 
 ### 6. Extend the acceptance check if needed
 
-`compare` must name a comparison the check can execute. A implemented row whose
+`compare` must name a comparison the check can execute. An implemented row whose
 `compare` is unsupported stops the run and names the row; add the comparison to
 `sim/truth_checks.py` in the same change.
 
@@ -228,7 +243,7 @@ generated files.
 ### 8. Set `implemented = true` and verify
 
 The registry is checked against bskforge's schema in both directions: a row
-naming an unknown type fails, and so does a implemented row whose check cannot run.
+naming an unknown type fails, and so does an implemented row whose check cannot run.
 
 ```bash
 bash scripts/verify.sh                  # offline, build and live checks
@@ -255,7 +270,7 @@ digest.
 | Field | Meaning | Checked by |
 | --- | --- | --- |
 | `name` / `display` / `evs_label` | names in logs, screens and boot reports | operators |
-| `landed` | `false` registers the part; `true` enrolls it in every audit | the registry audit |
+| `implemented` | `false` registers the part; `true` enrolls it in every audit | the registry audit |
 | `bskforge_type` / `bskforge_types` | which devices' readings are in these bytes | bskforge's schema |
 | `bsk_output_msg` | which output message of the device this row reads | the provider |
 | `zmq_topic` | link channel name | the lockstep loop's topic set |
@@ -268,7 +283,7 @@ digest.
 | `[part.declared]` | names of device-block fields that hold acceptance bounds | read from the scenario at run time |
 | `[part.check]` | the acceptance check: what is compared, with what, within what bounds | the check rejects what it cannot run |
 
-## What a implemented part gets
+## What an implemented part gets
 
 A flight telemetry packet, COSMOS definitions for every spacecraft, a line on
 each spacecraft's equipment screen (`screens/equipment.txt`, generated with
