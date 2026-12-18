@@ -23,6 +23,9 @@ cfs_mission/**/build*/
 edslink/build*/
 edslink/dist/
 
+# Per-machine compose settings (.env.example lists them)
+.env
+
 # OS/editor
 .DS_Store
 
