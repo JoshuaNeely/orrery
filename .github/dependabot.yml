@@ -1,0 +1,28 @@
+# Weekly update pull requests, minor and patch updates grouped per ecosystem.
+# Base image digests are digestabot's (.github/workflows/digestabot.yml), so Docker is
+# not listed here.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /console/web
+    schedule:
+      interval: weekly
+    groups:
+      console:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]
