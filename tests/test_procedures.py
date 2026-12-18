@@ -359,6 +359,15 @@ def test_table_defaults_are_the_vehicles_build_defaults() -> None:
         assert table["defaults"] == scenario_defaults(scenario, "chief")[name]
 
 
+@pytest.mark.parametrize("scenario", sorted((REPO / "sim" / "scenarios").glob("*.toml")))
+def test_every_generated_block_is_python(scenario: Path) -> None:
+    """Each vehicle's block runs as Python, booleans included (a PDU's essential switches)."""
+    from sim.fleet import scenario_vehicles
+
+    for vehicle in scenario_vehicles(scenario):
+        exec(emit_procedures.generated_block(scenario, vehicle.name), {})
+
+
 # --- fault protection (LC) ------------------------------------------------------
 
 FP_SCENARIO = REPO / "sim" / "scenarios" / "fault_protection_overspeed.toml"

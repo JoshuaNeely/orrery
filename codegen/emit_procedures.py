@@ -85,7 +85,7 @@ def generated_block(scenario: Path, vehicle: str) -> str:
     lines.append("SWITCHES: dict[str, dict] = {")
     for slot, switch in enumerate(pdu.switch if pdu is not None else [], start=1):
         entry = {"slot": slot, "kind": switch.kind, "essential": switch.essential}
-        lines.append(f"    {json.dumps(switch.name)}: {json.dumps(entry)},")
+        lines.append(f"    {json.dumps(switch.name)}: {entry!r},")
     lines.append("}")
     heaters = [s.name for s in pdu.heaters] if pdu is not None else []
     lines.append(f"HEATERS: list[str] = {json.dumps(heaters)}")
@@ -93,7 +93,7 @@ def generated_block(scenario: Path, vehicle: str) -> str:
     lines.append("PAYLOAD_TARGETS: dict[str, dict] = {")
     for slot, target in enumerate(payload.target if payload is not None else [], start=1):
         entry = {"slot": slot, "mode": target.mode}
-        lines.append(f"    {json.dumps(target.name)}: {json.dumps(entry)},")
+        lines.append(f"    {json.dumps(target.name)}: {entry!r},")
     lines.append("}")
     return "\n".join(lines) + "\n"
 
