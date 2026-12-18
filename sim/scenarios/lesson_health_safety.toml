@@ -1,0 +1,267 @@
+# lesson_health_safety: HS keeps the flight software running when an app stops.
+#
+# chief holds its station pointing under onboard control while the instructor deletes apps.
+# HS checks every app once a simulated second: after 10 s without running, obc_hk and eps
+# come back by ES START_APP, and gs_tcp, whose sockets outlive it, takes a processor reset.
+# Deleting HS itself stops the watchdog service, and the world's watchdog resets the
+# processor 10 s later. Each reset keeps the critical data store: loaded tables and the
+# FCS mode come back as they were. ES finishes deleting an app, and control resets the
+# core, on host time: fly at pace 2 or slower.
+#
+#   uv run python -m control run lesson_health_safety --pace 2
+#   uv run python -m control inject chief fsw app_kill --app obc_hk       (live)
+#   uv run python -m control inject chief fsw power_on_reset             (clears the store)
+
+# [[events]], [[objectives]] and [pdu] belong to orrery.
+external_sections = ["events", "objectives", "pdu"]
+
+[simulation]
+name = "lesson: health and safety"
+duration = 300.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+# The Sun lies near inertial +X at this epoch, the spacecraft's direction from Earth.
+epoch = "2027-03-21 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[world.sun]
+position = [1.489e11, 1.0e9, 4.0e8]
+
+[environment]
+
+# --- ground station -----------------------------------------------------------------
+# About 54 deg elevation at the start, falling slowly as the Earth turns.
+[[ground_station]]
+name = "dsn"
+lat = 35.0
+long = 175.0
+elevation = 0.0
+min_elevation = 10.0
+
+# --- spacecraft ----------------------------------------------------------------------
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+ground_stations = ["dsn"]
+
+[spacecraft.hub]
+mass = 300.0
+
+[spacecraft.hub.inertia]
+ixx = 750.0
+iyy = 620.0
+izz = 540.0
+
+# Circular at the Moon's mean distance: |v| = sqrt(mu/r) = 1018.3 m/s.
+[spacecraft.orbit]
+type = "rv"
+
+[spacecraft.orbit.rv]
+position = [3.844e8, 0.0, 0.0]
+velocity = [0.0, 1018.3, 0.0]
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.0, 0.0, 0.0]
+omega_BN_B = [0.0, 0.0, 0.0]
+
+# --- power ---------------------------------------------------------------------------
+
+[spacecraft.power]
+
+[spacecraft.power.battery]
+capacity_ws = 1800000.0                 # J (500 W-h)
+initial_fraction = 0.8
+
+[spacecraft.power.array]
+nHat_B = [1.0, 0.0, 0.0]
+area_m2 = 2.0
+efficiency = 0.28
+
+[spacecraft.power.loads]
+housekeeping_w = 60.0
+wheels = true
+
+[[spacecraft.power.loads.devices]]
+name = "radio"
+power_w = 20.0
+
+
+# --- actuators: four reaction wheels in a pyramid ------------------------------------
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 0.2
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.816497, 0.0, 0.577350]
+max_speed = 628.0      # rad/s (6000 rpm)
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.816497, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [-0.816497, 0.0, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, -0.816497, 0.577350]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+# --- sensors -------------------------------------------------------------------------
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "starTracker"
+name = "st"
+sigma_SB = [0.0, 0.0, 0.0]
+white_noise = 1.0e-4
+
+# --- onboard pointing ------------------------------------------------------------------
+[spacecraft.fsw]
+default_mode = "track_site"
+
+[[spacecraft.fsw.modes]]
+name = "track_site"
+
+[spacecraft.fsw.modes.guidance]
+type = "locationPointing"
+target_latlon = [35.0, 175.0, 0.0]
+point_axis_B = [0.0, 0.0, 1.0]
+scan_axis_B = [1.0, 0.0, 0.0]
+
+[spacecraft.fsw.estimator]
+type = "simpleNav"
+
+[spacecraft.fsw.control]
+type = "mrpFeedback"
+k = 20.0
+p = 80.0
+
+[spacecraft.fsw.allocation]
+type = "rwMotorTorque"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- power distribution ---------------------------------------------------------------
+[pdu.chief]
+bus_voltage_full_v = 28.0
+bus_voltage_empty_v = 22.0
+shed_enable = false
+
+[[pdu.chief.switch]]
+name = "obc"
+kind = "housekeeping"
+essential = true
+
+[[pdu.chief.switch]]
+name = "radio"
+kind = "transponder"
+device = "radio"
+essential = true
+
+[[pdu.chief.switch]]
+name = "wheels"
+kind = "wheels"
+
+# --- timeline -------------------------------------------------------------------------------
+[[events]]
+id = "start"
+at = 0.0
+
+[events.action]
+kind = "note"
+text = "HS restarts a stopped app with ES START_APP or resets the processor"
+
+[[events]]
+id = "kill-obc-hk"
+at = 30.0
+
+[events.action]
+kind = "fault"
+vehicle = "chief"
+component = "fsw"
+fault = "app_kill"
+app = "obc_hk"
+
+[[events]]
+id = "kill-eps"
+at = 80.0
+
+[events.action]
+kind = "fault"
+vehicle = "chief"
+component = "fsw"
+fault = "app_kill"
+app = "eps"
+
+[[events]]
+id = "kill-hs"
+at = 130.0
+
+[events.action]
+kind = "fault"
+vehicle = "chief"
+component = "fsw"
+fault = "app_kill"
+app = "hs"
+
+[[events]]
+id = "kill-gs-tcp"
+at = 210.0
+
+[events.action]
+kind = "fault"
+vehicle = "chief"
+component = "fsw"
+fault = "app_kill"
+app = "gs_tcp"
+
+# --- objectives --------------------------------------------------------------------------
+[[objectives]]
+id = "pointing-held"
+description = "chief keeps its station pointing within 1 deg while its apps are lost and back"
+kind = "limit"
+quantity = "pointing_error_deg"
+at_most = 1.0
+from_s = 100.0
+required = true
+
+[[objectives]]
+id = "battery-floor"
+description = "Battery state of charge never below 55 %"
+kind = "limit"
+quantity = "battery_percent"
+at_least = 55.0
+required = true

@@ -10,6 +10,11 @@
 #   eds_packages  EDS packages the app owns; scopes each vehicle's ground dictionary
 #   requires      apps that must also run on the same bus
 #   shipped_with  "core": built into every image regardless of scenario
+#   health        what HS does when the app stops running (registry default "none"):
+#                 "restart" sends ES START_APP with this row's boot fields; "processor_reset"
+#                 resets the processor, for apps whose sockets outlive them or whose loss
+#                 stops the spacecraft; "event" only reports; "none" is not monitored.
+#                 HS counts simulated seconds, so an app paced by the host clock is "none".
 
 schema_version = 1
 
@@ -35,6 +40,7 @@ priority = 35
 stack = 32768
 when = "baseline"
 eds_packages = ["TICK_SCH"]
+health = "processor_reset"
 
 [[app]]
 name = "bsk_link"
@@ -55,6 +61,7 @@ priority = 65
 stack = 65536
 when = "baseline"
 eds_packages = ["FCS"]
+health = "processor_reset"
 
 [[app]]
 name = "obc_hk"
@@ -65,6 +72,7 @@ priority = 66
 stack = 65536
 when = "baseline"
 eds_packages = ["OBC"]
+health = "restart"
 
 # --- power and thermal ---------------------------------------------------------
 # eps owns the PDU switches and load shedding; thermal runs the heater thermostats
@@ -79,6 +87,7 @@ priority = 62
 stack = 65536
 when = "pdu"
 eds_packages = ["EPS"]
+health = "restart"
 
 [[app]]
 name = "thermal"
@@ -90,6 +99,7 @@ stack = 65536
 when = "heaters"
 eds_packages = ["THERMAL"]
 requires = ["eps"]
+health = "restart"
 
 # --- onboard recording and the imaging payload ----------------------------------
 # DS records the packets [recorder.<vehicle>] names into files the ground plays back
@@ -105,6 +115,7 @@ stack = 65536
 when = "recorder"
 eds_packages = ["DS"]
 requires = ["cf"]
+health = "restart"
 
 [[app]]
 name = "fm"
@@ -115,6 +126,7 @@ priority = 74
 stack = 65536
 when = "recorder"
 eds_packages = ["FM"]
+health = "restart"
 
 [[app]]
 name = "hk"
@@ -125,6 +137,7 @@ priority = 73
 stack = 65536
 when = "recorder"
 eds_packages = ["HK"]
+health = "restart"
 
 # payload writes its products for CF to downlink and draws power through eps.
 [[app]]
@@ -137,6 +150,7 @@ stack = 65536
 when = "payload"
 eds_packages = ["PAYLOAD"]
 requires = ["cf", "eps"]
+health = "restart"
 
 # --- camera and the file-transfer bridge it requires --------------------------
 # cam requires cf and cf_tcp to serve file requests; a missing one fails at boot.
@@ -151,6 +165,7 @@ stack = 65536
 when = "declared"
 eds_packages = ["CAM"]
 requires = ["cf", "cf_tcp"]
+health = "restart"
 
 [[app]]
 name = "cf_tcp"
@@ -172,6 +187,7 @@ priority = 60
 stack = 65536
 when = "baseline"
 eds_packages = ["GS_TCP"]
+health = "processor_reset"
 
 [[app]]
 name = "cf"
@@ -195,6 +211,7 @@ stack = 131072
 when = "fault_protection"
 eds_packages = ["LC"]
 requires = ["sc"]
+health = "restart"
 
 # SC starts last, after every app it commands. bsk_link sends it one wakeup per
 # frame, so whole-second ATS tags fire on frame boundaries.
@@ -207,3 +224,17 @@ priority = 70
 stack = 131072
 when = "baseline"
 eds_packages = ["SC"]
+health = "restart"
+
+# HS starts last and monitors every app above with a health action, from the tables
+# codegen/emit_tables.py generates; tick_sch wakes it once a simulated second, and each
+# wakeup services the hardware watchdog the world models.
+[[app]]
+name = "hs"
+class = "CFE_APP"
+entry = "HS_AppMain"
+short = "HS"
+priority = 75
+stack = 65536
+when = "baseline"
+eds_packages = ["HS"]

@@ -8,6 +8,8 @@ export const CATEGORY_LABELS: Record<string, string> = {
   fault: 'Faults',
   safe: 'Safe mode',
   protection: 'Fault protection',
+  health: 'Health and safety',
+  reset: 'Resets',
   mode: 'Modes',
   slew: 'Slews',
   command: 'Commands',

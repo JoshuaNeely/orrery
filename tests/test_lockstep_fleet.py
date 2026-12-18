@@ -7,8 +7,10 @@ stalls the simulation with its name in the error, and the single-channel constru
 from __future__ import annotations
 
 import math
+import struct
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +42,7 @@ from sim.lockstep import (
     connect_link_state,
     trajectory_sha256,
 )
+from sim.watchdog import TOPIC_WATCHDOG, WATCHDOG_FMT, WatchdogReport
 
 # The fake ackers encode real EDS frames, so the compiled database is required.
 pytestmark = pytest.mark.skipif(
@@ -92,6 +95,7 @@ class _Acker:
         *,
         ack: bool = True,
         torque: tuple[float, float, float] | None = None,
+        services: Callable[[int], int] | None = None,
     ) -> None:
         context = zmq.Context.instance()
         self._sub = context.socket(zmq.SUB)
@@ -103,6 +107,8 @@ class _Acker:
         self.frames_seen: list[int] = []
         self._ack = ack
         self._torque = torque
+        # Watchdog services reported ahead of each ack, by frame, as bsk_link reports them.
+        self._services = services
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -125,6 +131,9 @@ class _Acker:
                 self._push.send_multipart(
                     [TOPIC_CMD, bytes(encode_torque_command(0.0, self._torque, frame))]
                 )
+            if self._services is not None:
+                report = struct.pack(WATCHDOG_FMT, 1, 3000, self._services(frame))
+                self._push.send_multipart([TOPIC_WATCHDOG, report])
             self._push.send_multipart([TOPIC_ACK, bytes(encode_step_ack(0.0, frame, 1, 0))])
             self.frames_acked.append(frame)
 
@@ -214,6 +223,32 @@ def test_every_channel_blocks_one_world_tick(tmp_path: Path) -> None:
     finally:
         for acker in ackers:
             acker.close()
+        driver.close()
+
+
+def test_the_watchdog_report_ahead_of_each_ack_times_the_watchdog(tmp_path: Path) -> None:
+    """A report decodes into the channel's watchdog, which expires once services stop."""
+    driver, _ = _driver(tmp_path, [_channel("alpha", [])])
+    acker = _Acker(
+        f"ipc://{tmp_path}/sensor0", f"ipc://{tmp_path}/cmd0", services=lambda f: min(f, 2)
+    )
+    expired: list[float] = []
+    watchdog = driver.channels[0].watchdog
+
+    def check(t: float) -> None:
+        if watchdog.expires(t):
+            expired.append(t)
+
+    driver.tick_listeners.append(check)
+    try:
+        for _ in range(8):
+            driver.control_tick()
+            driver.sim.TotalSim.SingleStepProcesses()
+        assert watchdog.report == WatchdogReport(True, 3.0, 2), watchdog
+        assert expired == [5.0], f"expected one expiry 3 s past the last service, got {expired}"
+        assert driver.bad_frames == 0, "the watchdog report was counted as a bad frame"
+    finally:
+        acker.close()
         driver.close()
 
 

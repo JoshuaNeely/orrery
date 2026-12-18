@@ -1,12 +1,13 @@
 /*
- * bsk_link command forwarding: torque, step acks, camera configs, control modes and burns
- * leave the bus for the sim on the egress PUSH socket. */
+ * bsk_link command forwarding: torque, step acks and the watchdog state, camera configs,
+ * control modes and burns leave the bus for the sim on the egress PUSH socket. */
 
 #include "bsk_link_internal.h"
 
 #include <string.h>
 
 #include "bsk_link_events.h"
+#include "orrery_watchdog.h"
 
 /* --------------------------------------------------------------------------
  */
@@ -58,12 +59,14 @@ void BSK_Link_ForwardTorque(const CFE_SB_Buffer_t *BufPtr)
  */
 
 /**
- * Forward one lockstep step ack to the sim; a lost ack stalls the simulation. */
+ * Forward one lockstep step ack to the sim, after the watchdog state the world times; a lost
+ * ack stalls the simulation. */
 void BSK_Link_ForwardStepAck(const CFE_SB_Buffer_t *BufPtr)
 {
     const CFE_MSG_Message_t *Msg    = &BufPtr->Msg;
     size_t                   MsgLen = 0;
     BskStepAck_Payload_t     Body;
+    ORRERY_WatchdogState_t   Watchdog;
 
     BSK_LinkAppData.AckRecvCount++;
 
@@ -74,6 +77,9 @@ void BSK_Link_ForwardStepAck(const CFE_SB_Buffer_t *BufPtr)
         return;
     }
     memcpy(&Body, (const uint8 *)Msg + sizeof(CFE_MSG_TelemetryHeader_t), sizeof(Body));
+
+    ORRERY_Watchdog_Read(&Watchdog);
+    BSK_Link_EgressFrame(&Watchdog, sizeof(Watchdog), BSK_LINK_WATCHDOG_TOPIC);
 
     if (BSK_Link_EgressFrame(&Body, sizeof(Body), BSK_LINK_ACK_TOPIC))
     {

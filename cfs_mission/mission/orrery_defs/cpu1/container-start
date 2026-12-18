@@ -4,6 +4,8 @@
 # With ORRERY_VEHICLE set, copy cf/cfe_es_startup.<vehicle>.scr over the default
 # table and log "scenario table", which the control service waits for. Otherwise
 # boot the build's all-parts table.
+# Arguments go to the core: the fsw service passes -R PR|PO and -S <subtype> for
+# a reset it carries out.
 
 TABLE="cf/cfe_es_startup.scr"
 if [ -n "${ORRERY_VEHICLE:-}" ] && [ -f "cf/cfe_es_startup.${ORRERY_VEHICLE}.scr" ]; then
@@ -17,4 +19,4 @@ else
 fi
 
 # exec so a stop signal reaches the core.
-exec ./core-cpu1
+exec ./core-cpu1 "$@"

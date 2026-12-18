@@ -51,6 +51,9 @@
 /** ZMQ topic of a payload command (egress); each frame is applied exactly once. */
 #define BSK_LINK_PAYLOAD_TOPIC "PAYLOAD"
 
+/** ZMQ topic of the watchdog state HS keeps (egress), sent ahead of every step ack. */
+#define BSK_LINK_WATCHDOG_TOPIC "WATCHDOG"
+
 /** Instructor app fault (ingress): the payload names the cFS app to delete, NUL-padded. */
 #define BSK_LINK_SIM_FAULT_TOPIC      "SIM_FAULT"
 #define BSK_LINK_SIM_FAULT_NAME_BYTES 20

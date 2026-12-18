@@ -3,8 +3,10 @@
 Registered on the run-control channel (``sim/run_control.py``), so each applies at a tick
 boundary and is logged with its tick, whether the instructor sent it or the scenario's
 ``[[events]]`` timeline did. Hardware faults change the world; an ``app_kill`` deletes a
-cFS app through the vehicle's simulation link; a processor ``reset`` is logged here and
-carried out by control, which owns the flight computers.
+cFS app through the vehicle's simulation link; a ``processor_reset`` or ``power_on_reset``
+is logged here and carried out by control, which owns the flight computers. Each tick the
+world times every flight computer's watchdog, and an expired one logs a processor reset
+with source ``watchdog``.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import numpy as np
 
 from sim import ground_commands
 from sim.faults import (
+    RESETS,
     Catalogue,
     check_clear,
     check_delay,
@@ -108,6 +111,7 @@ class Instructor:
         self.uplinks = uplinks or {}
         self.sessions: dict[str, GroundSession] = {}
         self._watch_next = 0.0
+        self.control: RunControl | None = None
 
     def attach(self, control: RunControl) -> None:
         """Register the instructor commands and the timeline on ``control``."""
@@ -125,6 +129,7 @@ class Instructor:
             control.register(kind, handler)
         control.timeline = self.timeline
         control.measure = self.measure
+        self.control = control
         self.driver.tick_listeners.append(self._tick)
 
     def close(self) -> None:
@@ -154,8 +159,8 @@ class Instructor:
         cmd = self._checked(check_fault, command)
         body = self.bodies[self.index[cmd["vehicle"]]]
         if cmd["component"] == "fsw":
-            if cmd["fault"] == "reset":
-                return {"route": "fsw"}
+            if cmd["fault"] in RESETS:
+                return {"route": "fsw", "reset": RESETS[cmd["fault"]]}
             self._kill_app(self.index[cmd["vehicle"]], cmd["app"])
             return {"route": "onboard"}
         result = body.inject_fault(cmd["component"], cmd["fault"], cmd.get("value"))
@@ -253,12 +258,27 @@ class Instructor:
         name = app.upper().encode("ascii")[:SIM_FAULT_NAME_BYTES].ljust(SIM_FAULT_NAME_BYTES, b"\0")
         sockets["sensor"].send_multipart([TOPIC_SIM_FAULT, name])
 
+    def _watchdog_reset(self, vehicle: str, sim_time_s: float) -> None:
+        """Log an expired watchdog's processor reset for control to carry out."""
+        command = {
+            "kind": "fault",
+            "vehicle": vehicle,
+            "component": "fsw",
+            "fault": "processor_reset",
+        }
+        print(f"{vehicle}: watchdog expired at sim {sim_time_s:.1f} s: processor reset", flush=True)
+        if self.control is not None:
+            self.control.apply(command, self.driver.frame, sim_time_s, source="watchdog")
+
     # ---- every tick ------------------------------------------------------------------
 
     def _tick(self, sim_time_s: float) -> None:
-        """Fire stuck thrusters and, every ``WATCH_S``, log each faulted spacecraft's state."""
+        """Fire stuck thrusters, expire watchdogs and, every ``WATCH_S``, log faulted craft."""
         for body in self.bodies:
             body.fire_stuck_thrusters()
+        for index, body in enumerate(self.bodies):
+            if self.driver.channels[index].watchdog.expires(sim_time_s):
+                self._watchdog_reset(body.name, sim_time_s)
         if sim_time_s + 1e-9 < self._watch_next:
             return
         self._watch_next = sim_time_s + WATCH_S

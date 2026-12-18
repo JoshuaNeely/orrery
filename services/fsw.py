@@ -6,7 +6,9 @@ firmware service by stamp, unpacks it into a fresh workspace with the startup
 table, and runs ``container-start`` there. Each core keeps its own working
 directory, which keeps the cores' shared memory apart (docs/architecture.md).
 Replacing a workspace removes its unattached shared memory, which the PSP never
-does: a reused key-file inode would key a stale segment of another size.
+does: a reused key-file inode would key a stale segment of another size. A core
+that exits on a reset cFE asked for (HS, ES RESTART, an exception) reboots on
+the same workspace, as the processor would.
 
     python -m services.fsw
 """
@@ -50,6 +52,16 @@ STORE_FILES = ("img", "manifest.txt", "manifest.part")
 CORE_ENV = re.compile(r"^ORRERY_[A-Z0-9_]+$")
 #: How many unpacked firmware builds a container keeps for reuse.
 KEEP_FIRMWARE = 8
+#: The core's launcher, run in the core's working directory; reset options follow it.
+CORE_ARGV = ["bash", "./container-start"]
+#: The core's last line before a restart cFE asked for (pc-linux CFE_PSP_Restart).
+CFE_RESTART = re.compile(r"CFE_PSP: Exiting cFE with (PROCESSOR|POWERON) Reset status")
+#: Restarts a core may ask for between two starts of its slot before it stays down.
+SELF_RESTART_LIMIT = 10
+#: core-cpu1's ``-R`` value for each reset type a restart request names.
+RESET_TYPES = {"processor": "PR", "power_on": "PO"}
+#: The reset subtypes core-cpu1 accepts (``-S``, cfe_psp_watchdog_api.h).
+RESET_SUBTYPES = range(1, 6)
 #: The PSP's shared-memory key files in a core's working directory (cfe_psp_memory.c).
 SHM_KEY_FILES = (".cdskeyfile", ".resetkeyfile", ".reservedkeyfile")
 SHM_TABLE = Path("/proc/sysvipc/shm")
@@ -146,6 +158,7 @@ class Slot:
         self.stamp: str | None = None
         self.process: Process | None = None
         self.boots = 0
+        self.self_restarts = 0
         self.restarting = False
         self.lock = threading.Lock()
 
@@ -273,7 +286,7 @@ class FlightComputer:
             slot.vehicle, slot.stamp = vehicle, stamp
             slot.process = Process(
                 vehicle,
-                ["bash", "./container-start"],
+                CORE_ARGV,
                 cwd=slot.cpu,
                 env={
                     "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -283,13 +296,23 @@ class FlightComputer:
                 },
                 log_path=slot.root / "core.log",
             )
+            slot.process.on_exit = lambda process, code: self._exited(slot, process, code)
             slot.process.start()
             slot.boots = 1
+            slot.self_restarts = 0
             log.info("slot %d: %s on %s", slot.number, vehicle, stamp[:12])
             return slot.describe()
 
-    def restart(self, slot: Slot) -> dict[str, Any]:
-        """Power-cycle the slot's core on the same workspace, keeping its store and CDS."""
+    def restart(self, slot: Slot, reset: str = "processor", subtype: int = 5) -> dict[str, Any]:
+        """Reset the slot's core on the same workspace; its files stay.
+
+        A ``processor`` reset keeps the critical data store and a ``power_on`` reset clears
+        it; ``subtype`` is cFE's reset subtype, which the core reports at boot.
+        """
+        if reset not in RESET_TYPES:
+            raise HttpError(HTTPStatus.BAD_REQUEST, f"reset must be one of {sorted(RESET_TYPES)}")
+        if subtype not in RESET_SUBTYPES:
+            raise HttpError(HTTPStatus.BAD_REQUEST, "subtype must be 1 to 5")
         with slot.lock:
             old = slot.process
             if old is None or slot.vehicle is None:
@@ -297,20 +320,59 @@ class FlightComputer:
             slot.restarting = True
             try:
                 self._stop(slot)
-                slot.process = Process(
-                    old.name,
-                    old.argv,
-                    cwd=old.cwd,
-                    env=old.env,
-                    log_path=old.log_path,
-                    first_line=old.next_line,
-                )
-                slot.process.start()
-                slot.boots += 1
+                if reset == "power_on":
+                    release_shared_memory(slot.cpu)
+                self._relaunch(slot, old, ["-R", RESET_TYPES[reset], "-S", str(subtype)])
             finally:
                 slot.restarting = False
-            log.info("slot %d: %s restarted (boot %d)", slot.number, slot.vehicle, slot.boots)
+            log.info("slot %d: %s %s reset (boot %d)", slot.number, slot.vehicle, reset, slot.boots)
             return slot.describe()
+
+    def _relaunch(self, slot: Slot, old: Process, options: list[str]) -> None:
+        """Relaunch the core where ``old`` ran, its log numbering carried on."""
+        slot.process = Process(
+            old.name,
+            CORE_ARGV + options,
+            cwd=old.cwd,
+            env=old.env,
+            log_path=old.log_path,
+            first_line=old.next_line,
+        )
+        slot.process.carry(old)
+        slot.process.on_exit = lambda process, code: self._exited(slot, process, code)
+        slot.process.start()
+        slot.boots += 1
+
+    def _exited(self, slot: Slot, process: Process, code: int) -> None:
+        """On the log thread: reboot a core that exited on a reset cFE asked for."""
+        if process.stopping or slot.process is not process:
+            return
+        recent, _ = process.lines(process.next_line - 20)
+        if not any(CFE_RESTART.search(line) for line in recent):
+            return
+        if slot.self_restarts >= SELF_RESTART_LIMIT:
+            log.warning(
+                "slot %d: %d resets since start; the core stays down",
+                slot.number,
+                slot.self_restarts,
+            )
+            return
+        slot.restarting = True
+        threading.Thread(target=self._reboot, args=(slot, process), daemon=True).start()
+
+    def _reboot(self, slot: Slot, old: Process) -> None:
+        with slot.lock:
+            try:
+                if slot.process is not old or old.stopping:
+                    return
+                old.wait(10)
+                slot.self_restarts += 1
+                self._relaunch(slot, old, [])
+                log.info(
+                    "slot %d: %s rebooted itself (boot %d)", slot.number, slot.vehicle, slot.boots
+                )
+            finally:
+                slot.restarting = False
 
     def sha256(self, slot: Slot, path: str) -> dict[str, Any]:
         """Return the sha256 of a file in the slot's ``/cf`` file system."""
@@ -383,7 +445,12 @@ def build_server(computer: FlightComputer) -> Server:
 
     @server.route("POST", "/slots/(?P<n>\\d+)/restart")
     def restart(request: Request) -> Reply:
-        return Reply(json=computer.restart(computer.slot(request.params["n"])))
+        body = request.json()
+        reset = body.get("reset", "processor")
+        subtype = body.get("subtype", 5)
+        if not isinstance(reset, str) or not isinstance(subtype, int):
+            raise HttpError(HTTPStatus.BAD_REQUEST, "reset is a name and subtype a number")
+        return Reply(json=computer.restart(computer.slot(request.params["n"]), reset, subtype))
 
     @server.route("GET", "/slots/(?P<n>\\d+)/sha256")
     def sha256(request: Request) -> Reply:

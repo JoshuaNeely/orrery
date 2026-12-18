@@ -1,7 +1,8 @@
 """The flight-computer agent: slots, fresh workspaces, restarts and the agent plumbing.
 
-A stand-in ``container-start`` plays the core: it prints its environment and the startup
-table, writes a store file, and sleeps until stopped.
+A stand-in ``container-start`` plays the core: it prints its arguments, environment and the
+startup table, writes a store file, and sleeps until stopped. A ``cf/reset-request`` file
+makes it exit as cFE does on a reset it asked for; ``cf/crash`` makes it exit without one.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from services.fsw import Firmware, FlightComputer, Settings
 
 STAMP = "a" * 64
 CORE = """#!/usr/bin/env bash
+echo "args [$*]"
 echo "env ORRERY_VEHICLE=$ORRERY_VEHICLE ORRERY_TLM_PORT=$ORRERY_TLM_PORT"
 echo "secret=${SECRET:-unset}"
 table="cf/cfe_es_startup.$ORRERY_VEHICLE.scr"
@@ -28,7 +30,15 @@ echo "startup table: scenario table ($ORRERY_VEHICLE) $(grep -o '# [a-z]*' "$tab
 mkdir -p cf/img && { [ -e cf/img/1.png ] || echo frame > cf/img/1.png; }
 echo "store holds $(cat cf/img/1.png)"
 trap 'echo "core stopping"; exit 0' TERM
-while :; do sleep 0.1; done
+while :; do
+    if [ -e cf/reset-request ]; then
+        rm cf/reset-request
+        echo "CFE_PSP: Exiting cFE with PROCESSOR Reset status."
+        exit 0
+    fi
+    if [ -e cf/crash ]; then rm cf/crash; echo "crashed"; exit 3; fi
+    sleep 0.1
+done
 """
 
 
@@ -160,6 +170,74 @@ def test_a_restart_keeps_the_workspace_and_continues_the_log(computer: FlightCom
     assert slot.process is not None
     lines, nxt = slot.process.lines(before)
     assert lines and nxt > before, "the log restarted its numbering, so followers miss lines"
+
+
+def test_a_reset_names_its_type_and_subtype_to_the_core(computer: FlightComputer) -> None:
+    """A processor reset boots the core with -R PR and a power-on reset with -R PO."""
+    _start(computer, 0, "chief")
+    _wait_log(computer, 0, r"args \[\]")
+    slot = computer.slots[0]
+    computer.restart(slot, "processor", 4)
+    _wait_log(computer, 0, r"args \[-R PR -S 4\]")
+    computer.restart(slot, "power_on", 1)
+    _wait_log(computer, 0, r"args \[-R PO -S 1\]")
+    assert computer.slots[0].boots == 3, computer.slots[0].describe()
+
+
+def test_only_a_power_on_reset_clears_the_critical_data_store(
+    computer: FlightComputer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The slot's shared memory, which holds the CDS, is released for a power-on reset only."""
+    released: list[Path] = []
+    monkeypatch.setattr(fsw, "release_shared_memory", lambda cpu: released.append(cpu) or 0)
+    _start(computer, 0, "chief")
+    _wait_log(computer, 0, r"startup table")
+    slot = computer.slots[0]
+    released.clear()
+    computer.restart(slot, "processor", 5)
+    assert released == [], "a processor reset released the critical data store"
+    computer.restart(slot, "power_on", 1)
+    assert released == [slot.cpu], released
+
+
+def test_a_reset_request_is_refused_unless_cfe_takes_it(computer: FlightComputer) -> None:
+    """An unknown reset type or a subtype outside 1-5 is refused before the core stops."""
+    _start(computer, 0, "chief")
+    slot = computer.slots[0]
+    for reset, subtype in (("warm", 5), ("processor", 0), ("power_on", 6)):
+        with pytest.raises(HttpError) as refused:
+            computer.restart(slot, reset, subtype)
+        assert refused.value.status == 400, refused.value.message
+    assert slot.boots == 1, slot.describe()
+
+
+def test_a_core_that_exits_on_a_cfe_reset_boots_again(computer: FlightComputer) -> None:
+    """A reset cFE asked for (HS, ES RESTART) reboots the core on its workspace, no -R given."""
+    _start(computer, 0, "chief")
+    _wait_log(computer, 0, r"startup table")
+    slot = computer.slots[0]
+    first = slot.process
+    (slot.cpu / "cf" / "reset-request").write_text("", encoding="utf-8")
+    deadline = time.monotonic() + 10
+    while (slot.process is first or slot.boots < 2) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert slot.boots == 2 and slot.process is not first, slot.describe()
+    _wait_log(computer, 0, r"args \[\]")
+    assert slot.describe()["state"] in ("running", "restarting"), slot.describe()
+    assert slot.process is not None
+    lines, _ = slot.process.lines(0)
+    assert any("Exiting cFE" in line for line in lines), "the first boot's last lines were lost"
+
+
+def test_a_core_that_exits_without_a_cfe_reset_stays_down(computer: FlightComputer) -> None:
+    """A core that exits on its own, without cFE's reset line, is left exited for control."""
+    _start(computer, 0, "chief")
+    _wait_log(computer, 0, r"startup table")
+    slot = computer.slots[0]
+    (slot.cpu / "cf" / "crash").write_text("", encoding="utf-8")
+    assert slot.process is not None and slot.process.wait(10) == 3
+    time.sleep(0.3)
+    assert slot.describe()["state"] == "exited" and slot.boots == 1, slot.describe()
 
 
 def test_a_file_hash_stays_inside_the_slot(computer: FlightComputer) -> None:

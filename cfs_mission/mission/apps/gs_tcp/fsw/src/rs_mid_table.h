@@ -41,6 +41,7 @@ static const RsMidEntry_t ORRERY_MID_TABLE[] = {
     {0x089F, "HK_HK_COMBINED_PKT4_TLM"},
     {0x08A7, "LC_HK_TLM"},
     {0x08AA, "SC_HK_TLM"},
+    {0x08AD, "HS_HK_TLM"},
     {0x08B3, "CF_EOT_TLM"},
     {0x08B8, "DS_HK_TLM"},
     {0x08B9, "DS_DIAG_TLM"},
@@ -85,6 +86,6 @@ static const RsMidEntry_t ORRERY_MID_TABLE[] = {
     {0x08F1, "BSK_LINK_MODULE_TELEMETRY_TLM"},
 };
 
-#define ORRERY_MID_COUNT 69
+#define ORRERY_MID_COUNT 70
 
 #endif /* RS_MID_TABLE_H */

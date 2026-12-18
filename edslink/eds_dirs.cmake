@@ -6,6 +6,7 @@ set(ORRERY_EDS_DIRS
     "${ORRERY_REPO}/cfs_mission/cFS/apps/ds"
     "${ORRERY_REPO}/cfs_mission/cFS/apps/fm"
     "${ORRERY_REPO}/cfs_mission/cFS/apps/hk"
+    "${ORRERY_REPO}/cfs_mission/cFS/apps/hs"
     "${ORRERY_REPO}/cfs_mission/cFS/apps/lc"
     "${ORRERY_REPO}/cfs_mission/cFS/cfe/modules/cfe_testcase"
     "${ORRERY_REPO}/cfs_mission/cFS/cfe/modules/config"

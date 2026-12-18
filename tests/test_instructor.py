@@ -137,13 +137,13 @@ def test_a_delay_override_is_fixed_scaled_or_back_to_the_light_time() -> None:
     assert event.command() == {"kind": "delay", "vehicle": "chief", "scale": 0.0}
 
 
-@pytest.mark.parametrize("fault", [None, "reset", "app_kill"])
+@pytest.mark.parametrize("fault", [None, "processor_reset", "power_on_reset", "app_kill"])
 def test_a_flight_software_clear_is_refused_naming_the_reset_command(fault: str | None) -> None:
-    """Clearing an fsw fault is refused before the world, naming `inject <vehicle> fsw reset`."""
+    """Clearing an fsw fault is refused before the world, naming the processor reset inject."""
     command = {"kind": "clear", "vehicle": "chief", "component": "fsw"}
     if fault is not None:
         command["fault"] = fault
-    with pytest.raises(ValueError, match=r"`inject chief fsw reset`") as refused:
+    with pytest.raises(ValueError, match=r"`inject chief fsw processor_reset`") as refused:
         check_command(command, catalogue(_CHIEF_DOC["spacecraft"]))
     assert "ES START_APP" in str(refused.value)
 

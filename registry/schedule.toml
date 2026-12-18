@@ -160,3 +160,19 @@ mid = "PAYLOAD_SEND_HK_MID"
 app = "payload"
 period = 1.0
 offset = 0.5
+
+# HS runs one cycle per wakeup: it checks every monitored app and services the
+# watchdog, so both count simulated seconds and stop while the world is paused.
+[[entry]]
+message = "HS_WAKEUP"
+mid = "ORRERY_HS_WAKEUP_MID"
+app = "hs"
+period = 1.0
+offset = 0.0
+
+[[entry]]
+message = "HS_SEND_HK"
+mid = "ORRERY_HS_SEND_HK_MID"
+app = "hs"
+period = 4.0
+offset = 1.5

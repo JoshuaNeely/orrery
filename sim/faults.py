@@ -57,8 +57,11 @@ FAULTS: dict[str, dict[str, str | None]] = {
     "switch": {"stuck": None, "stuck_on": None},
     "instrument": {"stuck_off": None},
     "storage": {"partition_fail": "partition"},
-    "fsw": {"app_kill": None, "reset": None},
+    "fsw": {"app_kill": None, "processor_reset": None, "power_on_reset": None},
 }
+
+#: The flight computer resets control carries out, by fault: the reset type it asks for.
+RESETS = {"processor_reset": "processor", "power_on_reset": "power_on"}
 
 #: What each fault does, for the instructor's menus.
 FAULT_HELP = {
@@ -72,8 +75,9 @@ FAULT_HELP = {
     "dropout": "no data (the IMU repeats its last reading: its frame clocks the barrier)",
     "stuck": "repeats the reading it had when the fault started",
     "degrade": "scales the battery capacity; charge above it is lost",
-    "app_kill": "deletes one cFS app; ground restarts it with ES START_APP",
-    "reset": "processor reset: the core restarts and keeps its CDS and store",
+    "app_kill": "deletes one cFS app; HS or the ground restarts it with ES START_APP",
+    "processor_reset": "the core restarts and keeps its critical data store and files",
+    "power_on_reset": "the core restarts with its critical data store cleared; files stay",
     "partition_fail": "the storage partition (1-based) loses its data and keeps none",
 }
 
@@ -307,7 +311,7 @@ def check_fault(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
         if app in BARRIER_APPS:
             raise ValueError(
                 f"{app} acks the lockstep barrier; without it the world stalls and the run "
-                "ends. Kill another app, or use reset"
+                "ends. Kill another app, or use processor_reset"
             )
         out["app"] = app
     return out
@@ -319,8 +323,8 @@ def check_clear(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
     component = _component(command, vehicle, found)
     if component.kind == "fsw":
         raise ValueError(
-            f"flight software faults on {vehicle} do not clear: the ground restarts a killed "
-            f"app with ES START_APP, or send `inject {vehicle} fsw reset`"
+            f"flight software faults on {vehicle} do not clear: HS or the ground restarts a killed "
+            f"app with ES START_APP, or send `inject {vehicle} fsw processor_reset`"
         )
     fault = command.get("fault")
     out: dict[str, Any] = {"kind": "clear", "vehicle": vehicle, "component": component.name}

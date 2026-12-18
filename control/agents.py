@@ -140,9 +140,20 @@ class FlightComputer:
         """Return the core's log endpoint."""
         return f"{self.url}/slots/{slot}/log"
 
-    async def restart(self, slot: int) -> dict[str, Any]:
-        """Power-cycle the core in ``slot`` on its workspace, keeping its store and CDS."""
-        return await _call(self.client, "POST", f"{self.url}/slots/{slot}/restart", timeout=60)
+    async def restart(
+        self, slot: int, reset: str = "processor", subtype: int = 5
+    ) -> dict[str, Any]:
+        """Restart the core in ``slot`` on its workspace with a cFE reset type and subtype.
+
+        A ``processor`` reset keeps the critical data store; ``power_on`` clears it. Files stay.
+        """
+        return await _call(
+            self.client,
+            "POST",
+            f"{self.url}/slots/{slot}/restart",
+            json={"reset": reset, "subtype": subtype},
+            timeout=60,
+        )
 
     async def call(self, method: str, path: str, params: dict[str, str]) -> dict[str, Any]:
         """Send a request to one of this computer's endpoints."""

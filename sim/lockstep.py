@@ -54,6 +54,7 @@ from sim.link_emulator import (
 )
 from sim.parts import load_registry
 from sim.run_control import Refused, RunControl
+from sim.watchdog import TOPIC_WATCHDOG, Watchdog, decode_watchdog
 
 # The simulation binds every socket; the FSW connects.
 TOPIC_SENSOR = b"SENSOR"
@@ -252,6 +253,8 @@ class LockstepChannel:
     uplink_due_s: float | None = None
     # The newest link emulator state, unpacked with ``LINK_STATE_FMT``.
     link_state: tuple[Any, ...] | None = None
+    # The flight computer's watchdog, from bsk_link's report ahead of each step ack.
+    watchdog: Watchdog = field(default_factory=Watchdog)
 
     stale_torques: int = 0  # torque or ack frames for an earlier frame number
     sensor_retransmits: int = 0  # sensor frames re-sent while waiting
@@ -730,6 +733,9 @@ class LockstepDriver:
                     ch.payload_frames += 1
                     if ch.payload_sink is not None:
                         ch.payload_sink(order)
+                    continue
+                if topic == TOPIC_WATCHDOG:
+                    ch.watchdog.note(decode_watchdog(body), self.sim_time_s)
                     continue
                 if topic == TOPIC_CMD:
                     cmd = decode_torque_command(body)

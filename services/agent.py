@@ -56,6 +56,10 @@ class Process:
         self._reader: threading.Thread | None = None
         self.started: float | None = None
         self.exit_code: int | None = None
+        # Set by ``stop``: the child exits because it was asked to.
+        self.stopping = False
+        # Called on the log thread with the exit code before ``running`` turns false.
+        self.on_exit: Callable[[Process, int], None] | None = None
 
     def start(self) -> None:
         """Start the child in its own process group, logging stdout and stderr together."""
@@ -81,10 +85,24 @@ class Process:
                 sink.flush()
                 self._append(raw.decode("utf-8", errors="replace").rstrip("\n"))
         code = self._proc.wait()
+        if self.on_exit is not None:
+            try:
+                self.on_exit(self, code)
+            except Exception:
+                log.exception("%s: exit handler failed", self.name)
         with self._lock:
             self.exit_code = code
             self._lock.notify_all()
         self._append(f"[agent] {self.name} exited {code}")
+
+    def carry(self, old: Process) -> None:
+        """Keep ``old``'s log readable, so a reader polling across a relaunch misses nothing."""
+        with old._lock:
+            kept = list(old._lines)
+            after = old._next
+        with self._lock:
+            self._lines.extend(kept)
+            self._next = max(self._next, after)
 
     def _append(self, text: str) -> None:
         with self._lock:
@@ -151,6 +169,7 @@ class Process:
 
     def stop(self, grace: float) -> int | None:
         """Ask the child to stop with SIGTERM, then SIGKILL after ``grace`` seconds."""
+        self.stopping = True
         self.signal(signal.SIGTERM)
         code = self.wait(grace)
         if code is None:

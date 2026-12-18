@@ -52,6 +52,8 @@ BOOT_TIMEOUT = 120
 #: How long boot waits for COSMOS to serve the run's targets before flying without them.
 GROUND_WAIT_S = 300.0
 _TABLE = re.compile(r"startup table: scenario table")
+#: cFE reset subtypes (cfe_psp_watchdog_api.h) by reset type, and for a watchdog's reset.
+RESET_SUBTYPES = {"power_on": 1, "processor": 5, "watchdog": 4}
 
 
 class _Stopped(Exception):
@@ -249,7 +251,11 @@ class ServicesBackend:
             return b""
 
     async def _act_on_events(self, ctx: RunContext, plan: RunPlan, flight: _Flight) -> None:
-        """Carry out the timeline entries control owns: a processor reset restarts the core."""
+        """Carry out the timeline entries control owns: a reset restarts the core.
+
+        The reset type and its cause reach the core as cFE's reset type and subtype: a
+        watchdog's reset is a processor reset with subtype HW_WATCHDOG.
+        """
         try:
             raw = await self.world.events()
         except AgentError:
@@ -267,15 +273,20 @@ class ServicesBackend:
             vehicle = by_name.get(str((event.get("args") or {}).get("vehicle")))
             if vehicle is None:
                 continue
+            reset = str(event["result"].get("reset", "processor"))
+            source = str(event.get("source"))
+            cause = "watchdog" if source == "watchdog" else reset
+            subtype = RESET_SUBTYPES.get(cause, RESET_SUBTYPES["processor"])
+            what = reset.replace("_", "-")
             ctx.log(
                 "control",
-                f"processor reset of {vehicle.name} ({event.get('source')} fault at tick"
-                f" {event.get('tick')}): restarting its core",
+                f"{what} reset of {vehicle.name} ({source} at tick {event.get('tick')}):"
+                " restarting its core",
             )
             try:
-                await flight.computers[vehicle.name].restart(vehicle.slot)
+                await flight.computers[vehicle.name].restart(vehicle.slot, reset, subtype)
             except AgentError as exc:
-                ctx.log("control", f"processor reset of {vehicle.name} failed: {exc}")
+                ctx.log("control", f"{what} reset of {vehicle.name} failed: {exc}")
 
     # ---- phases ----------------------------------------------------------------------
 

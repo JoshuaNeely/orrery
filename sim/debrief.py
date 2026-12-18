@@ -3,7 +3,8 @@
 Built only from the record, like the grade: ``events.jsonl`` (scenario and instructor
 commands, faults, link modes, pause and pace, notes), each spacecraft's onboard event log
 (FCS modes, safe entries, LC actionpoints, RTS, slews, tables, command rejects), its link log
-(link open and closed, downlink rate changes and drops, files delivered), EPS load sheds and
+(link open and closed, downlink rate changes and drops, files delivered), HS actions on a
+stopped app, flight computer reboots and what the critical data store kept, EPS load sheds and
 the undervoltage cutoff, heater switching, payload collections and products, the telemetry
 the recorder kept out of contact and the ground played back, the grade, and limit crossings
 derived from ``samples.jsonl`` against ``registry/limits.toml``. Times are simulated seconds
@@ -53,6 +54,8 @@ MODULE_PREFIX = "module:"
 
 _EVS = re.compile(r"EVS Port\d+ \S+ \d+/\d+/(\w+) (\d+): (.*)$")
 _LINK_TIME = re.compile(r"at sim ([0-9.]+) s|\(sim ([0-9.]+) s")
+#: The PSP's boot line: the reset type the core starts with.
+_BOOT = re.compile(r"CFE_PSP: Starting the cFE with a (PROCESSOR|POWER ON) reset")
 
 
 @dataclass(frozen=True)
@@ -138,6 +141,15 @@ ONBOARD: dict[tuple[str, int], Rule] = {
     ("PAYLOAD", 14): Rule("payload", "info", _message()),
     ("PAYLOAD", 15): Rule("payload", "critical", _message()),
     ("GS_TCP", 25): Rule("table", "info", _message("GS_TCP ")),
+    ("FCS", 57): Rule("reset", "info", _message("FCS ")),
+    ("FCS", 58): Rule("reset", "warning", _message("FCS ")),
+    ("HS", 37): Rule("health", "critical", _message("HS: ")),
+    ("HS", 38): Rule("health", "warning", _message("HS: ")),
+    ("HS", 39): Rule("health", "critical", _message("HS: ")),
+    ("HS", 40): Rule("health", "critical", _message("HS: ")),
+    ("HS", 41): Rule("health", "warning", _message("HS: ")),
+    ("HS", 42): Rule("health", "critical", _message("HS: ")),
+    ("HS", 43): Rule("health", "warning", _message("HS: ")),
 }
 
 
@@ -156,12 +168,27 @@ def onboard_entries(vehicle: str, lines: list[str], origin_s: float) -> list[dic
     """Return the timeline entries an onboard event log holds.
 
     Events stamped before the mission clock follows the world (during a boot) take the
-    last sim time seen, since their stamps are host time.
+    last sim time seen, since their stamps are host time. Every boot after the first is a
+    reset entry naming the reset type; it and its boot's events take the first sim time of
+    that boot, since the world holds while the core is down.
     """
     out: list[dict[str, Any]] = []
+    held: list[dict[str, Any]] = []
     booting = True
+    boots = 0
     last = 0.0
     for line in lines:
+        boot = _BOOT.search(line)
+        if boot is not None:
+            booting = True
+            boots += 1
+            if boots > 1:
+                kind = boot.group(1).lower()
+                title = f"flight software rebooted: {kind} reset"
+                held.append(
+                    _entry(last, vehicle, "reset", "critical", title, "onboard", line.strip())
+                )
+            continue
         match = _EVS.search(line)
         if match is None:
             continue
@@ -174,21 +201,24 @@ def onboard_entries(vehicle: str, lines: list[str], origin_s: float) -> list[dic
         t = None if booting else _onboard_time(line, origin_s)
         if t is not None:
             last = max(last, t)
+            for entry in held:
+                entry["t"] = round(last, 6)
+            out.extend(held)
+            held = []
         rule = _onboard_rule(app, eid, message)
         if rule is None:
             continue
-        out.append(
-            _entry(
-                last if t is None else t,
-                vehicle,
-                rule.category,
-                rule.severity,
-                rule.title(message),
-                source="onboard",
-                detail=f"{app} {eid}: {message}",
-            )
+        entry = _entry(
+            last if t is None else t,
+            vehicle,
+            rule.category,
+            rule.severity,
+            rule.title(message),
+            source="onboard",
+            detail=f"{app} {eid}: {message}",
         )
-    return out
+        (held if t is None and held else out).append(entry)
+    return out + held
 
 
 def link_entries(vehicle: str, lines: list[str], origin_s: float) -> list[dict[str, Any]]:
@@ -285,7 +315,9 @@ def applied_entries(
         who = f"{source} event {named!r}" if named else source
         vehicle = args.pop("vehicle", None)
         t = float(record.get("sim_time_s", 0.0)) - origin_s
-        if kind == "fault":
+        if kind == "fault" and source == "watchdog":
+            entry = _entry(t, vehicle, "reset", "critical", "watchdog expired", "events")
+        elif kind == "fault":
             title = f"fault: {args.get('component')} {args.get('fault')}"
             entry = _entry(t, vehicle, "fault", "critical", title, "events")
         elif kind == "clear":

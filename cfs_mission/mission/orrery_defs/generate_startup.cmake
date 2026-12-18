@@ -23,10 +23,11 @@ function (generate_cfs_startup_script CFS_INSTALL_DIR)
     set (LINE_cf           "CFE_APP, cf,           CF_AppMain,         CF,           70,   131072, 0x0, 0;\n")
     set (LINE_lc           "CFE_APP, lc,           LC_AppMain,         LC,           70,   131072, 0x0, 0;\n")
     set (LINE_sc           "CFE_APP, sc,           SC_AppMain,         SC,           70,   131072, 0x0, 0;\n")
+    set (LINE_hs           "CFE_APP, hs,           HS_AppMain,         HS,           75,   65536,  0x0, 0;\n")
 
     file (WRITE ${STARTUP_FILE} "${LINE_cfe_assert}")
-    # sc starts last, after every app its ATS commands is listening.
-    foreach (APP tick_sch bsk_link fcs obc_hk eps thermal ds fm hk payload cam cf_tcp gs_tcp cf lc sc)
+    # sc starts after every app its ATS commands is listening, and hs after every app it monitors.
+    foreach (APP tick_sch bsk_link fcs obc_hk eps thermal ds fm hk payload cam cf_tcp gs_tcp cf lc sc hs)
         # list(FIND) rather than IN_LIST, which needs policy CMP0057.
         list (FIND ARGN ${APP} SHOULD_START)
         if (SHOULD_START GREATER -1)

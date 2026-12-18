@@ -134,13 +134,14 @@ target is refused naming the valid ones.
 | PDU switch | `stuck`, `stuck_on` |
 | payload instrument | `stuck_off` |
 | payload storage | `partition_fail` |
-| fsw | `app_kill`, `reset` |
+| fsw | `app_kill`, `processor_reset`, `power_on_reset` |
 
 Wheel, sun sensor, magnetometer and battery faults use Basilisk's own fault
 states; sensor bias, noise and dropout apply where orrery packs the sensor
 frame; a stuck thruster overrides the burn the flight software commands.
-`fsw app_kill` has `bsk_link` delete the app through cFE ES; `fsw reset` makes
-`control` restart the slot.
+`fsw app_kill` has `bsk_link` delete the app through cFE ES; `fsw
+processor_reset` and `fsw power_on_reset` make `control` restart the slot with
+that cFE reset type.
 
 A scenario's `[[events]]` (`sim/scenario_events.py`) schedule the same commands
 at a simulated time or on a condition, plus `uplink` (a command packet with its
@@ -217,8 +218,16 @@ they are inputs to the provenance stamp. To change a value in flight:
 5. To read back, send `CFE_TBL_DUMP` (`ACTIVE_TABLE_FLAG` 1) to a `/cf` path,
    downlink it with `FCS_CFDP_DOWN`, and run `python -m sim.fsw_tables show FILE`.
 
-The `fcs_table_load` procedure does steps 1 to 4 from COSMOS. A processor reset
-reloads the default images.
+The `fcs_table_load` procedure does steps 1 to 4 from COSMOS.
+
+FCS, EPS, THERMAL, PAYLOAD and GS_TCP keep their tables in the critical data
+store (CDS), and so does LC: a processor reset, or HS restarting the app, keeps
+the image last activated, and the app reports `FCS.Gains recovered from the
+critical data store`. A power-on reset clears the CDS and loads the defaults.
+FCS also keeps its control mode there: after a processor reset it resumes
+ENABLED, or SAFE (DETUMBLE resumes as SAFE). SC keeps nothing; its boot RTS
+runs again. The world holds the pointing mode in force, so it survives either
+reset.
 
 ### Pointing modes and authority
 
@@ -310,6 +319,31 @@ PASSIVE until the ground re-arms it.
 `python -m sim.fault_protection show --scenario S --vehicle V` lists a vehicle's
 actionpoints; `build ... --set RULE.KEY=VALUE` writes LC table images
 (`LC.LC_WDT`, `LC.LC_ADT`) for a ground load.
+
+### Health and safety
+
+Every spacecraft runs NASA HS. Each row of `registry/apps.toml` names a
+`health` action, and `codegen/emit_tables.py` writes HS's tables from the apps
+the spacecraft runs: `restart` sends ES `START_APP` with the row's boot fields
+(a message action, which also brings back an app ES deleted), `processor_reset`
+resets the processor (tick_sch, fcs, and gs_tcp, whose sockets outlive it),
+`event` only reports. CF and cf_tcp run on the host clock and go unmonitored.
+tick_sch wakes HS once a simulated second; an app that has not run for 10
+cycles gets its action, once, until the ground re-enables app monitoring
+(`HS_CMD` `EnableAppMonCmd`). HS reports CPU
+utilisation and each app's execution count in `HS_HK_TLM`; its aliveness
+output, CPU hogging check and event monitor are off.
+
+Each HS cycle services the flight computer's watchdog. HS's watchdog calls
+reach `orrery_watchdog.c`, and bsk_link reports the state ahead of every step
+ack; the world times it in simulated seconds and, 10 s after the last service,
+logs a processor reset with source `watchdog`, which control carries out. A
+core that exits on a reset cFE asked for (HS, ES `RESTART`, an exception)
+reboots on the same workspace, started by its flight computer.
+
+`inject <vehicle> fsw app_kill --app <app>` deletes an app; `fsw
+processor_reset` and `fsw power_on_reset` reset the core, keeping or clearing
+the CDS. `lesson_health_safety` kills obc_hk, eps, HS itself and gs_tcp in turn.
 
 ### Power and thermal
 

@@ -43,6 +43,8 @@ _ES_CLASSES = ("CFE_APP", "CFE_TASK", "CFE_LIB", "CFE_DRIVER")
 
 #: The registry's ``when`` values.
 WHEN = ("baseline", "declared", "fault_protection", "pdu", "heaters", "recorder", "payload")
+#: The registry's ``health`` values: what HS does when the app stops running.
+HEALTH = ("none", "event", "restart", "processor_reset")
 
 
 class StartupTableError(ValueError):
@@ -69,6 +71,8 @@ class AppRow:
     eds_packages: tuple[str, ...] = ()
     # Built by the core or per-CPU lists, never by the build fragment (codegen/emit_applist).
     core_shipped: bool = False
+    # HS's action when the app stops running (HEALTH).
+    health: str = "none"
 
 
 def _checked_field(name: str, field_name: str, value: str) -> str:
@@ -105,6 +109,7 @@ def load_apps(path: Path = APPS_REGISTRY, parts: list[Part] | None = None) -> li
             when=str(row["when"]),
             eds_packages=tuple(row.get("eds_packages", ())),
             core_shipped=str(row.get("shipped_with", "mission")) == "core",
+            health=str(row.get("health", "none")),
         )
         for row in doc.get("app", [])
     ]
@@ -113,6 +118,10 @@ def load_apps(path: Path = APPS_REGISTRY, parts: list[Part] | None = None) -> li
     for row in rows:
         if row.when not in WHEN:
             raise StartupTableError(f"app {row.name!r}: when {row.when!r} is not one of {WHEN}")
+        if row.health not in HEALTH:
+            raise StartupTableError(
+                f"app {row.name!r}: health {row.health!r} is not one of {HEALTH}"
+            )
     for row in rows:
         if row.class_name not in _ES_CLASSES:
             raise StartupTableError(

@@ -1,0 +1,16 @@
+/*
+ * HS interface values for the orrery mission: room for one ES START_APP message action per
+ * restartable app. eds/config.xml carries the same values for the ground dictionary.
+ */
+#ifndef ORRERY_HS_INTERFACE_CFG_VALUES_H
+#define ORRERY_HS_INTERFACE_CFG_VALUES_H
+
+#define HS_INTERFACE_CFGVAL(x) ORRERY_HS_INTERFACE_##x
+
+#define ORRERY_HS_INTERFACE_MAX_EXEC_CNT_SLOTS   DEFAULT_HS_MAX_EXEC_CNT_SLOTS
+#define ORRERY_HS_INTERFACE_MAX_MSG_ACT_TYPES    16
+#define ORRERY_HS_INTERFACE_MAX_MSG_ACT_SIZE     128
+#define ORRERY_HS_INTERFACE_MAX_MONITORED_APPS   DEFAULT_HS_MAX_MONITORED_APPS
+#define ORRERY_HS_INTERFACE_MAX_MONITORED_EVENTS DEFAULT_HS_MAX_MONITORED_EVENTS
+
+#endif /* ORRERY_HS_INTERFACE_CFG_VALUES_H */

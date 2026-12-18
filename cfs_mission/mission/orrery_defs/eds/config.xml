@@ -87,8 +87,8 @@
     <Define name="MAX_EXEC_CNT_SLOTS" value="32" />
     <Define name="MAX_MONITORED_APPS" value="32" />
     <Define name="MAX_MONITORED_EVENTS" value="16" />
-    <Define name="MAX_MSG_ACT_SIZE" value="16" />
-    <Define name="MAX_MSG_ACT_TYPES" value="8" />
+    <Define name="MAX_MSG_ACT_SIZE" value="128" />
+    <Define name="MAX_MSG_ACT_TYPES" value="16" />
     <Define name="BITS_PER_APPMON_ENABLE" value="32" />
   </Package>
 

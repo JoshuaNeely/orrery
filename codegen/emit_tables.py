@@ -8,9 +8,10 @@ and SC RTSs (``sim/fault_protection.py``), the magnetorquer, wheel and magnetome
 geometry fcs's detumble and unloading use, the PDU switch names eps and thermal report,
 the tick_sch schedule rows for the apps the spacecraft runs (``registry/schedule.toml``),
 the recorder's DS file and filter tables (``[recorder.<vehicle>]``), the HK copy rows that
-build OBC_SUMMARY_TLM (``registry/summary.toml``) and the payload's target names. With no
-scenario the header holds the spec defaults, no modes, no fault protection, no torquers,
-no switches, no recorder or targets, and a schedule for every app.
+build OBC_SUMMARY_TLM (``registry/summary.toml``), the payload's target names and the HS
+app monitor, message action and execution counter rows (``registry/apps.toml`` health).
+With no scenario the header holds the spec defaults, no modes, no fault protection, no
+torquers, no switches, no recorder or targets, and a schedule and HS rows for every app.
 
     python -m codegen.emit_tables [--scenario S --vehicle V] [--out PATH]
 """
@@ -32,7 +33,7 @@ from bskforge import ConfigError
 from pydantic import ValidationError
 
 from codegen.eds_model import Leaf, Packet
-from codegen.emit_startup import StartupTableError, load_apps, select_apps
+from codegen.emit_startup import AppRow, StartupTableError, load_apps, select_apps
 from sim import fault_protection as fp
 from sim.fsw_tables import TABLES, TableError, Values, scenario_defaults
 from sim.light_time import CfdpTimers, cfdp_timers, max_round_trip_s
@@ -62,6 +63,15 @@ TICK_SCH_MAX_SECONDS = 86400.0
 #: Shortest host-clock period [s] (tick_sch_tbl.h TICK_SCH_HOST_MIN_PERIOD_MS).
 TICK_SCH_HOST_MIN_PERIOD = 0.01
 CLOCKS = {"sim": "TICK_SCH_CLOCK_SIM", "host": "TICK_SCH_CLOCK_HOST"}
+
+#: HS table sizes (orrery_defs/config/hs_interface_cfg_values.h, eds/config.xml HS).
+HS_MAX_MONITORED_APPS = 32
+HS_MAX_MSG_ACT_TYPES = 16
+HS_MAX_EXEC_CNT_SLOTS = 32
+#: HS cycles (one per simulated second) an app may go without running before HS acts.
+HS_APP_CYCLES = 10
+#: HS actions by registry health value; "restart" is a message action.
+HS_ACTIONS = {"event": "HS_AMTActType_EVENT", "processor_reset": "HS_AMTActType_PROC_RESET"}
 
 
 @dataclass(frozen=True)
@@ -430,6 +440,44 @@ def _unload_ap(rules: Sequence[fp.Rule]) -> str:
     return "0xFFFFu" if number is None else f"{number}u"
 
 
+def render_health_safety(rows: Sequence[AppRow]) -> list[str]:
+    """HS app monitor rows, one ES START_APP action per restartable app, and counter rows."""
+    watched = [row for row in rows if row.health != "none"]
+    restarts = [row for row in watched if row.health == "restart"]
+    if len(watched) > HS_MAX_MONITORED_APPS or len(watched) > HS_MAX_EXEC_CNT_SLOTS:
+        raise TableError(f"HS monitors at most {HS_MAX_MONITORED_APPS} apps, not {len(watched)}")
+    if len(restarts) > HS_MAX_MSG_ACT_TYPES:
+        raise TableError(f"HS holds at most {HS_MAX_MSG_ACT_TYPES} restarts, not {len(restarts)}")
+    monitors = []
+    for row in watched:
+        if row.health == "restart":
+            action = f"ORRERY_HS_RESTART_ACTION({restarts.index(row)})"
+        else:
+            action = HS_ACTIONS[row.health]
+        monitors.append(f'ORRERY_HS_AMT("{row.short}", {HS_APP_CYCLES}u, {action})')
+    starts = [
+        f'ORRERY_HS_START_APP("{r.short}", "{r.name}", "{r.entry}", {r.priority}u, {r.stack}u)'
+        for r in restarts
+    ]
+    counters = [f'ORRERY_HS_XCT("{row.short}")' for row in watched]
+    lines = [
+        "/* HS rows (registry/apps.toml health), by ES app name: app monitors (app, cycles,",
+        " * action), the ES START_APP message action of each restartable app (app, module,",
+        " * entry, priority, stack), and the execution counters HS reports. */",
+    ]
+    for name, items in (
+        ("ORRERY_HS_APP_MONITORS", monitors),
+        ("ORRERY_HS_START_APPS", starts),
+        ("ORRERY_HS_EXEC_COUNTERS", counters),
+    ):
+        lines.append(f"#define {name}_COUNT {len(items)}u")
+        lines.append(f"#define {name} \\")
+        # A zero row keeps an empty list a valid initializer.
+        lines += [f"    {item}, \\" for item in items or ["{0}"]]
+        lines.append("")
+    return lines
+
+
 def render_cfdp(timers: CfdpTimers) -> list[str]:
     """CF's class 2 timers and limits, grown with the link's round trip (``sim/light_time``)."""
     return [
@@ -455,8 +503,9 @@ def render(
     payload: Payload | None = None,
     apps: Collection[str] = (),
     cfdp: CfdpTimers | None = None,
+    monitored: Sequence[AppRow] = (),
 ) -> str:
-    """The header: table values, modes, geometry, PDU, protection, schedule, recorder, payload."""
+    """The header: tables, modes, geometry, PDU, protection, schedule, recorder, payload, HS."""
     lines = [
         f"/* {_GENERATED}",
         " *",
@@ -481,6 +530,7 @@ def render(
     lines += render_hk_copy(apps)
     lines += render_payload(payload)
     lines += render_cfdp(cfdp or cfdp_timers(0.0))
+    lines += render_health_safety(monitored)
     lines.append("#endif /* ORRERY_TABLES_H */")
     return "\n".join(lines) + "\n"
 
@@ -492,7 +542,8 @@ def vehicle_header(scenario: Path, vehicle: str) -> str:
         config, _ = load_config(scenario)
         modes = catalogue(config, vehicle)
         rules = fp.scenario_rules(scenario, vehicle)
-        apps = [row.name for row in select_apps(load_apps(), load_registry(), scenario, vehicle)]
+        selected = select_apps(load_apps(), load_registry(), scenario, vehicle)
+        apps = [row.name for row in selected]
         doc = tomllib.loads(scenario.read_text(encoding="utf-8"))
         pdu = vehicle_pdu(doc, vehicle)
         recorder = vehicle_recorder(doc, vehicle)
@@ -523,17 +574,20 @@ def vehicle_header(scenario: Path, vehicle: str) -> str:
         payload,
         apps,
         cfdp_timers(max_round_trip_s(config, vehicle)),
+        selected,
     )
 
 
 def default_header() -> str:
     """The header holding every spec default, for builds without a scenario."""
-    every_app = [row.name for row in load_apps()]
+    rows = load_apps()
+    every_app = [row.name for row in rows]
     return render(
         {name: spec.defaults() for name, spec in TABLES.items()},
         "no scenario",
         schedule=vehicle_schedule(every_app),
         apps=every_app,
+        monitored=rows,
     )
 
 

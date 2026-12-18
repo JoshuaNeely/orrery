@@ -267,18 +267,24 @@ def test_the_retired_sequencer_leaves_every_surface(packets: list[Packet]) -> No
     assert "SPS" not in downlink
 
 
+def test_hs_reaches_the_ground_dictionary(packets: list[Packet]) -> None:
+    """HS runs on every spacecraft, so its housekeeping and commands are in the defs."""
+    cmd_text, tlm_text = emit_cosmos(mission_packets(packets))
+    assert "HS_HK_TLM" in tlm_text
+    assert "HS_CMD" in cmd_text
+
+
 def test_the_prebaked_apps_stay_purged(packets: list[Packet]) -> None:
     """Packets of excluded cFS bundle apps appear nowhere in the model, defs or command dictionary.
 
-    Excluded: hs mm md cs ci_lab to_lab sample_app sample_lib (see registry/apps.toml).
+    Excluded: mm md cs ci_lab to_lab sample_app sample_lib (see registry/apps.toml).
     """
-    retired = ("HS_", "MM_", "MD_", "CS_", "CI_LAB_")
+    retired = ("MM_", "MD_", "CS_", "CI_LAB_")
     assert not [p.name for p in packets if p.name.startswith(retired)]
     assert not [p.name for p in packets if p.name.startswith(("TO_LAB_", "SAMPLE_"))]
     cmd_text, tlm_text = emit_cosmos(mission_packets(packets))
     names = {name for name, _ in command_dictionary(packets).values()}
     for name in (
-        "HS_HK_TLM",
         "MM_MM_TLM",
         "MD_DWELL_TLM",
         "CS_CS_TLM",

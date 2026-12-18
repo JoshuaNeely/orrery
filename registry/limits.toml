@@ -334,3 +334,28 @@ target = "TRUTH"
 packet = "LINK_STATE_TLM"
 items = ["RATE_DROPPED"]
 default = [-1.0, -0.5, 0.5, 1000.0]
+
+# --- health and safety --------------------------------------------------------------
+# HS acted on a stopped app: any processor reset or message action is yellow, and the
+# third processor reset, HS's limit, is red. App monitoring off is yellow. CPU
+# utilisation is in hundredths of a percent.
+
+[[limit]]
+packet = "HS_HK_TLM"
+items = ["RESETS_PERFORMED"]
+default = [-2.0, -1.0, 0.5, 3.0]
+
+[[limit]]
+packet = "HS_HK_TLM"
+items = ["MSG_ACT_EXEC"]
+default = [-2.0, -1.0, 0.5, 1000.0]
+
+[[limit]]
+packet = "HS_HK_TLM"
+items = ["CURRENT_APP_MON_STATE"]
+default = [-2.0, 0.5, 1.5, 3.0]
+
+[[limit]]
+packet = "HS_HK_TLM"
+items = ["UTIL_CPU_AVG", "UTIL_CPU_PEAK"]
+default = [-1.0, -0.5, 8000.0, 9500.0]
