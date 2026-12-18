@@ -134,6 +134,11 @@ typedef struct
     double OnboardSunCosine;
     uint32 ModeTrips; /* ENABLED -> SAFE transitions this boot */
 
+    /* The control mode kept in the critical data store, so a processor reset resumes it. */
+    CFE_ES_CDSHandle_t CdsHandle;
+    bool               CdsValid;
+    uint8              CdsMode;
+
     /* Stall watchdog: watermark at the last HK request and requests since it moved.
      * tick_sch sends the requests on sensor frames; trips only from ENABLED and latches SAFE. */
     uint64 StallLastFrame;

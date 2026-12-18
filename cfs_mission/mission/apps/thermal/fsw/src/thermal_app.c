@@ -9,6 +9,7 @@
 #include "orrery_tables.h"
 #include "thermal_events.h"
 #include "thermal_version.h"
+#include "orrery_critical_tbl.h"
 
 THERMAL_AppData_t THERMAL_AppData;
 
@@ -264,6 +265,7 @@ static void THERMAL_SendHk(void)
 static int32 THERMAL_AppInit(void)
 {
     CFE_Status_t Status;
+    bool         Recovered = false;
     const struct
     {
         CFE_SB_MsgId_Atom_t Mid;
@@ -309,20 +311,19 @@ static int32 THERMAL_AppInit(void)
         }
     }
 
-    Status = CFE_TBL_Register(&THERMAL_AppData.TblHandle, THERMAL_SETPOINTS_TBL_NAME, sizeof(THERMAL_SetpointsTbl_t),
-                              CFE_TBL_OPT_DEFAULT, THERMAL_ValidateSetpoints);
+    Status = ORRERY_CriticalTblRegister(&THERMAL_AppData.TblHandle, THERMAL_SETPOINTS_TBL_NAME,
+                                        sizeof(THERMAL_SetpointsTbl_t), THERMAL_ValidateSetpoints,
+                                        THERMAL_SETPOINTS_TBL_FILE, &Recovered);
     if (Status != CFE_SUCCESS)
     {
-        CFE_EVS_SendEvent(THERMAL_TBL_ERR_EID, CFE_EVS_EventType_ERROR, "Setpoints register failed: 0x%08X",
-                          (unsigned int)Status);
-        return Status;
-    }
-    Status = CFE_TBL_Load(THERMAL_AppData.TblHandle, CFE_TBL_SRC_FILE, THERMAL_SETPOINTS_TBL_FILE);
-    if (Status != CFE_SUCCESS)
-    {
-        CFE_EVS_SendEvent(THERMAL_TBL_ERR_EID, CFE_EVS_EventType_ERROR, "Setpoints %s not loaded: 0x%08X",
+        CFE_EVS_SendEvent(THERMAL_TBL_ERR_EID, CFE_EVS_EventType_ERROR, "Setpoints %s not registered or loaded: 0x%08X",
                           THERMAL_SETPOINTS_TBL_FILE, (unsigned int)Status);
         return Status;
+    }
+    if (Recovered)
+    {
+        CFE_EVS_SendEvent(THERMAL_TBL_UPDATE_EID, CFE_EVS_EventType_INFORMATION,
+                          "THERMAL.Setpoints recovered from the critical data store");
     }
     THERMAL_ManageTable(true);
 

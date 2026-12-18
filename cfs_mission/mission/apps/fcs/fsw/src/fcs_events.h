@@ -52,5 +52,7 @@
 #define FCS_UNLOAD_REJ_ERR_EID      54 /* UNLOAD_START refused: disabled, detumbling or no torquers */
 #define FCS_UNLOAD_STOP_INF_EID     55 /* wheel unloading stopped by command or mode change */
 #define FCS_DIPOLE_ERR_EID          56 /* dipole frame publish rejected (reported 1x) */
+#define FCS_CDS_INF_EID             57 /* control mode resumed from the critical data store */
+#define FCS_CDS_ERR_EID             58 /* critical data store unavailable: the mode is not kept */
 
 #endif /* FCS_EVENTS_H */

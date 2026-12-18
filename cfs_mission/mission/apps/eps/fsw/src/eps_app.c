@@ -9,6 +9,7 @@
 #include "eps_events.h"
 #include "eps_version.h"
 #include "orrery_tables.h"
+#include "orrery_critical_tbl.h"
 
 EPS_AppData_t EPS_AppData;
 
@@ -499,6 +500,7 @@ static void EPS_SendHk(void)
 static int32 EPS_AppInit(void)
 {
     CFE_Status_t Status;
+    bool         Recovered = false;
     const struct
     {
         CFE_SB_MsgId_Atom_t Mid;
@@ -542,20 +544,18 @@ static int32 EPS_AppInit(void)
         }
     }
 
-    Status = CFE_TBL_Register(&EPS_AppData.TblHandle, EPS_SHED_TBL_NAME, sizeof(EPS_ShedTbl_t), CFE_TBL_OPT_DEFAULT,
-                              EPS_ValidateShed);
+    Status = ORRERY_CriticalTblRegister(&EPS_AppData.TblHandle, EPS_SHED_TBL_NAME, sizeof(EPS_ShedTbl_t),
+                                        EPS_ValidateShed, EPS_SHED_TBL_FILE, &Recovered);
     if (Status != CFE_SUCCESS)
     {
-        CFE_EVS_SendEvent(EPS_TBL_ERR_EID, CFE_EVS_EventType_ERROR, "Shed register failed: 0x%08X",
-                          (unsigned int)Status);
+        CFE_EVS_SendEvent(EPS_TBL_ERR_EID, CFE_EVS_EventType_ERROR, "Shed %s not registered or loaded: 0x%08X",
+                          EPS_SHED_TBL_FILE, (unsigned int)Status);
         return Status;
     }
-    Status = CFE_TBL_Load(EPS_AppData.TblHandle, CFE_TBL_SRC_FILE, EPS_SHED_TBL_FILE);
-    if (Status != CFE_SUCCESS)
+    if (Recovered)
     {
-        CFE_EVS_SendEvent(EPS_TBL_ERR_EID, CFE_EVS_EventType_ERROR, "Shed %s not loaded: 0x%08X", EPS_SHED_TBL_FILE,
-                          (unsigned int)Status);
-        return Status;
+        CFE_EVS_SendEvent(EPS_TBL_UPDATE_EID, CFE_EVS_EventType_INFORMATION,
+                          "EPS.Shed recovered from the critical data store");
     }
     EPS_ManageTable(true);
 

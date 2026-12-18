@@ -10,6 +10,7 @@
 #include "payload_events.h"
 #include "payload_version.h"
 #include "orrery_tables.h"
+#include "orrery_critical_tbl.h"
 
 PAYLOAD_AppData_t PAYLOAD_AppData;
 
@@ -477,6 +478,7 @@ static void PAYLOAD_SendHk(void)
 static int32 PAYLOAD_AppInit(void)
 {
     CFE_Status_t Status;
+    bool         Recovered = false;
     const struct
     {
         CFE_SB_MsgId_Atom_t Mid;
@@ -521,20 +523,19 @@ static int32 PAYLOAD_AppInit(void)
         }
     }
 
-    Status = CFE_TBL_Register(&PAYLOAD_AppData.TblHandle, PAYLOAD_TARGETS_TBL_NAME, sizeof(PAYLOAD_TargetsTbl_t),
-                              CFE_TBL_OPT_DEFAULT, PAYLOAD_ValidateTargets);
+    Status = ORRERY_CriticalTblRegister(&PAYLOAD_AppData.TblHandle, PAYLOAD_TARGETS_TBL_NAME,
+                                        sizeof(PAYLOAD_TargetsTbl_t), PAYLOAD_ValidateTargets,
+                                        PAYLOAD_TARGETS_TBL_FILE, &Recovered);
     if (Status != CFE_SUCCESS)
     {
-        CFE_EVS_SendEvent(PAYLOAD_TBL_ERR_EID, CFE_EVS_EventType_ERROR, "Targets register failed: 0x%08X",
-                          (unsigned int)Status);
-        return Status;
-    }
-    Status = CFE_TBL_Load(PAYLOAD_AppData.TblHandle, CFE_TBL_SRC_FILE, PAYLOAD_TARGETS_TBL_FILE);
-    if (Status != CFE_SUCCESS)
-    {
-        CFE_EVS_SendEvent(PAYLOAD_TBL_ERR_EID, CFE_EVS_EventType_ERROR, "Targets %s not loaded: 0x%08X",
+        CFE_EVS_SendEvent(PAYLOAD_TBL_ERR_EID, CFE_EVS_EventType_ERROR, "Targets %s not registered or loaded: 0x%08X",
                           PAYLOAD_TARGETS_TBL_FILE, (unsigned int)Status);
         return Status;
+    }
+    if (Recovered)
+    {
+        CFE_EVS_SendEvent(PAYLOAD_TBL_UPDATE_EID, CFE_EVS_EventType_INFORMATION,
+                          "PAYLOAD.Targets recovered from the critical data store");
     }
     PAYLOAD_ManageTable(true);
 

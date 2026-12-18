@@ -11,6 +11,7 @@
 #include "fcs_events.h"
 #include "fcs_version.h"
 #include "orrery_tables.h"
+#include "orrery_critical_tbl.h"
 
 FCS_AppData_t FCS_AppData;
 
@@ -286,27 +287,38 @@ static CFE_Status_t FCS_InitTables(void)
                               FCS_ValidateMomentum},
     };
     CFE_Status_t Status;
+    bool         Recovered = false;
 
     for (uint8 Which = 0; Which < FCS_TBL_COUNT; ++Which)
     {
-        Status = CFE_TBL_Register(&FCS_AppData.TblHandles[Which], Tables[Which].Name, Tables[Which].Size,
-                                  CFE_TBL_OPT_DEFAULT, Tables[Which].Validate);
+        Status = ORRERY_CriticalTblRegister(&FCS_AppData.TblHandles[Which], Tables[Which].Name, Tables[Which].Size,
+                                            Tables[Which].Validate, Tables[Which].File, &Recovered);
         if (Status != CFE_SUCCESS)
         {
-            CFE_EVS_SendEvent(FCS_TBL_INIT_ERR_EID, CFE_EVS_EventType_ERROR, "FCS.%s register failed: 0x%08X",
-                              Tables[Which].Name, (unsigned int)Status);
+            CFE_EVS_SendEvent(FCS_TBL_INIT_ERR_EID, CFE_EVS_EventType_ERROR,
+                              "FCS.%s not registered or default %s not loaded: 0x%08X", Tables[Which].Name,
+                              Tables[Which].File, (unsigned int)Status);
             return Status;
         }
-        Status = CFE_TBL_Load(FCS_AppData.TblHandles[Which], CFE_TBL_SRC_FILE, Tables[Which].File);
-        if (Status != CFE_SUCCESS)
+        if (Recovered)
         {
-            CFE_EVS_SendEvent(FCS_TBL_INIT_ERR_EID, CFE_EVS_EventType_ERROR, "FCS.%s default %s not loaded: 0x%08X",
-                              Tables[Which].Name, Tables[Which].File, (unsigned int)Status);
-            return Status;
+            CFE_EVS_SendEvent(FCS_TBL_UPDATE_INF_EID, CFE_EVS_EventType_INFORMATION,
+                              "FCS.%s recovered from the critical data store", Tables[Which].Name);
         }
     }
     FCS_ManageTables(0, true);
     return CFE_SUCCESS;
+}
+
+/** Write the control mode to the critical data store when it has changed. */
+static void FCS_SaveMode(void)
+{
+    if (!FCS_AppData.CdsValid || FCS_AppData.CdsMode == (uint8)FCS_AppData.Mode)
+    {
+        return;
+    }
+    FCS_AppData.CdsMode = (uint8)FCS_AppData.Mode;
+    CFE_ES_CopyToCDS(FCS_AppData.CdsHandle, &FCS_AppData.CdsMode);
 }
 
 /**
@@ -1200,6 +1212,46 @@ static void FCS_HandleCmd(const CFE_SB_Buffer_t *BufPtr)
 /* --------------------------------------------------------------------------
  */
 
+/**
+ * Keep the control mode in the critical data store and resume a stored one: a processor reset
+ * comes back ENABLED or SAFE as it left, and DETUMBLE comes back SAFE.
+ */
+static void FCS_ResumeMode(void)
+{
+    uint8        Stored = (uint8)FCS_MODE_DISABLED;
+    CFE_Status_t Status = CFE_ES_RegisterCDS(&FCS_AppData.CdsHandle, sizeof(FCS_AppData.CdsMode), "Mode");
+
+    if (Status != CFE_SUCCESS && Status != CFE_ES_CDS_ALREADY_EXISTS)
+    {
+        CFE_EVS_SendEvent(FCS_CDS_ERR_EID, CFE_EVS_EventType_ERROR,
+                          "critical data store refused FCS.Mode: 0x%08X; a reset starts DISABLED",
+                          (unsigned int)Status);
+        return;
+    }
+    FCS_AppData.CdsValid = true;
+    if (Status == CFE_ES_CDS_ALREADY_EXISTS &&
+        CFE_ES_RestoreFromCDS(&Stored, FCS_AppData.CdsHandle) == CFE_SUCCESS)
+    {
+        if (Stored == (uint8)FCS_MODE_ENABLED)
+        {
+            FCS_AppData.Mode               = FCS_MODE_ENABLED;
+            FCS_AppData.HkTlm.Payload.Mode = (uint8)FCS_MODE_ENABLED;
+        }
+        else if (Stored == (uint8)FCS_MODE_SAFE || Stored == (uint8)FCS_MODE_DETUMBLE)
+        {
+            FCS_TripToSafe();
+        }
+        if (FCS_AppData.Mode != FCS_MODE_DISABLED)
+        {
+            CFE_EVS_SendEvent(FCS_CDS_INF_EID, CFE_EVS_EventType_INFORMATION,
+                              "mode %s resumed from the critical data store (stored %u)",
+                              FCS_ModeName(FCS_AppData.Mode), (unsigned int)Stored);
+        }
+    }
+    FCS_AppData.CdsMode = (uint8)FCS_AppData.Mode;
+    CFE_ES_CopyToCDS(FCS_AppData.CdsHandle, &FCS_AppData.CdsMode);
+}
+
 static int32 FCS_AppInit(void)
 {
     CFE_Status_t Status;
@@ -1262,11 +1314,12 @@ static int32 FCS_AppInit(void)
     {
         return Status;
     }
+    FCS_ResumeMode();
 
     CFE_EVS_SendEvent(FCS_INIT_INF_EID, CFE_EVS_EventType_INFORMATION,
-                      "FCS App Initialized. Version %u.%u.%u, mode DISABLED, Kp=%+.3g %+.3g %+.3g", FCS_APP_VERSION,
-                      FCS_APP_REV_MAJOR, FCS_APP_REV_MINOR, FCS_AppData.Gains.Kp[0], FCS_AppData.Gains.Kp[1],
-                      FCS_AppData.Gains.Kp[2]);
+                      "FCS App Initialized. Version %u.%u.%u, mode %s, Kp=%+.3g %+.3g %+.3g", FCS_APP_VERSION,
+                      FCS_APP_REV_MAJOR, FCS_APP_REV_MINOR, FCS_ModeName(FCS_AppData.Mode), FCS_AppData.Gains.Kp[0],
+                      FCS_AppData.Gains.Kp[1], FCS_AppData.Gains.Kp[2]);
 #if ORRERY_FCS_SAFE_MODE_ID != 0
     CFE_EVS_SendEvent(FCS_SAFE_PLAN_INF_EID, CFE_EVS_EventType_INFORMATION,
                       "SAFE hands the wheels to onboard control in pointing mode %u (sun_safe)%s",
@@ -1296,6 +1349,7 @@ void FCS_AppMain(void)
         while (CFE_ES_RunLoop(&RunStatus))
         {
             Status = CFE_SB_ReceiveBuffer(&BufPtr, FCS_AppData.Pipe, FCS_SB_TIMEOUT);
+            FCS_SaveMode();
             if (Status != CFE_SUCCESS)
             {
                 continue;

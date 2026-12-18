@@ -31,6 +31,7 @@
 #include "orrery_bus_msg.h"
 #include "orrery_msgids.h"
 #include "orrery_port.h"
+#include "orrery_critical_tbl.h"
 #include "cfe_time.h"
 
 GS_TCP_AppData_t GS_TCP_AppData;
@@ -772,6 +773,7 @@ static int GS_TCP_BindListener(uint16 Port)
 static int32 GS_TCP_AppInit(void)
 {
     CFE_Status_t Status;
+    bool         Recovered = false;
     size_t       i;
     uint32       Subscribed = 0;
     CFE_SB_PipeId_t Sink;
@@ -871,11 +873,13 @@ static int32 GS_TCP_AppInit(void)
     }
 
     /* A missing filter table passes every packet: the downlink never depends on it. */
-    Status = CFE_TBL_Register(&GS_TCP_AppData.FilterHandle, GS_TCP_FILTER_TBL_NAME, sizeof(GS_TCP_FilterTbl_t),
-                              CFE_TBL_OPT_DEFAULT, GS_TCP_ValidateFilter);
-    if (Status == CFE_SUCCESS)
+    Status = ORRERY_CriticalTblRegister(&GS_TCP_AppData.FilterHandle, GS_TCP_FILTER_TBL_NAME,
+                                        sizeof(GS_TCP_FilterTbl_t), GS_TCP_ValidateFilter, GS_TCP_FILTER_TBL_FILE,
+                                        &Recovered);
+    if (Recovered)
     {
-        Status = CFE_TBL_Load(GS_TCP_AppData.FilterHandle, CFE_TBL_SRC_FILE, GS_TCP_FILTER_TBL_FILE);
+        CFE_EVS_SendEvent(GS_TCP_TBL_UPDATE_EID, CFE_EVS_EventType_INFORMATION,
+                          "GS_TCP.Filter recovered from the critical data store");
     }
     if (Status != CFE_SUCCESS)
     {
