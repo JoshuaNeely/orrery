@@ -61,11 +61,12 @@ RUN for spacecraft in chief deputy; do \
         >> /opt/scryer/assets/MANIFEST; \
     done
 
-# vulkan-loader-libs is the loader; mesa provides the lavapipe software ICD.
+# vulkan-loader-libs is the loader; mesa provides the lavapipe software ICD; libxext and
+# libx11 are what NVIDIA's injected Vulkan driver links against.
 FROM ${WOLFI} AS rootfs
 RUN apk add --no-cache --initdb --root /rootfs --keys-dir /etc/apk/keys \
         --repositories-file /etc/apk/repositories \
-        wolfi-baselayout ca-certificates-bundle libgcc mesa python-3.12 vulkan-loader-libs \
+        wolfi-baselayout ca-certificates-bundle libgcc libx11 libxext mesa python-3.12 vulkan-loader-libs \
     && echo 'orrery:x:10001:10001::/home/orrery:/sbin/nologin' >> /rootfs/etc/passwd \
     && echo 'orrery:x:10001:' >> /rootfs/etc/group \
     && install -d -m 1777 /rootfs/tmp \
