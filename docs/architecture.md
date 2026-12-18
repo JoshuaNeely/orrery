@@ -45,6 +45,18 @@ carries orrery's code and bskforge at its pinned tag; `compose.dev.yml` mounts
 this checkout and `../bskforge` over them, and `compose.gpu.yml` gives `render`
 the host GPU.
 
+Every image builds from Chainguard's Wolfi base (`cgr.dev/chainguard/wolfi-base`),
+pinned by digest. `orrery-app`, `orrery-fsw` and `orrery-render` are `FROM scratch`
+with only the Wolfi packages they run: none has a package manager, and only
+`orrery-fsw` has a shell (bash and busybox, for `container-start`).
+`orrery-firmware` is the full build toolchain. `docker exec <container> python`
+works in every image. For a shell beside any service, run a Wolfi container as
+`orrery` in its namespaces; the service's filesystem is at `/proc/1/root`:
+
+    docker run --rm -it --user 10001:10001 --pid container:orrery-world-1 \
+        --network container:orrery-world-1 --volumes-from orrery-world-1 \
+        cgr.dev/chainguard/wolfi-base sh
+
 ## Flight slots
 
 A slot hosts one spacecraft. `fsw-<i>` owns slots `i*K … i*K+K-1`, where `K` is
