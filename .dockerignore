@@ -20,3 +20,8 @@ cfs_mission/mission/orrery_defs/mission_applist*.cmake
 edslink/build
 edslink/build-*
 edslink/dist
+**/*.log
+**/*.gem
+ROADMAP.md
+.rate-dump
+cfs_mission/mission/orrery_defs/inc/orrery_tables.h
