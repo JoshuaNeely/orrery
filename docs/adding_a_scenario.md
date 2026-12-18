@@ -22,6 +22,8 @@ Copy the nearest file in `sim/scenarios/` and edit it:
 | `lunar_speed.toml` | `lunar_pair` without imagery, for measuring simulation speed |
 | `thermal_probe.toml` | one spacecraft, one panel and one thermometer passing into shadow; the smallest SPICE scenario |
 | `downlink_probe.toml` | one spacecraft, one ground site and one queue (2e6 bits over a 47 s pass); the only scenario with `[[downlinks]]` |
+| `lesson_*.toml`, `momentum_unload*.toml`, `power_link_drill.toml` | lessons with `[[events]]` and `[[objectives]]` ([README](../README.md#lessons)) |
+| `module_telemetry.toml` | a Basilisk module added by class, with its outputs as telemetry |
 
 Every scenario starts with `[simulation]` (duration and time steps), `[world]`
 and `[environment]`, then one `[[spacecraft]]` block per spacecraft. No file
@@ -80,6 +82,91 @@ firmware and its COSMOS dictionary. Limits:
 Removing an app that another app `requires` is an error before anything is
 compiled.
 
+## 4. Sections orrery owns
+
+bskforge builds the physics. These sections belong to orrery; a scenario lists
+the ones it uses in `external_sections` so bskforge skips them:
+
+| Section | Adds | Reference |
+| --- | --- | --- |
+| `[[events]]`, `[[objectives]]` | a lesson's schedule and grading | [below](#lessons-events-and-objectives) |
+| `[pdu.<vehicle>]` | power switches, load shedding, heaters | [power and thermal](architecture.md#power-and-thermal) |
+| `[recorder.<vehicle>]`, `[payload.<vehicle>]` | onboard recording and an imager | [recorder, payload and downlink](architecture.md#recorder-payload-and-downlink) |
+| `[fault_protection.<vehicle>]` | LC rules that start RTSs | [fault protection](architecture.md#fault-protection) |
+| `[[telemetry.<vehicle>]]` | a module's outputs as COSMOS telemetry | [below](#telemetry-from-a-module-added-by-class) |
+
+### Lessons: events and objectives
+
+An event fires at a simulated time (`at`) or when a condition on one
+spacecraft's truth holds (`when`), and its `action` is any instructor command:
+
+```toml
+external_sections = ["events", "objectives"]
+
+[[events]]
+id = "fcs-enable"            # objectives can measure from it
+at = 2.0
+[events.action]
+kind = "uplink"              # a command packet, fields by EDS name in [events.action.args]
+vehicle = "chief"
+packet = "FCS_CMD"
+fc = 1
+
+[[events]]
+id = "wheel-fail"
+at = 60.0
+[events.action]
+kind = "fault"
+vehicle = "chief"
+component = "rw1"
+fault = "fail"
+
+[[events]]
+[events.when]
+vehicle = "chief"
+field = "rate_dps"           # rate_dps, wheel_speed_rads, battery_fraction or fuel_kg
+op = "<"
+value = 0.5
+[events.action]
+kind = "note"
+text = "body rate below 0.5 deg/s"
+```
+
+Action kinds: `fault`, `clear`, `link`, `delay`, `resync`, `note`, `uplink`,
+`pointing`, `pause` and `pace`. The plan refuses an `uplink` that names a
+packet, function code or field the mission EDS lacks.
+
+An objective says what the trainee must achieve; each has an `id`, a
+`description`, a `weight` or `required = true`, and a window (`after_event`,
+`until_s`):
+
+```toml
+[[objectives]]
+id = "detumble"
+description = "Damp the body rate under 0.5 deg/s within 40 s of enabling FCS"
+kind = "recover"
+quantity = "rate_dps"
+below = 0.5
+within_s = 40.0
+after_event = "fcs-enable"
+required = true
+```
+
+| Kind | Passes when |
+| --- | --- |
+| `limit` | a quantity stays within `at_most` or `at_least` for the window |
+| `hold` | a quantity stays under `below` for `for_s` |
+| `recover` | a quantity is back under `below` within `within_s` of an event |
+| `safe_mode`, `commands`, `brownout` | safe-mode entries, rejected ground commands or undervoltage cutoffs stay within a count |
+| `downlink` | enough files reach the ground |
+| `load_shed`, `duty` | EPS sheds a counted number of times; a switch is closed for enough of the window |
+| `pointed_collection` | the payload collects only while pointed at its target |
+
+Quantities: `attitude_error_deg`, `pointing_error_deg`, `rate_dps`,
+`battery_percent`, `wheel_speed_rads`, `fuel_used_kg`, `zone_temp_c`,
+`storage_fill_percent` and `module_value`. `in_mode` counts only samples taken
+in a named pointing mode. `python -m control grade` grades the last flight.
+
 ### Telemetry from a module added by class
 
 A Basilisk module the scenario adds with `[[spacecraft.modules]]` or `[[modules]]`
@@ -103,7 +190,7 @@ the scenario's COSMOS plugin names the values, `samples.jsonl` keeps them under
 `quantity = "module_value"` and `item = "nav_att.omega_BN_B"` (an array without
 an index is its norm). `sim/scenarios/module_telemetry.toml` flies one.
 
-## 4. Fly it
+## 5. Fly it
 
 With the services up (`docker compose up -d`), fly from the console at
 <http://localhost:8470>, or from a terminal:
@@ -122,21 +209,23 @@ and the camera frames.
 A run, in order:
 
 1. plans each spacecraft: its flight slot and ports, its app list (failing if a
-   part needs an app the spacecraft cannot run) and its startup table;
+   part needs an app the spacecraft cannot run), its firmware tables and startup
+   table, and the scenario's COSMOS plugin;
 2. asks the firmware service for each spacecraft's build, which compiles only
    what its store does not already hold;
-3. boots the renderer if there are cameras, the world, then each core on its
-   own build, startup table and ports;
+3. boots the renderer if there are cameras, the link emulators, the world, then
+   each core on its own build, startup table and ports;
 4. waits for each spacecraft to log that it booted its own startup table.
 
 Builds are keyed by a stamp over the flight-software source and the
-generated inputs: the app list, the startup-table choice and the store header,
-which carries the scenario's `[[store]]` rows and file name. A spacecraft name
+generated inputs: the app list, the startup-table choice, the store header
+(the scenario's `[[store]]` rows and file name) and the table defaults the
+scenario sets. A spacecraft name
 used by several scenarios often needs different firmware in each; each
 variant is built once and kept, so returning to a scenario compiles nothing.
 `scripts/check_fleet_firmware.sh` checks that each slot flies its own build.
 
-## 5. Acceptance
+## 6. Acceptance
 
 At least one record must come from outside the scenario file. Listen to the
 raw telemetry with `sim/ground_probe.py`:
@@ -147,19 +236,24 @@ from sim.ground_probe import GroundClient
 client = GroundClient()  # 127.0.0.1:5050 / 5051
 ```
 
-A scenario is accepted when its frames arrive on the raw telemetry stream
+A scenario with `[[objectives]]` is accepted by its grade
+(`python -m control grade`). Any scenario is accepted when its frames arrive on the raw telemetry stream
 (housekeeping and every mounted part's frame), apps it did not declare stay
 silent, the trajectory digests printed at `down` match their baselines, and
 `scripts/firmware.sh check` passes. The `scope` stage of `scripts/mission.sh`
 checks exactly this for `camera_downlink.toml`.
 
-## 6. The files you configure
+## 7. The files you configure
 
 | File | Edit it when | One entry is |
 | --- | --- | --- |
 | `sim/scenarios/*.toml` | defining a mission | one simulation, its spacecraft and their hardware |
 | `registry/parts.toml` | adding a device type | the part's Basilisk type, message ids, the app it needs, and its acceptance check ([adding a sensor](adding_a_sensor.md)) |
-| `registry/apps.toml` | adding an onboard app | the app's boot entry, whether it is baseline or payload, the EDS packages it owns, and what it requires |
+| `registry/apps.toml` | adding an onboard app | the app's boot entry, when it runs (baseline, or which scenario section or part needs it), the EDS packages it owns, and what it requires |
+| `registry/limits.toml` | changing a COSMOS limit | one item's state colours or bounds, scaled by the scenario where physics sets them |
+| `registry/fault_protection.toml` | adding an LC rule | a watchpoint, an actionpoint and the RTS it starts |
+| `registry/schedule.toml` | changing onboard periodic requests | one message `tick_sch` sends at a rate |
+| `registry/summary.toml` | changing `OBC_SUMMARY_TLM` | one field HK copies into the summary packet |
 
 Other changes: a new spacecraft name needs only its scenario block
 ([adding a spacecraft](adding_a_spacecraft.md)); a new part's message formats
