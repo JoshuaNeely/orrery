@@ -17,10 +17,14 @@ import {
 } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { api } from '@/api/client'
+import { session } from '@/auth/session'
 import DebriefPanel from '@/components/debrief/DebriefPanel.vue'
 import AxesLegend from '@/components/globe/AxesLegend.vue'
 import RicChart from '@/components/globe/RicChart.vue'
 import RicPlot from '@/components/globe/RicPlot.vue'
+import RunChip from '@/components/run/RunChip.vue'
+import { formatDuration } from '@/components/run/status'
 import SelectBox from '@/components/ui/SelectBox.vue'
 import RicReadout from '@/components/globe/RicReadout.vue'
 import { useWindowed } from '@/components/ui/windowed'
@@ -33,6 +37,7 @@ import type { RicHover, RicScene, RicSceneOptions } from '@/globe/ricScene'
 import { GlobeScene, SPACECRAFT_COLORS, type EarthStyle, type SceneOptions, type ViewFrame } from '@/globe/scene'
 import { epochLabel, formatElapsed } from '@/globe/time'
 import { useTrack, type TrackSource } from '@/globe/useTrack'
+import { isActive, useRunsStore } from '@/stores/runs'
 
 const props = defineProps<{ id?: string; name?: string }>()
 
@@ -41,6 +46,19 @@ const source = computed<TrackSource>(() =>
 )
 const back = computed(() => (props.id ? `/runs/${encodeURIComponent(props.id)}` : `/flights/${props.name}`))
 const { track, live, loading, error, revision, base, ensure } = useTrack(source)
+const runs = useRunsStore()
+/** The run shown, kept current by the runs store; null for a flight record. */
+const run = computed(() => (props.id ? (runs.runs.find((r) => r.id === props.id) ?? null) : null))
+watch(
+  () => props.id,
+  (id) => {
+    if (id && !run.value) void api.run(id).then(runs.upsert, () => undefined)
+  },
+  { immediate: true },
+)
+/** The run while it flies or prepares: the top bar shows its state, apart from the view's playback. */
+const activeRun = computed(() => (run.value && isActive(run.value.status) ? run.value : null))
+const runPaused = computed(() => activeRun.value?.clock?.paused === true)
 const craftCount = () => track.value?.header.spacecraft.length ?? 0
 /** Trail paths for the globe, in its frame and at half a pixel from its camera. */
 const globeFeed = new PathFeed(() => base.value, craftCount, () => (dirty = true), () => (dirty = true))
@@ -95,7 +113,7 @@ const options = reactive<SceneOptions>({
 const showRic = ref(saved.ric ?? true)
 const ricCollapsed = ref(saved.ricCollapsed ?? false)
 const showLegend = ref(saved.legend ?? true)
-/** Options of the RIC 3D and RIC-2D views. */
+/** Options of the RIC 3D and RIC 2D views. */
 const ricOptions = reactive({ grid: saved.ricGrid ?? true, equal: saved.equal ?? false })
 /** Spacecraft left out of the RIC panel, plots and frames. */
 const ricHidden = ref<number[]>([])
@@ -122,17 +140,17 @@ type View = 'globe' | 'space' | 'ric2d'
 const VIEWS: { value: View; label: string; title: string }[] = [
   { value: 'globe', label: 'Globe', title: 'The Earth and every spacecraft (1)' },
   { value: 'space', label: 'RIC 3D', title: 'The formation in 3D around the selected spacecraft, without the Earth (2)' },
-  { value: 'ric2d', label: 'RIC-2D', title: 'One RIC plane full screen: I–R, I–C or R–C (3)' },
+  { value: 'ric2d', label: 'RIC 2D', title: 'One RIC plane full screen: I–R, I–C or R–C (3)' },
 ]
 const route = useRoute()
 const router = useRouter()
 const view = computed<View>(() => {
   const asked = route.query.view
-  // `?view=ir` and `?view=ic` name a plane of the RIC-2D view.
+  // `?view=ir` and `?view=ic` name a plane of the RIC 2D view.
   if (asPlane(asked)) return 'ric2d'
   return VIEWS.find((v) => v.value === asked)?.value ?? 'globe'
 })
-/** The plane the RIC-2D view shows. */
+/** The plane the RIC 2D view shows. */
 const plane = computed<Plane>(() => asPlane(route.query.plane) ?? asPlane(route.query.view) ?? 'ir')
 const planeChoice = computed({
   get: () => plane.value,
@@ -143,7 +161,7 @@ const multi = computed(() => (track.value?.header.spacecraft.length ?? 0) > 1)
 const activeView = computed<View>(() => (multi.value ? view.value : 'globe'))
 const planeView = computed(() => (activeView.value === 'ric2d' ? plane.value : null))
 
-/** Show a view; RIC-2D keeps its plane unless given one. */
+/** Show a view; RIC 2D keeps its plane unless given one. */
 function setView(next: View, nextPlane?: Plane): void {
   const kept = next === 'ric2d' ? (nextPlane ?? plane.value) : undefined
   void router.replace({ query: { ...route.query, view: next === 'globe' ? undefined : next, plane: kept } })
@@ -451,6 +469,18 @@ function togglePlay(): void {
   playing.value = !playing.value
 }
 
+/** Sim seconds the time shown trails the newest recorded step, while not following. */
+const behind = computed(() => {
+  void revision.value
+  return live.value && !following.value ? Math.max(0, end.value - lag.value - slowT.value) : 0
+})
+
+const playTitle = computed(() => {
+  if (following.value) return 'Stop following live: the view holds still and the run keeps flying (Space)'
+  if (playing.value) return live.value ? 'Pause the view; the run keeps flying (Space)' : 'Pause the replay (Space)'
+  return live.value ? 'Replay from the time shown; the run is not affected (Space)' : 'Replay from the time shown (Space)'
+})
+
 function goLive(): void {
   following.value = true
   playing.value = false
@@ -639,7 +669,7 @@ const planeTitle = computed(() => PLANES.find((p) => p.value === planeView.value
     >
       <div class="stage-head">
         <span class="stage-title">
-          RIC-2D
+          RIC 2D
           <SelectBox v-model="planeChoice" class="plane-select" :options="planeOptions" aria-label="RIC plane" />
           relative to <strong>{{ referenceName }}</strong>
         </span>
@@ -660,7 +690,8 @@ const planeTitle = computed(() => PLANES.find((p) => p.value === planeView.value
       <RouterLink :to="back" class="btn btn-ghost btn-icon" aria-label="Back"><ArrowLeft /></RouterLink>
       <div class="heading">
         <h1 class="mono">{{ title }}</h1>
-        <span v-if="live" class="badge badge-success"><span class="dot pulse" />live</span>
+        <RunChip v-if="activeRun" :run="activeRun" :can-control="session.can('instructor')" @updated="runs.upsert" />
+        <span v-else-if="live" class="badge badge-success"><span class="dot pulse" />live</span>
         <span v-else-if="hasSamples" class="badge">recorded</span>
       </div>
       <div v-if="multi" class="segmented views" role="tablist" aria-label="View">
@@ -900,27 +931,56 @@ const planeTitle = computed(() => PLANES.find((p) => p.value === planeView.value
     />
 
     <footer v-if="track && hasSamples" class="timeline glass">
-      <button class="btn btn-ghost btn-icon" aria-label="Back to the start" @click="rewind"><SkipBack /></button>
-      <button class="btn btn-ghost btn-icon" :aria-label="playing ? 'Pause' : 'Play'" @click="togglePlay">
-        <component :is="playing ? Pause : Play" />
-      </button>
-      <SelectBox v-model="speed" class="speed" :options="speedOptions" aria-label="Playback speed" />
-      <input
-        class="scrubber"
-        type="range"
-        :min="start"
-        :max="end"
-        step="any"
-        ref="scrubber"
-        aria-label="Sim time"
-        @input="scrub"
-      />
-      <span class="mono span faint">{{ formatElapsed(end) }}</span>
-      <span v-if="waiting" class="faint loading-rows"><LoaderCircle class="spin" />Loading recorded steps…</span>
-      <span v-else class="faint resolution" :title="`The view shows the recorded track: ${resolution}`">{{ resolution }}</span>
-      <button v-if="live" class="btn btn-sm live" :class="{ on: following }" @click="goLive">
-        <Radio />Live
-      </button>
+      <div class="group view-group" role="group" aria-label="Playback">
+        <span
+          class="group-label"
+          :title="live ? 'Plays back the recorded track on this page; the run keeps flying' : 'Plays back the recorded track'"
+        >
+          Playback
+        </span>
+        <button class="btn btn-ghost btn-icon" aria-label="Back to the start" title="Back to the start of the recording" @click="rewind">
+          <SkipBack />
+        </button>
+        <button
+          class="btn btn-ghost btn-icon"
+          :aria-label="playing || following ? 'Pause the view' : 'Play the view'"
+          :title="playTitle"
+          @click="togglePlay"
+        >
+          <component :is="playing || following ? Pause : Play" />
+        </button>
+        <SelectBox
+          v-if="!following"
+          v-model="speed"
+          class="speed"
+          :options="speedOptions"
+          aria-label="Replay speed"
+          title="Replay speed: simulated seconds per wall second"
+        />
+        <input
+          class="scrubber"
+          type="range"
+          :min="start"
+          :max="end"
+          step="any"
+          ref="scrubber"
+          aria-label="Time shown"
+          :title="`The view shows the recorded track: ${resolution}`"
+          @input="scrub"
+        />
+        <span class="mono span faint">{{ formatElapsed(end) }}</span>
+        <span v-if="waiting" class="faint loading-rows"><LoaderCircle class="spin" />Loading recorded steps…</span>
+        <span v-else-if="!live" class="faint resolution" :title="`The view shows the recorded track: ${resolution}`">{{ resolution }}</span>
+        <template v-if="live">
+          <span v-if="following" class="following" title="The view keeps up with the newest recorded step">
+            <Radio />Following live<template v-if="runPaused"> · run paused</template>
+          </span>
+          <template v-else>
+            <span v-if="behind >= 1" class="mono faint behind">{{ formatDuration(behind) }} behind live</span>
+            <button class="btn btn-sm live" title="Follow the newest recorded step" @click="goLive"><Radio />Back to live</button>
+          </template>
+        </template>
+      </div>
     </footer>
   </div>
 </template>
@@ -1338,13 +1398,45 @@ h1 {
   width: 13px;
   height: 13px;
 }
+.group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.view-group {
+  flex: 1;
+}
+.group-label {
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border-right: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  cursor: help;
+}
+.following {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--space-2);
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--success);
+}
+.following svg,
+.live svg {
+  width: 14px;
+  height: 14px;
+}
+.behind {
+  font-size: 11.5px;
+  white-space: nowrap;
+}
 .live {
   gap: 6px;
-}
-.live.on {
-  color: var(--success);
-  background: var(--success-soft);
-  border-color: transparent;
 }
 @media (max-width: 760px) {
   .clock .faint {
