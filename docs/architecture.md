@@ -198,7 +198,8 @@ services share a volume.
 The `firmware` service owns the cFS source, the pinned cFS core and every build
 tree. A request names a spacecraft and carries its generated inputs: app list,
 store sizes and table defaults from the scenario. The service computes the
-provenance stamp (`scripts/firmware.sh`), builds only when its store has no
+provenance stamp (`scripts/firmware.sh`) over those inputs, the cFS source and pin,
+and the compiler's target and version, builds only when its store has no
 build with that stamp, and answers with the stamp. Builds run one at a time.
 
 The store holds installed flight software only (`exe/`), never a tree that has

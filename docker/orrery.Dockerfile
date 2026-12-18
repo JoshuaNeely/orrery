@@ -10,7 +10,7 @@
 # that owner. Every stage starts from Wolfi; fsw and app are FROM scratch with only the Wolfi
 # packages they run: no package manager, and app has no shell (docs/architecture.md).
 
-ARG WOLFI=cgr.dev/chainguard/wolfi-base@sha256:349d1adbd25aa286f696c7b98fecf82e61949dffb6bc10f408958125ef678464
+ARG WOLFI=cgr.dev/chainguard/wolfi-base:latest@sha256:349d1adbd25aa286f696c7b98fecf82e61949dffb6bc10f408958125ef678464
 # The interpreter every stage uses; bsk publishes wheels for 3.12 to 3.14 only.
 ARG PYTHON=python-3.12
 
