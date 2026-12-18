@@ -1,360 +1,402 @@
 # orrery
 
-orrery is a build-your-own-satellite simulator. You describe spacecraft in a
-TOML scenario file; orrery flies them with NASA cFS flight software in closed
-loop against a Basilisk physics simulation, with OpenC3 COSMOS as the ground
-station and scryer rendering what the cameras see.
+orrery is a spacecraft operations training simulator. You describe one or more
+spacecraft in a TOML scenario; orrery flies them with NASA cFS flight software
+in closed loop against a Basilisk physics simulation, with OpenC3 COSMOS as the
+ground station and scryer rendering what the cameras see. An instructor drives
+the run, injecting faults, changing the link and controlling time, and the
+flight is graded and debriefed afterwards.
 
-Each spacecraft runs its own cFS core in a flight slot, with its own ground
-link. One Basilisk process (the *world*) simulates every spacecraft and steps
-only when every flight computer has acknowledged the tick (lockstep). Ports,
-COSMOS targets, command and telemetry definitions, startup tables and
-acceptance checks are all generated from the scenario and the registries, so
-the simulation, the flight software and the ground station agree on what was
-built.
+Two sibling projects do part of the work:
+
+- [bskforge](https://github.com/stephen-ritter/bskforge) turns a scenario's
+  physics sections into a Basilisk simulation. orrery pins a release tag.
+- [scryer](https://github.com/stephen-ritter/scryer) renders camera views.
+  orrery pins a commit in `scryer.lock`.
+
+Everything that has to agree across the stack is generated from the scenario
+and the registries: ports, firmware tables, COSMOS targets, command and
+telemetry definitions, limits, procedures and acceptance checks.
+
+```mermaid
+flowchart LR
+  TOML["scenario.toml"] --> PLAN["control: plan"]
+  REG["registry/*.toml"] --> PLAN
+  PLAN --> FW["firmware: cFS build<br/>per spacecraft"]
+  PLAN --> COSMOS["COSMOS plugin<br/>targets, limits, procedures"]
+  PLAN --> WORLD["world: Basilisk<br/>via bskforge"]
+  FW --> FLY(("fly"))
+  COSMOS --> FLY
+  WORLD --> FLY
+  FLY --> REC["flight record"]
+  REC --> GRADE["grade"]
+  REC --> DEBRIEF["debrief"]
+```
 
 ## Quick start
 
-Requirements: Linux or macOS with **Docker** and **[uv](https://docs.astral.sh/uv/)**.
-The build fetches and pins cFS, COSMOS, Basilisk and scryer itself.
-New to scenarios? Start with [docs/your_first_mission.md](docs/your_first_mission.md).
+You need Linux or macOS with **Docker** and **[uv](https://docs.astral.sh/uv/)**.
+The build fetches cFS, COSMOS, Basilisk and scryer at their pinned versions.
+If you are new to scenarios, start with
+[docs/your_first_mission.md](docs/your_first_mission.md).
 
 ```bash
 git clone https://github.com/stephen-ritter/orrery && cd orrery
+docker compose build        # once, and after flight-software or EDS changes
+docker compose up -d
+open http://localhost:8470  # the console: author, fly, instruct and debrief
 
-docker compose build                       # build the images (once, and after source or EDS changes)
-docker compose up -d                       # start the services
-open http://localhost:8470                 # the console: edit, fly and watch scenarios
-
-uv run python -m control run pair_ops      # or from a terminal: fly 2 spacecraft to the end
-uv run python -m control up pair_ops --until-stopped   # fly until `control down`
-uv run python -m control status            # services, flight slots, the active run
-uv run python -m control down              # stop; the world prints its trajectory digest
+uv run python -m control run lesson_wheel_failure_pyramid   # fly a lesson to the end
+uv run python -m control grade                              # grade of the last flight
 ```
 
 The images carry everything a run needs: Basilisk, bskforge at the tag
-`pyproject.toml` pins, the cFS core at `cfs_mission/cfs.lock`'s pin and the
-console. A fresh machine needs only the two commands above; no sibling checkout,
-editable install or `compose.dev.yml` is involved.
+`pyproject.toml` pins, the cFS core at `cfs_mission/cfs.lock`'s pin, and the
+console.
 
-Optional ground station:
+### Ground station (optional)
 
 ```bash
-scripts/cosmos_stack.sh    # fetch COSMOS at the cosmos.lock pin, start it, load the
-                           # orrery plugin; then open http://localhost:2900
+scripts/cosmos_stack.sh     # fetch COSMOS at cosmos.lock's pin, start it on :2900
 docker compose -f compose.yml -f compose.cosmos.yml up -d   # let runs install their targets
 ```
 
-COSMOS's CFDP route (file uplink and playback from COSMOS) needs OpenC3's
-`openc3-cosmos-cfdp` plugin gem, version 0.1.0. It is under OpenC3's Evaluation
-and Educational licence, so orrery neither commits it nor puts it in an image:
-get it from OpenC3 and put `openc3-cosmos-cfdp-0.1.0.gem` in `cosmos_plugin/`, or
-set `ORRERY_CFDP_GEM_DIR` to the directory that holds it; `compose.cosmos.yml`
-mounts that directory into `control`. A `control` run on the host reads the file
-named by `ORRERY_CFDP_GEM` instead. Without the gem runs fly with no CFDP from
-COSMOS, and lessons that grade a downlinked file fail.
+Each run installs a COSMOS plugin generated for its scenario, with `SAT_<vehicle>`
+and `TRUTH_<vehicle>` targets, limits and procedures.
 
-For development, `scripts/compose.sh` runs `docker compose` with every overlay a
-workstation needs: `compose.dev.yml`, and `compose.cosmos.yml` whenever COSMOS's
-network exists. Without `compose.cosmos.yml` control cannot reach COSMOS, so runs
-neither install their targets nor update the CFDP engines.
+COSMOS's CFDP route (file uplink and playback) needs OpenC3's
+`openc3-cosmos-cfdp` 0.1.0 gem. It is under OpenC3's Evaluation and Educational
+licence, so orrery neither commits it nor puts it in an image. Put
+`openc3-cosmos-cfdp-0.1.0.gem` in `cosmos_plugin/`, or set `ORRERY_CFDP_GEM_DIR`
+to its directory; `compose.cosmos.yml` mounts it into `control`. Without the gem,
+runs fly with no CFDP from COSMOS, and lessons that grade a downlinked file fail.
+
+### Development
+
+`scripts/compose.sh` runs `docker compose` with the workstation overlays:
+`compose.dev.yml`, which runs this checkout's Python and `../bskforge` without a
+rebuild, and `compose.cosmos.yml` whenever COSMOS's network exists.
 
 ```bash
-scripts/compose.sh up -d   # docker compose -f compose.yml -f compose.dev.yml -f compose.cosmos.yml up -d
-scripts/compose.sh build   # after flight-software or EDS changes
+scripts/compose.sh up -d
+scripts/compose.sh build      # after flight-software or EDS changes
+scripts/mission_build.sh      # compile the flight software with the firmware image's toolchain
 ```
 
-## How a launch works
+## Services
 
-`compose.yml` declares a fixed set of long-running services; nothing in it
-changes per scenario, and no service starts containers. Flying a scenario
-starts processes inside them ([docs/architecture.md](docs/architecture.md)):
+`compose.yml` declares a fixed set of long-running services. Nothing in it
+changes per scenario and no service starts containers; a run starts processes
+inside them ([architecture](docs/architecture.md)).
+
+```mermaid
+flowchart TB
+  subgraph users["Users"]
+    BROWSER["browser"]
+    CLI["python -m control"]
+    OPS["COSMOS operator"]
+  end
+  CONSOLE["console :8470<br/>web app, scenario editing"]
+  CONTROL["control :8400<br/>plans and runs flights"]
+  FIRMWARE["firmware<br/>builds cFS by stamp"]
+  WORLD["world<br/>Basilisk + truth gateways"]
+  LINK["link<br/>space link per spacecraft"]
+  RENDER["render<br/>scryer"]
+  subgraph fsw["flight computers"]
+    FSW0["fsw-0<br/>slots 0..11"]
+    FSW1["fsw-1<br/>slots 12..23"]
+  end
+  COSMOS["COSMOS :2900"]
+
+  BROWSER --> CONSOLE --> CONTROL
+  CLI --> CONTROL
+  CONTROL --> FIRMWARE
+  CONTROL --> WORLD
+  CONTROL --> LINK
+  CONTROL --> fsw
+  CONTROL -- "plugin install" --> COSMOS
+  OPS --> COSMOS
+  COSMOS <--> LINK <--> fsw
+  WORLD <--> fsw
+  WORLD <--> RENDER
+  WORLD -- "truth" --> COSMOS
+```
 
 | Service | Does |
 | --- | --- |
-| `control` | plans and runs each flight; the API the console and `python -m control` use |
-| `console` | the web app: scenario editing and validation; forwards runs to `control` |
-| `firmware` | builds each spacecraft's cFS firmware on request and keeps it by stamp |
-| `fsw-<i>` | a flight computer: runs one cFS core per flight slot it owns |
-| `world` | the Basilisk world and the truth gateways |
-| `link` | one ground link emulator per spacecraft: the space link between COSMOS and `gs_tcp` and `cf_tcp`, on the ground ports |
-| `render` | scryer, for scenarios with `[[camera]]` |
-
-A run goes: **plan** (each spacecraft's slot, ports, app list, startup table
-and the scenario's store header), **firmware** (the firmware service builds
-what its store does not already hold, stamped by a hash of the flight-software
-source plus those generated inputs), **boot** (renderer, link emulators, world,
-then each core on its own build, startup table and ports), **fly**, and **finish** (the world
-log, report and camera frames become a flight record in `control`'s volume).
+| `control` | Plans and runs each flight, applies instructor commands between ticks, keeps flight records, grades them; the API behind the console and `python -m control` |
+| `console` | The web app: scenario editing and validation, the run page with instructor controls, flight records and the debrief |
+| `firmware` | Builds each spacecraft's cFS firmware on request and keeps it by provenance stamp |
+| `fsw-<i>` | A flight computer: one cFS core per flight slot it owns |
+| `world` | The Basilisk world for every spacecraft, and the truth gateways |
+| `link` | One space link per spacecraft between COSMOS and its flight computer |
+| `render` | scryer, for scenarios with `[[camera]]`; Mesa's software rasterizer, or a host GPU with `compose.gpu.yml` |
 
 Spacecraft *n* in block order flies in slot *n*. `fsw-<i>` owns slots
-`i*K … i*K+K-1`, where `K` is its `ORRERY_FSW_SLOTS`; add flight computers or
-slots in `compose.yml` to fly larger scenarios. The render service uses Mesa's
-software rasterizer, so no GPU is required; `compose.gpu.yml` passes a host GPU.
-`compose.dev.yml` runs this checkout's Python code in the services without a
-rebuild.
+`i*K … i*K+K-1`, where `K` is its `ORRERY_FSW_SLOTS`. Add flight computers or
+slots in `compose.yml` to fly larger scenarios.
 
-`scripts/mission_build.sh` compiles the flight software in this checkout, using
-the firmware image's toolchain.
+## A run
 
-## Features
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> preparing
+  preparing --> building: plan, generate tables and plugin
+  building --> booting: firmware built or reused
+  booting --> flying: link, world, cores up
+  flying --> collecting: end time or stop
+  collecting --> finishing
+  finishing --> succeeded
+  finishing --> failed
+  flying --> stopped: control down
+```
 
-Every feature below is covered by `bash scripts/verify.sh`: offline tests, the
-build, a live smoke flight (`scripts/smoke.sh`: chief, pair_ops and a graded
-lesson, unpaced, about two minutes) and an end-to-end mission
-(`scripts/mission.sh`, about five minutes). GitHub Actions
-(`.github/workflows/offline.yml`) runs only the offline tier and the console's
-web checks; the live tiers need the Docker services, so run them on a
-workstation with `scripts/verify.sh --only smoke` or the full sequence.
+- **Plan.** Each spacecraft's slot, ports, app list, startup table and firmware
+  tables come from the scenario and the registries. `control plan <scenario>`
+  shows it and refuses a scenario with a problem, such as an `[[events]]`
+  uplink that names a command the mission EDS lacks.
+- **Firmware.** The firmware service builds what its store does not already
+  hold, stamped by a hash of the flight-software source and the generated
+  inputs.
+- **Boot and fly.** The world steps only when every flight computer has
+  acknowledged the tick, so the fleet advances together. The tick rate is the
+  scenario's `[simulation.dt] fsw`. cFE time follows the simulation clock, so
+  pausing or changing pace never upsets onboard scheduling.
+- **Finish.** The world log, onboard event logs, link log, sampled state,
+  instructor events and camera frames become a flight record, which is then
+  graded.
 
-- **Fleets from one file.** Each `[[spacecraft]]` block gets its own flight
-  slot, firmware, ports and COSMOS targets. A run until stopped ends at a tick
-  boundary and prints the digest.
-- **Closed-loop flight software.** Attitude control with a supervisor that
-  detects faults, rejects invalid commands and recovers. Burn requests are
-  validated before they reach the simulation. Stored command sequences (NASA's
-  unmodified `sc` app) run onboard on the simulation clock with whole-second
-  time tags; the ground builds the tables against the EDS dictionary, the
-  spacecraft rejects malformed ones, and entries already in the past are skipped.
-- **Tunable flight software.** FCS gains and supervisor limits are cFE tables
-  with per-spacecraft defaults from the scenario; operators load, validate,
-  activate and dump them from COSMOS (`docs/architecture.md`).
-- **Fuel-limited thrust.** Thrusters are allocated per tick; a declared tank
-  drains as they fire, and the simulation reduces or withholds thrust the
-  remaining fuel cannot cover. The spacecraft has no fuel sensor; fuel is
-  reported on the truth stream.
-- **Orbital transfers.** Hohmann transfers are flown from the ground as the same
-  burn commands an operator sends, and verified from the resulting orbit. The
-  flight software executes primitives; the ground composes maneuvers.
-- **Separate flight and truth telemetry.** Flight telemetry reports what the
-  spacecraft commanded; the truth stream reports what the simulation applied.
-- **Cameras.** scryer renders each camera's view; limb and horizon estimators
-  turn pixels into planet vectors, so the bus carries knowledge, not images.
-  Recorded images are downlinked byte-identical by name from the onboard
-  store's manifest, and transfers resume after link interruptions.
-- **Onboard knowledge versus truth.** Modelled GNSS and star tracker publish
-  estimates (`NavState`, `AttitudeState`); checks require them to differ from
-  truth at sensor scale and agree within the declared uncertainties.
-- **Equipment handshake.** Every tick the flight software compares the
-  scenario's declared equipment, its build-time registry and the data on the
-  bus, and reports differences. A registry mismatch halts the mission.
-- **Determinism.** Version pins fix inputs across sessions; frame-stamped
-  commands remove arrival-time effects. Paired runs within a session must give
-  identical trajectory digests (a hash of `(tick, |omega|)`, defined in
-  `sim/lockstep.py`): two identical runs match, a contact run matches its plain
-  counterpart, a scheduled run repeats itself, and camera traffic leaves the
-  digest unchanged. Each core boots the build whose provenance stamp the
-  firmware service computed for its inputs.
+The trajectory digest, a hash of `(tick, |omega|)` defined in
+`sim/lockstep.py`, makes runs comparable: two runs of one scenario give the same
+digest, whatever their pace or pauses.
 
-## Data paths and ports
+## Training
 
-**Truth never passes through cFS.** Simulation truth goes world → truth
-gateway (`sim/truth_gateway.py`) → COSMOS target `TRUTH_<vehicle>`. Spacecraft
-knowledge goes noisy sensors → `bsk_link` → cFS bus → flight software →
-`gs_tcp` → link emulator → COSMOS target `SAT_<vehicle>`. The telemetry socket is outbound only:
-inbound bytes are counted, refused and logged. See
-[docs/data_provenance.md](docs/data_provenance.md).
+### The instructor
 
-**Ground contact.** The space link lives on the ground. COSMOS connects to the
-`link` service, whose emulator for each spacecraft passes whole CCSDS frames to
-and from that spacecraft's `gs_tcp` only while the link is open, and drops them
-otherwise; nothing is queued. A spacecraft that references a `[[ground_station]]`
-is in contact while that station's horizon, and with a `[[spacecraft.link]]`
-Basilisk's `LinkBudget` margin, allow; the world sends that result every tick and
-the emulator applies it at the tick. A spacecraft with no station is always in
-contact. `python -m control contact <vehicle|all>
-<enforce|force-link|outage|uplink-loss|downlink-loss>` sets the instructor mode,
-applied by the world at the next tick; every run starts in `enforce`. The truth stream is
-never gated: it carries the access result (`CONTACT_STATE_TLM`) and the
-emulator's state (`LINK_STATE_TLM`) through every outage. The flight software
-sees only its transponder (`BSK_LINK_TRANSPONDER_STATE_TLM`: carrier lock, a
-noisy CNR estimate, receiver state), which loses lock under `outage` and
-`uplink-loss` and locks under `force-link`, from the tick after the emulator
-applies the mode.
-Every frame that passes is in flight for the one-way light time to the best
-station (`python -m control delay` overrides it), so a command lands on a later
-tick than it was sent and the lunar lesson `lesson_lunar_delay` waits seconds
-for each answer.
+Instructor commands apply at the run's next tick and are logged with their tick
+and source in the record's `events.jsonl`. The console's run page has the same
+controls.
 
-**Instructor faults and lessons.** `python -m control inject chief rw1 fail`
-stops a reaction wheel at the run's next tick; `clear chief rw1` restores it.
-Wheels, thrusters, the IMU, star tracker, sun sensors, magnetometer, GNSS
-receiver, battery and flight software apps take faults, named as the scenario
-names them (`python -m control components` lists them). A scenario's
-`[[events]]` schedule the same commands at a time or on a condition, so a
-lesson is a scenario file: `python -m control run lesson_wheel_failure`. Every
-command is logged with its tick and its source in the flight record's
-`events.jsonl`; `python -m control timeline` prints it.
-
-| Command (`python -m control …`) | Does, from the active run's next tick |
+| Command (`python -m control …`) | Does |
 | --- | --- |
-| `pause`, `resume` | hold the world before its next tick; resume at that tick |
-| `pace <rate\|unpaced>` | sim seconds per wall second; never changes the trajectory |
-| `inject <vehicle> <component> <fault> [value]` | apply a fault; `components` lists what takes which |
-| `clear <vehicle> <component> [fault]` | clear one fault, or every fault on the component |
-| `contact <vehicle\|all> <mode>` | link mode: `enforce`, `force-link`, `outage`, `uplink-loss`, `downlink-loss` |
-| `delay <vehicle> --fixed <s> \| --scale <k>` | override the one-way link delay; neither option restores the light time |
-| `resync <vehicle>` | the ground station resyncs the vehicle's command count |
-| `note <text>` | put an instructor note on the timeline |
-| `plan <scenario>`, `build <scenario>` | where each spacecraft flies and whether its firmware is built; build it |
-| `grade [flight]`, `recorded [flight]`, `timeline` | a flight's grade, its played-back recorder telemetry, its commands |
+| `pause`, `resume` | Hold the world before its next tick; resume at that tick |
+| `pace <rate\|unpaced>` | Simulated seconds per wall second; never changes the trajectory |
+| `inject <vehicle> <component> <fault> [value]` | Apply a fault; `components` lists what takes which |
+| `clear <vehicle> <component> [fault]` | Clear one fault, or every fault on the component |
+| `contact <vehicle\|all> <mode>` | Link mode: `enforce`, `force-link`, `outage`, `uplink-loss`, `downlink-loss` |
+| `delay <vehicle> --fixed <s> \| --scale <k>` | Override the one-way link delay; neither option restores the light time |
+| `resync <vehicle>` | The ground station resyncs the vehicle's command count |
+| `note <text>` | Put a note on the timeline |
+| `timeline` | The active run's commands and events |
 
-The console's run page has the time controls, faults, notes and link modes.
-Lessons in `sim/scenarios/`: `lesson_wheel_failure`,
-`lesson_wheel_failure_pyramid`, `lesson_detumble`, `momentum_unload`,
-`momentum_unload_drag`, `lesson_power`, `power_link_drill`, `lesson_payload_ops`,
-`module_telemetry`, `lesson_lunar_delay` and `fault_protection_overspeed`.
+Faults apply to wheels, thrusters, the IMU, star tracker, sun sensors,
+magnetometer, GNSS receiver, battery, PDU loads, the payload and flight software
+apps, named as the scenario names them.
 
-**Scenario sections orrery reads.** bskforge builds the physics from a
-scenario; orrery owns the sections a scenario lists in `external_sections`:
+### Lessons
 
-| Section | What it adds |
+A lesson is a scenario file: `[[events]]` schedules faults, link modes, delays,
+uplinks and pointing commands at a time or on a condition, and `[[objectives]]`
+says what the trainee must achieve. Lessons in `sim/scenarios/`:
+
+| Lesson | Trains |
 | --- | --- |
-| `[[events]]` | faults, link modes, delays, uplinks and pointing commands at a time or on a condition |
-| `[[objectives]]` | what the trainee must achieve; the flight is graded against them |
-| `[pdu.<vehicle>]` | power switches for the vehicle's loads ([architecture](docs/architecture.md#power-and-thermal)) |
-| `[recorder.<vehicle>]`, `[payload.<vehicle>]` | onboard recording and an imager ([architecture](docs/architecture.md#recorder-payload-and-downlink)) |
-| `[[telemetry.<vehicle>]]` | any Basilisk module's output as COSMOS telemetry ([adding a scenario](docs/adding_a_scenario.md#telemetry-from-a-module-added-by-class)) |
+| `lesson_wheel_failure`, `lesson_wheel_failure_pyramid` | Wheel failure, fault protection to safe mode, recovery |
+| `lesson_detumble` | Detumble after separation, then sun pointing |
+| `momentum_unload`, `momentum_unload_drag` | Wheel momentum build-up and unloading with torquers, with gravity gradient and drag |
+| `lesson_power`, `power_link_drill` | Power budget, load switching, command count recovery |
+| `lesson_payload_ops` | Imaging, onboard recording, store-and-forward downlink over CFDP |
+| `lesson_lunar_delay` | Commanding across the light-time delay at lunar distance |
+| `fault_protection_overspeed`, `module_telemetry` | LC fault protection; telemetry from any Basilisk module |
+
+### Grading and debrief
+
+```mermaid
+flowchart LR
+  RUN["flight record<br/>events, samples, onboard and link logs"] --> G["sim.grading"]
+  OBJ["[[objectives]]"] --> G
+  G --> REPORT["report.json<br/>grade"]
+  RUN --> D["sim.debrief"]
+  LIM["registry/limits.toml"] --> D
+  D --> TL["timeline + plots"]
+```
+
+- **Objectives.** A quantity kept within a bound (`limit`), held under a
+  threshold for long enough (`hold`), or back under it soon enough after a
+  named event (`recover`); time in a pointing mode; safe-mode entries; rejected
+  ground commands; files downlinked; any value from module telemetry. Each has
+  a weight or `required = true`.
+- **Grade.** Computed from the record alone and stored in `report.json`.
+  `control grade [flight]` prints it, and `control grade --regrade` gives the
+  same grade again. The grade is separate from the run status, which says only
+  how the run ended.
+- **Debrief.** One timeline per flight: instructor actions, FCS mode changes,
+  safe-mode entries, LC actionpoints, RTS starts, table loads, command rejects,
+  link changes, objectives where they were decided, and limit crossings. Plots
+  cover wheel speed, momentum with unload spans, battery, fuel and module
+  telemetry. In the console it opens beside the globe; selecting an entry moves
+  both to that moment.
+
+## Flight software
+
+Each spacecraft runs a cFS core built for it. Apps start only when the scenario
+needs them (`registry/apps.toml`).
+
+| App | Source | Does |
+| --- | --- | --- |
+| `tick_sch` | orrery | Periodic requests on the simulation tick (`registry/schedule.toml`) |
+| `bsk_link` | orrery | Sensor frames in from the world, effector commands out, the equipment check |
+| `fcs` | orrery | Attitude control, pointing modes, momentum management, safe mode |
+| `gs_tcp` | orrery | Ground commands and telemetry over TCP, with the ground command count check |
+| `cf_tcp` | orrery | CFDP transport over TCP |
+| `eps`, `thermal` | orrery | Power distribution, load shedding, heaters |
+| `cam`, `payload` | orrery | Camera and imaging payload |
+| `obc_hk` | orrery | Spacecraft housekeeping from the bus |
+| `sc` | NASA, patched | Stored commands: ATS and RTS |
+| `lc` | NASA | Limit checker: watchpoints and actionpoints that start RTSs |
+| `cf` | NASA | CFDP file transfer |
+| `ds`, `fm`, `hk` | NASA | Data storage, file manager, housekeeping packets |
+
+FCS gains, limits and momentum settings, the downlink filter and the shed
+table are cFE tables with per-spacecraft defaults from the scenario. Operators
+load, validate, activate and dump them from COSMOS. Only `gs_tcp` and `cf_tcp`
+touch the network.
+
+## Ground link
+
+The space link lives on the ground. COSMOS connects to the `link` service, and
+its emulator for each spacecraft passes whole CCSDS frames and CFDP PDUs to and
+from that spacecraft's `gs_tcp` and `cf_tcp`.
+
+```mermaid
+flowchart LR
+  subgraph UP["uplink"]
+    direction LR
+    C1["COSMOS"] --> G1{"link open?<br/>else dropped"} --> F1["in flight<br/>one-way light time"] --> S1["gs_tcp / cf_tcp"]
+  end
+  subgraph DOWN["downlink"]
+    direction LR
+    S2["gs_tcp / cf_tcp"] --> G2{"link open?<br/>else dropped"} --> T2["transmitter buffer<br/>rate by margin"] --> F2["in flight<br/>one-way light time"] --> C2["COSMOS"]
+  end
+  W["world, every tick:<br/>access, margin, light time"] -.-> G1
+  W -.-> G2
+```
+
+- **Contact.** A spacecraft that references a `[[ground_station]]` is in
+  contact while the station's horizon allows and, with a `[[spacecraft.link]]`,
+  while Basilisk's `LinkBudget` margin allows. A spacecraft with no station is
+  always in contact. The flight software sees only its transponder: carrier
+  lock, a noisy CNR estimate and receiver state.
+- **Rate.** The downlink rate steps with link margin. Frames wait in a
+  transmitter buffer, and telemetry that finds it full is dropped.
+- **Delay.** Every frame is in flight for the one-way light time to the station,
+  in simulated time, so pausing holds frames in flight. `control delay`
+  overrides it. CFDP timers grow with the scenario's longest round trip.
+- **Command count.** The link numbers every uplink frame with the vehicle's
+  ground command count, and `gs_tcp` rejects a frame out of sequence until the
+  ground resyncs.
+
+## Data paths
+
+Truth never passes through cFS. Simulation truth goes from the world through
+the truth gateway to COSMOS target `TRUTH_<vehicle>`, and is never gated by the
+link. What the spacecraft knows goes from noisy sensors through `bsk_link`,
+the software bus and `gs_tcp` to the link, then to `SAT_<vehicle>`
+([data provenance](docs/data_provenance.md)).
+
+```mermaid
+flowchart LR
+  WORLD["world: one Basilisk process,<br/>all spacecraft, one clock"]
+  VEH["spacecraft: cFS + bsk_link"]
+  REND["scryer"]
+  GW["truth gateway"]
+  LINK["link emulator"]
+  subgraph GS["COSMOS"]
+    SAT["SAT_&lt;vehicle&gt;<br/>what the spacecraft knows"]
+    TRT["TRUTH_&lt;vehicle&gt;<br/>simulation truth"]
+  end
+  WORLD -- "sensors :5580" --> VEH
+  VEH -- "effector commands :5581" --> WORLD
+  WORLD -- "scene :5556" --> REND -- "camera views" --> WORLD
+  WORLD -- "truth :5590" --> GW -- ":5150" --> TRT
+  VEH -- "telemetry :5400" --> LINK -- ":5050" --> SAT
+  SAT -. "commands :5051" .-> LINK -. ":5401" .-> VEH
+```
+
+Ports for the spacecraft in slot 0. Slot *N* adds `2N` to the ground ports and
+`20N` to the link ports (`sim/fleet.py`). The ground and truth ports are
+published on the host; the rest stay on the services' network.
+
+| Port | Protocol, direction | What |
+| --- | --- | --- |
+| `5050` | TCP, link → ground | Telemetry; inbound bytes discarded |
+| `5051` | TCP, ground → link | Commands |
+| `5060` | TCP, ground ↔ link | CFDP PDUs (slot *N*: `5300+N`) |
+| `5400` / `5401` | TCP, link ↔ cFS | `gs_tcp` downlink and uplink, reached only by the link |
+| `5500` | TCP, link ↔ cFS | `cf_tcp` (slot *N*: `5500+N`), reached only by the link |
+| `5580` | ZMQ PUB, world → cFS | Sensor frames, EDS-encoded, biased and noisy |
+| `5581` | ZMQ PULL, cFS → world | Effector commands: wheel torques, burns, torquers |
+| `5590` | ZMQ PUB, world → gateway | Truth state |
+| `5591` | ZMQ PUB, world | Echo of the applied torque, frame-matched |
+| `5592` | ZMQ PUB, link → gateway | Link state |
+| `5150` | TCP, gateway → ground | Truth, contact and link state; inbound refused |
+| `5556` | TCP, world ↔ scryer | Scene state and rendered camera views |
+| `8400` / `8470` | HTTP | control API / console |
+| `2900` | HTTP | COSMOS |
+
+## Scenarios
+
+bskforge builds the physics from a scenario. orrery owns the sections the
+scenario lists in `external_sections`:
+
+| Section | Adds |
+| --- | --- |
+| `[[events]]` | Faults, link modes, delays, uplinks and pointing commands at a time or on a condition |
+| `[[objectives]]` | What the trainee must achieve; the flight is graded against them |
+| `[pdu.<vehicle>]` | Power switches for the vehicle's loads ([architecture](docs/architecture.md#power-and-thermal)) |
+| `[recorder.<vehicle>]`, `[payload.<vehicle>]` | Onboard recording and an imager ([architecture](docs/architecture.md#recorder-payload-and-downlink)) |
+| `[[telemetry.<vehicle>]]` | Any Basilisk module's output as COSMOS telemetry ([adding a scenario](docs/adding_a_scenario.md#telemetry-from-a-module-added-by-class)) |
 | `[fault_protection.<vehicle>]` | LC fault-protection rules ([architecture](docs/architecture.md#fault-protection)) |
 
 Pointing modes are bskforge's `[[spacecraft.fsw.modes]]`
 ([architecture](docs/architecture.md#pointing-modes-and-authority)).
 
-**Objectives and grading.** A scenario's `[[objectives]]` say what the trainee
-must achieve: a quantity kept within a bound (`limit`), held under a threshold
-for long enough (`hold`), or back under it soon enough after a named
-`[[events]]` entry (`recover`), safe-mode entries, rejected ground commands and
-files downlinked. Each has an id, a description, a spacecraft, and a weight or
-`required = true`. After the run, control grades the flight record against
-them and stores the grade in `report.json`; `python -m control grade [flight]`
-prints it, `GET /api/flights/<name>/grade` returns it, and the console shows it
-on the run and flight pages. The grade is separate from the run status, which
-says only how the run ended. Grading reads only the record, so
-`python -m control grade --regrade` or `python -m sim.grading <record dir>`
-gives the same grade again.
+The scenario lists each spacecraft's hardware, and `registry/parts.toml`
+defines what each part means in flight software and on the ground: link topic,
+EDS container, MsgId, events and acceptance check. Adding a registered part is
+a scenario edit; adding a new part type is covered in
+[docs/adding_a_sensor.md](docs/adding_a_sensor.md).
 
-**Debrief.** One timeline per flight, built from the record alone: commands,
-faults, link modes, pauses and notes from `events.jsonl`; FCS mode changes,
-safe-mode entries, LC actionpoints, RTS starts, slews, table loads and command
-rejects from the onboard event log; the link opening and closing; each
-objective where it was decided; and limit crossings of the sampled wheel
-speed, battery and fuel against `registry/limits.toml`.
-`GET /api/flights/<name>/timeline` returns it with the plotted series, and
-`python -m sim.debrief <record dir>` prints it. In the console, the Debrief
-button on a flight record opens it beside the Visualize globe: filter it by
-spacecraft, category and severity, select an entry or click a plot to move the
-globe and plots to that moment, and play back to follow the current entry.
+## Checks
 
-**Downlink traffic.** `[[downlinks]]` queues data on a station link and drains
-it only while the station is in view. `BSK_LINK/DownlinkState` reports the
-request, delivered rate, queued bits and cumulative counters. The flight
-software sees neither the queue nor the access result.
-`sim/scenarios/downlink_probe.toml` tests this offline.
-
-Ports for the spacecraft in slot 0; slot *N* adds `2N` to the ground ports and
-`20N` to the link ports (`sim/fleet.py`). The ground ports (on the
-`link` service) and truth ports are published on the host; the rest stay on the
-services' network.
-
-| Port | Side | What |
+| Command | Covers | Time |
 | --- | --- | --- |
-| `5050` | TCP (cFS → ground) | telemetry from the link emulator; inbound bytes discarded; frames dropped while the downlink is closed |
-| `5051` | TCP (ground → cFS) | commands to the link emulator; frames dropped while the uplink is closed |
-| `5060` | TCP (ground ↔ cFS) | CFDP PDUs to and from the link emulator (slot *N*: `5300+N`); dropped in a closed direction |
-| `5400` / `5401` | TCP (link ↔ cFS) | `gs_tcp` downlink and uplink on the flight computer, reached only by the link emulator |
-| `5500` | TCP (link ↔ cFS) | `cf_tcp` on the flight computer (slot *N*: `5500+N`), reached only by the link emulator |
-| `5592` | ZMQ PUB (link → ground) | link emulator state → truth gateway → `LINK_STATE_TLM` |
-| `5580` | ZMQ PUB (sim → cFS) | sensor frames (EDS-encoded, biased and noisy) |
-| `5581` | ZMQ PULL (cFS → sim) | effector commands into the simulation (`bsk_link`): wheel torques, burns |
-| `5590` | ZMQ PUB (sim → ground) | truth state → truth gateway → `TRUTH_<vehicle>` |
-| `5591` | ZMQ PUB (sim) | echo of the applied torque, frame-matched |
-| `5150` | TCP (ground) | truth gateway server: telemetry only, inbound refused; carries state, contact state and link state; never gated |
-| `5556` | TCP (sim ↔ renderer) | vizInterface scene socket: scryer binds, the world connects and receives rendered camera views |
-| `2900` | HTTP | COSMOS web UI and JSON-RPC API |
+| `scripts/verify.sh --tier offline` | Tests, lint, format, types | about 10 s |
+| `scripts/verify.sh --tier build` | cFS pin, EDS database, firmware builds | minutes |
+| `scripts/smoke.sh` | Live: chief, pair_ops and a graded lesson, unpaced | about 2 min |
+| `scripts/mission.sh` | Live: one spacecraft through every feature on `camera_downlink.toml`, report in `state/mission/bundle.json` | about 5 min |
+| `scripts/verify.sh` | All of the above | |
 
-```mermaid
-flowchart LR
-  WORLD["world: one Basilisk process,<br/>all spacecraft, one clock"]
-  VEH["spacecraft: cFS flight software<br/>+ bsk_link"]
-  REND["scryer renderer"]
-  GW["truth gateway"]
-  LINK["link emulator"]
-  subgraph GS["COSMOS ground station"]
-    SAT["SAT_&lt;vehicle&gt;<br/>what the spacecraft knows"]
-    TRT["TRUTH_&lt;vehicle&gt;<br/>simulation truth"]
-  end
-  WORLD -- "sensors :5580, biased + noisy" --> VEH
-  WORLD -- "scene state :5556" --> REND
-  WORLD -- "truth :5590" --> GW -- ":5150, COSMOS connects" --> TRT
-  VEH -- "telemetry :5400" --> LINK -- ":5050, in contact" --> SAT
-  SAT -. "commands :5051" .-> LINK -. ":5401, in contact" .-> VEH
-  WORLD -- "access, every tick" --> LINK
-  VEH -- "effector commands :5581" --> WORLD
-  REND -- "rendered camera views" --> WORLD
-```
-
-The world waits for an ack from every spacecraft each tick, so the whole fleet
-advances together. The tick rate is the scenario's `[simulation.dt] fsw`, which
-also sets Basilisk's flight-software task rate.
-
-## The mission check
-
-`bash scripts/mission.sh` flies one spacecraft on
-`sim/scenarios/camera_downlink.toml` through every feature in one run, checks
-each from what the spacecraft and ground actually reported, and writes one
-report (`state/mission/bundle.json`). It takes about 4.5 minutes.
-
-| Feature | Evidence |
-| --- | --- |
-| `boot identity` | boot markers, sensor frames on the link, camera housekeeping |
-| `attitude control` | no torque before enable, torque after; an `FCS.Gains` table loaded from the ground changes the torque from the frame FCS names |
-| `table management` | a bad `FCS.Limits` image refused naming its field, a dump that reads back the active gains, a lower `WheelLimit` that trips the loop |
-| `command check` | accepted commands, both rejection modes, a resync, then an obeyed command |
-| `commanded imaging` | trigger pulses and recorded frames; both counters moved |
-| `store inventory` | the manifest's file count matches the spacecraft's counters |
-| `file downlink` | one frame downlinked: size, `txn_stat=0`, and a hash taken onboard before the request |
-| `scheduled actions` | an ATS uploaded, loaded, validated, activated and run, activating a gain table at its scheduled time |
-| `comms recovery` | link cut and restored; the next request succeeds without a restart |
-| `scope` | declared equipment versus what the console names and the link carries |
-| `reboot recovery` | a new boot stamp, counted commands, camera answering again |
-
-Order matters: attitude runs before the command check because the command
-check's `FCS_ENABLE` is what produces torque. The world runs unpaced because
-every criterion is in simulation time. The check always stops any active run
-first.
-
-## Run state
-
-`control` keeps runs and flight records in its volume; `python -m control
-flights` lists them and the console shows them. Every run starts each core on a
-fresh copy of its firmware, so a spacecraft boots with an empty onboard store.
-Locally, `state/` (gitignored) holds check logs and the mission report.
-
-## Parts registry
-
-The scenario lists each spacecraft's hardware; `registry/parts.toml` defines
-what each part means in flight software and on the ground: link topic, EDS
-container, MsgId, events and acceptance check. Adding a registered part is a
-scenario edit; headers, frame tables, COSMOS definitions and checks are
-generated, and the flight software needs no C changes.
-[docs/adding_a_sensor.md](docs/adding_a_sensor.md) covers adding a new part
-type.
+GitHub Actions (`.github/workflows/offline.yml`) runs the offline tier and the
+console's web checks. The live tiers need the Docker services.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `sim/` | Basilisk simulation and lockstep loop: `forge_scenario/` builds the world from `scenarios/*.toml`, `lockstep.py` is the tick barrier, `truth_gateway.py` serves truth and `link_emulator.py` the space link per spacecraft |
-| `sim/scenarios/` | example scenarios: `pair_ops.toml` (two spacecraft), `chief.toml` (one), `burn.toml`, `fuel.toml`, `hohmann.toml` (thrust and fuel), and more |
-| `cfs_mission/` | cFS mission: orrery apps (`fcs`, `bsk_link`, `gs_tcp`, `tick_sch`, …), mission defs, and config for upstream apps (`sc`, `cf`, `lc`); the cFS core is fetched to `cfs.lock`'s pin |
-| `registry/` | `parts.toml` (parts: byte layout, identity, required app, acceptance check) and `apps.toml` (apps cFE can start) |
-| `codegen/` | generators for COSMOS definitions, the ICD workbook, C tables, startup tables, app lists and store headers |
-| `edslink/` | the mission EDS compiled to an EdsLib runtime database and Python binding |
-| `cosmos_plugin/` | the COSMOS plugin: `SAT_<vehicle>` and `TRUTH_<vehicle>` targets, screens, interfaces |
-| `control/` | the control service and its terminal client (`python -m control`) |
-| `services/` | the agents inside the firmware, flight-computer, world, link and render services |
-| `console/` | the web console (FastAPI backend, Vue app in `console/web`) |
-| `scripts/` | `cosmos_stack.sh`, `compose.sh` (docker compose with the workstation overlays), `smoke.sh` (live smoke flight), `mission.sh` (end-to-end check), `verify.sh` (all checks) |
-| `docs/` | [architecture](docs/architecture.md), [your first mission](docs/your_first_mission.md), [adding a scenario](docs/adding_a_scenario.md), [adding a sensor](docs/adding_a_sensor.md), [adding a spacecraft](docs/adding_a_spacecraft.md), [what the scenario decides](docs/what_the_scenario_rules.md), [data provenance](docs/data_provenance.md), and `ICD.xlsx` (generated interface control document) |
-| `tests/` | offline tests: units, wire formats, codegen idempotence, trajectory baselines |
-| `docker/` | image recipes, built by `docker compose build` |
+| `sim/` | The world and lockstep loop, scenario building (`forge_scenario/`), truth gateway, link emulator, faults, events, grading and debrief |
+| `sim/scenarios/` | Example scenarios and lessons |
+| `cfs_mission/` | orrery's cFS apps, mission definitions and config for NASA apps; the cFS core is fetched to `cfs.lock`'s pin |
+| `registry/` | Parts, apps, limits, fault protection, schedule and housekeeping summary |
+| `codegen/` | Generators for COSMOS definitions and plugins, the ICD workbook, cFE tables, limits, procedures and startup tables |
+| `edslink/` | The mission EDS compiled to an EdsLib database and Python binding |
+| `cosmos_plugin/` | The reference COSMOS plugin; runs install one generated for their scenario |
+| `control/` | The control service and its terminal client |
+| `console/` | The web console: FastAPI backend, Vue app in `console/web` |
+| `services/` | Agents inside the firmware, flight-computer, world, link and render services |
+| `scripts/` | Stack, build and check scripts |
+| `docs/` | [Architecture](docs/architecture.md), [your first mission](docs/your_first_mission.md), [adding a scenario](docs/adding_a_scenario.md), [adding a sensor](docs/adding_a_sensor.md), [adding a spacecraft](docs/adding_a_spacecraft.md), [what the scenario decides](docs/what_the_scenario_rules.md), [data provenance](docs/data_provenance.md), and the generated `ICD.xlsx` |
+| `tests/` | Offline tests |
+| `docker/` | Image recipes |
