@@ -201,6 +201,30 @@ def world() -> Iterator[fz.ForgeScenario]:
     scenario.close()
 
 
+def test_a_payload_vehicle_takes_its_storage_from_bskforge(world: fz.ForgeScenario) -> None:
+    """The payload's instrument and partitions are the vehicle's bskforge data section."""
+    data = world.body.bundle.data
+    assert list(data.devices) == ["payload"], list(data.devices)
+    section = world.config.spacecraft[0].data
+    assert section is not None, "expected the world to add the data section"
+    partitions = section.partitions
+    assert partitions == ["alpha", "bravo", "charlie"], partitions
+
+
+def test_a_payload_and_a_data_section_on_one_vehicle_are_refused(tmp_path: Path) -> None:
+    """[payload.<vehicle>] builds the storage, so [spacecraft.data] beside it is refused."""
+    text = LESSON.read_text(encoding="utf-8")
+    marker = "[[spacecraft]]\n"
+    assert text.count(marker) == 1, "expected one vehicle in the lesson"
+    head, tail = text.split(marker)
+    first_table = tail.index("\n[")
+    data = "\n[spacecraft.data]\ncapacity_bits = 1000.0\n"
+    scenario = tmp_path / "both.toml"
+    scenario.write_text(head + marker + tail[:first_table] + data + tail[first_table:])
+    with pytest.raises(fz.ForgeError, match=r"drop its \[spacecraft\.data\]"):
+        fz.ForgeScenario(scenario, lockstep=False)
+
+
 def _payload_command(world: fz.ForgeScenario, action: int, target: int, bits: float = 0.0) -> None:
     world.body.apply_payload_command(
         PayloadCommand(world.sim_time_s, world.frame, action, target, bits)

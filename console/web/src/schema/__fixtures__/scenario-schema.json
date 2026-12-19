@@ -1,5 +1,58 @@
 {
   "$defs": {
+    "AlbedoConfig": {
+      "additionalProperties": false,
+      "description": "Planet albedo seen by the coarse sun sensors: ``[environment.albedo]``.\n\nOne ``albedo`` module per vehicle adds the central body's reflected light\nto each ``coarseSunSensor`` through its ``albedoInMsg``.\n\nAttributes:\n    type: ``\"average\"`` (one albedo over the planet) or ``\"map\"`` (a\n        support-data albedo map).\n    average: Albedo for ``\"average\"``; unset keeps Basilisk's planet value.\n    map: Support-data map for ``\"map\"``. Albedo adds up the map cells\n        whose centres the sensor sees, so from low orbit a 5x5 or 10x10\n        map can read zero; use a 1x1 map there.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "default": "average",
+          "enum": [
+            "average",
+            "map"
+          ],
+          "title": "Type",
+          "type": "string",
+          "x-doc": "``\"average\"`` (one albedo over the planet) or ``\"map\"`` (a support-data albedo map)."
+        },
+        "average": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Average",
+          "x-doc": "Albedo for ``\"average\"``; unset keeps Basilisk's planet value."
+        },
+        "map": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Map",
+          "x-doc": "Support-data map for ``\"map\"``. Albedo adds up the map cells whose centres the sensor sees, so from low orbit a 5x5 or 10x10 map can read zero; use a 1x1 map there."
+        }
+      },
+      "title": "AlbedoConfig",
+      "type": "object",
+      "x-summary": "Planet albedo seen by the coarse sun sensors: ``[environment.albedo]``."
+    },
     "AntennaConfig": {
       "additionalProperties": false,
       "description": "One RF antenna end of a link (``simpleAntenna.SimpleAntenna``).\n\nThe half-power beamwidth is derived from directivity\n(``HPBW = sqrt(16 ln 2 / (D k))``); ``simpleAntenna`` requires D > 9 dB.\n\nAttributes:\n    radial_efficiency: Radiation efficiency eta_r [-].\n    position_B: Antenna phase-centre position in the body frame [m].\n    orientation_B: MRP of the antenna frame A relative to the body frame.\n    ambient_temperature_K: Environment temperature; the module's own\n        thermal model is used when unset.",
@@ -144,7 +197,7 @@
     },
     "AtmosphereConfig": {
       "additionalProperties": false,
-      "description": "Planetary atmosphere: ``[environment.atmosphere]``.\n\nAttributes:\n    type: ``\"exponential\"`` (preset profile) or ``\"msis\"``\n        (NRLMSISE-00 with static space-weather inputs).\n    ap: Geomagnetic Ap index used by MSIS, for the daily and every\n        3-hourly input.\n    f107: F10.7 cm solar radio flux used by MSIS, for the 81-day mean and\n        the previous day. MSIS also reads ``[world].epoch`` when set.",
+      "description": "Planetary atmosphere: ``[environment.atmosphere]``.\n\nAttributes:\n    type: ``\"exponential\"`` (preset profile), ``\"msis\"`` (NRLMSISE-00) or\n        ``\"tabular\"`` (density and temperature interpolated by altitude).\n    ap: Geomagnetic Ap index used by MSIS, for the daily and every\n        3-hourly input.\n    f107: F10.7 cm solar radio flux used by MSIS, for the 81-day mean and\n        the previous day. MSIS also reads ``[world].epoch`` when set.\n    space_weather_file: CelesTrak space-weather CSV (``SW-All.csv``\n        columns) MSIS reads by date from ``[world].epoch``, in place of\n        ``ap`` and ``f107``; a relative path is from the scenario file.\n    table: Basilisk support-data table for ``\"tabular\"``.\n    altitude_m: Altitudes of an inline ``\"tabular\"`` profile [m], rising.\n    density: Density at each altitude [kg/m^3].\n    temperature_K: Temperature at each altitude [K].\n    wind: ``\"corotating\"`` gives drag the air velocity of an atmosphere\n        turning with the central body; ``\"none\"`` leaves the air still.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -156,11 +209,12 @@
           "default": "exponential",
           "enum": [
             "exponential",
-            "msis"
+            "msis",
+            "tabular"
           ],
           "title": "Type",
           "type": "string",
-          "x-doc": "``\"exponential\"`` (preset profile) or ``\"msis\"`` (NRLMSISE-00 with static space-weather inputs)."
+          "x-doc": "``\"exponential\"`` (preset profile), ``\"msis\"`` (NRLMSISE-00) or ``\"tabular\"`` (density and temperature interpolated by altitude)."
         },
         "ap": {
           "default": 4.0,
@@ -177,6 +231,90 @@
           "title": "F107",
           "type": "number",
           "x-doc": "F10.7 cm solar radio flux used by MSIS, for the 81-day mean and the previous day. MSIS also reads ``[world].epoch`` when set."
+        },
+        "space_weather_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Space Weather File",
+          "x-doc": "CelesTrak space-weather CSV (``SW-All.csv`` columns) MSIS reads by date from ``[world].epoch``, in place of ``ap`` and ``f107``; a relative path is from the scenario file."
+        },
+        "table": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Table",
+          "x-doc": "Basilisk support-data table for ``\"tabular\"``."
+        },
+        "altitude_m": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Altitude M",
+          "x-doc": "Altitudes of an inline ``\"tabular\"`` profile [m], rising."
+        },
+        "density": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Density",
+          "x-doc": "Density at each altitude [kg/m^3]."
+        },
+        "temperature_K": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Temperature K",
+          "x-doc": "Temperature at each altitude [K]."
+        },
+        "wind": {
+          "default": "none",
+          "enum": [
+            "none",
+            "corotating"
+          ],
+          "title": "Wind",
+          "type": "string",
+          "x-doc": "``\"corotating\"`` gives drag the air velocity of an atmosphere turning with the central body; ``\"none\"`` leaves the air still."
         }
       },
       "title": "AtmosphereConfig",
@@ -269,6 +407,94 @@
       "title": "BatteryConfig",
       "type": "object",
       "x-summary": "The storage side: ``[spacecraft.power.battery]``."
+    },
+    "BodyOrbit": {
+      "additionalProperties": false,
+      "description": "Heliocentric classical elements of a body: ``[world.gravities.orbit]``.\n\nAttributes:\n    a: Semi-major axis [m].\n    e: Eccentricity.\n    i_deg: Inclination [deg].\n    raan_deg: Right ascension of the ascending node [deg].\n    argp_deg: Argument of periapsis [deg].\n    f_deg: True anomaly at the start of the run [deg].",
+      "properties": {
+        "a": {
+          "description": "Semi-major axis [m]",
+          "exclusiveMinimum": 0,
+          "title": "A",
+          "type": "number",
+          "x-doc": "Semi-major axis [m]."
+        },
+        "e": {
+          "default": 0.0,
+          "description": "Eccentricity [-]",
+          "exclusiveMaximum": 1,
+          "minimum": 0,
+          "title": "E",
+          "type": "number",
+          "x-doc": "Eccentricity."
+        },
+        "i_deg": {
+          "default": 0.0,
+          "title": "I Deg",
+          "type": "number",
+          "x-doc": "Inclination [deg]."
+        },
+        "raan_deg": {
+          "default": 0.0,
+          "title": "Raan Deg",
+          "type": "number",
+          "x-doc": "Right ascension of the ascending node [deg]."
+        },
+        "argp_deg": {
+          "default": 0.0,
+          "title": "Argp Deg",
+          "type": "number",
+          "x-doc": "Argument of periapsis [deg]."
+        },
+        "f_deg": {
+          "default": 0.0,
+          "title": "F Deg",
+          "type": "number",
+          "x-doc": "True anomaly at the start of the run [deg]."
+        }
+      },
+      "required": [
+        "a"
+      ],
+      "title": "BodyOrbit",
+      "type": "object",
+      "x-summary": "Heliocentric classical elements of a body: ``[world.gravities.orbit]``."
+    },
+    "BodyRotation": {
+      "additionalProperties": false,
+      "description": "Spin of a body: ``[world.gravities.rotation]``.\n\nAttributes:\n    ra_deg: Right ascension of the north pole [deg].\n    dec_deg: Declination of the north pole [deg].\n    lst0_deg: Rotation angle about the pole at the start of the run [deg].\n    period_s: Rotation period [s]; negative spins retrograde.",
+      "properties": {
+        "ra_deg": {
+          "default": 0.0,
+          "title": "Ra Deg",
+          "type": "number",
+          "x-doc": "Right ascension of the north pole [deg]."
+        },
+        "dec_deg": {
+          "default": 90.0,
+          "title": "Dec Deg",
+          "type": "number",
+          "x-doc": "Declination of the north pole [deg]."
+        },
+        "lst0_deg": {
+          "default": 0.0,
+          "title": "Lst0 Deg",
+          "type": "number",
+          "x-doc": "Rotation angle about the pole at the start of the run [deg]."
+        },
+        "period_s": {
+          "description": "Rotation period [s]",
+          "title": "Period S",
+          "type": "number",
+          "x-doc": "Rotation period [s]; negative spins retrograde."
+        }
+      },
+      "required": [
+        "period_s"
+      ],
+      "title": "BodyRotation",
+      "type": "object",
+      "x-summary": "Spin of a body: ``[world.gravities.rotation]``."
     },
     "CameraConfig": {
       "additionalProperties": false,
@@ -600,6 +826,96 @@
       "title": "CelestialTwoBodyPointGuidance",
       "type": "object",
       "x-summary": "Two-body constrained pointing: ``type = \"celestialTwoBodyPoint\"``."
+    },
+    "ChargeSphere": {
+      "additionalProperties": false,
+      "description": "One sphere of a vehicle's multi-sphere charge model.\n\nAttributes:\n    radius: Sphere radius [m].\n    position_B: Sphere centre in the body frame [m].",
+      "properties": {
+        "radius": {
+          "description": "Sphere radius [m]",
+          "exclusiveMinimum": 0,
+          "title": "Radius",
+          "type": "number",
+          "x-doc": "Sphere radius [m]."
+        },
+        "position_B": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Position B",
+          "type": "array",
+          "x-doc": "Sphere centre in the body frame [m]."
+        }
+      },
+      "required": [
+        "radius"
+      ],
+      "title": "ChargeSphere",
+      "type": "object",
+      "x-summary": "One sphere of a vehicle's multi-sphere charge model."
+    },
+    "ChargingConfig": {
+      "additionalProperties": false,
+      "description": "Electric charge of a vehicle: ``[spacecraft.charging]``.\n\n``msmForceTorque`` places the vehicle's charge on its spheres and applies the\nelectrostatic force and torque between every charged vehicle, of which a\nscenario has two or more. Streams:\n``<vehicle>.potential``, ``<vehicle>.electrostatic_force`` and\n``<vehicle>.electrostatic_torque``.\n\nAttributes:\n    spheres: Multi-sphere model of the vehicle.\n    voltage: Fixed potential [V].\n    potential: ``\"fixed\"`` holds ``voltage``; ``\"equilibrium\"`` solves the\n        potential against ``[plasma]``.\n    sunlit_area: Sunlit area emitting photoelectrons [m^2]; unset keeps\n        Basilisk's default.",
+      "properties": {
+        "spheres": {
+          "items": {
+            "$ref": "#/$defs/ChargeSphere"
+          },
+          "minItems": 1,
+          "title": "Spheres",
+          "type": "array",
+          "x-doc": "Multi-sphere model of the vehicle."
+        },
+        "potential": {
+          "default": "fixed",
+          "enum": [
+            "fixed",
+            "equilibrium"
+          ],
+          "title": "Potential",
+          "type": "string",
+          "x-doc": "``\"fixed\"`` holds ``voltage``; ``\"equilibrium\"`` solves the potential against ``[plasma]``."
+        },
+        "voltage": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voltage",
+          "x-doc": "Fixed potential [V]."
+        },
+        "sunlit_area": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sunlit Area",
+          "x-doc": "Sunlit area emitting photoelectrons [m^2]; unset keeps Basilisk's default."
+        }
+      },
+      "required": [
+        "spheres"
+      ],
+      "title": "ChargingConfig",
+      "type": "object",
+      "x-summary": "Electric charge of a vehicle: ``[spacecraft.charging]``."
     },
     "ClassicalElements": {
       "additionalProperties": false,
@@ -1322,6 +1638,118 @@
       "type": "object",
       "x-summary": "CSS weighted-least-squares sunline estimator: ``type = \"cssWlsEst\"``."
     },
+    "DataSection": {
+      "additionalProperties": false,
+      "description": "Onboard data: ``[spacecraft.data]``.\n\nOne storage unit takes every instrument's data and feeds every transmitter;\n``partitions`` makes it a ``partitionedStorageUnit``, else a\n``simpleStorageUnit``. Streams: ``<vehicle>.storage``, and\n``<vehicle>.<device>`` for each instrument and transmitter.\n\nAttributes:\n    capacity_bits: Storage capacity [bit].\n    initial_bits: Data held at the start [bit].\n    initial_name: Partition that holds ``initial_bits``, with partitions.\n    partitions: Fixed partitions, in order.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "capacity_bits": {
+          "description": "storage capacity [bit]",
+          "exclusiveMinimum": 0,
+          "title": "Capacity Bits",
+          "type": "number",
+          "x-doc": "Storage capacity [bit]."
+        },
+        "initial_bits": {
+          "default": 0.0,
+          "description": "data held at t=0 [bit]",
+          "minimum": 0,
+          "title": "Initial Bits",
+          "type": "number",
+          "x-doc": "Data held at the start [bit]."
+        },
+        "initial_name": {
+          "default": "stored",
+          "title": "Initial Name",
+          "type": "string",
+          "x-doc": "Partition that holds ``initial_bits``, with partitions."
+        },
+        "partitions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Partitions",
+          "type": "array",
+          "x-doc": "Fixed partitions, in order."
+        },
+        "instrument": {
+          "items": {
+            "$ref": "#/$defs/InstrumentConfig"
+          },
+          "title": "Instrument",
+          "type": "array"
+        },
+        "transmitter": {
+          "items": {
+            "$ref": "#/$defs/TransmitterConfig"
+          },
+          "title": "Transmitter",
+          "type": "array"
+        }
+      },
+      "required": [
+        "capacity_bits"
+      ],
+      "title": "DataSection",
+      "type": "object",
+      "x-summary": "Onboard data: ``[spacecraft.data]``."
+    },
+    "DensityNoise": {
+      "additionalProperties": false,
+      "description": "A random correction to the drag density, in stationary form.\n\n``meanReverting`` adds an Ornstein-Uhlenbeck term to the relative\ncorrection; ``igbm`` scales the density by a factor that stays positive\nand reverts to ``mean``.\n\nAttributes:\n    std: Stationary standard deviation of the relative correction.\n    time_constant: Correlation time [s].\n    mean: Mean of the ``igbm`` density factor.",
+      "properties": {
+        "type": {
+          "default": "meanReverting",
+          "enum": [
+            "meanReverting",
+            "igbm"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "std": {
+          "description": "Stationary standard deviation [-]",
+          "exclusiveMinimum": 0,
+          "title": "Std",
+          "type": "number",
+          "x-doc": "Stationary standard deviation of the relative correction."
+        },
+        "time_constant": {
+          "description": "Correlation time [s]",
+          "exclusiveMinimum": 0,
+          "title": "Time Constant",
+          "type": "number",
+          "x-doc": "Correlation time [s]."
+        },
+        "mean": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "igbm factor mean [-]",
+          "title": "Mean",
+          "x-doc": "Mean of the ``igbm`` density factor."
+        }
+      },
+      "required": [
+        "std",
+        "time_constant"
+      ],
+      "title": "DensityNoise",
+      "type": "object",
+      "x-summary": "A random correction to the drag density, in stationary form."
+    },
     "DeviceLoadConfig": {
       "additionalProperties": false,
       "description": "One named constant load: ``[[spacecraft.power.loads.devices]]``.\n\nBuilt as a ``SimplePowerSink`` tagged ``<vehicle>_dev_<name>``; its\n``powerStatus`` switches it, and it starts on.\n\nAttributes:\n    name: Device name, unique within the vehicle.\n    power_w: Draw while on [W].",
@@ -1618,7 +2046,7 @@
     },
     "DragDisturbance": {
       "additionalProperties": false,
-      "description": "Atmospheric drag: ``type = \"drag\"``.\n\nRequires an ``[environment.atmosphere]`` model to source density.\n\nAttributes:\n    model: ``\"cannonball\"`` (single area/Cd) or ``\"faceted\"``.\n    area: Cannonball projected area.\n    drag_coeff: Drag coefficient ``dragCoeff``.\n    facets: Facet list when ``model = \"faceted\"``.",
+      "description": "Atmospheric drag: ``type = \"drag\"``.\n\nRequires an ``[environment.atmosphere]`` model to source density.\n\nAttributes:\n    model: ``\"cannonball\"`` (single area/Cd) or ``\"faceted\"``.\n    area: Cannonball projected area.\n    drag_coeff: Drag coefficient ``dragCoeff``.\n    facets: Facet list when ``model = \"faceted\"``.\n    density_noise: Random density correction, cannonball drag only.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -1665,6 +2093,18 @@
           "title": "Facets",
           "type": "array",
           "x-doc": "Facet list when ``model = \"faceted\"``."
+        },
+        "density_noise": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DensityNoise"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Random density correction, cannonball drag only."
         }
       },
       "title": "DragDisturbance",
@@ -1815,6 +2255,44 @@
       "type": "object",
       "x-summary": "``dualHingedRigidBodyStateEffector``: a panel on the bus, one on that panel."
     },
+    "EarthRadiationConfig": {
+      "additionalProperties": false,
+      "description": "Earth albedo and infrared at the vehicle: ``[environment.earth_radiation]``.\n\n``earthRadiationModel`` integrates reflected sunlight and emitted infrared\nover the visible Earth. The ``<vehicle>.earth_radiation`` stream records\nboth fluxes [W/m^2] and the inertial directions they arrive from.\n\nAttributes:\n    albedo: Mean Earth albedo [-]; unset keeps Basilisk's.\n    ir_flux: Mean emitted infrared at the surface [W/m^2]; unset keeps\n        Basilisk's.",
+      "properties": {
+        "albedo": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Albedo",
+          "x-doc": "Mean Earth albedo [-]; unset keeps Basilisk's."
+        },
+        "ir_flux": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ir Flux",
+          "x-doc": "Mean emitted infrared at the surface [W/m^2]; unset keeps Basilisk's."
+        }
+      },
+      "title": "EarthRadiationConfig",
+      "type": "object",
+      "x-summary": "Earth albedo and infrared at the vehicle: ``[environment.earth_radiation]``."
+    },
     "EclipseConfig": {
       "additionalProperties": false,
       "description": "Planet shadow model: ``[environment.eclipse]``.\n\nFeeds ``sunEclipseInMsg`` on sun-facing sensors and SRP effectors.",
@@ -1856,7 +2334,7 @@
     },
     "EnvironmentSection": {
       "additionalProperties": false,
-      "description": "``[environment]``: environment models applied to every vehicle.\n\nA vehicle-level ``[spacecraft.environment]`` table is deep-merged over it.\n\nAttributes:\n    magnetic_field: Field model consumed by magnetometers (and MTBs).\n    atmosphere: Density model consumed by drag effectors.\n    eclipse: Umbra/penumbra shadow model.\n    solar_flux: Reserved; setting it raises a build error.",
+      "description": "``[environment]``: environment models applied to every vehicle.\n\nA vehicle-level ``[spacecraft.environment]`` table is deep-merged over it.\n\nAttributes:\n    magnetic_field: Field model consumed by magnetometers (and MTBs).\n    atmosphere: Density model consumed by drag effectors.\n    eclipse: Umbra/penumbra shadow model.\n    solar_flux: Solar flux at the vehicle, as a stream.\n    earth_radiation: Earth albedo and infrared at the vehicle, as a stream.\n    albedo: Planet albedo added to the coarse sun sensors.",
       "properties": {
         "magnetic_field": {
           "anyOf": [
@@ -1897,16 +2375,38 @@
         "solar_flux": {
           "anyOf": [
             {
-              "exclusiveMinimum": 0,
-              "type": "number"
+              "$ref": "#/$defs/SolarFluxConfig"
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "title": "Solar Flux",
-          "x-doc": "Reserved; setting it raises a build error."
+          "x-doc": "Solar flux at the vehicle, as a stream."
+        },
+        "earth_radiation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EarthRadiationConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Earth albedo and infrared at the vehicle, as a stream."
+        },
+        "albedo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AlbedoConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Planet albedo added to the coarse sun sensors."
         }
       },
       "title": "EnvironmentSection",
@@ -2492,7 +2992,7 @@
     },
     "GravityBody": {
       "additionalProperties": false,
-      "description": "A gravitating body: ``[[world.gravities]]``.\n\nAttributes:\n    name: Planet name (for ``type = \"planet\"``) or custom label.\n    type: ``\"planet\"`` uses the Basilisk factory presets; ``\"custom\"``\n        creates a body from an explicit gravitational parameter.\n    central: Mark as the central body of the scenario.\n    mu: Gravitational parameter for custom bodies.\n    radius: Equatorial radius for custom bodies (model scaling).\n    model_dictionary_key: Model-dictionary key for this body.\n    grav_order: Spherical-harmonics truncation order; unset keeps the\n        point-mass model.\n    grav_file: Basilisk support-data grav-file key (e.g. ``\"GGM03S\"``,\n        ``\"GGM03S_J2_only\"``); defaults to the planet's canonical file.",
+      "description": "A gravitating body: ``[[world.gravities]]``.\n\nAttributes:\n    name: Planet name (for ``type = \"planet\"``) or custom label.\n    type: ``\"planet\"`` uses the Basilisk factory presets; ``\"custom\"``\n        creates a body from an explicit gravitational parameter.\n    central: Mark as the central body of the scenario.\n    mu: Gravitational parameter for custom bodies.\n    radius: Equatorial radius for custom bodies (model scaling).\n    model_dictionary_key: Model-dictionary key for this body.\n    grav_order: Spherical-harmonics truncation order; unset keeps the\n        point-mass model.\n    grav_file: Basilisk support-data grav-file key (e.g. ``\"GGM03S\"``,\n        ``\"GGM03S_J2_only\"``); defaults to the planet's canonical file.\n    polyhedral: Shape model of a custom body, as a support-data key\n        (``\"eros007790\"``) or a path to a ``.tab`` or ``.obj`` file; the\n        body's mass is spread evenly through it.\n    orbit: Heliocentric orbit of a custom body, flown by\n        ``planetEphemeris`` instead of SPICE.\n    rotation: Spin of a custom body, from ``planetEphemeris``.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -2592,6 +3092,44 @@
           "description": "LocalGravData support-file key",
           "title": "Grav File",
           "x-doc": "Basilisk support-data grav-file key (e.g. ``\"GGM03S\"``, ``\"GGM03S_J2_only\"``); defaults to the planet's canonical file."
+        },
+        "polyhedral": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Shape file key or path",
+          "title": "Polyhedral",
+          "x-doc": "Shape model of a custom body, as a support-data key (``\"eros007790\"``) or a path to a ``.tab`` or ``.obj`` file; the body's mass is spread evenly through it."
+        },
+        "orbit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BodyOrbit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Heliocentric orbit of a custom body, flown by ``planetEphemeris`` instead of SPICE."
+        },
+        "rotation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BodyRotation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Spin of a custom body, from ``planetEphemeris``."
         }
       },
       "required": [
@@ -2621,6 +3159,95 @@
       "title": "GravityGradientDisturbance",
       "type": "object",
       "x-summary": "Gravity-gradient torque: ``type = \"gravityGradient\"``."
+    },
+    "GroundMappingConfig": {
+      "additionalProperties": false,
+      "description": "Which ground points an instrument sees: ``[spacecraft.ground_mapping]``.\n\n``groundMapping`` reports each point as ``<vehicle>.mapping.<index>``, in\nthe order of ``points`` then ``grid``. A point counts as seen when it is\nabove ``min_elevation`` from the vehicle, within ``max_range`` and inside\nthe instrument's cone.\n\nAttributes:\n    boresight_B: Instrument axis in the body frame.\n    half_angle_deg: Instrument cone half-angle [deg].\n    position_B: Instrument position in the body frame [m].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/SurfacePoint"
+          },
+          "title": "Points",
+          "type": "array"
+        },
+        "grid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MappingGrid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "boresight_B": {
+          "default": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Boresight B",
+          "type": "array",
+          "x-doc": "Instrument axis in the body frame."
+        },
+        "half_angle_deg": {
+          "default": 10.0,
+          "exclusiveMaximum": 90,
+          "exclusiveMinimum": 0,
+          "title": "Half Angle Deg",
+          "type": "number",
+          "x-doc": "Instrument cone half-angle [deg]."
+        },
+        "position_B": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Position B",
+          "type": "array",
+          "x-doc": "Instrument position in the body frame [m]."
+        },
+        "min_elevation": {
+          "default": 10.0,
+          "description": "Min elevation of the vehicle [deg]",
+          "maximum": 90,
+          "minimum": -90,
+          "title": "Min Elevation",
+          "type": "number"
+        },
+        "max_range": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Max slant range [m]",
+          "title": "Max Range"
+        }
+      },
+      "title": "GroundMappingConfig",
+      "type": "object",
+      "x-summary": "Which ground points an instrument sees: ``[spacecraft.ground_mapping]``."
     },
     "GroundStationEntry": {
       "additionalProperties": false,
@@ -3371,6 +3998,84 @@
       "type": "object",
       "x-summary": "Star-tracker inertial unscented Kalman filter: ``type = \"inertialUKF\"``."
     },
+    "InstrumentConfig": {
+      "additionalProperties": false,
+      "description": "One instrument: ``[[spacecraft.data.instrument]]``.\n\n``simple`` writes ``rate_bps`` under ``data_name`` while on. ``mapping``\nwrites ``rate_bps`` for each ``[spacecraft.ground_mapping]`` point while\nit has access, each under ``<name>_<index>``; it has no off state.\n\nAttributes:\n    data_name: Name of the data it writes, a partition when the storage\n        has partitions; defaults to the instrument's name.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "on": {
+          "default": true,
+          "title": "On",
+          "type": "boolean"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/Window"
+          },
+          "title": "Windows",
+          "type": "array"
+        },
+        "power_w": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "draw while on [W]",
+          "title": "Power W"
+        },
+        "type": {
+          "default": "simple",
+          "enum": [
+            "simple",
+            "mapping"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "rate_bps": {
+          "description": "data rate [bit/s]",
+          "exclusiveMinimum": 0,
+          "title": "Rate Bps",
+          "type": "number"
+        },
+        "data_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Data Name",
+          "x-doc": "Name of the data it writes, a partition when the storage has partitions; defaults to the instrument's name."
+        }
+      },
+      "required": [
+        "name",
+        "rate_bps"
+      ],
+      "title": "InstrumentConfig",
+      "type": "object",
+      "x-summary": "One instrument: ``[[spacecraft.data.instrument]]``."
+    },
     "LandmarkConfig": {
       "additionalProperties": false,
       "description": "A fixed landmark on the camera's target body.\n\nAttributes:\n    position: Landmark position in the target-centered frame [m].\n    normal: Outward surface normal in the target frame (unit).",
@@ -3517,7 +4222,7 @@
     },
     "LoadsConfig": {
       "additionalProperties": false,
-      "description": "Electrical loads: ``[spacecraft.power.loads]``.\n\nAttributes:\n    housekeeping_w: Constant bus load for everything not modeled per\n        device, built as one ``SimplePowerSink``.\n    wheels: Add a ``ReactionWheelPower`` load per wheel, including\n        regeneration; ignored when the vehicle has no wheels.\n    wheel_efficiency: Electrical-to-mechanical efficiency, both directions.\n    devices: Named constant loads, one ``SimplePowerSink`` each.",
+      "description": "Electrical loads: ``[spacecraft.power.loads]``.\n\nAttributes:\n    housekeeping_w: Constant bus load for everything not modeled per\n        device, built as one ``SimplePowerSink``.\n    wheels: Add a ``ReactionWheelPower`` load per wheel, including\n        regeneration; ignored when the vehicle has no wheels.\n    wheel_efficiency: Electrical-to-mechanical efficiency, both directions.\n    devices: Named constant loads, one ``SimplePowerSink`` each.\n    antennas: Add an ``antennaPower`` load per vehicle antenna, drawing its\n        transmit power while it transmits.\n    antenna_base_w: Draw of each antenna on top of its transmit power [W].",
       "properties": {
         "housekeeping_w": {
           "default": 12.0,
@@ -3556,6 +4261,20 @@
           "title": "Devices",
           "type": "array",
           "x-doc": "Named constant loads, one ``SimplePowerSink`` each."
+        },
+        "antennas": {
+          "default": false,
+          "title": "Antennas",
+          "type": "boolean",
+          "x-doc": "Add an ``antennaPower`` load per vehicle antenna, drawing its transmit power while it transmits."
+        },
+        "antenna_base_w": {
+          "default": 0.0,
+          "description": "per-antenna base [W]",
+          "minimum": 0,
+          "title": "Antenna Base W",
+          "type": "number",
+          "x-doc": "Draw of each antenna on top of its transmit power [W]."
         }
       },
       "title": "LoadsConfig",
@@ -3564,7 +4283,7 @@
     },
     "LocationPointingGuidance": {
       "additionalProperties": false,
-      "description": "Ground/body/target pointing: ``type = \"locationPointing\"``.\n\nExactly one target: ``target_body`` (another gravity body),\n``target_latlon`` (a point fixed on the central body, requiring\nSPICE planet orientation) or ``target_position_N`` (a fixed inertial\nposition).",
+      "description": "Ground/body/target pointing: ``type = \"locationPointing\"``.\n\nExactly one target: ``target_body`` (another gravity body),\n``target_latlon`` (a point fixed on the central body, requiring\nSPICE planet orientation), ``target_position_N`` (a fixed inertial\nposition) or ``target_strip`` (the moving point of a ``[[strip]]``).",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -3620,6 +4339,18 @@
           ],
           "default": null,
           "title": "Target Position N"
+        },
+        "target_strip": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Strip"
         },
         "point_axis_B": {
           "default": [
@@ -3909,6 +4640,43 @@
       "title": "MagnetometerConfig",
       "type": "object",
       "x-summary": "Magnetometer: ``type = \"magnetometer\"``."
+    },
+    "MappingGrid": {
+      "additionalProperties": false,
+      "description": "A latitude/longitude grid of points, both ends included.",
+      "properties": {
+        "lat": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Lat",
+          "type": "array"
+        },
+        "long": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Long",
+          "type": "array"
+        },
+        "step_deg": {
+          "exclusiveMinimum": 0,
+          "title": "Step Deg",
+          "type": "number"
+        }
+      },
+      "required": [
+        "lat",
+        "long",
+        "step_deg"
+      ],
+      "title": "MappingGrid",
+      "type": "object",
+      "x-summary": "A latitude/longitude grid of points, both ends included."
     },
     "MassDispersion": {
       "additionalProperties": false,
@@ -4821,6 +5589,97 @@
       "type": "object",
       "x-summary": "Slosh mass on a spherical pendulum about the tank center: ``type = \"pendulum\"``."
     },
+    "PlasmaSection": {
+      "additionalProperties": false,
+      "description": "GEO plasma: ``[plasma]``.\n\n``dentonFluxModel`` gives the mean electron and ion flux at the first\ncharged vehicle's local time, for one Kp index. With a ``potential =\n\"equilibrium\"`` vehicle, ``spacecraftChargingEquilibrium`` solves the two\ncharged vehicles against it; ``params`` reach that module. The\n``plasma.flux`` stream records the flux.\n\nAttributes:\n    kp: Kp index, ``\"0o\"`` to ``\"9o\"`` in thirds (``\"2+\"``, ``\"3-\"``).\n    data: Denton table set: all Kp, or the low, mid or high range.\n    energies: Energy bins between 100 eV and 40 keV.\n    yields: Emission yields, each with ``energies`` entries at least;\n        unset means the surfaces emit nothing.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "kp": {
+          "default": "2+",
+          "title": "Kp",
+          "type": "string",
+          "x-doc": "Kp index, ``\"0o\"`` to ``\"9o\"`` in thirds (``\"2+\"``, ``\"3-\"``)."
+        },
+        "data": {
+          "default": "all",
+          "enum": [
+            "all",
+            "low",
+            "mid",
+            "high"
+          ],
+          "title": "Data",
+          "type": "string",
+          "x-doc": "Denton table set: all Kp, or the low, mid or high range."
+        },
+        "energies": {
+          "default": 30,
+          "maximum": 100,
+          "minimum": 2,
+          "title": "Energies",
+          "type": "integer",
+          "x-doc": "Energy bins between 100 eV and 40 keV."
+        },
+        "yields": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlasmaYields"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Emission yields, each with ``energies`` entries at least; unset means the surfaces emit nothing."
+        }
+      },
+      "title": "PlasmaSection",
+      "type": "object",
+      "x-summary": "GEO plasma: ``[plasma]``."
+    },
+    "PlasmaYields": {
+      "additionalProperties": false,
+      "description": "Emission yields of the vehicles' surfaces, one per plasma energy bin.\n\nAttributes:\n    see_electron: Secondary electrons per incident electron.\n    see_ion: Secondary electrons per incident ion.\n    backscattered: Backscattered electrons per incident electron.",
+      "properties": {
+        "see_electron": {
+          "items": {
+            "type": "number"
+          },
+          "title": "See Electron",
+          "type": "array",
+          "x-doc": "Secondary electrons per incident electron."
+        },
+        "see_ion": {
+          "items": {
+            "type": "number"
+          },
+          "title": "See Ion",
+          "type": "array",
+          "x-doc": "Secondary electrons per incident ion."
+        },
+        "backscattered": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Backscattered",
+          "type": "array",
+          "x-doc": "Backscattered electrons per incident electron."
+        }
+      },
+      "required": [
+        "see_electron",
+        "see_ion",
+        "backscattered"
+      ],
+      "title": "PlasmaYields",
+      "type": "object",
+      "x-summary": "Emission yields of the vehicles' surfaces, one per plasma energy bin."
+    },
     "PointingDeadbandConfig": {
       "additionalProperties": false,
       "description": "``[spacecraft.fsw.deadband]``: pointing deadband with hysteresis.\n\nControl switches off inside both inner bounds and back on once an outer\nbound is crossed.",
@@ -4927,7 +5786,9 @@
             "wheels": true,
             "wheel_base_w": 5.0,
             "wheel_efficiency": 0.5,
-            "devices": []
+            "devices": [],
+            "antennas": false,
+            "antenna_base_w": 0.0
           }
         },
         "monitor": {
@@ -5546,7 +6407,7 @@
     },
     "SimulationSection": {
       "additionalProperties": false,
-      "description": "``[simulation]``: global run parameters.\n\nAttributes:\n    name: Human-readable label used for outputs.\n    duration: Total simulated time.\n    dt: Dynamics and FSW task rates.",
+      "description": "``[simulation]``: global run parameters.\n\nAttributes:\n    name: Human-readable label used for outputs.\n    duration: Total simulated time.\n    dt: Dynamics and FSW task rates.\n    integrator: Each vehicle's state integrator; unset keeps Basilisk's\n        RK4. Vehicles joined by ``[[constraints]]`` use RKF45, and those\n        with drag density noise a stochastic integrator.\n    seed: Seed of the stochastic integrators; unset draws a new one each\n        run. Each vehicle adds its index.",
       "properties": {
         "name": {
           "default": "bskforge_scenario",
@@ -5565,11 +6426,53 @@
         "dt": {
           "$ref": "#/$defs/DtConfig",
           "x-doc": "Dynamics and FSW task rates."
+        },
+        "integrator": {
+          "anyOf": [
+            {
+              "enum": [
+                "euler",
+                "rk2",
+                "rk4",
+                "rkf45",
+                "rkf78"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Integrator",
+          "x-doc": "Each vehicle's state integrator; unset keeps Basilisk's RK4. Vehicles joined by ``[[constraints]]`` use RKF45, and those with drag density noise a stochastic integrator."
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed",
+          "x-doc": "Seed of the stochastic integrators; unset draws a new one each run. Each vehicle adds its index."
         }
       },
       "title": "SimulationSection",
       "type": "object",
       "x-summary": "``[simulation]``: global run parameters."
+    },
+    "SolarFluxConfig": {
+      "additionalProperties": false,
+      "description": "Solar flux at the vehicle: ``[environment.solar_flux]``.\n\n``solarFlux`` scales 1 AU flux by the vehicle's distance from the Sun and\nby the eclipse factor when an ``[environment.eclipse]`` model is set. The\n``<vehicle>.solar_flux`` stream records it [W/m^2].",
+      "properties": {},
+      "title": "SolarFluxConfig",
+      "type": "object",
+      "x-summary": "Solar flux at the vehicle: ``[environment.solar_flux]``."
     },
     "SolarRadiationPressureDisturbance": {
       "additionalProperties": false,
@@ -5658,7 +6561,7 @@
     },
     "SpacecraftSection": {
       "additionalProperties": false,
-      "description": "``[[spacecraft]]``: one complete space vehicle.\n\nAttributes:\n    name: Unique vehicle name (used as Basilisk ModelTag prefix).\n    hub: Rigid-body hub.\n    orbit: Translational initial state.\n    attitude: Rotational initial state.\n    sensors: Sensor payload list.\n    css_constellations: CSS groups feeding sunline estimators.\n    effectors: Control effector list.\n    hinge: Hinged appendages, each a flexible structure element.\n    bodies: Articulated bodies: spinning, translating, hinged chains and\n        prescribed motion.\n    disturbances: Environmental disturbance effectors.\n    fsw: Flight-software stack.\n    environment: Per-vehicle override of the global ``[environment]``.\n    logging: Recorder switches for this vehicle.\n    viz: Per-vehicle scene appearance hints.\n    ground_stations: ``[[ground_station]]`` names to compute access for.\n    link: RF links to ground stations, one per station.\n    power: Electrical system; absent builds no power modules.\n    thermal: Thermal nodes and gauges; absent builds no thermal modules.\n    modules: Basilisk modules named by class, owned by this vehicle.",
+      "description": "``[[spacecraft]]``: one complete space vehicle.\n\nAttributes:\n    name: Unique vehicle name (used as Basilisk ModelTag prefix).\n    hub: Rigid-body hub.\n    orbit: Translational initial state.\n    attitude: Rotational initial state.\n    sensors: Sensor payload list.\n    css_constellations: CSS groups feeding sunline estimators.\n    effectors: Control effector list.\n    hinge: Hinged appendages, each a flexible structure element.\n    bodies: Articulated bodies: spinning, translating, hinged chains and\n        prescribed motion.\n    disturbances: Environmental disturbance effectors.\n    fsw: Flight-software stack.\n    environment: Per-vehicle override of the global ``[environment]``.\n    logging: Recorder switches for this vehicle.\n    viz: Per-vehicle scene appearance hints.\n    ground_stations: ``[[ground_station]]`` names to compute access for.\n    strips: ``[[strip]]`` names to compute access for.\n    ground_mapping: Ground points an instrument sees.\n    data: Onboard storage, instruments and transmitters.\n    vehicle_access: Line of sight to other vehicles.\n    link: RF links to ground stations, one per station.\n    power: Electrical system; absent builds no power modules.\n    thermal: Thermal nodes and gauges; absent builds no thermal modules.\n    modules: Basilisk modules named by class, owned by this vehicle.",
       "properties": {
         "name": {
           "title": "Name",
@@ -5896,6 +6799,29 @@
           "default": null,
           "x-doc": "Per-vehicle override of the global ``[environment]``."
         },
+        "charging": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChargingConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataSection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Onboard storage, instruments and transmitters."
+        },
         "power": {
           "anyOf": [
             {
@@ -5935,6 +6861,34 @@
           "title": "Ground Stations",
           "type": "array",
           "x-doc": "``[[ground_station]]`` names to compute access for."
+        },
+        "strips": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Strips",
+          "type": "array",
+          "x-doc": "``[[strip]]`` names to compute access for."
+        },
+        "ground_mapping": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroundMappingConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Ground points an instrument sees."
+        },
+        "vehicle_access": {
+          "items": {
+            "$ref": "#/$defs/VehicleAccessConfig"
+          },
+          "title": "Vehicle Access",
+          "type": "array",
+          "x-doc": "Line of sight to other vehicles."
         },
         "link": {
           "items": {
@@ -6586,6 +7540,74 @@
       "type": "object",
       "x-summary": "``[[store]]``: one payload's recorder on one vehicle."
     },
+    "StripEntry": {
+      "additionalProperties": false,
+      "description": "An imaging strip: ``[[strip]]``.\n\n``stripLocation`` sweeps a target point along the great circle from\n``start`` to ``end`` at ``speed``, from the start of the run, and reports\neach vehicle listing the strip in ``strips`` as ``strip_<name>.<vehicle>\n.access``; ``strip_<name>.state`` records the target point. A\n``locationPointing`` guidance with ``target_strip`` follows it.\n\nAttributes:\n    speed: Ground speed of the target point [m/s].\n    lead_time: The sweep starts this long before ``start`` [s], so the\n        vehicle can slew onto the strip.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "start": {
+          "$ref": "#/$defs/SurfacePoint"
+        },
+        "end": {
+          "$ref": "#/$defs/SurfacePoint"
+        },
+        "speed": {
+          "default": 3000.0,
+          "description": "Target ground speed [m/s]",
+          "exclusiveMinimum": 0,
+          "title": "Speed",
+          "type": "number",
+          "x-doc": "Ground speed of the target point [m/s]."
+        },
+        "lead_time": {
+          "default": 0.0,
+          "description": "Lead before start [s]",
+          "minimum": 0,
+          "title": "Lead Time",
+          "type": "number",
+          "x-doc": "The sweep starts this long before ``start`` [s], so the vehicle can slew onto the strip."
+        },
+        "min_elevation": {
+          "default": 10.0,
+          "description": "Min access elevation [deg]",
+          "maximum": 90,
+          "minimum": -90,
+          "title": "Min Elevation",
+          "type": "number"
+        },
+        "max_range": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Max slant range [m]",
+          "title": "Max Range"
+        }
+      },
+      "required": [
+        "name",
+        "start",
+        "end"
+      ],
+      "title": "StripEntry",
+      "type": "object",
+      "x-summary": "An imaging strip: ``[[strip]]``."
+    },
     "SunConfig": {
       "additionalProperties": false,
       "description": "Fixed inertial sun position for sensors and SRP when SPICE is off.",
@@ -6690,6 +7712,39 @@
       "title": "SunlineSuKFEstimator",
       "type": "object",
       "x-summary": "CSS square-root UKF sunline estimator: ``type = \"sunlineSuKF\"``."
+    },
+    "SurfacePoint": {
+      "additionalProperties": false,
+      "description": "A point on the central body.",
+      "properties": {
+        "lat": {
+          "description": "Latitude [deg]",
+          "maximum": 90,
+          "minimum": -90,
+          "title": "Lat",
+          "type": "number"
+        },
+        "long": {
+          "description": "East longitude [deg]",
+          "maximum": 180,
+          "minimum": -180,
+          "title": "Long",
+          "type": "number"
+        },
+        "elevation": {
+          "default": 0.0,
+          "description": "Elevation [m]",
+          "title": "Elevation",
+          "type": "number"
+        }
+      },
+      "required": [
+        "lat",
+        "long"
+      ],
+      "title": "SurfacePoint",
+      "type": "object",
+      "x-summary": "A point on the central body."
     },
     "TemperatureGaugeConfig": {
       "additionalProperties": false,
@@ -7467,6 +8522,204 @@
       "type": "object",
       "x-summary": "``prescribedLinearTranslation``: a bang-coast-bang slide along one axis."
     },
+    "TransmitterConfig": {
+      "additionalProperties": false,
+      "description": "One transmitter: ``[[spacecraft.data.transmitter]]``.\n\nDrains the storage at ``rate_bps`` in packets while on. With ``stations``\nit sends only while one of them has access (``spaceToGroundTransmitter``);\nwithout, it always sends (``simpleTransmitter``).\n\nAttributes:\n    packet_bits: Packet size [bit].\n    buffers: Partitions it reads, from the first.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "on": {
+          "default": true,
+          "title": "On",
+          "type": "boolean"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/Window"
+          },
+          "title": "Windows",
+          "type": "array"
+        },
+        "power_w": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "draw while on [W]",
+          "title": "Power W"
+        },
+        "rate_bps": {
+          "description": "data rate [bit/s]",
+          "exclusiveMinimum": 0,
+          "title": "Rate Bps",
+          "type": "number"
+        },
+        "packet_bits": {
+          "default": 8.0,
+          "description": "packet size [bit]",
+          "exclusiveMinimum": 0,
+          "title": "Packet Bits",
+          "type": "number",
+          "x-doc": "Packet size [bit]."
+        },
+        "buffers": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Buffers",
+          "type": "integer",
+          "x-doc": "Partitions it reads, from the first."
+        },
+        "stations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Stations",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "rate_bps"
+      ],
+      "title": "TransmitterConfig",
+      "type": "object",
+      "x-summary": "One transmitter: ``[[spacecraft.data.transmitter]]``."
+    },
+    "VehicleAccessConfig": {
+      "additionalProperties": false,
+      "description": "Line of sight to other vehicles: ``[[spacecraft.vehicle_access]]``.\n\n``spacecraftLocation`` reports ``<vehicle>.<name>.<other>`` for each\nvehicle in ``vehicles``: access needs a line of sight clear of the\ncentral body and, when set, the other vehicle inside the cone, within\n``max_range``, and the sensor lit.\n\nAttributes:\n    name: Stream name between the vehicle and the other.\n    position_B: Sensor or antenna position in the body frame [m].\n    boresight_B: Cone axis; unset means every direction.\n    half_angle_deg: Cone half-angle [deg], with ``boresight_B``.\n    sun_half_angle_deg: Largest Sun incidence on the boresight [deg].\n    min_illumination: Least eclipse illumination factor, 0 to 1.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "name": {
+          "default": "access",
+          "title": "Name",
+          "type": "string",
+          "x-doc": "Stream name between the vehicle and the other."
+        },
+        "vehicles": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Vehicles",
+          "type": "array"
+        },
+        "position_B": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Position B",
+          "type": "array",
+          "x-doc": "Sensor or antenna position in the body frame [m]."
+        },
+        "boresight_B": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Boresight B",
+          "x-doc": "Cone axis; unset means every direction."
+        },
+        "half_angle_deg": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 180,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Half Angle Deg",
+          "x-doc": "Cone half-angle [deg], with ``boresight_B``."
+        },
+        "max_range": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Max range [m]",
+          "title": "Max Range"
+        },
+        "sun_half_angle_deg": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 180,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sun Half Angle Deg",
+          "x-doc": "Largest Sun incidence on the boresight [deg]."
+        },
+        "min_illumination": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Illumination",
+          "x-doc": "Least eclipse illumination factor, 0 to 1."
+        }
+      },
+      "required": [
+        "vehicles"
+      ],
+      "title": "VehicleAccessConfig",
+      "type": "object",
+      "x-summary": "Line of sight to other vehicles: ``[[spacecraft.vehicle_access]]``."
+    },
     "VehiclePointGuidance": {
       "additionalProperties": false,
       "description": "Point at another vehicle: ``type = \"vehiclePoint\"``.\n\nThe reference follows the target vehicle's navigation state.\n\nAttributes:\n    target: Name of the vehicle to hold on the boresight.\n    point_axis_B: Body axis that carries the sightline.\n    scan_axis_B: Body axis that fixes roll about the sightline.",
@@ -7744,6 +8997,28 @@
       "title": "WheelConfig",
       "type": "object",
       "x-summary": "A single reaction wheel device."
+    },
+    "Window": {
+      "additionalProperties": false,
+      "description": "A span of the run [s].",
+      "properties": {
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "number"
+        },
+        "stop": {
+          "title": "Stop",
+          "type": "number"
+        }
+      },
+      "required": [
+        "start",
+        "stop"
+      ],
+      "title": "Window",
+      "type": "object",
+      "x-summary": "A span of the run [s]."
     },
     "WorldSection": {
       "additionalProperties": false,
@@ -9693,6 +10968,17 @@
       ],
       "default": null
     },
+    "plasma": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PlasmaSection"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "spacecraft": {
       "items": {
         "$ref": "#/$defs/SpacecraftSection"
@@ -9705,6 +10991,13 @@
         "$ref": "#/$defs/GroundStationEntry"
       },
       "title": "Ground Station",
+      "type": "array"
+    },
+    "strip": {
+      "items": {
+        "$ref": "#/$defs/StripEntry"
+      },
+      "title": "Strip",
       "type": "array"
     },
     "comm_links": {
