@@ -1575,7 +1575,7 @@
     },
     "CssConstellationConfig": {
       "additionalProperties": false,
-      "description": "Aggregates several CSS sensors into one sunline measurement.\n\nFeeds the ``cssWlsEst`` / ``sunlineSuKF`` estimators.\n\nAttributes:\n    name: Handle referenced by estimators.\n    members: ``[[spacecraft.sensors]]`` names of the coarse sun sensors.",
+      "description": "Aggregates several CSS sensors into one sunline measurement.\n\nFeeds the ``cssWlsEst`` and sun-line filter estimators.\n\nAttributes:\n    name: Handle referenced by estimators.\n    members: ``[[spacecraft.sensors]]`` names of the coarse sun sensors.",
       "properties": {
         "name": {
           "default": "css",
@@ -2413,6 +2413,53 @@
       "type": "object",
       "x-summary": "``[environment]``: environment models applied to every vehicle."
     },
+    "EulerRotationReference": {
+      "additionalProperties": false,
+      "description": "Turn the reference by 3-2-1 Euler angles: ``type = \"eulerRotation\"``.\n\nAttributes:\n    angles_deg: Starting yaw, pitch and roll from the guidance's frame.\n    rates_dps: Their rates [deg/s].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "eulerRotation",
+          "default": "eulerRotation",
+          "title": "Type",
+          "type": "string"
+        },
+        "angles_deg": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Angles Deg",
+          "type": "array",
+          "x-doc": "Starting yaw, pitch and roll from the guidance's frame."
+        },
+        "rates_dps": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Rates Dps",
+          "type": "array",
+          "x-doc": "Their rates [deg/s]."
+        }
+      },
+      "title": "EulerRotationReference",
+      "type": "object",
+      "x-summary": "Turn the reference by 3-2-1 Euler angles: ``type = \"eulerRotation\"``."
+    },
     "ExternalTorqueDisturbance": {
       "additionalProperties": false,
       "description": "Constant external torque and force: ``type = \"externalTorque\"``.\n\nAttributes:\n    name: Disturbance ModelTag; unique within the vehicle.\n    torque_B: Body-frame torque about the center of mass [N*m].\n    force_B: Body-frame force at the center of mass [N].",
@@ -2536,6 +2583,7 @@
               "hillPoint": "#/$defs/HillPointGuidance",
               "inertial3D": "#/$defs/Inertial3DGuidance",
               "locationPointing": "#/$defs/LocationPointingGuidance",
+              "solarArrayPoint": "#/$defs/SolarArrayPointGuidance",
               "sunSafePoint": "#/$defs/SunSafePointGuidance",
               "vehiclePoint": "#/$defs/VehiclePointGuidance",
               "velocityPoint": "#/$defs/VelocityPointGuidance",
@@ -2570,6 +2618,9 @@
             },
             {
               "$ref": "#/$defs/DockAlignGuidance"
+            },
+            {
+              "$ref": "#/$defs/SolarArrayPointGuidance"
             }
           ],
           "title": "Guidance",
@@ -2604,6 +2655,7 @@
                   "hillPoint": "#/$defs/HillPointGuidance",
                   "inertial3D": "#/$defs/Inertial3DGuidance",
                   "locationPointing": "#/$defs/LocationPointingGuidance",
+                  "solarArrayPoint": "#/$defs/SolarArrayPointGuidance",
                   "sunSafePoint": "#/$defs/SunSafePointGuidance",
                   "vehiclePoint": "#/$defs/VehiclePointGuidance",
                   "velocityPoint": "#/$defs/VelocityPointGuidance",
@@ -2638,6 +2690,9 @@
                 },
                 {
                   "$ref": "#/$defs/DockAlignGuidance"
+                },
+                {
+                  "$ref": "#/$defs/SolarArrayPointGuidance"
                 }
               ]
             },
@@ -2679,8 +2734,12 @@
                 "mapping": {
                   "cssWlsEst": "#/$defs/CssWlsEstEstimator",
                   "inertialUKF": "#/$defs/InertialUkfEstimator",
+                  "okeefeEKF": "#/$defs/SunlineFilterEstimator",
                   "simpleNav": "#/$defs/SimpleNavEstimator",
-                  "sunlineSuKF": "#/$defs/SunlineSuKFEstimator"
+                  "sunlineEKF": "#/$defs/SunlineFilterEstimator",
+                  "sunlineSEKF": "#/$defs/SunlineFilterEstimator",
+                  "sunlineSuKF": "#/$defs/SunlineFilterEstimator",
+                  "sunlineUKF": "#/$defs/SunlineFilterEstimator"
                 },
                 "propertyName": "type"
               },
@@ -2695,7 +2754,7 @@
                   "$ref": "#/$defs/CssWlsEstEstimator"
                 },
                 {
-                  "$ref": "#/$defs/SunlineSuKFEstimator"
+                  "$ref": "#/$defs/SunlineFilterEstimator"
                 }
               ]
             },
@@ -2791,7 +2850,8 @@
               "discriminator": {
                 "mapping": {
                   "dock": "#/$defs/DockTranslation",
-                  "hillFrameRelative": "#/$defs/HillFrameRelativeTranslation"
+                  "hillFrameRelative": "#/$defs/HillFrameRelativeTranslation",
+                  "meanOEFeedback": "#/$defs/MeanOeFeedbackTranslation"
                 },
                 "propertyName": "type"
               },
@@ -2801,6 +2861,9 @@
                 },
                 {
                   "$ref": "#/$defs/DockTranslation"
+                },
+                {
+                  "$ref": "#/$defs/MeanOeFeedbackTranslation"
                 }
               ]
             },
@@ -2871,6 +2934,59 @@
           "title": "Mass Properties",
           "type": "string",
           "x-doc": "``\"configured\"`` gives the flight software the hub's mass and inertia; ``\"live\"`` gives it the whole vehicle's as they change, through ``simpleMassProps``, so draining fuel, slosh and moving parts reach the modules that read them every step."
+        },
+        "reference_rotation": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "eulerRotation": "#/$defs/EulerRotationReference",
+                  "mrpRotation": "#/$defs/MrpRotationReference"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/MrpRotationReference"
+                },
+                {
+                  "$ref": "#/$defs/EulerRotationReference"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference Rotation"
+        },
+        "reference_offset_B": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MRP from the body frame to the frame that tracks the reference (attRefCorrection sigma_BcB)",
+          "title": "Reference Offset B"
+        },
+        "torque_filter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TorqueFilterConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "title": "FswSection",
@@ -3630,6 +3746,63 @@
       "type": "object",
       "x-summary": "Rigid-body hub properties: ``[spacecraft.hub]``."
     },
+    "ImpulseManeuver": {
+      "additionalProperties": false,
+      "description": "A set velocity change at a set time: ``type = \"impulse\"``.\n\nAttributes:\n    at: Time of the burn.\n    dv: Velocity change [m/s].\n    frame: ``inertial``; ``hill`` for radial, along-track and orbit-normal\n        components; or ``body``.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "impulse",
+          "default": "impulse",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "at": {
+          "description": "burn time [s]",
+          "exclusiveMinimum": 0,
+          "title": "At",
+          "type": "number",
+          "x-doc": "Time of the burn."
+        },
+        "dv": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Dv",
+          "type": "array",
+          "x-doc": "Velocity change [m/s]."
+        },
+        "frame": {
+          "default": "inertial",
+          "enum": [
+            "inertial",
+            "hill",
+            "body"
+          ],
+          "title": "Frame",
+          "type": "string",
+          "x-doc": "``inertial``; ``hill`` for radial, along-track and orbit-normal components; or ``body``."
+        }
+      },
+      "required": [
+        "name",
+        "at",
+        "dv"
+      ],
+      "title": "ImpulseManeuver",
+      "type": "object",
+      "x-summary": "A set velocity change at a set time: ``type = \"impulse\"``."
+    },
     "ImuSensorConfig": {
       "additionalProperties": false,
       "description": "Inertial measurement unit: ``type = \"imuSensor\"``.\n\nSigmas are stationary one-sigma errors; a correlation time makes the error\na Gauss-Markov process instead of white noise.\n\nAttributes:\n    name: Sensor ModelTag; unique within the vehicle.\n    sigma_PB: MRP orientation of platform frame relative to body frame.\n    gyro_bias: Gyro output bias [rad/s].\n    accel_bias: Accelerometer output bias [m/s^2].\n    gyro_walk: Gyro random-walk bounds [rad/s].\n    accel_walk: Accelerometer random-walk bounds [m/s^2].\n    gyro_noise_sigma: Stationary gyro error sigma [rad/s].\n    accel_noise_sigma: Stationary accelerometer error sigma [m/s^2].\n    gyro_correlation_time_s: Gyro error correlation time [s].\n    accel_correlation_time_s: Accelerometer error correlation time [s].\n    gyro_scale: Per-axis gyro scale factor ``gyroScale`` (1 is nominal).\n    accel_scale: Per-axis accelerometer scale factor ``accelScale``.\n    gyro_limit: Gyro saturation limit ``senRotMax`` [rad/s].\n    accel_limit: Accelerometer output limit ``senTransMax`` [m/s^2].\n    rng_seed: Noise-process seed; a derived constant when omitted.",
@@ -4075,6 +4248,142 @@
       "title": "InstrumentConfig",
       "type": "object",
       "x-summary": "One instrument: ``[[spacecraft.data.instrument]]``."
+    },
+    "LambertManeuver": {
+      "additionalProperties": false,
+      "description": "A transfer to a point by a set time: ``type = \"lambert\"``.\n\n``lambertPlanner``, ``lambertSolver`` and ``lambertValidator`` re-solve the\ntransfer each FSW step from the vehicle's navigation state; the last\ncommand that passes the validator's checks is applied as an impulse at\n``at``. With ``arrival_velocity_N``, ``lambertSecondDV`` matches that\nvelocity with a second impulse at ``arrive``. The central body sits at the\ninertial origin and only its point-mass gravity enters the plan.\n\nAttributes:\n    at: Time of the first burn.\n    arrive: Time the vehicle reaches ``target_N``.\n    target_N: Position to reach, central-body inertial frame.\n    revolutions: Whole orbits flown on the way.\n    solver: ``izzo`` or ``gooding``.\n    max_miss_m: Largest miss distance the validator accepts under the\n        navigation uncertainty.\n    min_radius_m: Least orbit radius on the transfer; the central body's\n        equatorial radius when unset.\n    position_sigma_m: Navigation position uncertainty the validator assumes.\n    velocity_sigma: Navigation velocity uncertainty [m/s].\n    dv_sigma: Burn execution uncertainty, fraction of the burn.\n    dv_tolerance: Largest change in the command between FSW steps that\n        still counts as converged [m/s].\n    arrival_velocity_N: Velocity to match on arrival.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "lambert",
+          "default": "lambert",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "at": {
+          "description": "first burn time [s]",
+          "exclusiveMinimum": 0,
+          "title": "At",
+          "type": "number",
+          "x-doc": "Time of the first burn."
+        },
+        "arrive": {
+          "description": "arrival time [s]",
+          "exclusiveMinimum": 0,
+          "title": "Arrive",
+          "type": "number",
+          "x-doc": "Time the vehicle reaches ``target_N``."
+        },
+        "target_N": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Target N",
+          "type": "array",
+          "x-doc": "Position to reach, central-body inertial frame."
+        },
+        "revolutions": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Revolutions",
+          "type": "integer",
+          "x-doc": "Whole orbits flown on the way."
+        },
+        "solver": {
+          "default": "izzo",
+          "enum": [
+            "izzo",
+            "gooding"
+          ],
+          "title": "Solver",
+          "type": "string",
+          "x-doc": "``izzo`` or ``gooding``."
+        },
+        "max_miss_m": {
+          "default": 1000.0,
+          "exclusiveMinimum": 0,
+          "title": "Max Miss M",
+          "type": "number",
+          "x-doc": "Largest miss distance the validator accepts under the navigation uncertainty."
+        },
+        "min_radius_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Radius M",
+          "x-doc": "Least orbit radius on the transfer; the central body's equatorial radius when unset."
+        },
+        "position_sigma_m": {
+          "default": 1.0,
+          "minimum": 0,
+          "title": "Position Sigma M",
+          "type": "number",
+          "x-doc": "Navigation position uncertainty the validator assumes."
+        },
+        "velocity_sigma": {
+          "default": 0.01,
+          "minimum": 0,
+          "title": "Velocity Sigma",
+          "type": "number",
+          "x-doc": "Navigation velocity uncertainty [m/s]."
+        },
+        "dv_sigma": {
+          "default": 0.01,
+          "minimum": 0,
+          "title": "Dv Sigma",
+          "type": "number",
+          "x-doc": "Burn execution uncertainty, fraction of the burn."
+        },
+        "dv_tolerance": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Dv Tolerance",
+          "type": "number",
+          "x-doc": "Largest change in the command between FSW steps that still counts as converged [m/s]."
+        },
+        "arrival_velocity_N": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Arrival Velocity N",
+          "x-doc": "Velocity to match on arrival."
+        }
+      },
+      "required": [
+        "name",
+        "at",
+        "arrive",
+        "target_N"
+      ],
+      "title": "LambertManeuver",
+      "type": "object",
+      "x-summary": "A transfer to a point by a set time: ``type = \"lambert\"``."
     },
     "LandmarkConfig": {
       "additionalProperties": false,
@@ -4710,6 +5019,106 @@
       "type": "object",
       "x-summary": "Uniform hub mass: ``quantity = \"mass\"``."
     },
+    "MeanOeFeedbackTranslation": {
+      "additionalProperties": false,
+      "description": "Hold a mean-element offset from another vehicle: ``type = \"meanOEFeedback\"``.\n\nBasilisk's ``meanOEFeedback`` applies an ideal inertial force, from J2 mean\nelements, that drives the difference to ``target_difference``.\n\nAttributes:\n    target: Vehicle whose elements are the reference.\n    elements: ``classic`` (a, e, i, RAAN, argument of periapsis, mean\n        anomaly) or ``equinoctial``.\n    target_difference: Wanted mean-element difference; ``a`` is divided by\n        the target's ``a`` and angles are in radians.\n    gain: Diagonal feedback gain.\n    j2: Central body's J2; Basilisk's constant for a planet when unset.\n    radius: Central body's equatorial radius; the planet's when unset.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "meanOEFeedback",
+          "default": "meanOEFeedback",
+          "title": "Type",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string",
+          "x-doc": "Vehicle whose elements are the reference."
+        },
+        "elements": {
+          "default": "classic",
+          "enum": [
+            "classic",
+            "equinoctial"
+          ],
+          "title": "Elements",
+          "type": "string",
+          "x-doc": "``classic`` (a, e, i, RAAN, argument of periapsis, mean anomaly) or ``equinoctial``."
+        },
+        "target_difference": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 6,
+          "minItems": 6,
+          "title": "Target Difference",
+          "type": "array",
+          "x-doc": "Wanted mean-element difference; ``a`` is divided by the target's ``a`` and angles are in radians."
+        },
+        "gain": {
+          "default": 10000000.0,
+          "exclusiveMinimum": 0,
+          "title": "Gain",
+          "type": "number",
+          "x-doc": "Diagonal feedback gain."
+        },
+        "j2": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "J2",
+          "x-doc": "Central body's J2; Basilisk's constant for a planet when unset."
+        },
+        "radius": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "equatorial radius [m]",
+          "title": "Radius",
+          "x-doc": "Central body's equatorial radius; the planet's when unset."
+        },
+        "mu": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "central-body mu [m^3/s^2]",
+          "title": "Mu"
+        }
+      },
+      "required": [
+        "target",
+        "target_difference"
+      ],
+      "title": "MeanOeFeedbackTranslation",
+      "type": "object",
+      "x-summary": "Hold a mean-element offset from another vehicle: ``type = \"meanOEFeedback\"``."
+    },
     "ModuleConfig": {
       "additionalProperties": false,
       "description": "One Basilisk module instance.\n\nAttributes:\n    module: Import path to the class, e.g.\n        ``\"Basilisk.ExternalModules.torqueFilter.TorqueFilter\"``.\n    name: Unique name; the module's ModelTag (prefixed by its spacecraft's\n        name inside ``[[spacecraft.modules]]``).\n    task: Task the module runs on.\n    priority: Model priority on that task (higher runs earlier).\n    settings: Attributes set on the module before the simulation starts.\n    inputs: The module's input message -> the ``\"tag.outMsgName\"`` it reads;\n        ``\"ephemeris.sun\"`` and ``\"ephemeris.<body>\"`` name planet states.\n    outputs: The module's output message -> the ``\"tag.inMsgName\"`` readers\n        that read it instead of their current source.\n    record: Output messages recorded as ``<tag>.<message>`` streams.",
@@ -4857,7 +5266,7 @@
     },
     "MotorConfig": {
       "additionalProperties": false,
-      "description": "A motor that holds a hinge or a one-axis spinning body at a target angle.\n\n``hingedRigidBodyMotor`` runs in the dynamics task; setting ``ki`` uses the\nflight-software ``hingedRigidBodyPIDMotor`` instead, which has no torque\nlimit. The target is ``angle_deg`` or a ramp in ``profile``.",
+      "description": "A motor that holds a hinge or a one-axis spinning body at a target angle.\n\n``hingedRigidBodyMotor`` runs in the dynamics task; setting ``ki`` uses the\nflight-software ``hingedRigidBodyPIDMotor`` instead, which has no torque\nlimit. The target is ``angle_deg``, a ramp in ``profile``, or the Sun with\n``track_sun``.",
       "properties": {
         "kp_Nm_per_rad": {
           "description": "K [N m/rad]",
@@ -4917,6 +5326,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/LinearProfile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "track_sun": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SunTracking"
             },
             {
               "type": "null"
@@ -5105,6 +5525,53 @@
       "title": "MrpPdControl",
       "type": "object",
       "x-summary": "MRP + rate PD control: ``type = \"mrpPD\"``."
+    },
+    "MrpRotationReference": {
+      "additionalProperties": false,
+      "description": "Turn the reference by a set MRP and rate: ``type = \"mrpRotation\"``.\n\nAttributes:\n    sigma_RR0: Starting rotation from the guidance's frame.\n    omega_RR0_R: Rotation rate relative to it, in the new frame [rad/s].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "mrpRotation",
+          "default": "mrpRotation",
+          "title": "Type",
+          "type": "string"
+        },
+        "sigma_RR0": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Sigma Rr0",
+          "type": "array",
+          "x-doc": "Starting rotation from the guidance's frame."
+        },
+        "omega_RR0_R": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Omega Rr0 R",
+          "type": "array",
+          "x-doc": "Rotation rate relative to it, in the new frame [rad/s]."
+        }
+      },
+      "title": "MrpRotationReference",
+      "type": "object",
+      "x-summary": "Turn the reference by a set MRP and rate: ``type = \"mrpRotation\"``."
     },
     "MtbBar": {
       "additionalProperties": false,
@@ -6027,6 +6494,16 @@
           "title": "Max Rate",
           "type": "number"
         },
+        "steering": {
+          "default": "mrp",
+          "description": "mrpSteering or prvSteering",
+          "enum": [
+            "mrp",
+            "prv"
+          ],
+          "title": "Steering",
+          "type": "string"
+        },
         "steering_k1": {
           "default": 1.0,
           "description": "mrpSteering linear gain K1 on the error MRP",
@@ -6466,6 +6943,108 @@
       "type": "object",
       "x-summary": "``[simulation]``: global run parameters."
     },
+    "SolarArrayPointGuidance": {
+      "additionalProperties": false,
+      "description": "Point one axis and keep the arrays sunlit: ``type = \"solarArrayPoint\"``.\n\n``oneAxisSolarArrayPoint`` aligns ``heading_B`` with ``heading_N`` or the\ndirection to ``target_body``, and turns about it so the array drive axis\n``array_axis_B`` is as near perpendicular to the Sun as it can be. The Sun\ndirection comes from the vehicle's ``simpleNav``.\n\nAttributes:\n    heading_B: Body axis to point.\n    heading_N: Fixed inertial direction to point it at.\n    target_body: Gravity body to point it at, instead of ``heading_N``.\n    array_axis_B: Solar-array drive axis.\n    array_normal_B: Body axis kept nearest the Sun when two attitudes fit.\n    priority: ``\"heading\"`` holds the heading exactly; ``\"array\"`` holds\n        the array drive perpendicular to the Sun.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "solarArrayPoint",
+          "default": "solarArrayPoint",
+          "title": "Type",
+          "type": "string"
+        },
+        "heading_B": {
+          "default": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Heading B",
+          "type": "array",
+          "x-doc": "Body axis to point."
+        },
+        "heading_N": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Heading N",
+          "x-doc": "Fixed inertial direction to point it at."
+        },
+        "target_body": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Body",
+          "x-doc": "Gravity body to point it at, instead of ``heading_N``."
+        },
+        "array_axis_B": {
+          "default": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Array Axis B",
+          "type": "array",
+          "x-doc": "Solar-array drive axis."
+        },
+        "array_normal_B": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Array Normal B",
+          "x-doc": "Body axis kept nearest the Sun when two attitudes fit."
+        },
+        "priority": {
+          "default": "heading",
+          "enum": [
+            "heading",
+            "array"
+          ],
+          "title": "Priority",
+          "type": "string",
+          "x-doc": "``\"heading\"`` holds the heading exactly; ``\"array\"`` holds the array drive perpendicular to the Sun."
+        }
+      },
+      "title": "SolarArrayPointGuidance",
+      "type": "object",
+      "x-summary": "Point one axis and keep the arrays sunlit: ``type = \"solarArrayPoint\"``."
+    },
     "SolarFluxConfig": {
       "additionalProperties": false,
       "description": "Solar flux at the vehicle: ``[environment.solar_flux]``.\n\n``solarFlux`` scales 1 AU flux by the vehicle's distance from the Sun and\nby the eclipse factor when an ``[environment.eclipse]`` model is set. The\n``<vehicle>.solar_flux`` stream records it [W/m^2].",
@@ -6561,7 +7140,7 @@
     },
     "SpacecraftSection": {
       "additionalProperties": false,
-      "description": "``[[spacecraft]]``: one complete space vehicle.\n\nAttributes:\n    name: Unique vehicle name (used as Basilisk ModelTag prefix).\n    hub: Rigid-body hub.\n    orbit: Translational initial state.\n    attitude: Rotational initial state.\n    sensors: Sensor payload list.\n    css_constellations: CSS groups feeding sunline estimators.\n    effectors: Control effector list.\n    hinge: Hinged appendages, each a flexible structure element.\n    bodies: Articulated bodies: spinning, translating, hinged chains and\n        prescribed motion.\n    disturbances: Environmental disturbance effectors.\n    fsw: Flight-software stack.\n    environment: Per-vehicle override of the global ``[environment]``.\n    logging: Recorder switches for this vehicle.\n    viz: Per-vehicle scene appearance hints.\n    ground_stations: ``[[ground_station]]`` names to compute access for.\n    strips: ``[[strip]]`` names to compute access for.\n    ground_mapping: Ground points an instrument sees.\n    data: Onboard storage, instruments and transmitters.\n    vehicle_access: Line of sight to other vehicles.\n    link: RF links to ground stations, one per station.\n    power: Electrical system; absent builds no power modules.\n    thermal: Thermal nodes and gauges; absent builds no thermal modules.\n    modules: Basilisk modules named by class, owned by this vehicle.",
+      "description": "``[[spacecraft]]``: one complete space vehicle.\n\nAttributes:\n    name: Unique vehicle name (used as Basilisk ModelTag prefix).\n    hub: Rigid-body hub.\n    orbit: Translational initial state.\n    attitude: Rotational initial state.\n    sensors: Sensor payload list.\n    css_constellations: CSS groups feeding sunline estimators.\n    effectors: Control effector list.\n    hinge: Hinged appendages, each a flexible structure element.\n    bodies: Articulated bodies: spinning, translating, hinged chains and\n        prescribed motion.\n    disturbances: Environmental disturbance effectors.\n    fsw: Flight-software stack.\n    environment: Per-vehicle override of the global ``[environment]``.\n    logging: Recorder switches for this vehicle.\n    viz: Per-vehicle scene appearance hints.\n    ground_stations: ``[[ground_station]]`` names to compute access for.\n    strips: ``[[strip]]`` names to compute access for.\n    ground_mapping: Ground points an instrument sees.\n    data: Onboard storage, instruments and transmitters.\n    maneuvers: Lambert transfers and impulses applied to the hub.\n    vehicle_access: Line of sight to other vehicles.\n    link: RF links to ground stations, one per station.\n    power: Electrical system; absent builds no power modules.\n    thermal: Thermal nodes and gauges; absent builds no thermal modules.\n    modules: Basilisk modules named by class, owned by this vehicle.",
       "properties": {
         "name": {
           "title": "Name",
@@ -6821,6 +7400,28 @@
           ],
           "default": null,
           "x-doc": "Onboard storage, instruments and transmitters."
+        },
+        "maneuvers": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "impulse": "#/$defs/ImpulseManeuver",
+                "lambert": "#/$defs/LambertManeuver"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/LambertManeuver"
+              },
+              {
+                "$ref": "#/$defs/ImpulseManeuver"
+              }
+            ]
+          },
+          "title": "Maneuvers",
+          "type": "array",
+          "x-doc": "Lambert transfers and impulses applied to the hub."
         },
         "power": {
           "anyOf": [
@@ -7668,9 +8269,29 @@
       "type": "object",
       "x-summary": "Sun-safe pointing: ``type = \"sunSafePoint\"``."
     },
-    "SunlineSuKFEstimator": {
+    "SunTracking": {
       "additionalProperties": false,
-      "description": "CSS square-root UKF sunline estimator: ``type = \"sunlineSuKF\"``.",
+      "description": "Turn a solar array about its drive axis to face the Sun.\n\n``solarArrayReference`` sets the target angle from the vehicle's current\nattitude and the Sun direction; the drive axis is the joint's own axis.\n\nAttributes:\n    normal_B: The array's power-generating face at zero angle, body frame.",
+      "properties": {
+        "normal_B": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Normal B",
+          "type": "array",
+          "x-doc": "The array's power-generating face at zero angle, body frame."
+        }
+      },
+      "required": [
+        "normal_B"
+      ],
+      "title": "SunTracking",
+      "type": "object",
+      "x-summary": "Turn a solar array about its drive axis to face the Sun."
+    },
+    "SunlineFilterEstimator": {
+      "additionalProperties": false,
+      "description": "A CSS sun-line filter, by ``type``: one of ``SUNLINE_FILTERS``.\n\n``sunlineSuKF``, ``sunlineUKF``, ``sunlineEKF``, ``sunlineSEKF`` and\n``okeefeEKF`` each estimate the body-frame sun direction from a CSS cluster; the\nKalman filters switch to a linearised update while the residuals exceed\n``ekf_switch``.\n\nAttributes:\n    measurement_noise: CSS measurement sigma, cosine units.\n    process_noise: Process sigma; unset takes the filter's default.\n    sensor_threshold: Least CSS reading used; unset is five sigma.\n    ekf_switch: EKF residual switch (EKF, SEKF and O'Keefe filters).\n    initial_sunline_B: Starting sun direction estimate.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -7679,8 +8300,13 @@
           "type": "object"
         },
         "type": {
-          "const": "sunlineSuKF",
-          "default": "sunlineSuKF",
+          "enum": [
+            "sunlineSuKF",
+            "sunlineUKF",
+            "sunlineEKF",
+            "sunlineSEKF",
+            "okeefeEKF"
+          ],
           "title": "Type",
           "type": "string"
         },
@@ -7689,7 +8315,15 @@
           "title": "Cluster",
           "type": "string"
         },
-        "q_obs": {
+        "measurement_noise": {
+          "default": 0.017,
+          "description": "CSS sigma [-]",
+          "exclusiveMinimum": 0,
+          "title": "Measurement Noise",
+          "type": "number",
+          "x-doc": "CSS measurement sigma, cosine units."
+        },
+        "process_noise": {
           "anyOf": [
             {
               "exclusiveMinimum": 0,
@@ -7700,18 +8334,51 @@
             }
           ],
           "default": null,
-          "description": "Measurement noise",
-          "title": "Q Obs"
+          "description": "Process sigma",
+          "title": "Process Noise",
+          "x-doc": "Process sigma; unset takes the filter's default."
         },
-        "output_sunline": {
-          "default": true,
-          "title": "Output Sunline",
-          "type": "boolean"
+        "sensor_threshold": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sensor Threshold",
+          "x-doc": "Least CSS reading used; unset is five sigma."
+        },
+        "ekf_switch": {
+          "default": 5.0,
+          "exclusiveMinimum": 0,
+          "title": "Ekf Switch",
+          "type": "number",
+          "x-doc": "EKF residual switch (EKF, SEKF and O'Keefe filters)."
+        },
+        "initial_sunline_B": {
+          "default": [
+            1.0,
+            0.1,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Initial Sunline B",
+          "type": "array",
+          "x-doc": "Starting sun direction estimate."
         }
       },
-      "title": "SunlineSuKFEstimator",
+      "required": [
+        "type"
+      ],
+      "title": "SunlineFilterEstimator",
       "type": "object",
-      "x-summary": "CSS square-root UKF sunline estimator: ``type = \"sunlineSuKF\"``."
+      "x-summary": "A CSS sun-line filter, by ``type``: one of ``SUNLINE_FILTERS``."
     },
     "SurfacePoint": {
       "additionalProperties": false,
@@ -8287,6 +8954,31 @@
       "title": "ThrustersConfig",
       "type": "object",
       "x-summary": "Thruster set: ``type = \"thrusters\"``."
+    },
+    "TorqueFilterConfig": {
+      "additionalProperties": false,
+      "description": "Low-pass filter on the commanded torque: ``[spacecraft.fsw.torque_filter]``.\n\nAttributes:\n    cutoff_hz: Second-order cut-off frequency [Hz], below the FSW Nyquist.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "cutoff_hz": {
+          "description": "cut-off frequency [Hz]",
+          "exclusiveMinimum": 0,
+          "title": "Cutoff Hz",
+          "type": "number",
+          "x-doc": "Second-order cut-off frequency [Hz], below the FSW Nyquist."
+        }
+      },
+      "required": [
+        "cutoff_hz"
+      ],
+      "title": "TorqueFilterConfig",
+      "type": "object",
+      "x-summary": "Low-pass filter on the commanded torque: ``[spacecraft.fsw.torque_filter]``."
     },
     "TorquePulseDisturbance": {
       "additionalProperties": false,
