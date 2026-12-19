@@ -522,9 +522,11 @@ delivered file in the flight record, and `python -m sim.playback` (or
 `control recorded`) decodes them, so the debrief shows telemetry from out of
 contact at its onboard time.
 
-`[payload.<vehicle>]` flies an imager: a Basilisk `simpleInstrument` writing a
-`partitionedStorageUnit` with one partition per target, powered through a PDU
-switch of kind `payload`. The `payload` app collects on `PAYLOAD_COLLECT` only
+`[payload.<vehicle>]` flies an imager: the world gives the vehicle a bskforge
+`[spacecraft.data]` section, a `simpleInstrument` named `payload` writing a
+`partitionedStorageUnit` with one partition per target, and the payload switches
+that instrument. It draws power through a PDU switch of kind `payload`, so the
+vehicle declares no `[spacecraft.data]` of its own. The `payload` app collects on `PAYLOAD_COLLECT` only
 while FCS holds the target's pointing mode with an attitude error within
 `max_error_deg`, and stops on pointing lost, full storage, power lost,
 `max_collect_s` or `PAYLOAD_CMD` STOP. Each collection becomes

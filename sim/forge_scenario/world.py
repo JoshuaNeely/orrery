@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 from bskforge import ScenarioRunner
+from bskforge.schema.data import DataSection
 from bskforge.schema.fsw import HillFrameRelativeTranslation
 from bskforge.schema.sensors import CameraConfig
 
@@ -175,6 +176,14 @@ class _ForgeWorld:
         check_count(config)
         for sc_cfg in config.spacecraft:
             _reject_fsw(sc_cfg, scenario_path)
+            payload = self.payloads.get(sc_cfg.name)
+            if payload is not None:
+                if sc_cfg.data is not None:
+                    raise ForgeError(
+                        f"{scenario_path}: [payload.{sc_cfg.name}] builds the vehicle's "
+                        "data storage; drop its [spacecraft.data]"
+                    )
+                sc_cfg.data = DataSection.model_validate(payload.data_section())
         control_period_s = _resolve_control_period(config, control_period_s, scenario_path)
         # Recording must be configured before the build reads the config.
         self.viz_recording: Path | None = (
