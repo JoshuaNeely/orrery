@@ -29,6 +29,12 @@ from sim.faults import catalogue
 from sim.fleet import scenario_vehicles
 from sim.memory import MemorySectionError
 from sim.memory import sections as memory_sections
+from sim.module_commands import SECTION as COMMANDS_SECTION
+from sim.module_commands import CommandError
+from sim.module_commands import sections as command_sections
+from sim.module_telemetry import SECTION as TELEMETRY_SECTION
+from sim.module_telemetry import TelemetryError
+from sim.module_telemetry import sections as telemetry_sections
 from sim.objectives import SECTION as OBJECTIVES_SECTION
 from sim.objectives import Objective, raw_objectives
 from sim.objectives import check as check_objectives
@@ -128,6 +134,15 @@ _TAGS = {
 }
 
 
+def _without_external(doc: Mapping[str, Any]) -> dict[str, Any]:
+    """Drop the sections ``external_sections`` declares, as bskforge's loader does at launch."""
+    declared = doc.get("external_sections", [])
+    if not isinstance(declared, list):
+        return dict(doc)
+    skip = {n for n in declared if isinstance(n, str) and n not in ScenarioConfig.model_fields}
+    return {k: v for k, v in doc.items() if k not in skip}
+
+
 def _schema_message(
     error: Mapping[str, Any], path: list[PathPart], index: SchemaIndex, doc: object
 ) -> str:
@@ -189,6 +204,7 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
     index = SchemaIndex()
     schema_ok = True
     forge_doc, raw_events = split_events(doc)
+    forge_doc = _without_external(forge_doc)
     config: ScenarioConfig | None = None
     try:
         config = ScenarioConfig.model_validate(forge_doc)
@@ -247,6 +263,15 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
         except MemorySectionError as exc:
             at = ["memory"]
             report.diagnostics.append(Diagnostic("error", "orrery", str(exc), at, locate(at)))
+        for section, check, error in (
+            (TELEMETRY_SECTION, telemetry_sections, TelemetryError),
+            (COMMANDS_SECTION, command_sections, CommandError),
+        ):
+            try:
+                check(doc)
+            except error as exc:
+                at = [section]
+                report.diagnostics.append(Diagnostic("error", "orrery", str(exc), at, locate(at)))
         found = catalogue(list(config.spacecraft), pdu_sections(doc), payloads)
         for event_index, message in check_events(events, found):
             where: list[PathPart] = [EVENTS_SECTION, event_index]
