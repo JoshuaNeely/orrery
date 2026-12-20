@@ -31,6 +31,12 @@ export const router = createRouter({
       meta: { title: 'Models', role: 'author' },
     },
     {
+      path: '/packs',
+      name: 'packs',
+      component: () => import('./views/PacksView.vue'),
+      meta: { title: 'Mission packs', role: 'author' },
+    },
+    {
       path: '/runs',
       name: 'runs',
       component: () => import('./views/RunsView.vue'),

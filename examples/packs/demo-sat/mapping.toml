@@ -1,0 +1,90 @@
+# demo-sat: demo_io reads its devices on each wakeup and publishes demo_acs's sensor packet;
+# demo_acs damps the body rate with three wheels, which demo_io commands over CAN. A step ends
+# with demo_acs's step-done message once the wheel controllers hold the step's torques.
+contract = 1
+
+[step]
+end = 0x08D3                 # DEMO_ACS_STEP_DONE_MID
+
+[[wakeup]]
+mid = 0x18D1                 # DEMO_ACS_WAKEUP_MID
+kind = "cmd"
+code = 0
+every = 1
+offset = 0
+
+[[device]]                   # a rate gyro on I2C
+name = "gyro"
+bus = "i2c"
+path = "/dev/i2c-1"
+address = 0x68
+library = "devices/demo_devices.so"
+model = "demo_gyro"
+config = { lsb = 1e-4 }
+
+  [[device.input]]
+  name = "rate_x"
+  source = "SENSOR.OmegaBnB[0]"
+
+  [[device.input]]
+  name = "rate_y"
+  source = "SENSOR.OmegaBnB[1]"
+
+  [[device.input]]
+  name = "rate_z"
+  source = "SENSOR.OmegaBnB[2]"
+
+[[device]]                   # three wheel controllers on CAN
+name = "wheels"
+bus = "can"
+path = "can0"
+library = "devices/demo_devices.so"
+model = "demo_wheels"
+closes_step = true
+
+  [[device.input]]
+  name = "speed_0"
+  source = "ONBOARD.WheelSpeeds[0]"
+
+  [[device.input]]
+  name = "speed_1"
+  source = "ONBOARD.WheelSpeeds[1]"
+
+  [[device.input]]
+  name = "speed_2"
+  source = "ONBOARD.WheelSpeeds[2]"
+
+  [[device.output]]
+  name = "torque_0"
+  target = "wheel[0]"
+
+  [[device.output]]
+  name = "torque_1"
+  target = "wheel[1]"
+
+  [[device.output]]
+  name = "torque_2"
+  target = "wheel[2]"
+
+[[device]]                   # a star tracker on a serial line
+name = "tracker"
+bus = "serial"
+path = "/dev/ttyS1"
+library = "devices/demo_devices.so"
+model = "demo_tracker"
+
+  [[device.input]]
+  name = "q0"
+  source = "ONBOARD.StQuatBn[0]"
+
+  [[device.input]]
+  name = "q1"
+  source = "ONBOARD.StQuatBn[1]"
+
+  [[device.input]]
+  name = "q2"
+  source = "ONBOARD.StQuatBn[2]"
+
+  [[device.input]]
+  name = "q3"
+  source = "ONBOARD.StQuatBn[3]"

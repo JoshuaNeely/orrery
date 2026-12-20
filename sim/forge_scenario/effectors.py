@@ -76,6 +76,9 @@ class EffectorMixin(VehicleBase):
     _burn_stats: dict[str, Any]
     _controller_source: dict[str, Any]
     _burn_written_ns: int
+    _wheel_pending: "np.ndarray | None"
+    _actuator_stats: dict[str, int]
+    _miscounted: set[str]
     _dipole_msg: Any
     _dipole_pending: Any
     _torquer_law: str | None
@@ -95,6 +98,15 @@ class EffectorMixin(VehicleBase):
         hold = hold if isinstance(hold, HillFrameRelativeTranslation) else None
         self._hold_controller = hold.type if hold is not None else None
         self._torque_stats = {"refused_sim_controller": 0, "honoured": 0}
+        # Per-wheel motor torques from an ACTUATORS frame, written at the next torque boundary.
+        self._wheel_pending = None
+        self._miscounted = set()
+        self._actuator_stats = {
+            "frames": 0,
+            "refused_wheels": 0,
+            "refused_thrusters": 0,
+            "refused_rods": 0,
+        }
         # Owner of each installed effector; a declared FSW algorithm starts in charge, and a
         # mode command moves ownership at a tick boundary.
         self._authority = {
@@ -327,6 +339,62 @@ class EffectorMixin(VehicleBase):
         if self._plumes is not None:
             # Record this tick's thruster duty for the visualization (one write per tick).
             self._plumes.order(alloc.on_times_s.tolist(), self.control_period_s)
+
+    def take_wheel_torques(self, torques: tuple[float, ...]) -> bool:
+        """Hold one motor torque per wheel [N m] for the coming tick; False when refused."""
+        if self._authority.get("wheels") == AUTHORITY_ONBOARD:
+            self._torque_stats["refused_sim_controller"] += 1
+            return False
+        values = np.asarray(torques, dtype=float)
+        if self._motor_msg is None or len(values) != self._num_wheels:
+            self._actuator_stats["refused_wheels"] += 1
+            return False
+        if not np.all(np.isfinite(values)):
+            self._actuator_stats["refused_wheels"] += 1
+            return False
+        self._wheel_pending = values
+        return True
+
+    def fire_on_times(self, on_times: tuple[float, ...]) -> bool:
+        """Fire each thruster for its on-time [s], clipped to the tick; False when refused.
+
+        A tank that cannot supply the whole demand scales every on-time down alike.
+        """
+        if self._authority.get("nozzles") == AUTHORITY_ONBOARD:
+            self._burn_stats["refused_hold_controller"] += 1
+            return False
+        if self._burn_msg is None or self._thruster_dirs is None or self._thruster_umax is None:
+            self._actuator_stats["refused_thrusters"] += 1
+            return False
+        on = np.asarray(on_times, dtype=float)
+        if len(on) != len(self._thruster_umax) or not np.all(np.isfinite(on)):
+            self._actuator_stats["refused_thrusters"] += 1
+            return False
+        on = np.clip(on, 0.0, self.control_period_s)
+        if not np.any(on > 0.0):
+            return True
+        if self._fuel_out is not None and self._fuel_per_ns_per_n is not None:
+            remaining = self._fuel_remaining()
+            demand = float(np.dot(self._thruster_umax * on, self._fuel_per_ns_per_n))
+            if remaining <= 0.0:
+                self._fuel_stats["starved"] += 1
+                return True
+            if demand > remaining:
+                on = on * (remaining / demand)
+                self._fuel_stats["throttled"] += 1
+        on = self.thruster_overrides(on)
+        # The type stub exposes this name as a module; at runtime it is the class.
+        payload = messaging.THRArrayOnTimeCmdMsgPayload()  # ty: ignore[not-callable]
+        payload.OnTimeRequest = on.tolist()
+        self._burn_msg.write(payload, macros.sec2nano(self.sim_time_s))
+        self._burn_written_ns = int(self._sim.TotalSim.CurrentNanos)
+        impulse_b = (self._thruster_dirs * (self._thruster_umax * on)[:, None]).sum(axis=0)
+        stats = self._burn_stats
+        stats["applied"] += 1
+        stats["impulse_applied_ns"] += float(np.linalg.norm(impulse_b))
+        if self._plumes is not None:
+            self._plumes.order(on.tolist(), self.control_period_s)
+        return True
 
     @property
     def has_thrusters(self) -> bool:

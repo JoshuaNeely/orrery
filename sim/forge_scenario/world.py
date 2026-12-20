@@ -37,6 +37,11 @@ from sim.module_commands import CommandError
 from sim.module_commands import load as load_commands
 from sim.module_telemetry import TelemetryError
 from sim.module_telemetry import load as load_telemetry
+from sim.pack_effectors import PackEffectorError
+from sim.pack_effectors import attach as attach_effectors
+from sim.pack_effectors import declared as declared_effectors
+from sim.pack_section import PackSectionError
+from sim.pack_section import load as load_packs
 from sim.payload import PayloadError
 from sim.payload import load as load_payloads
 from sim.pdu import Pdu, PduError
@@ -164,8 +169,10 @@ class _ForgeWorld:
             self.commands = load_commands(scenario_path)
             load_memory(scenario_path)
             self.crosslinks = load_crosslinks(scenario_path)
+            self.packs: dict[str, str] = load_packs(scenario_path)
         except (
             CrosslinkError,
+            PackSectionError,
             PduError,
             PayloadError,
             TelemetryError,
@@ -191,6 +198,11 @@ class _ForgeWorld:
         )
 
         built = ScenarioRunner(config).build()
+        try:
+            for line in attach_effectors(built.context, config, declared_effectors()):
+                print(line)
+        except PackEffectorError as exc:
+            raise ForgeError(f"{scenario_path}: {exc}") from exc
         _aim_renderer(built.context)
         self.ctx = built.context
         self.config = config
@@ -314,6 +326,8 @@ class _ForgeWorld:
             "burn_sink": body.apply_burn if body.has_thrusters else None,
             "pointing_sink": body.apply_pointing if body.has_sim_guidance else None,
             "dipole_sink": body.apply_dipoles if body.has_torquers else None,
+            "actuator_sink": body.apply_actuators,
+            "step_marker": body.name in self.packs,
             "pdu_sink": body.apply_pdu_command if body.has_pdu else None,
             "payload_sink": body.apply_payload_command if body.has_payload else None,
             "module_command_sink": (

@@ -112,12 +112,16 @@ def render(template: Path, target: str, block: str) -> str:
     return header + text
 
 
-def render_scenario(scenario: Path, plugin: Path = PLUGIN) -> dict[Path, str]:
-    """Return {procedure file: text} for every spacecraft of a scenario."""
+def render_scenario(
+    scenario: Path, plugin: Path = PLUGIN, skip: frozenset[str] = frozenset()
+) -> dict[Path, str]:
+    """Return {procedure file: text} for every spacecraft of a scenario not in ``skip``."""
     doc = tomllib.loads(scenario.read_text(encoding="utf-8"))
     out: dict[Path, str] = {}
     for craft in doc.get("spacecraft", []):
         vehicle = str(craft.get("name"))
+        if vehicle in skip:
+            continue
         target = sat_target(vehicle)
         block = generated_block(scenario, vehicle)
         for template in sorted(TEMPLATES.glob("*.py")):

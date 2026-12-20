@@ -1,5 +1,7 @@
 import type {
   Briefing,
+  PackDetail,
+  PackEntry,
   CrewRun,
   EditOp,
   FirmwareBuild,
@@ -186,6 +188,20 @@ export const api = {
     return request<ModelEntry>('PUT', `/api/models/${enc(name)}`, { files: body })
   },
   deleteModel: (name: string) => request<{ removed: string }>('DELETE', `/api/models/${enc(name)}`),
+
+  packs: () => request<{ packs: PackEntry[] }>('GET', '/api/packs'),
+  pack: (ref: string) => request<PackDetail>('GET', `/api/packs/${enc(ref)}`),
+  /** Install a pack zip; control checks it whole and gives each service its part. */
+  installPack: async (file: File): Promise<PackEntry> => {
+    const response = await authFetch('/api/packs', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/zip' },
+      body: file,
+    })
+    if (!response.ok) throw await failure(response)
+    return (await response.json()) as PackEntry
+  },
+  removePack: (ref: string) => request<{ removed: string }>('DELETE', `/api/packs/${enc(ref)}`),
 
   runs: () => request<{ runs: RunRecord[] }>('GET', '/api/runs'),
   run: (id: string) => request<RunRecord>('GET', `/api/runs/${enc(id)}`),

@@ -1,0 +1,9 @@
+CFE_APP, orrery_link, ORRERY_LINK_Main,   ORRERY_LINK,  40,   32768, 0x0, 0;
+CFE_APP, demo_io,     DEMO_IO_Main,       DEMO_IO,      45,   16384, 0x0, 0;
+CFE_APP, demo_acs,    DEMO_ACS_Main,      DEMO_ACS,     50,   16384, 0x0, 0;
+CFE_APP, ci_lab,      CI_LAB_AppMain,     CI_LAB,       60,   16384, 0x0, 0;
+CFE_APP, to_lab,      TO_LAB_AppMain,     TO_LAB,       70,   16384, 0x0, 0;
+CFE_APP, sch_lab,     SCH_LAB_AppMain,    SCH_LAB,      80,   16384, 0x0, 0;
+!
+! orrery_link runs the step; demo_io drives the devices; demo_acs answers the step; the lab
+! apps are NASA's stock set.

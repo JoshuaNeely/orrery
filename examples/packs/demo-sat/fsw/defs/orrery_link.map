@@ -1,0 +1,21 @@
+orrery-link-map 1
+counts 3 0 0
+end 2259
+wake 6353 cmd 0 1 0
+device 0 gyro i2c /dev/i2c-1 104 0 devices/demo_devices.so demo_gyro
+dcfg 0 lsb 0.0001
+device 1 wheels can can0 0 1 devices/demo_devices.so demo_wheels
+device 2 tracker serial /dev/ttyS1 0 0 devices/demo_devices.so demo_tracker
+din 0 0 rate_x SENSOR 8 f64 1.0 0.0
+din 1 0 rate_y SENSOR 16 f64 1.0 0.0
+din 2 0 rate_z SENSOR 24 f64 1.0 0.0
+din 3 1 speed_0 ONBOARD 24 f64 1.0 0.0
+din 4 1 speed_1 ONBOARD 32 f64 1.0 0.0
+din 5 1 speed_2 ONBOARD 40 f64 1.0 0.0
+din 6 2 q0 ONBOARD 72 f64 1.0 0.0
+din 7 2 q1 ONBOARD 80 f64 1.0 0.0
+din 8 2 q2 ONBOARD 88 f64 1.0 0.0
+din 9 2 q3 ONBOARD 96 f64 1.0 0.0
+dout 0 1 torque_0 wheel 0 1.0 0.0
+dout 1 1 torque_1 wheel 1 1.0 0.0
+dout 2 1 torque_2 wheel 2 1.0 0.0

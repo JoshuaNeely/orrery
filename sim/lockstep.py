@@ -23,6 +23,16 @@ import zmq
 from Basilisk.utilities import macros
 from bskforge import step_processes
 
+from sim.contract import (
+    CONTRACT_VERSION,
+    TOPIC_ACTUATORS,
+    TOPIC_HELLO,
+    TOPIC_STEP,
+    Actuators,
+    pack_step,
+    unpack_actuators,
+    unpack_hello,
+)
 from sim.eds_link import (
     BurnCommand,
     CamConfig,
@@ -98,6 +108,9 @@ ACK_TIMEOUT_S = 10.0
 # Interval at which the barrier re-sends sensor{N}; fcs answers a repeat idempotently,
 # and a restarted FSW rejoins within the ack timeout.
 ACK_RETRY_S = 0.5
+
+# StepAck mode from a flight image without fcs: the tick records no fcs mode.
+ACK_MODE_NONE = 255
 
 # Maximum wait for the first subscriber (see _await_subscribers).
 SUBSCRIBER_WAIT_S = 90.0
@@ -264,6 +277,9 @@ class LockstepChannel:
     pdu_sink: Callable[[PduCommand], None] | None = None
     payload_sink: Callable[[PayloadCommand], None] | None = None
     module_command_sink: Callable[[ModuleCommand], None] | None = None
+    actuator_sink: Callable[[Actuators], None] | None = None
+    # Send STEP after a step's last frame: a flight image built on the link contract waits for it.
+    step_marker: bool = False
     # Takes the newest link emulator state received before a tick, at the start of that tick.
     link_state_sink: Callable[[bytes], None] | None = None
     sockets: dict[str, zmq.Socket] = field(default_factory=dict)
@@ -278,6 +294,9 @@ class LockstepChannel:
     sensor_retransmits: int = 0  # sensor frames re-sent while waiting
     foreign_frames: int = 0  # frames for a later frame number: a protocol error
     bad_frames: int = 0  # undecodable or malformed multipart frames
+    actuator_frames: int = 0  # ACTUATORS frames received
+    contract_version: int | None = None  # the version the flight image's HELLO declared
+    flight_name: str | None = None  # the name the flight image's HELLO gave
     cam_configs: int = 0  # camera configs received
     burn_frames: int = 0  # burn frames received
     mode_frames: int = 0  # control-mode frames received
@@ -286,7 +305,7 @@ class LockstepChannel:
     pdu_frames: int = 0  # PDU switch commands received
     payload_frames: int = 0  # payload commands received
     module_command_frames: int = 0  # ground module commands received
-    fcs_mode: int | None = None  # FCS mode in the last step ack for the current frame
+    fcs_mode: int | None = None  # FCS mode in the last step ack; None without fcs
     rate_history: list[tuple[float, float]] = field(default_factory=list)
     torque_history: list[tuple[float, np.ndarray]] = field(default_factory=list)
     external_torque_history: list[tuple[float, np.ndarray | None]] = field(default_factory=list)
@@ -334,6 +353,8 @@ class LockstepDriver:
         pdu_sink: Callable[[PduCommand], None] | None = None,
         payload_sink: Callable[[PayloadCommand], None] | None = None,
         module_command_sink: Callable[[ModuleCommand], None] | None = None,
+        actuator_sink: Callable[[Actuators], None] | None = None,
+        step_marker: bool = False,
         link_state_sink: Callable[[bytes], None] | None = None,
         truth_contact_provider: Callable[[], bytes] | None = None,
         time_origin_s: float = 0.0,
@@ -376,6 +397,8 @@ class LockstepDriver:
                     pdu_sink=pdu_sink,
                     payload_sink=payload_sink,
                     module_command_sink=module_command_sink,
+                    actuator_sink=actuator_sink,
+                    step_marker=step_marker,
                     link_state_sink=link_state_sink,
                     truth_contact_provider=truth_contact_provider,
                 )
@@ -693,6 +716,11 @@ class LockstepDriver:
         next_shout = now + self.ack_retry_s
         torque_for_frame: np.ndarray | None = None
         while True:
+            if ch.contract_version not in (None, CONTRACT_VERSION):
+                raise LockStalled(
+                    f"flight image '{ch.flight_name}'{who} speaks link contract "
+                    f"{ch.contract_version}; this world runs {CONTRACT_VERSION}"
+                )
             try:
                 parts = sock.recv_multipart(flags=zmq.NOBLOCK)
             except zmq.Again:
@@ -765,6 +793,19 @@ class LockstepDriver:
                 if topic == TOPIC_WATCHDOG:
                     ch.watchdog.note(decode_watchdog(body), self.sim_time_s)
                     continue
+                if topic == TOPIC_ACTUATORS:
+                    actuators = unpack_actuators(body)
+                    if actuators.frame < frame:
+                        ch.stale_torques += 1
+                        continue
+                    ch.actuator_frames += 1
+                    if ch.actuator_sink is not None:
+                        ch.actuator_sink(actuators)
+                    continue
+                if topic == TOPIC_HELLO:
+                    hello = unpack_hello(body)
+                    ch.contract_version, ch.flight_name = hello.version, hello.name
+                    continue
                 if topic == TOPIC_CMD:
                     cmd = decode_torque_command(body)
                 elif topic == TOPIC_ACK:
@@ -777,7 +818,7 @@ class LockstepDriver:
                 continue
             if isinstance(cmd, StepAck):
                 if cmd.frame == frame:
-                    ch.fcs_mode = cmd.mode
+                    ch.fcs_mode = None if cmd.mode == ACK_MODE_NONE else cmd.mode
                     return torque_for_frame
                 if cmd.frame < frame:
                     ch.stale_torques += 1
@@ -969,6 +1010,10 @@ class LockstepDriver:
                     sampled = provider()
                     for payload in sampled if isinstance(sampled, list) else [sampled]:
                         ch.sockets["sensor"].send_multipart([topic.encode("ascii"), payload])
+                if ch.step_marker:
+                    ch.sockets["sensor"].send_multipart(
+                        [TOPIC_STEP, pack_step(sim_time_s, self.frame)]
+                    )
             published.append((ch, omega_meas, sensor_bytes))
 
         gated: list[tuple[LockstepChannel, np.ndarray, np.ndarray]] = []

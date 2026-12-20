@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Start the flight image from exe/cpu1; the link app reads its endpoints from ORRERY_ZMQ_*.
+set -euo pipefail
+cd "$(dirname "$0")"
+# A link map that places devices boots the core with the device host preloaded.
+if grep -q '^device ' cf/orrery_link.map 2>/dev/null; then
+    if [ ! -f orrery_devices.so ]; then
+        echo "container-start: the link map places devices, but orrery_devices.so is missing" >&2
+        exit 1
+    fi
+    export LD_PRELOAD="$PWD/orrery_devices.so${LD_PRELOAD:+:$LD_PRELOAD}"
+fi
+
+exec ./core-cpu1 "$@"

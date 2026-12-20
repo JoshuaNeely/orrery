@@ -42,6 +42,7 @@ from services.agent import (
     env_int,
     require,
 )
+from services.pack_files import PACK_REF, PackFileError, check_sha256, unpack_flight_image
 
 log = logging.getLogger("orrery.firmware")
 
@@ -242,6 +243,24 @@ class Store:
         staged.rename(final)
         archive.rename(self.tarball(stamp))
         self.prune()
+
+    def admit(self, stamp: str, image: bytes, pack: str) -> dict[str, Any]:
+        """Store a mission pack's flight image under ``stamp``, the sha256 of its bytes."""
+        check_sha256(image, stamp)
+        staged = self.root / f".staging-pack-{stamp}"
+        shutil.rmtree(staged, ignore_errors=True)
+        staged.mkdir(parents=True)
+        try:
+            unpack_flight_image(image, staged)
+            self.publish(
+                staged,
+                {"stamp": stamp, "vehicle": pack, "pack": pack, "built": time.time()},
+            )
+        finally:
+            shutil.rmtree(staged, ignore_errors=True)
+        found = self.entry(stamp)
+        assert found is not None
+        return found
 
     def prune(self) -> None:
         """Delete all but the newest ``keep`` builds."""
@@ -563,6 +582,16 @@ def build_server(builder: Builder) -> Server:
         if found is None:
             raise HttpError(HTTPStatus.NOT_FOUND, "no such build in the store")
         return Reply(json=found)
+
+    @server.route("PUT", "/firmware/(?P<stamp>[0-9a-f]{64})\\.tar\\.gz")
+    def admit(request: Request) -> Reply:
+        pack = request.query.get("pack", "")
+        if not re.fullmatch(PACK_REF, pack):
+            raise HttpError(HTTPStatus.BAD_REQUEST, "name the pack: ?pack=<name>@<version>")
+        try:
+            return Reply(json=builder.store.admit(request.params["stamp"], request.body, pack))
+        except PackFileError as exc:
+            raise HttpError(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc)) from exc
 
     @server.route("GET", "/firmware/(?P<stamp>[0-9a-f]{64})\\.tar\\.gz")
     def archive(request: Request) -> Reply:

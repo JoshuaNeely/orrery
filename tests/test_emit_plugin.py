@@ -182,3 +182,29 @@ def test_cfdp_plugin_has_one_engine_per_vehicle_on_its_ground_port() -> None:
         assert f"INTERFACE {r.interface} tcpip_client_interface.rb" in block
         assert f" {v.ports.cfdp} {v.ports.cfdp} " in block
         assert block.count("OPTION sequence_number_length 1") == 2
+
+
+def test_a_pack_spacecraft_gets_its_pack_target_and_nothing_of_orrerys(tmp_path: Path) -> None:
+    """The pack's target lands under the spacecraft's name; orrery's defs go to the others."""
+    pack = emit_plugin.PackTarget(
+        "DEMO_SAT",
+        {
+            "cmd_tlm/tlm.txt": b'TELEMETRY DEMO_SAT HK LITTLE_ENDIAN "hk"\n',
+            "screens/hk.txt": b"SCREEN AUTO AUTO 1.0\nLABELVALUE DEMO_SAT HK RECEIVED_COUNT\n",
+        },
+    )
+    vehicles = emit_plugin.write_plugin(
+        SCENARIOS / "pair_ops.toml", tmp_path, truth=True, packs={"chief": pack}
+    )
+    chief = next(v for v in vehicles if v.name == "chief")
+    target = tmp_path / "targets" / chief.cosmos_target
+    assert sorted(p.relative_to(target).as_posix() for p in target.rglob("*.txt")) == [
+        "cmd_tlm/tlm.txt",
+        "screens/hk.txt",
+    ], "a pack spacecraft carries its pack's files and none of orrery's"
+    text = (target / "cmd_tlm" / "tlm.txt").read_text()
+    assert f"TELEMETRY {chief.cosmos_target} HK" in text and "DEMO_SAT" not in text
+    assert (tmp_path / "targets" / chief.truth_target).is_dir(), "truth serves a pack too"
+    deputy = next(v for v in vehicles if v.name == "deputy")
+    assert list((tmp_path / "targets" / deputy.cosmos_target / "cmd_tlm").glob("*_tlm_def.txt"))
+    assert f"TARGET {chief.cosmos_target}" in (tmp_path / "plugin.txt").read_text()
