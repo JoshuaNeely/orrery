@@ -285,12 +285,14 @@ def create_app(
         yield
         await runs.shutdown()
         await app.state.models_client.aclose()
+        await app.state.mujoco_client.aclose()
 
     app = FastAPI(title="orrery control", lifespan=lifespan)
     install(app, auth=auth)
     app.state.settings = settings
     app.state.runs = runs
     app.state.models_client = httpx.AsyncClient(base_url=settings.render_url, timeout=120)
+    app.state.mujoco_client = httpx.AsyncClient(base_url=settings.world_url, timeout=180)
 
     @app.exception_handler(RunError)
     async def _run_error(_request: Request, exc: RunError) -> JSONResponse:
@@ -326,6 +328,33 @@ def create_app(
     @app.api_route("/api/models/{name}", methods=["PUT", "DELETE"], dependencies=[AUTHOR])
     async def change_model(request: Request, name: str) -> Response:
         return await relay_models(request, f"/models/{name}")
+
+    # ---- the MuJoCo model library, kept by the world service --------------------------
+
+    async def relay_mujoco(request: Request, path: str) -> Response:
+        """Pass a MuJoCo model request to the world service and return its answer."""
+        client: httpx.AsyncClient = app.state.mujoco_client
+        try:
+            answer = await client.request(request.method, path, content=await request.body())
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"the world service does not answer: {exc}") from exc
+        kind = answer.headers.get("content-type", "application/json")
+        if kind.startswith("application/json") and answer.status_code >= 400:
+            detail = answer.json().get("error", answer.text)
+            return JSONResponse({"detail": detail}, status_code=answer.status_code)
+        return Response(answer.content, status_code=answer.status_code, media_type=kind)
+
+    @app.get("/api/mujoco", dependencies=[OBSERVER])
+    async def list_mujoco(request: Request) -> Response:
+        return await relay_mujoco(request, "/mujoco")
+
+    @app.get("/api/mujoco/{rest:path}", dependencies=[OBSERVER])
+    async def read_mujoco(request: Request, rest: str) -> Response:
+        return await relay_mujoco(request, f"/mujoco/{rest}")
+
+    @app.api_route("/api/mujoco/{name}", methods=["PUT", "DELETE"], dependencies=[AUTHOR])
+    async def change_mujoco(request: Request, name: str) -> Response:
+        return await relay_mujoco(request, f"/mujoco/{name}")
 
     # ---- mission packs: control keeps each and gives the services their parts ---------
 

@@ -230,6 +230,39 @@ A material with none of these is lit by its diffuse colour alone.
 `PUT /api/models/<name>` with `{"files": {name: base64}}` stores a set, and
 `DELETE` removes it. Changing the store needs the author role.
 
+### MuJoCo models
+
+A `[[mujoco]]` block flies a multi-body MuJoCo model. Its `model` names a model
+from the MuJoCo model library as `"<name>.xml"`; a path is refused when the run
+is planned and marked in the editor. The world service keeps the library
+(`services/mjcf.py`) in its volume, because the world loads the files and its
+image carries Basilisk's MuJoCo:
+
+- **Uploads** come from the Models page or the scenario form, as one MJCF file
+  holding the whole model. The library refuses an `<include>`, any element
+  naming another file (a mesh, texture or height field), a DOCTYPE, and files
+  over 4 MiB. It then loads the model with Basilisk's MuJoCo in a child process
+  (`sim/mjcf_layout.py`) and refuses one MuJoCo rejects, with MuJoCo's message.
+  A file that crashes MuJoCo is refused the same way.
+- **The layout** MuJoCo gives the model at its starting pose is kept with it:
+  every body, and every geom's place, shape, size and colour in the model's
+  frame. The console's preview draws that layout. Boxes, spheres, cylinders,
+  capsules and ellipsoids are drawn in camera images; capsules lose their
+  rounded ends there. Other geoms, and geoms on the world body, fly but are not
+  drawn, and the library warns of them.
+- **Examples** are the `.xml` files in `sim/mujoco_examples/`, listed read-only.
+- **A run pins its models.** `control` sends the scenes' model names when it
+  starts the world. A name the library lacks refuses the run. The world copies
+  each model beside the scenario as `<name>.xml`, where bskforge's relative
+  path finds it, so the same scenario runs under bskforge alone with the file
+  beside it. The flight record's `mujoco.json` names each model's library and
+  hash.
+
+`GET /api/mujoco` lists the library; `GET /api/mujoco/<name>`,
+`/api/mujoco/<name>/layout` and `/api/mujoco/<name>/model.xml` serve one model,
+its layout and its file; `PUT /api/mujoco/<name>` with `{"xml": text}` stores a
+model, and `DELETE` removes it. Changing the library needs the author role.
+
 ### Flight records
 
 A record, `flights/<scenario>-<time>/` in `control`'s volume, holds:
@@ -241,6 +274,7 @@ A record, `flights/<scenario>-<time>/` in `control`'s volume, holds:
 | `samples.jsonl` | each spacecraft's truth, FCS and pointing mode, pointing error, momentum, module telemetry, every tick (`sim/samples.py`) |
 | `onboard/<vehicle>.log`, `link/<vehicle>.log` | flight software and link logs |
 | `firmware.json`, `renderer.json` | each spacecraft's firmware stamp; scryer's build and the spacecraft models the run pinned |
+| `mujoco.json` | the library and hash of each MuJoCo model the run flew, when it flew any |
 | `downlink/<vehicle>/` | files the ground station received over CFDP |
 | track, world log, frames | the flight track, the world's log, camera frames |
 

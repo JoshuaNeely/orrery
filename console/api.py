@@ -407,6 +407,18 @@ def create_app(
     async def read_model(request: Request, rest: str) -> Response:
         return await forward(request, f"/api/models/{rest}")
 
+    @app.api_route("/api/mujoco", methods=["GET"], dependencies=[SIGNED_IN])
+    async def list_mujoco(request: Request) -> Response:
+        return await forward(request, "/api/mujoco")
+
+    @app.api_route("/api/mujoco/{rest:path}", methods=["GET"], dependencies=[SIGNED_IN])
+    async def read_mujoco(request: Request, rest: str) -> Response:
+        return await forward(request, f"/api/mujoco/{rest}")
+
+    @app.api_route("/api/mujoco/{name}", methods=["PUT", "DELETE"], dependencies=[AUTHOR])
+    async def change_mujoco(request: Request, name: str) -> Response:
+        return await forward(request, f"/api/mujoco/{name}")
+
     @app.api_route("/api/models/{name}", methods=["PUT", "DELETE"], dependencies=[AUTHOR])
     async def change_model(request: Request, name: str) -> Response:
         return await forward(request, f"/api/models/{name}")

@@ -3,6 +3,7 @@ import { Info, RotateCcw } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import type { Diagnostic, DocPath } from '@/api/types'
 import ModelKeyField from '@/components/models/ModelKeyField.vue'
+import MujocoModelField from '@/components/models/MujocoModelField.vue'
 import type { FieldInfo } from '@/schema/model'
 import { referenceOptions } from '@/schema/references'
 import { pathKey, useEditorStore } from '@/stores/editor'
@@ -30,6 +31,10 @@ const canReset = computed(
 const refs = computed(() => referenceOptions(props.info.key, props.owner, props.path, editor.doc))
 /** A spacecraft's `model_key`: picked from the model store, with a preview. */
 const isModelKey = computed(() => props.info.key === 'model_key' && props.info.kind === 'string')
+/** A `[[mujoco]]` scene's `model`: picked from the MuJoCo model library, with a preview. */
+const isMujocoModel = computed(
+  () => props.path.length === 3 && props.path[0] === 'mujoco' && props.info.key === 'model' && props.info.kind === 'string',
+)
 const shown = computed(() => (isSet.value ? props.value : props.info.default))
 const localError = ref<string | null>(null)
 
@@ -252,7 +257,7 @@ function enumValue(v: unknown): string {
 </script>
 
 <template>
-  <div class="field" :class="{ unset: !isSet, wide: info.kind === 'map' || info.kind === 'array' || isModelKey }">
+  <div class="field" :class="{ unset: !isSet, wide: info.kind === 'map' || info.kind === 'array' || isModelKey || isMujocoModel }">
     <div class="field-head">
       <label :for="inputId" class="label" :title="info.key">
         {{ info.label }}<span v-if="info.required" class="req" aria-label="required">*</span>
@@ -297,6 +302,14 @@ function enumValue(v: unknown): string {
 
     <!-- spacecraft model from the model store -->
     <ModelKeyField v-else-if="isModelKey" :value="value" :input-id="inputId" :readonly="readonly" @commit="commit" />
+    <!-- MuJoCo scene model from the MuJoCo model library -->
+    <MujocoModelField
+      v-else-if="isMujocoModel"
+      :value="value"
+      :input-id="inputId"
+      :readonly="readonly"
+      @commit="commit"
+    />
 
     <!-- reference to another block -->
     <select
