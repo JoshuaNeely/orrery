@@ -39,6 +39,8 @@ from sim.objectives import SECTION as OBJECTIVES_SECTION
 from sim.objectives import Objective, raw_objectives
 from sim.objectives import check as check_objectives
 from sim.objectives import parse as parse_objectives
+from sim.pack_section import PackSectionError
+from sim.pack_section import sections as pack_sections
 from sim.parts import load_registry, mount_rule_violations
 from sim.payload import PayloadError
 from sim.payload import sections as payload_sections
@@ -250,6 +252,11 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
     for message in pdu_problems:
         where: list[PathPart] = [PDU_SECTION]
         report.diagnostics.append(Diagnostic("error", "orrery", message, where, locate(where)))
+    try:
+        pack_sections(doc)
+    except PackSectionError as exc:
+        at_pack: list[PathPart] = ["pack"]
+        report.diagnostics.append(Diagnostic("error", "orrery", str(exc), at_pack, locate(at_pack)))
     if schema_ok and config is not None and not pdu_problems:
         report.diagnostics.extend(_orrery_checks(text, doc, stem, scratch, locate))
         try:

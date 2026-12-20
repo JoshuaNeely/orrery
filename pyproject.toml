@@ -7,6 +7,7 @@ dependencies = [
     "bsk[all]~=2.12",
     "pyzmq",
     "bskforge[arms]",
+    "packaging>=24",
     "xlsxwriter>=3.3.6",
 ]
 

@@ -23,6 +23,8 @@ from codegen.emit_store import StoreConfigError, store_rows
 from codegen.emit_store import render as render_store
 from codegen.emit_tables import vehicle_header
 from sim.fsw_tables import TableError
+from sim.pack_section import PackSectionError
+from sim.pack_section import sections as pack_sections
 from sim.parts import load_registry
 
 Status = Literal["current", "rebuild", "build", "blocked"]
@@ -107,7 +109,17 @@ class FirmwarePlanner:
                 header = None
                 notes.append(f"store sizes: {exc}")
             vehicles = []
+            try:
+                packs = pack_sections(doc)
+            except PackSectionError as exc:
+                packs = {}
+                notes.append(str(exc))
             for name in names:
+                if name in packs:
+                    vehicles.append(
+                        VehiclePlan(name, "current", [], None, None, [f"flies pack {packs[name]}"])
+                    )
+                    continue
                 try:
                     apps = vehicle_apps(registry, parts, path, name)
                 except StartupTableError as exc:

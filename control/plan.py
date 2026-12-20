@@ -3,7 +3,8 @@
 Spacecraft *n* (block order) flies in flight slot ``port_base + n`` with that port
 block (``sim/fleet.py``). Its build inputs are its app-list fragment, the scenario's
 store header and its table defaults; its startup table boots exactly the apps its
-parts need.
+parts need. A spacecraft the ``[pack]`` section names flies its mission pack's flight
+image and has no build inputs.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ from sim.fsw_tables import TableError
 from sim.module_commands import CommandError
 from sim.module_commands import vehicle_layouts as command_layouts
 from sim.module_telemetry import TelemetryError, check_item, vehicle_layouts
+from sim.pack_section import PackSectionError
+from sim.pack_section import sections as pack_sections
 from sim.parts import Part, load_registry
 from sim.payload import PayloadError
 from sim.payload import sections as payload_sections
@@ -61,6 +64,8 @@ class VehiclePlan:
     applist: str
     tables_header: str
     startup_table: str
+    #: The mission pack ``name@version`` whose flight image this spacecraft boots.
+    pack: str | None = None
 
     def core_env(self, world_host: str) -> dict[str, str]:
         """Return the environment the spacecraft's cFS core boots with."""
@@ -96,8 +101,14 @@ def plan_scenario(path: Path, port_base: int = 0) -> RunPlan:
         header = render_store(store_rows(path, parts), path.name)
     except StoreConfigError as exc:
         raise PlanError(f"store sizes: {exc}") from exc
+    try:
+        packs = pack_sections(doc)
+    except PackSectionError as exc:
+        raise PlanError(f"{path.name}: {exc}") from exc
     vehicles = [
-        _vehicle(path, v.name, v.instance, v.ports, registry, parts)
+        _pack_vehicle(v.name, v.instance, v.ports, packs[v.name])
+        if v.name in packs
+        else _vehicle(path, v.name, v.instance, v.ports, registry, parts)
         for v in scenario_vehicles(path, port_base)
     ]
     if not vehicles:
@@ -119,6 +130,13 @@ def plan_scenario(path: Path, port_base: int = 0) -> RunPlan:
         ]
     except CrosslinkError as exc:
         raise PlanError(f"{path.name}: {exc}") from exc
+    for link in links(doc):
+        flown = [end for end in (link.transmitter, link.receiver) if end in packs]
+        if flown:
+            raise PlanError(
+                f"{path.name}: crosslink {link.name!r} names {flown[0]}, which flies a mission"
+                " pack; crosslinks ride orrery's SBN apps"
+            )
     options = dict(WORLD_OPTIONS.get(path.stem, {}))
     if port_base:
         # The world places a lone spacecraft with --instance and a fleet with --port-base.
@@ -250,6 +268,15 @@ def _vehicle(
         tables_header=tables_header,
         startup_table=table,
     )
+
+
+def _pack_vehicle(name: str, slot: int, ports: Ports, pack: str) -> VehiclePlan:
+    if not VEHICLE_NAME.match(name):
+        raise PlanError(
+            f"spacecraft name '{name}' must be lowercase letters, digits, '_' or '-',"
+            " starting with a letter or digit"
+        )
+    return VehiclePlan(name, slot, ports, [], "", "", "", pack=pack)
 
 
 def summarize(text: str) -> dict[str, Any]:

@@ -7,6 +7,7 @@ given. Routes live under ``/api`` so the console can forward them unchanged.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import re
@@ -32,6 +33,7 @@ from control.builds import Builds
 from control.config import Settings
 from control.events import Channel, Event
 from control.frames import dump_frames, resolve_frame, store_frames
+from control.packs import PackStoreError
 from control.plan import PlanError, RunPlan, plan_scenario, summarize
 from control.runs import RunError, RunManager, RunOptions, read_flight_summary, strip_ansi
 from control.slots import UnknownReservation
@@ -46,6 +48,7 @@ from control.track import (
     path_bytes,
     rows_bytes,
 )
+from packs.manifest import cosmos_target
 from sim.debrief import flight_timeline
 from sim.faults import catalogue_json
 from sim.grading import grade_flight
@@ -323,6 +326,51 @@ def create_app(
     @app.api_route("/api/models/{name}", methods=["PUT", "DELETE"], dependencies=[AUTHOR])
     async def change_model(request: Request, name: str) -> Response:
         return await relay_models(request, f"/models/{name}")
+
+    # ---- mission packs: control keeps each and gives the services their parts ---------
+
+    @app.exception_handler(PackStoreError)
+    async def _pack_error(_request: Request, exc: PackStoreError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.get("/api/packs", dependencies=[OBSERVER])
+    def list_packs() -> dict[str, Any]:
+        return {"packs": [r.describe() for r in services.packs.records()]}
+
+    @app.get("/api/packs/{ref}", dependencies=[OBSERVER])
+    def read_pack(ref: str) -> dict[str, Any]:
+        record = services.packs.get(ref)
+        pack = services.packs.pack(ref)
+        return {
+            **record.describe(),
+            "mapping": pack.link_map,
+            "warnings": pack.warnings,
+        }
+
+    @app.get("/api/packs/{ref}/ground", dependencies=[OBSERVER])
+    def read_pack_ground(ref: str) -> dict[str, Any]:
+        found = cosmos_target(services.packs.pack(ref).files)
+        if found is None:
+            raise HTTPException(404, f"{ref} has no COSMOS target")
+        name, files = found
+        return {
+            "target": name,
+            "files": {rel: base64.b64encode(data).decode() for rel, data in files.items()},
+        }
+
+    @app.put("/api/packs")
+    async def install_pack(request: Request, caller: Principal | None = ADMIN) -> dict[str, Any]:
+        body = await request.body()
+        if not body:
+            raise HTTPException(400, "send the pack zip as the request body")
+        actor = caller.actor if caller else "local"
+        record = await services.packs.install(body, services.pack_services, actor)
+        return record.describe()
+
+    @app.delete("/api/packs/{ref}", dependencies=[ADMIN])
+    async def remove_pack(ref: str) -> dict[str, Any]:
+        await services.packs.remove(ref, services.pack_services)
+        return {"removed": ref}
 
     # ---- runs ----------------------------------------------------------------------
 
@@ -729,12 +777,25 @@ async def _plan_json(
                 "downlink": v.ports.downlink,
                 "uplink": v.ports.uplink,
                 "apps": v.apps,
-                "firmware": await services.firmware.stamp(
-                    v.name, v.applist, plan.store_header, v.tables_header
+                "pack": v.pack,
+                "firmware": (
+                    _pack_stamp(services, v.pack)
+                    if v.pack
+                    else await services.firmware.stamp(
+                        v.name, v.applist, plan.store_header, v.tables_header
+                    )
                 ),
             }
         )
     return {"stem": plan.stem, "cameras": plan.cameras, "vehicles": vehicles}
+
+
+def _pack_stamp(services: ServicesBackend, ref: str) -> dict[str, Any] | None:
+    """The flight image of an installed pack, or None when it is not installed."""
+    try:
+        return {"stamp": services.packs.get(ref).flight_stamp, "stored": True}
+    except PackStoreError:
+        return None
 
 
 def _flight_order(entry: Path) -> tuple[str, str]:

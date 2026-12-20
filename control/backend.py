@@ -34,6 +34,7 @@ from control.agents import (
     follow_lines,
 )
 from control.config import Settings
+from control.packs import Installed, PackServices, PackStore, PackStoreError
 from control.plan import PlanError, RunPlan, VehiclePlan, plan_scenario
 from control.runs import BuildState, Outcome, RunBusy, RunContext, RunError, SlotMissing
 from control.track import TRACK_DIR
@@ -55,6 +56,8 @@ FOLLOW_SETTLE_S = 1.0
 #: How long a core may take to report its scenario startup table and ground ports.
 BOOT_TIMEOUT = 120
 _TABLE = re.compile(r"startup table: scenario table")
+#: The link app's line once it is subscribed and connected to the world.
+_PACK_READY = re.compile(r"orrery_link: contract \d+ ready")
 #: cFE reset subtypes (cfe_psp_watchdog_api.h) by reset type, and for a watchdog's reset.
 RESET_SUBTYPES = {"power_on": 1, "processor": 5, "watchdog": 4}
 
@@ -73,6 +76,8 @@ class _Flight:
 
     plan: RunPlan | None = None
     stamps: dict[str, str] = field(default_factory=dict)
+    #: The installed packs the run's pack vehicles fly, by reference.
+    packs: dict[str, Installed] = field(default_factory=dict)
     computers: dict[str, FlightComputer] = field(default_factory=dict)
     world_started: bool = False
     link_started: bool = False
@@ -98,6 +103,10 @@ class ServicesBackend:
         self.world = World(self.client, settings.world_url)
         self.render = Render(self.client, settings.render_url)
         self.link = Link(self.client, settings.link_url)
+        self.packs = PackStore(settings.state_dir / "packs")
+        self.pack_services = PackServices(
+            self.client, settings.firmware_url, settings.world_url, settings.render_url
+        )
         self._flights: dict[str, _Flight] = {}
 
     # ---- readiness -------------------------------------------------------------------
@@ -319,10 +328,11 @@ class ServicesBackend:
     def _plan(self, ctx: RunContext) -> RunPlan:
         plan = plan_scenario(ctx.scenario_path, ctx.record.slot_base)
         for v in plan.vehicles:
+            flies = f"pack {v.pack}" if v.pack else f"apps {' '.join(v.apps)}"
             ctx.log(
                 "control",
                 f"{v.name}: slot {v.slot}, downlink :{v.ports.downlink}"
-                f" uplink :{v.ports.uplink}, apps {' '.join(v.apps)}",
+                f" uplink :{v.ports.uplink}, {flies}",
             )
         return plan
 
@@ -343,6 +353,18 @@ class ServicesBackend:
             )
 
     async def _build_all(self, ctx: RunContext, plan: RunPlan, flight: _Flight) -> None:
+        for v in plan.vehicles:
+            if v.pack is None:
+                continue
+            try:
+                record = await self.packs.ensure(v.pack, self.pack_services)
+            except PackStoreError as exc:
+                ctx.build_state(v.name, "failed")
+                raise Failed(f"{v.name}: {exc}") from exc
+            flight.packs[v.pack] = record
+            flight.stamps[v.name] = record.flight_stamp
+            ctx.build_state(v.name, "stored")
+            ctx.log("build", f"{v.name}: flight image of {v.pack} ({record.flight_stamp[:12]})")
         flight.stamps.update(
             await self.build(
                 plan, lambda line: ctx.log("build", line), ctx.stopping, ctx.build_state
@@ -358,10 +380,13 @@ class ServicesBackend:
     ) -> dict[str, str]:
         """Have the firmware service build every spacecraft's firmware; return the stamps.
 
-        Spacecraft with the same app list and table defaults share one build.
+        Spacecraft with the same app list and table defaults share one build; a spacecraft
+        that flies a mission pack has nothing to build.
         """
         alike: dict[tuple[str, str], list[VehiclePlan]] = {}
         for v in plan.vehicles:
+            if v.pack is not None:
+                continue
             alike.setdefault((v.applist, v.tables_header), []).append(v)
         groups = list(alike.values())
         results = await asyncio.gather(
@@ -373,7 +398,7 @@ class ServicesBackend:
             if isinstance(result, BaseException):
                 raise result
             stamps.update({v.name: result for v in group})
-        return {v.name: stamps[v.name] for v in plan.vehicles}
+        return {v.name: stamps[v.name] for v in plan.vehicles if v.pack is None}
 
     async def _build(
         self,
@@ -456,6 +481,7 @@ class ServicesBackend:
                         "radio_host": flight.computers[v.name].host,
                     }
                     for v in plan.vehicles
+                    if self._has_ground(v, flight)
                 ],
                 "crosslinks": [
                     {"index": x.index, "name": x.name, "tx": x.tx_instance, "rx": x.rx_instance}
@@ -465,7 +491,10 @@ class ServicesBackend:
         )
         flight.link_started = True
         for v in plan.vehicles:
-            self._follow(ctx, flight, self._link(ctx).log_url(v.name), f"link-{v.name}")
+            if self._has_ground(v, flight):
+                self._follow(ctx, flight, self._link(ctx).log_url(v.name), f"link-{v.name}")
+            else:
+                ctx.log("control", f"{v.name}: no ground link; {v.pack} declares no [ground]")
         if plan.crosslinks:
             self._follow(ctx, flight, self._link(ctx).crosslink_log_url(), CROSSLINK_LOG)
         options = ctx.record.options
@@ -474,6 +503,12 @@ class ServicesBackend:
                 "stem": plan.stem,
                 "scenario": ctx.scenario_path.read_text(encoding="utf-8"),
                 "vehicles": [{"name": v.name, "instance": v.slot} for v in plan.vehicles],
+                "packs": sorted(ref for ref, r in flight.packs.items() if r.wheels),
+                "pack_effectors": {
+                    v.name: flight.packs[v.pack].effectors
+                    for v in plan.vehicles
+                    if v.pack and flight.packs[v.pack].effectors
+                },
                 "duration": options.duration,
                 "pace": options.pace,
                 "renderer": renderer,
@@ -494,18 +529,44 @@ class ServicesBackend:
                 {
                     "vehicle": v.name,
                     "stamp": flight.stamps[v.name],
-                    "startup_table": v.startup_table,
+                    "startup_table": None if v.pack else v.startup_table,
                     "env": v.core_env(self.settings.world_host),
+                    **self._radio(v, flight),
                 },
             )
             self._follow(ctx, flight, computer.log_url(v.slot), v.name)
         await asyncio.gather(*(self._await_boot(ctx, v, flight) for v in plan.vehicles))
         ctx.log("control", f"world up ({len(plan.vehicles)} spacecraft)")
 
+    @staticmethod
+    def _has_ground(v: VehiclePlan, flight: _Flight) -> bool:
+        """Whether the link service carries this spacecraft's space link."""
+        return v.pack is None or flight.packs[v.pack].ground is not None
+
+    @staticmethod
+    def _radio(v: VehiclePlan, flight: _Flight) -> dict[str, Any]:
+        """The radio bridge a pack spacecraft's flight computer runs beside its core."""
+        ground = flight.packs[v.pack].ground if v.pack else None
+        if ground is None:
+            return {}
+        enable = ground.get("enable_output")
+        return {
+            "radio": {
+                "tlm": ground["tlm_port"],
+                "cmd": ground["cmd_port"],
+                "enable": [enable["mid"], enable["code"]] if enable else None,
+            }
+        }
+
     async def _await_boot(self, ctx: RunContext, v: VehiclePlan, flight: _Flight) -> None:
         computer = flight.computers[v.name]
         ports = re.compile(
             rf"gs_tcp downlink :{v.ports.radio_downlink} uplink :{v.ports.radio_uplink}"
+        )
+        booted = (
+            (lambda text: _PACK_READY.search(text) is not None)
+            if v.pack
+            else (lambda text: _TABLE.search(text) is not None and ports.search(text) is not None)
         )
         loop = asyncio.get_running_loop()
         deadline = loop.time() + BOOT_TIMEOUT
@@ -514,7 +575,7 @@ class ServicesBackend:
             got = await self.client.get(computer.log_url(v.slot), params={"since": 0}, timeout=10)
             lines = got.json().get("lines", [])
             text = "\n".join(lines)
-            if _TABLE.search(text) and ports.search(text):
+            if booted(text):
                 return
             state = await computer.slot(v.slot)
             if state["state"] != "running":
@@ -523,10 +584,13 @@ class ServicesBackend:
                     f"{v.name}'s core exited during boot ({code}): " + " | ".join(lines[-3:])
                 )
             if loop.time() > deadline:
-                raise Failed(
-                    f"{v.name} did not report its scenario startup table and ports"
-                    f" :{v.ports.radio_downlink}/:{v.ports.radio_uplink} within {BOOT_TIMEOUT} s"
+                awaited = (
+                    f"its link app ready ({v.pack})"
+                    if v.pack
+                    else f"its scenario startup table and ports"
+                    f" :{v.ports.radio_downlink}/:{v.ports.radio_uplink}"
                 )
+                raise Failed(f"{v.name} did not report {awaited} within {BOOT_TIMEOUT} s")
             await asyncio.sleep(0.5)
 
     async def _fly(

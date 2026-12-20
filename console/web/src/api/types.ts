@@ -524,6 +524,31 @@ export interface ModelSummary {
   bounds_m?: { min: [number, number, number]; max: [number, number, number] }
 }
 
+/** An installed mission pack: a manufacturer's flight software, flown with `[pack] <spacecraft> = "ref"`. */
+export interface PackEntry {
+  ref: string
+  name: string
+  version: string
+  description: string
+  contract: number
+  cfs: string
+  /** The firmware store's stamp of the pack's flight image. */
+  flight_stamp: string
+  /** Basilisk extension wheels by file, with their sha256. */
+  wheels: Record<string, string>
+  models: string[]
+  installed: number
+  by: string
+  counts: { wheel: number; thruster: number; rod: number }
+  ground: { tlm_port: number; cmd_port: number; enable_output: { mid: number; code: number } | null } | null
+}
+
+/** An installed pack with its compiled link map. */
+export interface PackDetail extends PackEntry {
+  mapping: string
+  warnings: string[]
+}
+
 /** A spacecraft model a scenario's `model_key` may name. */
 export interface ModelEntry {
   name: string

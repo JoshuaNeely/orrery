@@ -1,0 +1,15 @@
+# demo-sat commands: cFE command packets, big-endian CCSDS primary header, then the
+# function code and checksum. orrery installs this target under the spacecraft's name.
+COMMAND DEMO_SAT TO_NOOP BIG_ENDIAN "to_lab no-op"
+  APPEND_ID_PARAMETER CCSDS_STREAMID 16 UINT MIN MAX 0x1880 "Stream ID"
+  APPEND_PARAMETER CCSDS_SEQUENCE 16 UINT MIN MAX 0xC000 "Sequence flags and count"
+  APPEND_PARAMETER CCSDS_LENGTH 16 UINT MIN MAX 1 "Length less seven"
+  APPEND_PARAMETER CCSDS_FC 8 UINT MIN MAX 0 "Function code"
+  APPEND_PARAMETER CCSDS_CHECKSUM 8 UINT MIN MAX 0 "Checksum"
+
+COMMAND DEMO_SAT CI_NOOP BIG_ENDIAN "ci_lab no-op"
+  APPEND_ID_PARAMETER CCSDS_STREAMID 16 UINT MIN MAX 0x1884 "Stream ID"
+  APPEND_PARAMETER CCSDS_SEQUENCE 16 UINT MIN MAX 0xC000 "Sequence flags and count"
+  APPEND_PARAMETER CCSDS_LENGTH 16 UINT MIN MAX 1 "Length less seven"
+  APPEND_PARAMETER CCSDS_FC 8 UINT MIN MAX 0 "Function code"
+  APPEND_PARAMETER CCSDS_CHECKSUM 8 UINT MIN MAX 0 "Checksum"

@@ -122,7 +122,8 @@ class TorqueCommand:
 class StepAck:
     """A decoded ``BSK_LINK/StepAck`` frame (the lockstep barrier).
 
-    ``mode`` is the fcs mode (0 disabled, 1 enabled, 2 safe).
+    ``mode`` is the fcs mode (0 disabled, 1 enabled, 2 safe, 3 detumble), or 255 from a
+    flight image without fcs.
     """
 
     sim_time_s: float

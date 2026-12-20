@@ -1,0 +1,50 @@
+# demo-sat telemetry: CCSDS primary header, cFE's 6-byte time and 4 spare bytes, then the
+# payload little-endian, as the flight computer lays it out.
+TELEMETRY DEMO_SAT ACS_SENSOR LITTLE_ENDIAN "demo_acs's sensor packet, read by demo_io"
+  APPEND_ID_ITEM CCSDS_STREAMID 16 UINT 0x08D0 "Stream ID" BIG_ENDIAN
+  APPEND_ITEM CCSDS_SEQUENCE 16 UINT "Sequence flags and count" BIG_ENDIAN
+  APPEND_ITEM CCSDS_LENGTH 16 UINT "Length less seven" BIG_ENDIAN
+  APPEND_ITEM TIME_SECONDS 32 UINT "Seconds" BIG_ENDIAN
+  APPEND_ITEM TIME_SUBSECS 16 UINT "Subseconds" BIG_ENDIAN
+  APPEND_ITEM SPARE 32 UINT "Header padding"
+  APPEND_ITEM OMEGA_X 64 FLOAT "Body rate X"
+    UNITS "Radians per second" "rad/s"
+  APPEND_ITEM OMEGA_Y 64 FLOAT "Body rate Y"
+    UNITS "Radians per second" "rad/s"
+  APPEND_ITEM OMEGA_Z 64 FLOAT "Body rate Z"
+    UNITS "Radians per second" "rad/s"
+  APPEND_ITEM WHEEL_SPEED_1 32 FLOAT "Wheel 1 speed"
+    UNITS "Radians per second" "rad/s"
+  APPEND_ITEM WHEEL_SPEED_2 32 FLOAT "Wheel 2 speed"
+    UNITS "Radians per second" "rad/s"
+  APPEND_ITEM WHEEL_SPEED_3 32 FLOAT "Wheel 3 speed"
+    UNITS "Radians per second" "rad/s"
+  APPEND_ITEM FRAME 32 UINT "Step number"
+
+TELEMETRY DEMO_SAT ACS_WHEELS LITTLE_ENDIAN "demo_acs's wheel motor torques"
+  APPEND_ID_ITEM CCSDS_STREAMID 16 UINT 0x08D2 "Stream ID" BIG_ENDIAN
+  APPEND_ITEM CCSDS_SEQUENCE 16 UINT "Sequence flags and count" BIG_ENDIAN
+  APPEND_ITEM CCSDS_LENGTH 16 UINT "Length less seven" BIG_ENDIAN
+  APPEND_ITEM TIME_SECONDS 32 UINT "Seconds" BIG_ENDIAN
+  APPEND_ITEM TIME_SUBSECS 16 UINT "Subseconds" BIG_ENDIAN
+  APPEND_ITEM SPARE 32 UINT "Header padding"
+  APPEND_ITEM TORQUE_1 64 FLOAT "Wheel 1 motor torque"
+    UNITS "Newton meters" "N m"
+  APPEND_ITEM TORQUE_2 64 FLOAT "Wheel 2 motor torque"
+    UNITS "Newton meters" "N m"
+  APPEND_ITEM TORQUE_3 64 FLOAT "Wheel 3 motor torque"
+    UNITS "Newton meters" "N m"
+
+TELEMETRY DEMO_SAT ATTITUDE LITTLE_ENDIAN "the star tracker's attitude, read by demo_io"
+  APPEND_ID_ITEM CCSDS_STREAMID 16 UINT 0x08D4 "Stream ID" BIG_ENDIAN
+  APPEND_ITEM CCSDS_SEQUENCE 16 UINT "Sequence flags and count" BIG_ENDIAN
+  APPEND_ITEM CCSDS_LENGTH 16 UINT "Length less seven" BIG_ENDIAN
+  APPEND_ITEM TIME_SECONDS 32 UINT "Seconds" BIG_ENDIAN
+  APPEND_ITEM TIME_SUBSECS 16 UINT "Subseconds" BIG_ENDIAN
+  APPEND_ITEM SPARE 32 UINT "Header padding"
+  APPEND_ITEM STEP 32 UINT "The tracker's step count"
+  APPEND_ITEM LINES 32 UINT "Attitude lines read"
+  APPEND_ITEM Q0 64 FLOAT "Quaternion, scalar"
+  APPEND_ITEM Q1 64 FLOAT "Quaternion, x"
+  APPEND_ITEM Q2 64 FLOAT "Quaternion, y"
+  APPEND_ITEM Q3 64 FLOAT "Quaternion, z"

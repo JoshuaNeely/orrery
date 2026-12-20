@@ -76,11 +76,21 @@ at every boot. Restart the CFDP microservices before a flight that moves files.
 """
 
 
-def bundle(scenario: Path, truth: bool = True, slot_base: int = 0) -> bytes:
-    """Return the zip of ``scenario``'s COSMOS setup for a run flying from ``slot_base``."""
+def bundle(
+    scenario: Path,
+    truth: bool = True,
+    slot_base: int = 0,
+    packs: dict[str, emit_plugin.PackTarget] | None = None,
+) -> bytes:
+    """Return the zip of ``scenario``'s COSMOS setup for a run flying from ``slot_base``.
+
+    A spacecraft in ``packs`` flies its mission pack's own COSMOS target.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "plugin"
-        vehicles = emit_plugin.write_plugin(scenario, out, truth=truth, port_base=slot_base)
+        vehicles = emit_plugin.write_plugin(
+            scenario, out, truth=truth, port_base=slot_base, packs=packs
+        )
         gem = emit_plugin.build_gem(out, Path(tmp), emit_plugin.gem_name(scenario.stem, slot_base))
         timers = emit_plugin.scenario_cfdp_timers(scenario)
         cfdp = emit_plugin.cfdp_plugin_lines(vehicles, timers=timers)

@@ -47,8 +47,8 @@ class Client:
         #: The run that verbs acting on "the active run" address, when several are active.
         self.run_id: str | None = None
 
-    def _headers(self, data: bytes | None) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"} if data is not None else {}
+    def _headers(self, data: bytes | None, kind: str = "application/json") -> dict[str, str]:
+        headers = {"Content-Type": kind} if data is not None else {}
         try:
             token = self.tokens.bearer()
         except SignInError as exc:
@@ -60,12 +60,15 @@ class Client:
     def _open(
         self, method: str, path: str, body: object, timeout: float | None
     ) -> http.client.HTTPResponse:
-        data = None if body is None else json.dumps(body).encode("utf-8")
+        raw = isinstance(body, bytes)
+        data = body if isinstance(body, bytes) else None
+        if body is not None and not raw:
+            data = json.dumps(body).encode("utf-8")
         request = urllib.request.Request(
             f"{self.url}{path}",
             data=data,
             method=method,
-            headers=self._headers(data),
+            headers=self._headers(data, "application/zip" if raw else "application/json"),
         )
         try:
             return urllib.request.urlopen(request, timeout=timeout)
@@ -279,12 +282,42 @@ def cmd_plan(client: Client, args: argparse.Namespace) -> int:
     plan = client.call("POST", "/api/plan", body)
     for v in plan["vehicles"]:
         fw = v["firmware"]
+        where = f"{v['name']:<10} slot {v['slot']} on {v['computer'] or 'NO COMPUTER'}"
+        if v.get("pack"):
+            state = f"flight image {fw['stamp'][:12]}" if fw else "NOT INSTALLED"
+            print(f"{where}  :{v['downlink']}/:{v['uplink']}  pack {v['pack']} {state}")
+            continue
         state = "in the store" if fw["stored"] else "builds at launch"
-        print(
-            f"{v['name']:<10} slot {v['slot']} on {v['computer'] or 'NO COMPUTER'}"
-            f"  :{v['downlink']}/:{v['uplink']}  firmware {fw['stamp'][:12]} {state}"
-        )
+        print(f"{where}  :{v['downlink']}/:{v['uplink']}  firmware {fw['stamp'][:12]} {state}")
         print(f"{'':<10} apps {' '.join(v['apps'])}")
+    return 0
+
+
+def cmd_packs(client: Client, args: argparse.Namespace) -> int:
+    """List, install or remove mission packs."""
+    if args.action == "install":
+        if not args.target:
+            raise CliError("packs install takes a pack zip")
+        data = Path(args.target).read_bytes()
+        record = client.call("PUT", "/api/packs", data, timeout=600)
+        print(f"installed {record['ref']}: flight image {record['flight_stamp'][:12]}")
+        return 0
+    if args.action == "remove":
+        if not args.target:
+            raise CliError("packs remove takes a pack name@version")
+        client.call("DELETE", f"/api/packs/{args.target}")
+        print(f"removed {args.target}")
+        return 0
+    packs = client.call("GET", "/api/packs")["packs"]
+    if not packs:
+        print("no pack is installed")
+    for pack in packs:
+        counts = pack["counts"]
+        print(
+            f"{pack['ref']:<28} contract {pack['contract']}  cFS {pack['cfs']}"
+            f"  {counts['wheel']}/{counts['thruster']}/{counts['rod']} wheels/thrusters/rods"
+            f"  by {pack['by']}"
+        )
     return 0
 
 
@@ -723,6 +756,10 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("plan", help=cmd_plan.__doc__)
     p.add_argument("scenario")
     p.set_defaults(func=cmd_plan)
+    p = sub.add_parser("packs", help=cmd_packs.__doc__)
+    p.add_argument("action", nargs="?", choices=("list", "install", "remove"), default="list")
+    p.add_argument("target", nargs="?", help="a pack zip to install, or name@version to remove")
+    p.set_defaults(func=cmd_packs)
     p = sub.add_parser("build", help=cmd_build.__doc__)
     p.add_argument("scenario", nargs="+")
     p.set_defaults(func=cmd_build)

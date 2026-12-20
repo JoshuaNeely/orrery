@@ -39,6 +39,7 @@ from services.agent import (
     require,
     stop_all,
 )
+from services.pack_files import PACK_REF, PackFileError, WheelStore
 from sim.run_control import EVENTS_FILE, send_command
 from sim.samples import SAMPLES_FILE, last_sample, link_delays
 from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
@@ -188,6 +189,7 @@ class World:
         self.settings = settings
         self.runs: dict[str, Run] = {}
         self.lock = threading.Lock()
+        self.wheels = WheelStore(settings.work / "packs")
 
     def get(self, run_id: str) -> Run:
         """Return a hosted run, refusing with 404 when there is none by that id."""
@@ -229,6 +231,17 @@ class World:
                 "PYTHONUNBUFFERED": "1",
                 "TMPDIR": str(run.stores),
             }
+            effectors = body.get("pack_effectors") or {}
+            if not isinstance(effectors, dict):
+                raise HttpError(
+                    HTTPStatus.BAD_REQUEST, "pack_effectors maps spacecraft to effectors"
+                )
+            if effectors:
+                env["ORRERY_PACK_EFFECTORS"] = json.dumps(effectors)
+            sites = self._pack_sites(body.get("packs", []))
+            if sites:
+                path = [*sites, os.environ.get("PYTHONPATH", "")]
+                env["PYTHONPATH"] = os.pathsep.join(p for p in path if p)
             if isinstance(record, dict):
                 (root / "renderer.json").write_text(json.dumps(record), encoding="utf-8")
                 env["ORRERY_RENDERER_RECORD"] = str(root / "renderer.json")
@@ -261,6 +274,18 @@ class World:
             self.runs[run_id] = run
             log.info("world: %s with %d spacecraft", stem, len(vehicles))
             return run.describe()
+
+    def _pack_sites(self, refs: object) -> list[str]:
+        """The import directories of the packs a run names; refuse a pack with no wheels here."""
+        if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
+            raise HttpError(HTTPStatus.BAD_REQUEST, "packs is a list of name@version")
+        sites: list[str] = []
+        for ref in refs:
+            site = self.wheels.site(ref)
+            if site is None:
+                raise HttpError(HTTPStatus.CONFLICT, f"pack {ref} has no wheels on this world")
+            sites.append(str(site))
+        return sites
 
     @staticmethod
     def _argv(run: Run, body: dict[str, Any]) -> list[str]:
@@ -377,6 +402,27 @@ def build_server(world: World) -> Server:
     @server.route("POST", "/reset")
     def reset(_: Request) -> Reply:
         return Reply(json={"stopped": world.reset()})
+
+    @server.route("GET", "/packs")
+    def packs(_: Request) -> Reply:
+        return Reply(json={"packs": [world.wheels.describe(r) for r in world.wheels.packs()]})
+
+    @server.route("PUT", f"/packs/{PACK_REF}/wheels/(?P<name>[A-Za-z0-9_.+-]+\\.whl)")
+    def put_wheel(request: Request) -> Reply:
+        params = request.params
+        try:
+            return Reply(
+                json=world.wheels.put(
+                    params["ref"], params["name"], request.query.get("sha256", ""), request.body
+                )
+            )
+        except PackFileError as exc:
+            raise HttpError(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc)) from exc
+
+    @server.route("DELETE", f"/packs/{PACK_REF}")
+    def remove_pack(request: Request) -> Reply:
+        world.wheels.remove(request.params["ref"])
+        return Reply(json={"removed": request.params["ref"]})
 
     @server.route("PUT", base)
     def start(request: Request) -> Reply:

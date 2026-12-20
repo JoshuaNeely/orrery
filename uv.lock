@@ -1326,6 +1326,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "bsk", extra = ["all"] },
     { name = "bskforge", extra = ["arms"] },
+    { name = "packaging" },
     { name = "pyzmq" },
     { name = "xlsxwriter" },
 ]
@@ -1351,6 +1352,7 @@ dev = [
 requires-dist = [
     { name = "bsk", extras = ["all"], specifier = "~=2.12" },
     { name = "bskforge", extras = ["arms"], git = "https://github.com/stephen-ritter/bskforge.git?tag=v0.28.0" },
+    { name = "packaging", specifier = ">=24" },
     { name = "pyzmq" },
     { name = "xlsxwriter", specifier = ">=3.3.6" },
 ]

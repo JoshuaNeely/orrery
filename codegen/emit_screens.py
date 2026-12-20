@@ -134,14 +134,17 @@ def write_screens(
     scenario: Path,
     parts: list[Part] | None = None,
     plugin: Path = PLUGIN,
+    skip: frozenset[str] = frozenset(),
 ) -> list[Path]:
-    """Write one equipment screen per vehicle and return the paths."""
+    """Write one equipment screen per vehicle not in ``skip`` and return the paths."""
     with scenario.open("rb") as fh:
         doc = tomllib.load(fh)
     parts = load_registry() if parts is None else parts
     landed: list[Path] = []
     for spacecraft in doc.get("spacecraft", []):
         vehicle = str(spacecraft.get("name"))
+        if vehicle in skip:
+            continue
         target = sat_target(vehicle)
         defs_dir = plugin / "targets" / target / "cmd_tlm"
         if not defs_dir.is_dir():
