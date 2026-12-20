@@ -7,6 +7,7 @@ import io
 import re
 import sys
 import tarfile
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -16,11 +17,14 @@ from codegen.eds_sources import CFS
 from packs import __main__ as cli
 from packs.manifest import PackError, check_flight_image, load_pack, with_link_map
 from packs.mapping import MappingError, compile_map, parse_mapping, resolve
+from sim.pack_section import load as load_packs
+from sim.scenario_events import load_config
 
 pytestmark = pytest.mark.skipif(
     not CFS.is_dir(), reason="cFS is not fetched: run scripts/fetch_cfs.sh"
 )
 
+REPO = Path(__file__).resolve().parents[1]
 PYTHON = f"cp{sys.version_info.major}{sys.version_info.minor}"
 
 MAPPING = """\
@@ -389,3 +393,25 @@ def test_a_pack_placing_devices_needs_the_host_and_its_models(tmp_path: Path) ->
     root = _pack(tmp_path / "whole", flight=image)
     (root / "mapping.toml").write_text(MAPPING + DEVICE)
     assert [d.name for d in load_pack(root).mapping.device] == ["wheels", "gyro"]
+
+
+def test_the_demo_scenario_flies_the_demo_pack_version_and_its_wheels() -> None:
+    """demo-sat's scenario names the pack's version and mounts every wheel the mapping commands."""
+    demo = REPO / "examples" / "packs" / "demo-sat"
+    manifest = tomllib.loads((demo / "pack.toml").read_text())
+    ref = f"{manifest['name']}@{manifest['version']}"
+    scenario = demo / "scenario.toml"
+    packs = load_packs(scenario)
+    assert packs == {"chief": ref}, f"scenario.toml flies {packs}, the pack is {ref}"
+    mapping = parse_mapping((demo / "mapping.toml").read_text())
+    targets = {out.target for device in mapping.device for out in device.output} | {
+        field.target for egress in mapping.egress for field in egress.field
+    }
+    commanded = sum(1 for target in targets if target.startswith("wheel["))
+    (config, *_) = load_config(scenario)
+    (chief,) = config.spacecraft
+    rw = chief.reaction_wheels()
+    mounted = len(rw.wheels) if rw is not None else 0
+    assert mounted == commanded, (
+        f"the chief mounts {mounted} wheels, the mapping commands {commanded}"
+    )

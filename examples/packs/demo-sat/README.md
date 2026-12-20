@@ -13,14 +13,18 @@ sends `demo_acs`'s torques to the wheel controllers, whose models
 (`fsw/devices/demo_devices.c`) close the step
 ([pack devices](../../../docs/pack-devices.md)).
 
+From the repository root:
+
 ```sh
-world/build.sh     # the extension wheel, in the firmware image
-./build.sh         # the flight image, then pin and zip: build/demo-sat.zip
-python -m control packs install build/demo-sat.zip
+examples/packs/demo-sat/world/build.sh    # the extension wheel, in the firmware image
+examples/packs/demo-sat/build.sh          # the flight image, then pin and zip
+python -m control packs install examples/packs/demo-sat/build/demo-sat.zip
+python -m control run examples/packs/demo-sat/scenario.toml
 ```
 
-A scenario flies it with `[pack] chief = "demo-sat@1.2.0"` and places the
-extension's residual torque with
+`scenario.toml` tumbles a three-wheel spacecraft that flies the pack with
+`[pack] chief = "demo-sat@1.2.0"`. The damper runs from boot, against the
+extension's residual torque placed with
 
 ```toml
 [[spacecraft.modules]]
@@ -28,3 +32,9 @@ module = "demo_ext.residualTorque.ResidualTorque"
 name = "residual"
 settings = { torque_B = [0.0, 0.0, 0.05] }
 ```
+
+and brings the body rate to about a fifth of its start in two minutes. The
+run's COSMOS bundle carries the pack's target under the vehicle's name,
+`SAT_CHIEF`: `ACS_SENSOR` holds the gyro rates and wheel speeds `demo_io` read
+from its devices, `ACS_WHEELS` the torques `demo_acs` commanded, and `ATTITUDE`
+the star tracker's quaternion.
