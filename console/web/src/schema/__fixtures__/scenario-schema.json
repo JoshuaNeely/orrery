@@ -1,5 +1,36 @@
 {
   "$defs": {
+    "ActuatorLag": {
+      "additionalProperties": false,
+      "description": "Second-order lag between a command and its actuator.\n\n``k\u00b7wn\u00b2 / (s\u00b2 + 2\u00b7zeta\u00b7wn\u00b7s + wn\u00b2)`` on Basilisk's LTI system models.\n\nAttributes:\n    natural_frequency: Natural frequency ``wn`` [rad/s].\n    damping: Damping ratio ``zeta``.\n    gain: Static gain ``k``.",
+      "properties": {
+        "natural_frequency": {
+          "exclusiveMinimum": 0,
+          "title": "Natural Frequency",
+          "type": "number",
+          "x-doc": "Natural frequency ``wn`` [rad/s]."
+        },
+        "damping": {
+          "default": 1.0,
+          "minimum": 0,
+          "title": "Damping",
+          "type": "number",
+          "x-doc": "Damping ratio ``zeta``."
+        },
+        "gain": {
+          "default": 1.0,
+          "title": "Gain",
+          "type": "number",
+          "x-doc": "Static gain ``k``."
+        }
+      },
+      "required": [
+        "natural_frequency"
+      ],
+      "title": "ActuatorLag",
+      "type": "object",
+      "x-summary": "Second-order lag between a command and its actuator."
+    },
     "AlbedoConfig": {
       "additionalProperties": false,
       "description": "Planet albedo seen by the coarse sun sensors: ``[environment.albedo]``.\n\nOne ``albedo`` module per vehicle adds the central body's reflected light\nto each ``coarseSunSensor`` through its ``albedoInMsg``.\n\nAttributes:\n    type: ``\"average\"`` (one albedo over the planet) or ``\"map\"`` (a\n        support-data albedo map).\n    average: Albedo for ``\"average\"``; unset keeps Basilisk's planet value.\n    map: Support-data map for ``\"map\"``. Albedo adds up the map cells\n        whose centres the sensor sees, so from low orbit a 5x5 or 10x10\n        map can read zero; use a 1x1 map there.",
@@ -152,6 +183,201 @@
       "type": "object",
       "x-summary": "One RF antenna end of a link (``simpleAntenna.SimpleAntenna``)."
     },
+    "ArmJoint": {
+      "additionalProperties": false,
+      "description": "A hinge of a thruster arm and where it sits on its parent.\n\nThe parent frame is the previous hinge's frame, or the hub's body frame for\nan arm's first hinge.\n\nAttributes:\n    position_P: Parent hinge to this hinge, in the parent frame [m].\n    axis_P: Spin axis, in the parent frame.\n    dcm_C0P: ``[C0P]`` by rows: parent-frame components to this hinge's\n        frame at zero angle.",
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string"
+        },
+        "joint": {
+          "title": "Joint",
+          "type": "string"
+        },
+        "actuator": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Actuator"
+        },
+        "max_torque": {
+          "exclusiveMinimum": 0,
+          "title": "Max Torque",
+          "type": "number"
+        },
+        "position_P": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Position P",
+          "type": "array",
+          "x-doc": "Parent hinge to this hinge, in the parent frame [m]."
+        },
+        "axis_P": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Axis P",
+          "type": "array",
+          "x-doc": "Spin axis, in the parent frame."
+        },
+        "dcm_C0P": {
+          "default": [
+            [
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0
+            ]
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Dcm C0P",
+          "type": "array",
+          "x-doc": "``[C0P]`` by rows: parent-frame components to this hinge's frame at zero angle."
+        }
+      },
+      "required": [
+        "body",
+        "joint",
+        "max_torque",
+        "axis_P"
+      ],
+      "title": "ArmJoint",
+      "type": "object",
+      "x-summary": "A hinge of a thruster arm and where it sits on its parent."
+    },
+    "ArmMass": {
+      "additionalProperties": false,
+      "description": "A body of a thruster arm.\n\nAttributes:\n    joint: Index in the arm of the nearest hinge above the body.\n    mass: Body mass [kg].\n    com_P: Hinge to the body's centre of mass, in the hinge frame [m].",
+      "properties": {
+        "joint": {
+          "minimum": 0,
+          "title": "Joint",
+          "type": "integer",
+          "x-doc": "Index in the arm of the nearest hinge above the body."
+        },
+        "mass": {
+          "exclusiveMinimum": 0,
+          "title": "Mass",
+          "type": "number",
+          "x-doc": "Body mass [kg]."
+        },
+        "com_P": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Com P",
+          "type": "array",
+          "x-doc": "Hinge to the body's centre of mass, in the hinge frame [m]."
+        }
+      },
+      "required": [
+        "joint",
+        "mass",
+        "com_P"
+      ],
+      "title": "ArmMass",
+      "type": "object",
+      "x-summary": "A body of a thruster arm."
+    },
+    "ArmThruster": {
+      "additionalProperties": false,
+      "description": "The thruster at the end of an arm.\n\nAttributes:\n    actuator: Model actuator that applies the thrust.\n    force: Thrust when firing [N].\n    joint: Index in the arm of the nearest hinge above the thruster; the\n        last hinge when not given.\n    position_P: Hinge to the thruster, in the hinge frame [m].\n    direction_P: Direction of the force, in the hinge frame.",
+      "properties": {
+        "actuator": {
+          "title": "Actuator",
+          "type": "string",
+          "x-doc": "Model actuator that applies the thrust."
+        },
+        "force": {
+          "exclusiveMinimum": 0,
+          "title": "Force",
+          "type": "number",
+          "x-doc": "Thrust when firing [N]."
+        },
+        "joint": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Joint",
+          "x-doc": "Index in the arm of the nearest hinge above the thruster; the last hinge when not given."
+        },
+        "position_P": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Position P",
+          "type": "array",
+          "x-doc": "Hinge to the thruster, in the hinge frame [m]."
+        },
+        "direction_P": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Direction P",
+          "type": "array",
+          "x-doc": "Direction of the force, in the hinge frame."
+        }
+      },
+      "required": [
+        "actuator",
+        "force",
+        "position_P",
+        "direction_P"
+      ],
+      "title": "ArmThruster",
+      "type": "object",
+      "x-summary": "The thruster at the end of an arm."
+    },
     "ArrayConfig": {
       "additionalProperties": false,
       "description": "One body-mounted panel: ``[spacecraft.power.array]``.\n\nAttributes:\n    nHat_B: Panel normal in the body frame; normalized at build time.",
@@ -194,6 +420,49 @@
       "title": "ArrayConfig",
       "type": "object",
       "x-summary": "One body-mounted panel: ``[spacecraft.power.array]``."
+    },
+    "ArrayJoint": {
+      "additionalProperties": false,
+      "description": "A hinge driven by ``hingedJointArrayMotor``.\n\nAttributes:\n    body: Body the hinge moves.\n    joint: Hinge name in the model.\n    actuator: Model actuator on the hinge; without one, a motor is added.\n    max_torque: Motor torque limit [N\u00b7m].",
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "Body the hinge moves."
+        },
+        "joint": {
+          "title": "Joint",
+          "type": "string",
+          "x-doc": "Hinge name in the model."
+        },
+        "actuator": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Actuator",
+          "x-doc": "Model actuator on the hinge; without one, a motor is added."
+        },
+        "max_torque": {
+          "exclusiveMinimum": 0,
+          "title": "Max Torque",
+          "type": "number",
+          "x-doc": "Motor torque limit [N\u00b7m]."
+        }
+      },
+      "required": [
+        "body",
+        "joint",
+        "max_torque"
+      ],
+      "title": "ArrayJoint",
+      "type": "object",
+      "x-summary": "A hinge driven by ``hingedJointArrayMotor``."
     },
     "AtmosphereConfig": {
       "additionalProperties": false,
@@ -496,6 +765,61 @@
       "type": "object",
       "x-summary": "Spin of a body: ``[world.gravities.rotation]``."
     },
+    "BoresightConfig": {
+      "additionalProperties": false,
+      "description": "Where a body-fixed axis points: ``[[spacecraft.boresights]]``.\n\n``boreAngCalc`` streams the angle from the axis to a ``body`` or to an\ninertial ``heading_N``, with its azimuth, as ``<vehicle>.boresight_<name>``.\n\nAttributes:\n    name: Stream suffix; unique within the vehicle.\n    boresight_B: The axis in the body frame.\n    body: A body with an ephemeris, such as ``\"sun\"``.\n    heading_N: An inertial direction, in place of ``body``.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "x-doc": "Stream suffix; unique within the vehicle."
+        },
+        "boresight_B": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Boresight B",
+          "type": "array",
+          "x-doc": "The axis in the body frame."
+        },
+        "body": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Body",
+          "x-doc": "A body with an ephemeris, such as ``\"sun\"``."
+        },
+        "heading_N": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Heading N",
+          "x-doc": "An inertial direction, in place of ``body``."
+        }
+      },
+      "required": [
+        "name",
+        "boresight_B"
+      ],
+      "title": "BoresightConfig",
+      "type": "object",
+      "x-summary": "Where a body-fixed axis points: ``[[spacecraft.boresights]]``."
+    },
     "CameraConfig": {
       "additionalProperties": false,
       "description": "Pinhole landmark camera: ``type = \"camera\"``.\n\nRequires the optional ``bsk-opnav`` package and ``[world.spice]``; the\ntarget must appear in ``[[world.gravities]]``.\n\nAttributes:\n    name: Sensor ModelTag; unique within the vehicle.\n    sigma_CB: MRP orientation of camera frame relative to body frame.\n    focal_length: Focal length ``f`` [m].\n    pixel_size: Square pixel pitch ``wPixel`` [m].\n    resolution: Image size in pixels ``[nx, ny]``.\n    target: Gravity-body name; defaults to the central body.\n    landmarks: Landmarks projected into the image.\n    sun_mask_angle: Minimum solar incidence angle for a lit landmark [rad];\n        the Basilisk default is ``-pi/2``.",
@@ -601,7 +925,7 @@
     },
     "CameraSection": {
       "additionalProperties": false,
-      "description": "``[[camera]]``: a camera whose images the renderer produces.\n\nFrames arrive on the Basilisk ``camera`` module's ``opnavImageOutMsg``.\n\nAttributes:\n    parent: ModelTag of the spacecraft the camera is mounted on.\n    camera_id: The renderer's identifier for this instrument.\n    render_rate: Seconds between rendered frames.\n    sigma_CB: Camera frame C pointing relative to body B, as MRP.\n    camera_pos_B: Camera origin in the body frame [m].\n    resolution: Rendered image size (width, height) [px].\n    field_of_view: Full field of view [rad].\n    sky_box: Skybox name for the rendered scene.\n    save_images: Write every received frame to disk as PNG.\n    save_dir: Saved-image filename prefix (the directory must exist).\n    record_rate: Store every Nth captured frame; 0 stores nothing.\n    record_mode: ``\"cadence\"`` stores every ``record_rate``-th frame;\n        ``\"snap\"`` stores only commanded snapshots and needs\n        ``record_rate = 0``.\n    downlink: Make recorded frames eligible for file transfer; requires\n        frames to be recorded. Recording also requires a ``[[store]]``\n        for the parent vehicle.",
+      "description": "``[[camera]]``: a camera whose images the renderer produces.\n\nFrames arrive on the Basilisk ``camera`` module's ``opnavImageOutMsg``.\nWith ``synthetic_body`` bskforge draws each frame instead, the body as a\nlit disc on black, so no renderer is needed.\n\nAttributes:\n    parent: ModelTag of the spacecraft the camera is mounted on.\n    camera_id: The renderer's identifier for this instrument.\n    render_rate: Seconds between rendered frames.\n    sigma_CB: Camera frame C pointing relative to body B, as MRP.\n    camera_pos_B: Camera origin in the body frame [m].\n    resolution: Rendered image size (width, height) [px].\n    field_of_view: Full field of view [rad].\n    sky_box: Skybox name for the rendered scene.\n    save_images: Write every received frame to disk as PNG.\n    save_dir: Saved-image filename prefix (the directory must exist).\n    record_rate: Store every Nth captured frame; 0 stores nothing.\n    record_mode: ``\"cadence\"`` stores every ``record_rate``-th frame;\n        ``\"snap\"`` stores only commanded snapshots and needs\n        ``record_rate = 0``.\n    downlink: Make recorded frames eligible for file transfer; requires\n        frames to be recorded. Recording also requires a ``[[store]]``\n        for the parent vehicle.\n    synthetic_body: Body drawn in place of rendered frames.",
       "properties": {
         "parent": {
           "title": "Parent",
@@ -744,6 +1068,19 @@
           "title": "Downlink",
           "type": "boolean",
           "x-doc": "Make recorded frames eligible for file transfer; requires frames to be recorded. Recording also requires a ``[[store]]`` for the parent vehicle."
+        },
+        "synthetic_body": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Synthetic Body",
+          "x-doc": "Body drawn in place of rendered frames."
         }
       },
       "required": [
@@ -827,6 +1164,58 @@
       "type": "object",
       "x-summary": "Two-body constrained pointing: ``type = \"celestialTwoBodyPoint\"``."
     },
+    "CenterRadiusCnnProcessing": {
+      "additionalProperties": false,
+      "description": "Find the body's centre and radius with a network: ``type = \"centerRadiusCNN\"``.\n\nAttributes:\n    network: Path to the ONNX network, such as Basilisk's ``CAD.onnx``.\n    pixel_noise: One-sigma noise on centre x, y and radius [px].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "centerRadiusCNN",
+          "default": "centerRadiusCNN",
+          "title": "Type",
+          "type": "string"
+        },
+        "network": {
+          "title": "Network",
+          "type": "string",
+          "x-doc": "Path to the ONNX network, such as Basilisk's ``CAD.onnx``."
+        },
+        "pixel_noise": {
+          "default": [
+            5.0,
+            5.0,
+            5.0
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Pixel Noise",
+          "type": "array",
+          "x-doc": "One-sigma noise on centre x, y and radius [px]."
+        }
+      },
+      "required": [
+        "network"
+      ],
+      "title": "CenterRadiusCnnProcessing",
+      "type": "object",
+      "x-summary": "Find the body's centre and radius with a network: ``type = \"centerRadiusCNN\"``."
+    },
     "ChargeSphere": {
       "additionalProperties": false,
       "description": "One sphere of a vehicle's multi-sphere charge model.\n\nAttributes:\n    radius: Sphere radius [m].\n    position_B: Sphere centre in the body frame [m].",
@@ -861,7 +1250,7 @@
     },
     "ChargingConfig": {
       "additionalProperties": false,
-      "description": "Electric charge of a vehicle: ``[spacecraft.charging]``.\n\n``msmForceTorque`` places the vehicle's charge on its spheres and applies the\nelectrostatic force and torque between every charged vehicle, of which a\nscenario has two or more. Streams:\n``<vehicle>.potential``, ``<vehicle>.electrostatic_force`` and\n``<vehicle>.electrostatic_torque``.\n\nAttributes:\n    spheres: Multi-sphere model of the vehicle.\n    voltage: Fixed potential [V].\n    potential: ``\"fixed\"`` holds ``voltage``; ``\"equilibrium\"`` solves the\n        potential against ``[plasma]``.\n    sunlit_area: Sunlit area emitting photoelectrons [m^2]; unset keeps\n        Basilisk's default.",
+      "description": "Electric charge of a vehicle: ``[spacecraft.charging]``.\n\n``msmForceTorque`` places the vehicle's charge on its spheres and applies the\nelectrostatic force and torque between every charged vehicle, of which a\nscenario has two or more. Streams:\n``<vehicle>.potential``, ``<vehicle>.electrostatic_force`` and\n``<vehicle>.electrostatic_torque``, and ``<vehicle>.potential_estimate``\nwith ``estimate``.\n\n``potential = \"dynamic\"`` integrates the potentials of the two charged\nvehicles from their currents (``spacecraftChargingDynamics``) in the\n``[plasma.thermal]`` plasma, starting from ``voltage``. Their exposed areas\nare ``surface_area`` and ``sunlit_area``, or come from\n``[spacecraft.surface]`` when both are unset. Each\ncurrent streams on ``<vehicle>.photoelectric_current``,\n``plasma_electron_current``, ``plasma_ion_current`` and ``beam_current``.\n\nAttributes:\n    spheres: Multi-sphere model of the vehicle.\n    voltage: Fixed potential, or the starting one of a dynamic potential [V].\n    potential: ``\"fixed\"`` holds ``voltage``; ``\"equilibrium\"`` solves the\n        potential against ``[plasma]``; ``\"dynamic\"`` integrates it.\n    sunlit_area: Sunlit area emitting photoelectrons [m^2]; unset keeps\n        Basilisk's default for an equilibrium potential.\n    surface_area: Whole surface area collecting plasma [m^2].\n    capacitance_F: Capacitance of a dynamic potential [F].\n    beam: An electron beam onto the other vehicle.\n    estimate: A measured potential.",
       "properties": {
         "spheres": {
           "items": {
@@ -876,11 +1265,12 @@
           "default": "fixed",
           "enum": [
             "fixed",
-            "equilibrium"
+            "equilibrium",
+            "dynamic"
           ],
           "title": "Potential",
           "type": "string",
-          "x-doc": "``\"fixed\"`` holds ``voltage``; ``\"equilibrium\"`` solves the potential against ``[plasma]``."
+          "x-doc": "``\"fixed\"`` holds ``voltage``; ``\"equilibrium\"`` solves the potential against ``[plasma]``; ``\"dynamic\"`` integrates it."
         },
         "voltage": {
           "anyOf": [
@@ -893,7 +1283,7 @@
           ],
           "default": null,
           "title": "Voltage",
-          "x-doc": "Fixed potential [V]."
+          "x-doc": "Fixed potential, or the starting one of a dynamic potential [V]."
         },
         "sunlit_area": {
           "anyOf": [
@@ -907,7 +1297,52 @@
           ],
           "default": null,
           "title": "Sunlit Area",
-          "x-doc": "Sunlit area emitting photoelectrons [m^2]; unset keeps Basilisk's default."
+          "x-doc": "Sunlit area emitting photoelectrons [m^2]; unset keeps Basilisk's default for an equilibrium potential."
+        },
+        "surface_area": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface Area",
+          "x-doc": "Whole surface area collecting plasma [m^2]."
+        },
+        "capacitance_F": {
+          "default": 1e-09,
+          "exclusiveMinimum": 0,
+          "title": "Capacitance F",
+          "type": "number",
+          "x-doc": "Capacitance of a dynamic potential [F]."
+        },
+        "beam": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElectronBeamConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "An electron beam onto the other vehicle."
+        },
+        "estimate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoltEstimateConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "A measured potential."
         }
       },
       "required": [
@@ -968,6 +1403,49 @@
       "title": "ClassicalElements",
       "type": "object",
       "x-summary": "Classical Keplerian orbit elements; angles in degrees."
+    },
+    "CmEstimationConfig": {
+      "additionalProperties": false,
+      "description": "``thrustCMEstimation`` for a thruster platform.\n\nIt estimates the centre of mass from the integral feedback torque the\ncontroller builds while the platform thrusts, and the platform aims\nthrough the estimate.\n\nAttributes:\n    initial_cm_B: First estimate [m].\n    initial_sigma_m: One-sigma of the first estimate, per axis [m].\n    noise_sigma: One-sigma of the torque measurement noise [N*m].\n    attitude_tolerance: Attitude error under which measurements count.",
+      "properties": {
+        "initial_cm_B": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Initial Cm B",
+          "type": "array",
+          "x-doc": "First estimate [m]."
+        },
+        "initial_sigma_m": {
+          "default": 0.05,
+          "exclusiveMinimum": 0,
+          "title": "Initial Sigma M",
+          "type": "number",
+          "x-doc": "One-sigma of the first estimate, per axis [m]."
+        },
+        "noise_sigma": {
+          "default": 1e-05,
+          "exclusiveMinimum": 0,
+          "title": "Noise Sigma",
+          "type": "number",
+          "x-doc": "One-sigma of the torque measurement noise [N*m]."
+        },
+        "attitude_tolerance": {
+          "default": 1e-06,
+          "exclusiveMinimum": 0,
+          "title": "Attitude Tolerance",
+          "type": "number",
+          "x-doc": "Attitude error under which measurements count."
+        }
+      },
+      "title": "CmEstimationConfig",
+      "type": "object",
+      "x-summary": "``thrustCMEstimation`` for a thruster platform."
     },
     "CmgDevice": {
       "additionalProperties": false,
@@ -1365,6 +1843,115 @@
       "title": "CoarseSunSensorConfig",
       "type": "object",
       "x-summary": "Coarse sun sensor: ``type = \"coarseSunSensor\"``."
+    },
+    "ConstrainedSlewGuidance": {
+      "additionalProperties": false,
+      "description": "A planned slew around keep-out and keep-in zones: ``type = \"constrainedSlew\"``.\n\n``constrainedAttitudeManeuver`` searches a grid of attitudes for a path from\nthe attitude at ``at`` to ``sigma_BN_goal`` that keeps every ``keep_out``\nboresight outside its zone and one ``keep_in`` boresight inside, then\nsplines it. Before ``at`` the reference holds the starting attitude; after\nthe path it holds the goal. Only the grid points are checked against the\nzones; a finer ``grid`` lowers the chance the spline cuts a corner.\n\nAttributes:\n    at: When the slew starts [s].\n    sigma_BN_goal: Attitude at the end of the slew.\n    omega_BN_B_goal: Body rate at the end of the slew [rad/s].\n    avg_rate_deg_s: Average rate along the path [deg/s].\n    grid: Grid points per MRP axis.\n    cost: ``distance`` (shortest path) or ``effort`` (least torque).\n    spline: ``interpolate`` through the path or ``approximate`` it.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "constrainedSlew",
+          "default": "constrainedSlew",
+          "title": "Type",
+          "type": "string"
+        },
+        "at": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "At",
+          "type": "number",
+          "x-doc": "When the slew starts [s]."
+        },
+        "sigma_BN_goal": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Sigma Bn Goal",
+          "type": "array",
+          "x-doc": "Attitude at the end of the slew."
+        },
+        "omega_BN_B_goal": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Omega Bn B Goal",
+          "type": "array",
+          "x-doc": "Body rate at the end of the slew [rad/s]."
+        },
+        "avg_rate_deg_s": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Avg Rate Deg S",
+          "type": "number",
+          "x-doc": "Average rate along the path [deg/s]."
+        },
+        "grid": {
+          "default": 7,
+          "maximum": 15,
+          "minimum": 3,
+          "title": "Grid",
+          "type": "integer",
+          "x-doc": "Grid points per MRP axis."
+        },
+        "cost": {
+          "default": "distance",
+          "enum": [
+            "distance",
+            "effort"
+          ],
+          "title": "Cost",
+          "type": "string",
+          "x-doc": "``distance`` (shortest path) or ``effort`` (least torque)."
+        },
+        "spline": {
+          "default": "interpolate",
+          "enum": [
+            "interpolate",
+            "approximate"
+          ],
+          "title": "Spline",
+          "type": "string",
+          "x-doc": "``interpolate`` through the path or ``approximate`` it."
+        },
+        "keep_out": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlewZone"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "keep_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlewZone"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "sigma_BN_goal"
+      ],
+      "title": "ConstrainedSlewGuidance",
+      "type": "object",
+      "x-summary": "A planned slew around keep-out and keep-in zones: ``type = \"constrainedSlew\"``."
     },
     "ConstraintConfig": {
       "additionalProperties": false,
@@ -2255,6 +2842,21 @@
       "type": "object",
       "x-summary": "``dualHingedRigidBodyStateEffector``: a panel on the bus, one on that panel."
     },
+    "DvAccumulationConfig": {
+      "additionalProperties": false,
+      "description": "Integrate an IMU's accelerations into \u0394v: ``[spacecraft.fsw.dv_accumulation]``.\n\n``dvAccumulation`` reads the IMU's samples in the body frame and streams\nthe accumulated \u0394v as ``<vehicle>.accumulated_dv`` (``vehAccumDV``).\n\nAttributes:\n    imu: Name of the vehicle's ``imuSensor``.",
+      "properties": {
+        "imu": {
+          "default": "imu",
+          "title": "Imu",
+          "type": "string",
+          "x-doc": "Name of the vehicle's ``imuSensor``."
+        }
+      },
+      "title": "DvAccumulationConfig",
+      "type": "object",
+      "x-summary": "Integrate an IMU's accelerations into \u0394v: ``[spacecraft.fsw.dv_accumulation]``."
+    },
     "EarthRadiationConfig": {
       "additionalProperties": false,
       "description": "Earth albedo and infrared at the vehicle: ``[environment.earth_radiation]``.\n\n``earthRadiationModel`` integrates reflected sunlight and emitted infrared\nover the visible Earth. The ``<vehicle>.earth_radiation`` stream records\nboth fluxes [W/m^2] and the inertial directions they arrive from.\n\nAttributes:\n    albedo: Mean Earth albedo [-]; unset keeps Basilisk's.\n    ir_flux: Mean emitted infrared at the surface [W/m^2]; unset keeps\n        Basilisk's.",
@@ -2313,6 +2915,140 @@
       "title": "EclipseConfig",
       "type": "object",
       "x-summary": "Planet shadow model: ``[environment.eclipse]``."
+    },
+    "ElectronBeamConfig": {
+      "additionalProperties": false,
+      "description": "An electron beam from this vehicle onto the other charged vehicle.\n\nAttributes:\n    energy_eV: Beam energy [eV].\n    current_A: Beam current [A].\n    alpha: Fraction of the beam current that reaches the other vehicle.",
+      "properties": {
+        "energy_eV": {
+          "exclusiveMinimum": 0,
+          "title": "Energy Ev",
+          "type": "number",
+          "x-doc": "Beam energy [eV]."
+        },
+        "current_A": {
+          "exclusiveMinimum": 0,
+          "title": "Current A",
+          "type": "number",
+          "x-doc": "Beam current [A]."
+        },
+        "alpha": {
+          "default": 1.0,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Alpha",
+          "type": "number",
+          "x-doc": "Fraction of the beam current that reaches the other vehicle."
+        }
+      },
+      "required": [
+        "energy_eV",
+        "current_A"
+      ],
+      "title": "ElectronBeamConfig",
+      "type": "object",
+      "x-summary": "An electron beam from this vehicle onto the other charged vehicle."
+    },
+    "ElectrostaticTractorTranslation": {
+      "additionalProperties": false,
+      "description": "Hold station on a charged object: ``type = \"etSphericalControl\"``.\n\n``etSphericalControl`` holds the servicer at ``distance_m`` from ``debris``\nand at Basilisk's in-plane and out-of-plane angles ``theta_deg`` and\n``phi_deg`` about it, with an ideal inertial force that accounts for the\nelectrostatic force on the servicer. Both vehicles need\n``[spacecraft.charging]``.\n\nAttributes:\n    debris: The charged vehicle to hold station on.\n    distance_m: Separation [m].\n    theta_deg: In-plane angle [deg].\n    phi_deg: Out-of-plane angle [deg].\n    k: Position gain.\n    p: Velocity gain.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "etSphericalControl",
+          "default": "etSphericalControl",
+          "title": "Type",
+          "type": "string"
+        },
+        "debris": {
+          "title": "Debris",
+          "type": "string",
+          "x-doc": "The charged vehicle to hold station on."
+        },
+        "distance_m": {
+          "exclusiveMinimum": 0,
+          "title": "Distance M",
+          "type": "number",
+          "x-doc": "Separation [m]."
+        },
+        "theta_deg": {
+          "default": 0.0,
+          "title": "Theta Deg",
+          "type": "number",
+          "x-doc": "In-plane angle [deg]."
+        },
+        "phi_deg": {
+          "default": 0.0,
+          "title": "Phi Deg",
+          "type": "number",
+          "x-doc": "Out-of-plane angle [deg]."
+        },
+        "k": {
+          "default": 4e-07,
+          "exclusiveMinimum": 0,
+          "title": "K",
+          "type": "number",
+          "x-doc": "Position gain."
+        },
+        "p": {
+          "default": 0.00117,
+          "exclusiveMinimum": 0,
+          "title": "P",
+          "type": "number",
+          "x-doc": "Velocity gain."
+        }
+      },
+      "required": [
+        "debris",
+        "distance_m"
+      ],
+      "title": "ElectrostaticTractorTranslation",
+      "type": "object",
+      "x-summary": "Hold station on a charged object: ``type = \"etSphericalControl\"``."
+    },
+    "ElementOffsets": {
+      "additionalProperties": false,
+      "description": "Differences in classical elements; angles in degrees.",
+      "properties": {
+        "a": {
+          "default": 0.0,
+          "title": "A",
+          "type": "number"
+        },
+        "e": {
+          "default": 0.0,
+          "title": "E",
+          "type": "number"
+        },
+        "i": {
+          "default": 0.0,
+          "title": "I",
+          "type": "number"
+        },
+        "raan": {
+          "default": 0.0,
+          "title": "Raan",
+          "type": "number"
+        },
+        "omega": {
+          "default": 0.0,
+          "title": "Omega",
+          "type": "number"
+        },
+        "anomaly": {
+          "default": 0.0,
+          "title": "Anomaly",
+          "type": "number"
+        }
+      },
+      "title": "ElementOffsets",
+      "type": "object",
+      "x-summary": "Differences in classical elements; angles in degrees."
     },
     "ElementsOrbit": {
       "additionalProperties": false,
@@ -2413,9 +3149,103 @@
       "type": "object",
       "x-summary": "``[environment]``: environment models applied to every vehicle."
     },
+    "EphemerisErrors": {
+      "additionalProperties": false,
+      "description": "Errors on the flight software's ephemeris of one body (``planetNav``).\n\nEach error is a random walk with one-sigma step ``*_sigma`` held within\n``*_bound``. The flight software's ephemeris streams as\n``<body>.ephemeris_estimate``.\n\nAttributes:\n    body: The body, as the scenario names it.\n    position_sigma_m: Position step [m].\n    velocity_sigma_mps: Velocity step [m/s].\n    position_bound_m: Largest position error [m].\n    velocity_bound_mps: Largest velocity error [m/s].",
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "The body, as the scenario names it."
+        },
+        "position_sigma_m": {
+          "minimum": 0,
+          "title": "Position Sigma M",
+          "type": "number",
+          "x-doc": "Position step [m]."
+        },
+        "velocity_sigma_mps": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Velocity Sigma Mps",
+          "type": "number",
+          "x-doc": "Velocity step [m/s]."
+        },
+        "position_bound_m": {
+          "exclusiveMinimum": 0,
+          "title": "Position Bound M",
+          "type": "number",
+          "x-doc": "Largest position error [m]."
+        },
+        "velocity_bound_mps": {
+          "default": 0.001,
+          "exclusiveMinimum": 0,
+          "title": "Velocity Bound Mps",
+          "type": "number",
+          "x-doc": "Largest velocity error [m/s]."
+        }
+      },
+      "required": [
+        "body",
+        "position_sigma_m",
+        "position_bound_m"
+      ],
+      "title": "EphemerisErrors",
+      "type": "object",
+      "x-summary": "Errors on the flight software's ephemeris of one body (``planetNav``)."
+    },
+    "EphemerisNavConfig": {
+      "additionalProperties": false,
+      "description": "The position from an uploaded ephemeris: ``[spacecraft.fsw.ephemeris_nav]``.\n\nbskforge predicts the orbit about the central body from the initial state\non two-body motion and fits it piecewise over ``span_s``; the flight\nsoftware reads the fit through ``ephemNavConverter`` as its translation\nestimate, streamed as ``<vehicle>.ephemeris_nav``. ``\"chebyshev\"``\n(``chebyPosEphem``) fits the position, up to 4 records of 13\ncoefficients; ``\"elements\"`` (``oeStateEphem``) fits the orbit elements,\nup to 10 records of 20.\n\nAttributes:\n    model: Which fit.\n    records: Pieces the span splits into.\n    coefficients: Chebyshev coefficients per piece.\n    span_s: Seconds the fit covers; the run's duration when unset.",
+      "properties": {
+        "model": {
+          "default": "chebyshev",
+          "enum": [
+            "chebyshev",
+            "elements"
+          ],
+          "title": "Model",
+          "type": "string",
+          "x-doc": "Which fit."
+        },
+        "records": {
+          "default": 4,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Records",
+          "type": "integer",
+          "x-doc": "Pieces the span splits into."
+        },
+        "coefficients": {
+          "default": 12,
+          "maximum": 20,
+          "minimum": 2,
+          "title": "Coefficients",
+          "type": "integer",
+          "x-doc": "Chebyshev coefficients per piece."
+        },
+        "span_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Span S",
+          "x-doc": "Seconds the fit covers; the run's duration when unset."
+        }
+      },
+      "title": "EphemerisNavConfig",
+      "type": "object",
+      "x-summary": "The position from an uploaded ephemeris: ``[spacecraft.fsw.ephemeris_nav]``."
+    },
     "EulerRotationReference": {
       "additionalProperties": false,
-      "description": "Turn the reference by 3-2-1 Euler angles: ``type = \"eulerRotation\"``.\n\nAttributes:\n    angles_deg: Starting yaw, pitch and roll from the guidance's frame.\n    rates_dps: Their rates [deg/s].",
+      "description": "Turn the reference by 3-2-1 Euler angles: ``type = \"eulerRotation\"``.\n\nWith ``raster``, ``rasterManager`` restarts the angles and rates at each\nleg and cycles through the legs; ``angles_deg`` and ``rates_dps`` then\napply to no leg.\n\nAttributes:\n    angles_deg: Starting yaw, pitch and roll from the guidance's frame.\n    rates_dps: Their rates [deg/s].\n    raster: Up to 36 legs flown in order and repeated.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -2454,6 +3284,15 @@
           "title": "Rates Dps",
           "type": "array",
           "x-doc": "Their rates [deg/s]."
+        },
+        "raster": {
+          "items": {
+            "$ref": "#/$defs/RasterLeg"
+          },
+          "maxItems": 36,
+          "title": "Raster",
+          "type": "array",
+          "x-doc": "Up to 36 legs flown in order and repeated."
         }
       },
       "title": "EulerRotationReference",
@@ -2517,6 +3356,59 @@
       "type": "object",
       "x-summary": "Constant external torque and force: ``type = \"externalTorque\"``."
     },
+    "FaultDetectionConfig": {
+      "additionalProperties": false,
+      "description": "Check one measurement against a second: ``faultDetection``.\n\nAttributes:\n    processing: The second image processing.\n    sigma: Multiple of the covariances the two must differ by to fault.\n    mode: ``\"merge\"`` uses either measurement and merges the two;\n        ``\"check\"`` uses the first and the second only to check it;\n        ``\"strict\"`` uses the first only when the second confirms it.",
+      "properties": {
+        "processing": {
+          "discriminator": {
+            "mapping": {
+              "centerRadiusCNN": "#/$defs/CenterRadiusCnnProcessing",
+              "houghCircles": "#/$defs/HoughCirclesProcessing",
+              "limbFinding": "#/$defs/LimbFindingProcessing"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/HoughCirclesProcessing"
+            },
+            {
+              "$ref": "#/$defs/LimbFindingProcessing"
+            },
+            {
+              "$ref": "#/$defs/CenterRadiusCnnProcessing"
+            }
+          ],
+          "title": "Processing",
+          "x-doc": "The second image processing."
+        },
+        "sigma": {
+          "default": 0.3,
+          "exclusiveMinimum": 0,
+          "title": "Sigma",
+          "type": "number",
+          "x-doc": "Multiple of the covariances the two must differ by to fault."
+        },
+        "mode": {
+          "default": "check",
+          "enum": [
+            "merge",
+            "check",
+            "strict"
+          ],
+          "title": "Mode",
+          "type": "string",
+          "x-doc": "``\"merge\"`` uses either measurement and merges the two; ``\"check\"`` uses the first and the second only to check it; ``\"strict\"`` uses the first only when the second confirms it."
+        }
+      },
+      "required": [
+        "processing"
+      ],
+      "title": "FaultDetectionConfig",
+      "type": "object",
+      "x-summary": "Check one measurement against a second: ``faultDetection``."
+    },
     "FormationConfig": {
       "additionalProperties": false,
       "description": "``[[formations]]``: a named vehicle group with relative states.\n\nThe build records the formation's mass-averaged barycenter state\nand, for every member, the deputy-relative state in the\n``relative_to`` vehicle's Hill frame.\n\nAttributes:\n    name: Formation name; prefixes the recorded streams.\n    members: Spacecraft names belonging to the formation.\n    relative_to: Hill-frame chief; defaults to the first member.\n    barycenter: Record the equinoctial-averaged barycenter state.",
@@ -2579,11 +3471,16 @@
           "discriminator": {
             "mapping": {
               "celestialTwoBodyPoint": "#/$defs/CelestialTwoBodyPointGuidance",
+              "constrainedSlew": "#/$defs/ConstrainedSlewGuidance",
               "dockAlign": "#/$defs/DockAlignGuidance",
               "hillPoint": "#/$defs/HillPointGuidance",
+              "hillToAttRef": "#/$defs/HillToAttRefGuidance",
               "inertial3D": "#/$defs/Inertial3DGuidance",
+              "inertial3DSpin": "#/$defs/Inertial3DSpinGuidance",
               "locationPointing": "#/$defs/LocationPointingGuidance",
+              "opNavPoint": "#/$defs/OpNavPointGuidance",
               "solarArrayPoint": "#/$defs/SolarArrayPointGuidance",
+              "spacecraftPointing": "#/$defs/SpacecraftPointingGuidance",
               "sunSafePoint": "#/$defs/SunSafePointGuidance",
               "vehiclePoint": "#/$defs/VehiclePointGuidance",
               "velocityPoint": "#/$defs/VelocityPointGuidance",
@@ -2594,6 +3491,12 @@
           "oneOf": [
             {
               "$ref": "#/$defs/Inertial3DGuidance"
+            },
+            {
+              "$ref": "#/$defs/Inertial3DSpinGuidance"
+            },
+            {
+              "$ref": "#/$defs/OpNavPointGuidance"
             },
             {
               "$ref": "#/$defs/VelocityPointGuidance"
@@ -2621,6 +3524,15 @@
             },
             {
               "$ref": "#/$defs/SolarArrayPointGuidance"
+            },
+            {
+              "$ref": "#/$defs/ConstrainedSlewGuidance"
+            },
+            {
+              "$ref": "#/$defs/SpacecraftPointingGuidance"
+            },
+            {
+              "$ref": "#/$defs/HillToAttRefGuidance"
             }
           ],
           "title": "Guidance",
@@ -2637,7 +3549,7 @@
     },
     "FswSection": {
       "additionalProperties": false,
-      "description": "``[spacecraft.fsw]``: the per-vehicle flight-software stack.\n\nAttributes:\n    guidance: Attitude reference generator.\n    modes: Named pointing modes, each with its own guidance; replaces\n        ``guidance``.\n    default_mode: The mode active at start; required with ``modes``.\n    estimator: Attitude estimate feeding the control law.\n    control: Attitude control law producing a commanded body torque.\n    deadband: Pointing deadband in front of the control law.\n    allocation: Maps the commanded torque onto effector commands.\n    translation: Holds a point in another vehicle's Hill frame.\n    momentum_management: Wheel momentum dumping through thrusters or MTBs.\n    desaturation: Wheel-speed null-space steering.\n    mass_properties: ``\"configured\"`` gives the flight software the hub's\n        mass and inertia; ``\"live\"`` gives it the whole vehicle's as they\n        change, through ``simpleMassProps``, so draining fuel, slosh and\n        moving parts reach the modules that read them every step.",
+      "description": "``[spacecraft.fsw]``: the per-vehicle flight-software stack.\n\nAttributes:\n    guidance: Attitude reference generator.\n    modes: Named pointing modes, each with its own guidance; replaces\n        ``guidance``.\n    default_mode: The mode active at start; required with ``modes``.\n    estimator: Attitude estimate feeding the control law.\n    control: Attitude control law producing a commanded body torque.\n    deadband: Pointing deadband in front of the control law.\n    allocation: Maps the commanded torque onto effector commands.\n    translation: Translation control: Hill-frame holds, mean-element and\n        formation laws, docking or small-body waypoints.\n    small_body_nav: Relative navigation near a small body.\n    thruster_platform: A gimballed thruster aimed through the centre of\n        mass.\n    momentum_management: Wheel momentum dumping through thrusters or MTBs.\n    desaturation: Wheel-speed null-space steering.\n    ephemeris_nav: The translation estimate from an uploaded ephemeris.\n    dv_accumulation: \u0394v integrated from an IMU.\n    opnav: Optical navigation on one of the vehicle's cameras.\n    mass_properties: ``\"configured\"`` gives the flight software the hub's\n        mass and inertia; ``\"live\"`` gives it the whole vehicle's as they\n        change, through ``simpleMassProps``, so draining fuel, slosh and\n        moving parts reach the modules that read them every step.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -2651,11 +3563,16 @@
               "discriminator": {
                 "mapping": {
                   "celestialTwoBodyPoint": "#/$defs/CelestialTwoBodyPointGuidance",
+                  "constrainedSlew": "#/$defs/ConstrainedSlewGuidance",
                   "dockAlign": "#/$defs/DockAlignGuidance",
                   "hillPoint": "#/$defs/HillPointGuidance",
+                  "hillToAttRef": "#/$defs/HillToAttRefGuidance",
                   "inertial3D": "#/$defs/Inertial3DGuidance",
+                  "inertial3DSpin": "#/$defs/Inertial3DSpinGuidance",
                   "locationPointing": "#/$defs/LocationPointingGuidance",
+                  "opNavPoint": "#/$defs/OpNavPointGuidance",
                   "solarArrayPoint": "#/$defs/SolarArrayPointGuidance",
+                  "spacecraftPointing": "#/$defs/SpacecraftPointingGuidance",
                   "sunSafePoint": "#/$defs/SunSafePointGuidance",
                   "vehiclePoint": "#/$defs/VehiclePointGuidance",
                   "velocityPoint": "#/$defs/VelocityPointGuidance",
@@ -2666,6 +3583,12 @@
               "oneOf": [
                 {
                   "$ref": "#/$defs/Inertial3DGuidance"
+                },
+                {
+                  "$ref": "#/$defs/Inertial3DSpinGuidance"
+                },
+                {
+                  "$ref": "#/$defs/OpNavPointGuidance"
                 },
                 {
                   "$ref": "#/$defs/VelocityPointGuidance"
@@ -2693,6 +3616,15 @@
                 },
                 {
                   "$ref": "#/$defs/SolarArrayPointGuidance"
+                },
+                {
+                  "$ref": "#/$defs/ConstrainedSlewGuidance"
+                },
+                {
+                  "$ref": "#/$defs/SpacecraftPointingGuidance"
+                },
+                {
+                  "$ref": "#/$defs/HillToAttRefGuidance"
                 }
               ]
             },
@@ -2773,6 +3705,7 @@
                 "mapping": {
                   "mrpFeedback": "#/$defs/MrpFeedbackControl",
                   "mrpPD": "#/$defs/MrpPdControl",
+                  "mrpPDRust": "#/$defs/MrpPdRustControl",
                   "rateServo": "#/$defs/RateServoControl"
                 },
                 "propertyName": "type"
@@ -2783,6 +3716,9 @@
                 },
                 {
                   "$ref": "#/$defs/MrpPdControl"
+                },
+                {
+                  "$ref": "#/$defs/MrpPdRustControl"
                 },
                 {
                   "$ref": "#/$defs/RateServoControl"
@@ -2850,8 +3786,12 @@
               "discriminator": {
                 "mapping": {
                   "dock": "#/$defs/DockTranslation",
+                  "etSphericalControl": "#/$defs/ElectrostaticTractorTranslation",
                   "hillFrameRelative": "#/$defs/HillFrameRelativeTranslation",
-                  "meanOEFeedback": "#/$defs/MeanOeFeedbackTranslation"
+                  "inertialCartFeedback": "#/$defs/InertialCartFeedbackTranslation",
+                  "meanOEFeedback": "#/$defs/MeanOeFeedbackTranslation",
+                  "smallBodyWaypoint": "#/$defs/SmallBodyWaypointTranslation",
+                  "spacecraftReconfig": "#/$defs/SpacecraftReconfigTranslation"
                 },
                 "propertyName": "type"
               },
@@ -2864,6 +3804,18 @@
                 },
                 {
                   "$ref": "#/$defs/MeanOeFeedbackTranslation"
+                },
+                {
+                  "$ref": "#/$defs/SmallBodyWaypointTranslation"
+                },
+                {
+                  "$ref": "#/$defs/InertialCartFeedbackTranslation"
+                },
+                {
+                  "$ref": "#/$defs/ElectrostaticTractorTranslation"
+                },
+                {
+                  "$ref": "#/$defs/SpacecraftReconfigTranslation"
                 }
               ]
             },
@@ -2873,15 +3825,41 @@
           ],
           "default": null,
           "title": "Translation",
-          "x-doc": "Holds a point in another vehicle's Hill frame."
+          "x-doc": "Translation control: Hill-frame holds, mean-element and formation laws, docking or small-body waypoints."
+        },
+        "small_body_nav": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SmallBodyNavConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Relative navigation near a small body."
+        },
+        "thruster_platform": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThrusterPlatformConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "A gimballed thruster aimed through the centre of mass."
         },
         "momentum_management": {
           "anyOf": [
             {
               "discriminator": {
                 "mapping": {
+                  "mtbMomentumManagement": "#/$defs/MtbMomentumManagementMM",
                   "mtbMomentumManagementSimple": "#/$defs/MtbMomentumManagementSimpleMM",
-                  "thrMomentumDumping": "#/$defs/ThrMomentumDumping"
+                  "thrMomentumDumping": "#/$defs/ThrMomentumDumping",
+                  "thrustRWDesat": "#/$defs/ThrustRWDesat"
                 },
                 "propertyName": "type"
               },
@@ -2891,6 +3869,12 @@
                 },
                 {
                   "$ref": "#/$defs/MtbMomentumManagementSimpleMM"
+                },
+                {
+                  "$ref": "#/$defs/MtbMomentumManagementMM"
+                },
+                {
+                  "$ref": "#/$defs/ThrustRWDesat"
                 }
               ]
             },
@@ -2934,6 +3918,42 @@
           "title": "Mass Properties",
           "type": "string",
           "x-doc": "``\"configured\"`` gives the flight software the hub's mass and inertia; ``\"live\"`` gives it the whole vehicle's as they change, through ``simpleMassProps``, so draining fuel, slosh and moving parts reach the modules that read them every step."
+        },
+        "ephemeris_nav": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EphemerisNavConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "The translation estimate from an uploaded ephemeris."
+        },
+        "dv_accumulation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DvAccumulationConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "\u0394v integrated from an IMU."
+        },
+        "opnav": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpNavConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Optical navigation on one of the vehicle's cameras."
         },
         "reference_rotation": {
           "anyOf": [
@@ -3579,6 +4599,67 @@
       "type": "object",
       "x-summary": "LVLH (nadir) pointing: ``type = \"hillPoint\"``."
     },
+    "HillToAttRefGuidance": {
+      "additionalProperties": false,
+      "description": "Attitude from the state relative to a chief: ``type = \"hillToAttRef\"``.\n\n``hillToAttRef`` turns the Hill-frame position and velocity relative to\n``chief`` into an attitude offset from ``sigma_R0N`` through ``gain``, so\ndrag or SRP area steers the formation.\n\nAttributes:\n    chief: Vehicle whose Hill frame the state is in.\n    gain: 3x6 matrix from the Hill state to the MRP offset.\n    sigma_R0N: Inertial attitude the offset is applied to.\n    mrp_limit: Largest magnitude of each offset component.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "hillToAttRef",
+          "default": "hillToAttRef",
+          "title": "Type",
+          "type": "string"
+        },
+        "chief": {
+          "title": "Chief",
+          "type": "string",
+          "x-doc": "Vehicle whose Hill frame the state is in."
+        },
+        "gain": {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "title": "Gain",
+          "type": "array",
+          "x-doc": "3x6 matrix from the Hill state to the MRP offset."
+        },
+        "sigma_R0N": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Sigma R0N",
+          "type": "array",
+          "x-doc": "Inertial attitude the offset is applied to."
+        },
+        "mrp_limit": {
+          "default": 0.2,
+          "exclusiveMinimum": 0,
+          "title": "Mrp Limit",
+          "type": "number",
+          "x-doc": "Largest magnitude of each offset component."
+        }
+      },
+      "required": [
+        "chief",
+        "gain"
+      ],
+      "title": "HillToAttRefGuidance",
+      "type": "object",
+      "x-summary": "Attitude from the state relative to a chief: ``type = \"hillToAttRef\"``."
+    },
     "HingeConfig": {
       "additionalProperties": false,
       "description": "One hinged appendage: ``[[spacecraft.hinge]]``.\n\nAttributes:\n    name: Hinge name; the state stream is ``{vehicle}.hinge_{name}``.\n    sigma_HB: MRP of the hinge frame relative to the body.\n    inertia_kg_m2: Diagonal of the hinged body's inertia about its own\n        center of mass, in the hinge frame.\n    stiffness_Nm_per_rad: Torsional stiffness; zero lets the panel swing free.\n    angle_ref_deg: Angle the spring pulls the hinge toward.\n    motor: A motor that drives the hinge to a target angle.\n    viz: How the renderer draws the panel; absent draws nothing.",
@@ -3705,6 +4786,76 @@
       "type": "object",
       "x-summary": "One hinged appendage: ``[[spacecraft.hinge]]``."
     },
+    "HoughCirclesProcessing": {
+      "additionalProperties": false,
+      "description": "Find the body as a circle: ``type = \"houghCircles\"`` (OpenCV Hough).\n\nAttributes:\n    canny_threshold: Upper Canny edge threshold.\n    vote_threshold: Accumulator votes a circle needs.\n    min_radius_px: Smallest radius searched [px].\n    max_radius_px: Largest radius searched [px]; 0 sets no limit.\n    min_distance_px: Smallest distance between circle centres [px].\n    blur_px: Blur kernel size [px].\n    noise_scale: Scale from vote count to the centre uncertainty.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "houghCircles",
+          "default": "houghCircles",
+          "title": "Type",
+          "type": "string"
+        },
+        "canny_threshold": {
+          "default": 200,
+          "exclusiveMinimum": 0,
+          "title": "Canny Threshold",
+          "type": "integer",
+          "x-doc": "Upper Canny edge threshold."
+        },
+        "vote_threshold": {
+          "default": 25,
+          "exclusiveMinimum": 0,
+          "title": "Vote Threshold",
+          "type": "integer",
+          "x-doc": "Accumulator votes a circle needs."
+        },
+        "min_radius_px": {
+          "default": 20,
+          "minimum": 0,
+          "title": "Min Radius Px",
+          "type": "integer",
+          "x-doc": "Smallest radius searched [px]."
+        },
+        "max_radius_px": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Max Radius Px",
+          "type": "integer",
+          "x-doc": "Largest radius searched [px]; 0 sets no limit."
+        },
+        "min_distance_px": {
+          "default": 50,
+          "exclusiveMinimum": 0,
+          "title": "Min Distance Px",
+          "type": "integer",
+          "x-doc": "Smallest distance between circle centres [px]."
+        },
+        "blur_px": {
+          "default": 9,
+          "minimum": 1,
+          "title": "Blur Px",
+          "type": "integer",
+          "x-doc": "Blur kernel size [px]."
+        },
+        "noise_scale": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Noise Scale",
+          "type": "number",
+          "x-doc": "Scale from vote count to the centre uncertainty."
+        }
+      },
+      "title": "HoughCirclesProcessing",
+      "type": "object",
+      "x-summary": "Find the body as a circle: ``type = \"houghCircles\"`` (OpenCV Hough)."
+    },
     "HubConfig": {
       "additionalProperties": false,
       "description": "Rigid-body hub properties: ``[spacecraft.hub]``.\n\nAttributes:\n    mass: Hub mass ``mHub``.\n    inertia: Inertia tensor about the hub center of mass, either as a\n        symmetric table ``{ixx, iyy, izz, ixy, ixz, iyz}`` or a flat\n        row-major list of 9 values.\n    r_BcB_B: Body-fixed point offset from the hub center of mass.",
@@ -3746,6 +4897,82 @@
       "type": "object",
       "x-summary": "Rigid-body hub properties: ``[spacecraft.hub]``."
     },
+    "HubTorques": {
+      "additionalProperties": false,
+      "description": "Torque actuators on a free body that carries hinges.\n\nAttributes:\n    body: The free body.\n    actuators: Model actuators about its x, y and z axes.",
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "The free body."
+        },
+        "actuators": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Actuators",
+          "type": "array",
+          "x-doc": "Model actuators about its x, y and z axes."
+        }
+      },
+      "required": [
+        "body",
+        "actuators"
+      ],
+      "title": "HubTorques",
+      "type": "object",
+      "x-summary": "Torque actuators on a free body that carries hinges."
+    },
+    "HullConfig": {
+      "additionalProperties": false,
+      "description": "The spheres a vehicle's outer shape fits inside.\n\nEvery pair of vehicles that both declare a hull is checked each dynamics\nstep; contact is reported, and nothing pushes the vehicles apart.\n\nAttributes:\n    spheres: The hull's spheres.",
+      "properties": {
+        "spheres": {
+          "items": {
+            "$ref": "#/$defs/HullSphere"
+          },
+          "minItems": 1,
+          "title": "Spheres",
+          "type": "array",
+          "x-doc": "The hull's spheres."
+        }
+      },
+      "required": [
+        "spheres"
+      ],
+      "title": "HullConfig",
+      "type": "object",
+      "x-summary": "The spheres a vehicle's outer shape fits inside."
+    },
+    "HullSphere": {
+      "additionalProperties": false,
+      "description": "One sphere of a hull.\n\nAttributes:\n    radius: Sphere radius [m].\n    position_B: Sphere centre in the body frame [m].",
+      "properties": {
+        "radius": {
+          "description": "[m]",
+          "exclusiveMinimum": 0,
+          "title": "Radius",
+          "type": "number",
+          "x-doc": "Sphere radius [m]."
+        },
+        "position_B": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Position B",
+          "type": "array",
+          "x-doc": "Sphere centre in the body frame [m]."
+        }
+      },
+      "required": [
+        "radius"
+      ],
+      "title": "HullSphere",
+      "type": "object",
+      "x-summary": "One sphere of a hull."
+    },
     "ImpulseManeuver": {
       "additionalProperties": false,
       "description": "A set velocity change at a set time: ``type = \"impulse\"``.\n\nAttributes:\n    at: Time of the burn.\n    dv: Velocity change [m/s].\n    frame: ``inertial``; ``hill`` for radial, along-track and orbit-normal\n        components; or ``body``.",
@@ -3755,6 +4982,28 @@
           "default": {},
           "title": "Params",
           "type": "object"
+        },
+        "execution": {
+          "default": "impulsive",
+          "enum": [
+            "impulsive",
+            "thrusters"
+          ],
+          "title": "Execution",
+          "type": "string"
+        },
+        "thrusters": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Thrusters",
+          "type": "array"
+        },
+        "slew_s": {
+          "default": 120.0,
+          "minimum": 0,
+          "title": "Slew S",
+          "type": "number"
         },
         "type": {
           "const": "impulse",
@@ -4079,6 +5328,107 @@
       "type": "object",
       "x-summary": "Inertial pointing reference: ``type = \"inertial3D\"``."
     },
+    "Inertial3DSpinGuidance": {
+      "additionalProperties": false,
+      "description": "Spin at a fixed rate from an inertial frame: ``type = \"inertial3DSpin\"``.\n\nAttributes:\n    sigma_R0N: MRP of the starting reference frame relative to inertial.\n    rate_deg_s: Spin rate in the starting frame ``omega_RR0_R0`` [deg/s].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "inertial3DSpin",
+          "default": "inertial3DSpin",
+          "title": "Type",
+          "type": "string"
+        },
+        "sigma_R0N": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Sigma R0N",
+          "type": "array",
+          "x-doc": "MRP of the starting reference frame relative to inertial."
+        },
+        "rate_deg_s": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Rate Deg S",
+          "type": "array",
+          "x-doc": "Spin rate in the starting frame ``omega_RR0_R0`` [deg/s]."
+        }
+      },
+      "required": [
+        "rate_deg_s"
+      ],
+      "title": "Inertial3DSpinGuidance",
+      "type": "object",
+      "x-summary": "Spin at a fixed rate from an inertial frame: ``type = \"inertial3DSpin\"``."
+    },
+    "InertialCartFeedbackTranslation": {
+      "additionalProperties": false,
+      "description": "Track a point fixed to another vehicle: ``type = \"inertialCartFeedback\"``.\n\n``inertialCartFeedback`` applies an ideal inertial force that cancels the\ncentral body's point-mass gravity, adds the reference's acceleration and\nfeeds back the position and velocity error. The reference sits at\n``offset_N`` from ``target`` and moves with it.\n\nAttributes:\n    target: Vehicle the reference moves with.\n    offset_N: Reference position relative to the target, inertial [m].\n    k: Position gain [N/m].\n    p: Velocity gain [N*s/m].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "inertialCartFeedback",
+          "default": "inertialCartFeedback",
+          "title": "Type",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string",
+          "x-doc": "Vehicle the reference moves with."
+        },
+        "offset_N": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Offset N",
+          "type": "array",
+          "x-doc": "Reference position relative to the target, inertial [m]."
+        },
+        "k": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "K",
+          "type": "number",
+          "x-doc": "Position gain [N/m]."
+        },
+        "p": {
+          "default": 30.0,
+          "exclusiveMinimum": 0,
+          "title": "P",
+          "type": "number",
+          "x-doc": "Velocity gain [N*s/m]."
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "title": "InertialCartFeedbackTranslation",
+      "type": "object",
+      "x-summary": "Track a point fixed to another vehicle: ``type = \"inertialCartFeedback\"``."
+    },
     "InertialUkfEstimator": {
       "additionalProperties": false,
       "description": "Star-tracker inertial unscented Kalman filter: ``type = \"inertialUKF\"``.\n\nEstimates attitude and body rate from the vehicle's star trackers.\n\nAttributes:\n    st_sensors: Star-tracker sensor names to fuse; all when empty.\n    process_noise_att: Attitude process-noise sigma [rad].\n    process_noise_rate: Body-rate process-noise sigma [rad/s].\n    covar_init_att: Initial attitude covariance (variance).\n    covar_init_rate: Initial rate covariance (variance).\n    switch_mag: Measurement switch threshold on the MRP error norm.",
@@ -4173,7 +5523,7 @@
     },
     "InstrumentConfig": {
       "additionalProperties": false,
-      "description": "One instrument: ``[[spacecraft.data.instrument]]``.\n\n``simple`` writes ``rate_bps`` under ``data_name`` while on. ``mapping``\nwrites ``rate_bps`` for each ``[spacecraft.ground_mapping]`` point while\nit has access, each under ``<name>_<index>``; it has no off state.\n\nAttributes:\n    data_name: Name of the data it writes, a partition when the storage\n        has partitions; defaults to the instrument's name.",
+      "description": "One instrument: ``[[spacecraft.data.instrument]]``.\n\n``simple`` writes ``rate_bps`` under ``data_name`` while on. ``mapping``\nwrites ``rate_bps`` for each ``[spacecraft.ground_mapping]`` point while\nit has access, each under ``<name>_<index>``; it has no off state.\n\nAttributes:\n    data_name: Name of the data it writes, a partition when the storage\n        has partitions; defaults to the instrument's name.\n    pointing: Runs a simple instrument only while it points at a station.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -4239,6 +5589,18 @@
           "default": null,
           "title": "Data Name",
           "x-doc": "Name of the data it writes, a partition when the storage has partitions; defaults to the instrument's name."
+        },
+        "pointing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PointingGate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Runs a simple instrument only while it points at a station."
         }
       },
       "required": [
@@ -4249,15 +5611,107 @@
       "type": "object",
       "x-summary": "One instrument: ``[[spacecraft.data.instrument]]``."
     },
+    "JointMove": {
+      "additionalProperties": false,
+      "description": "Joint targets from a time on.\n\nAttributes:\n    at: Seconds from the start.\n    angles: One angle per joint of the array [rad].",
+      "properties": {
+        "at": {
+          "minimum": 0,
+          "title": "At",
+          "type": "number",
+          "x-doc": "Seconds from the start."
+        },
+        "angles": {
+          "items": {
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "Angles",
+          "type": "array",
+          "x-doc": "One angle per joint of the array [rad]."
+        }
+      },
+      "required": [
+        "at",
+        "angles"
+      ],
+      "title": "JointMove",
+      "type": "object",
+      "x-summary": "Joint targets from a time on."
+    },
+    "JointReference": {
+      "additionalProperties": false,
+      "description": "How joint targets become a reference (``jointArrayRefProfiler``).\n\n``\"step\"`` passes targets straight through. ``\"linear\"``, ``\"cubic\"`` and\n``\"quintic\"`` reach each target over ``duration_s``, the last two at rest;\n``\"low_pass\"`` filters the targets at ``cutoff_rad_s``.\n\nAttributes:\n    profile: Shape of the reference.\n    duration_s: Time to reach a target [s].\n    cutoff_rad_s: Cutoff of the low-pass filter [rad/s].\n    shortest_path: Turn each joint the shorter way round.",
+      "properties": {
+        "profile": {
+          "default": "quintic",
+          "enum": [
+            "step",
+            "linear",
+            "cubic",
+            "quintic",
+            "low_pass"
+          ],
+          "title": "Profile",
+          "type": "string",
+          "x-doc": "Shape of the reference."
+        },
+        "duration_s": {
+          "default": 10.0,
+          "exclusiveMinimum": 0,
+          "title": "Duration S",
+          "type": "number",
+          "x-doc": "Time to reach a target [s]."
+        },
+        "cutoff_rad_s": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Cutoff Rad S",
+          "type": "number",
+          "x-doc": "Cutoff of the low-pass filter [rad/s]."
+        },
+        "shortest_path": {
+          "default": false,
+          "title": "Shortest Path",
+          "type": "boolean",
+          "x-doc": "Turn each joint the shorter way round."
+        }
+      },
+      "title": "JointReference",
+      "type": "object",
+      "x-summary": "How joint targets become a reference (``jointArrayRefProfiler``)."
+    },
     "LambertManeuver": {
       "additionalProperties": false,
-      "description": "A transfer to a point by a set time: ``type = \"lambert\"``.\n\n``lambertPlanner``, ``lambertSolver`` and ``lambertValidator`` re-solve the\ntransfer each FSW step from the vehicle's navigation state; the last\ncommand that passes the validator's checks is applied as an impulse at\n``at``. With ``arrival_velocity_N``, ``lambertSecondDV`` matches that\nvelocity with a second impulse at ``arrive``. The central body sits at the\ninertial origin and only its point-mass gravity enters the plan.\n\nAttributes:\n    at: Time of the first burn.\n    arrive: Time the vehicle reaches ``target_N``.\n    target_N: Position to reach, central-body inertial frame.\n    revolutions: Whole orbits flown on the way.\n    solver: ``izzo`` or ``gooding``.\n    max_miss_m: Largest miss distance the validator accepts under the\n        navigation uncertainty.\n    min_radius_m: Least orbit radius on the transfer; the central body's\n        equatorial radius when unset.\n    position_sigma_m: Navigation position uncertainty the validator assumes.\n    velocity_sigma: Navigation velocity uncertainty [m/s].\n    dv_sigma: Burn execution uncertainty, fraction of the burn.\n    dv_tolerance: Largest change in the command between FSW steps that\n        still counts as converged [m/s].\n    arrival_velocity_N: Velocity to match on arrival.",
+      "description": "A transfer to a point by a set time: ``type = \"lambert\"``.\n\n``lambertPlanner``, ``lambertSolver`` and ``lambertValidator`` re-solve the\ntransfer each FSW step from the vehicle's navigation state; the last\ncommand that passes the validator's checks is applied as an impulse at\n``at``. With ``arrival_velocity_N``, ``lambertSecondDV`` matches that\nvelocity with a second impulse at ``arrive``; with ``arrival_velocity_S``,\n``lambertSurfaceRelativeVelocity`` sets that velocity from the central\nbody's spin at ``target_N`` plus a velocity relative to its surface. The\ncentral body sits at the inertial origin and only its point-mass gravity\nenters the plan.\n\nAttributes:\n    at: Time of the first burn.\n    arrive: Time the vehicle reaches ``target_N``.\n    target_N: Position to reach, central-body inertial frame.\n    revolutions: Whole orbits flown on the way.\n    solver: ``izzo`` or ``gooding``.\n    max_miss_m: Largest miss distance the validator accepts under the\n        navigation uncertainty.\n    min_radius_m: Least orbit radius on the transfer; the central body's\n        equatorial radius when unset.\n    position_sigma_m: Navigation position uncertainty the validator assumes.\n    velocity_sigma: Navigation velocity uncertainty [m/s].\n    dv_sigma: Burn execution uncertainty, fraction of the burn.\n    dv_tolerance: Largest change in the command between FSW steps that\n        still counts as converged [m/s].\n    arrival_velocity_N: Velocity to match on arrival.\n    arrival_velocity_S: Velocity to match on arrival relative to the\n        central body's turning surface: east, north and up [m/s].",
       "properties": {
         "params": {
           "additionalProperties": true,
           "default": {},
           "title": "Params",
           "type": "object"
+        },
+        "execution": {
+          "default": "impulsive",
+          "enum": [
+            "impulsive",
+            "thrusters"
+          ],
+          "title": "Execution",
+          "type": "string"
+        },
+        "thrusters": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Thrusters",
+          "type": "array"
+        },
+        "slew_s": {
+          "default": 120.0,
+          "minimum": 0,
+          "title": "Slew S",
+          "type": "number"
         },
         "type": {
           "const": "lambert",
@@ -4373,6 +5827,22 @@
           "default": null,
           "title": "Arrival Velocity N",
           "x-doc": "Velocity to match on arrival."
+        },
+        "arrival_velocity_S": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Arrival Velocity S",
+          "x-doc": "Velocity to match on arrival relative to the central body's turning surface: east, north and up [m/s]."
         }
       },
       "required": [
@@ -4417,6 +5887,62 @@
       "title": "LandmarkConfig",
       "type": "object",
       "x-summary": "A fixed landmark on the camera's target body."
+    },
+    "LimbFindingProcessing": {
+      "additionalProperties": false,
+      "description": "Find the body's limb points: ``type = \"limbFinding\"`` (OpenCV Canny).\n\nAttributes:\n    canny_low: Lower Canny threshold.\n    canny_high: Upper Canny threshold.\n    blur_px: Blur kernel size [px].\n    min_points: Fewest limb points that make a measurement.\n    noise_scale: Scale on ``horizonOpNav``'s measurement covariance.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "limbFinding",
+          "default": "limbFinding",
+          "title": "Type",
+          "type": "string"
+        },
+        "canny_low": {
+          "default": 50,
+          "exclusiveMinimum": 0,
+          "title": "Canny Low",
+          "type": "integer",
+          "x-doc": "Lower Canny threshold."
+        },
+        "canny_high": {
+          "default": 100,
+          "exclusiveMinimum": 0,
+          "title": "Canny High",
+          "type": "integer",
+          "x-doc": "Upper Canny threshold."
+        },
+        "blur_px": {
+          "default": 5,
+          "minimum": 1,
+          "title": "Blur Px",
+          "type": "integer",
+          "x-doc": "Blur kernel size [px]."
+        },
+        "min_points": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Min Points",
+          "type": "integer",
+          "x-doc": "Fewest limb points that make a measurement."
+        },
+        "noise_scale": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Noise Scale",
+          "type": "number",
+          "x-doc": "Scale on ``horizonOpNav``'s measurement covariance."
+        }
+      },
+      "title": "LimbFindingProcessing",
+      "type": "object",
+      "x-summary": "Find the body's limb points: ``type = \"limbFinding\"`` (OpenCV Canny)."
     },
     "LinearProfile": {
       "additionalProperties": false,
@@ -5119,6 +6645,35 @@
       "type": "object",
       "x-summary": "Hold a mean-element offset from another vehicle: ``type = \"meanOEFeedback\"``."
     },
+    "MergedStateConfig": {
+      "additionalProperties": false,
+      "description": "One vehicle's attitude on another's orbit: ``[[merged_states]]``.\n\n``stateMerge`` streams the combined state as ``<name>.state``.\n\nAttributes:\n    name: Stream prefix.\n    attitude: Vehicle whose attitude and rates the state takes.\n    translation: Vehicle whose position and velocity the state takes.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "x-doc": "Stream prefix."
+        },
+        "attitude": {
+          "title": "Attitude",
+          "type": "string",
+          "x-doc": "Vehicle whose attitude and rates the state takes."
+        },
+        "translation": {
+          "title": "Translation",
+          "type": "string",
+          "x-doc": "Vehicle whose position and velocity the state takes."
+        }
+      },
+      "required": [
+        "name",
+        "attitude",
+        "translation"
+      ],
+      "title": "MergedStateConfig",
+      "type": "object",
+      "x-summary": "One vehicle's attitude on another's orbit: ``[[merged_states]]``."
+    },
     "ModuleConfig": {
       "additionalProperties": false,
       "description": "One Basilisk module instance.\n\nAttributes:\n    module: Import path to the class, e.g.\n        ``\"Basilisk.ExternalModules.torqueFilter.TorqueFilter\"``.\n    name: Unique name; the module's ModelTag (prefixed by its spacecraft's\n        name inside ``[[spacecraft.modules]]``).\n    task: Task the module runs on.\n    priority: Model priority on that task (higher runs earlier).\n    settings: Attributes set on the module before the simulation starts.\n    inputs: The module's input message -> the ``\"tag.outMsgName\"`` it reads;\n        ``\"ephemeris.sun\"`` and ``\"ephemeris.<body>\"`` name planet states.\n    outputs: The module's output message -> the ``\"tag.inMsgName\"`` readers\n        that read it instead of their current source.\n    record: Output messages recorded as ``<tag>.<message>`` streams.",
@@ -5266,7 +6821,7 @@
     },
     "MotorConfig": {
       "additionalProperties": false,
-      "description": "A motor that holds a hinge or a one-axis spinning body at a target angle.\n\n``hingedRigidBodyMotor`` runs in the dynamics task; setting ``ki`` uses the\nflight-software ``hingedRigidBodyPIDMotor`` instead, which has no torque\nlimit. The target is ``angle_deg``, a ramp in ``profile``, or the Sun with\n``track_sun``.",
+      "description": "A motor that holds a hinge or a one-axis spinning body at a target angle.\n\n``hingedRigidBodyMotor`` runs in the dynamics task; setting ``ki`` uses the\nflight-software ``hingedRigidBodyPIDMotor`` instead, which has no torque\nlimit. The target is ``angle_deg``, a ramp in ``profile``, or the Sun with\n``track_sun``. With ``sensor`` the motor acts on the measured joint state.",
       "properties": {
         "kp_Nm_per_rad": {
           "description": "K [N m/rad]",
@@ -5344,6 +6899,17 @@
           ],
           "default": null
         },
+        "sensor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MotorSensorConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "recorder": {
           "$ref": "#/$defs/RecorderConfig"
         }
@@ -5354,6 +6920,55 @@
       "title": "MotorConfig",
       "type": "object",
       "x-summary": "A motor that holds a hinge or a one-axis spinning body at a target angle."
+    },
+    "MotorSensorConfig": {
+      "additionalProperties": false,
+      "description": "``hingedRigidBodyMotorSensor``: what the motor measures of its joint.\n\nAttributes:\n    angle_noise_deg: One-sigma angle noise [deg].\n    rate_noise_dps: One-sigma rate noise [deg/s].\n    angle_bias_deg: Angle bias [deg].\n    rate_bias_dps: Rate bias [deg/s].\n    angle_lsb_deg: Angle resolution [deg]; 0 is continuous.\n    rate_lsb_dps: Rate resolution [deg/s]; 0 is continuous.",
+      "properties": {
+        "angle_noise_deg": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Angle Noise Deg",
+          "type": "number",
+          "x-doc": "One-sigma angle noise [deg]."
+        },
+        "rate_noise_dps": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Rate Noise Dps",
+          "type": "number",
+          "x-doc": "One-sigma rate noise [deg/s]."
+        },
+        "angle_bias_deg": {
+          "default": 0.0,
+          "title": "Angle Bias Deg",
+          "type": "number",
+          "x-doc": "Angle bias [deg]."
+        },
+        "rate_bias_dps": {
+          "default": 0.0,
+          "title": "Rate Bias Dps",
+          "type": "number",
+          "x-doc": "Rate bias [deg/s]."
+        },
+        "angle_lsb_deg": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Angle Lsb Deg",
+          "type": "number",
+          "x-doc": "Angle resolution [deg]; 0 is continuous."
+        },
+        "rate_lsb_dps": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Rate Lsb Dps",
+          "type": "number",
+          "x-doc": "Rate resolution [deg/s]; 0 is continuous."
+        }
+      },
+      "title": "MotorSensorConfig",
+      "type": "object",
+      "x-summary": "``hingedRigidBodyMotorSensor``: what the motor measures of its joint."
     },
     "MotorThermalConfig": {
       "additionalProperties": false,
@@ -5526,6 +7141,51 @@
       "type": "object",
       "x-summary": "MRP + rate PD control: ``type = \"mrpPD\"``."
     },
+    "MrpPdRustControl": {
+      "additionalProperties": false,
+      "description": "The ``mrpPD`` law in Basilisk's Rust build: ``type = \"mrpPDRust\"``.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "mrpPDRust",
+          "default": "mrpPDRust",
+          "title": "Type",
+          "type": "string"
+        },
+        "k": {
+          "default": 3.5,
+          "description": "Position gain on sigma_eb",
+          "title": "K",
+          "type": "number"
+        },
+        "p": {
+          "default": 30.0,
+          "description": "Rate gain on omega_bn",
+          "title": "P",
+          "type": "number"
+        },
+        "known_torque": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Known Torque",
+          "type": "array"
+        }
+      },
+      "title": "MrpPdRustControl",
+      "type": "object",
+      "x-summary": "The ``mrpPD`` law in Basilisk's Rust build: ``type = \"mrpPDRust\"``."
+    },
     "MrpRotationReference": {
       "additionalProperties": false,
       "description": "Turn the reference by a set MRP and rate: ``type = \"mrpRotation\"``.\n\nAttributes:\n    sigma_RR0: Starting rotation from the guidance's frame.\n    omega_RR0_R: Rotation rate relative to it, in the new frame [rad/s].",
@@ -5651,9 +7311,53 @@
       "type": "object",
       "x-summary": "Magnetic torque-bar set: ``type = \"mtb\"``."
     },
+    "MtbMomentumManagementMM": {
+      "additionalProperties": false,
+      "description": "Hold the wheels at set speeds with MTBs: ``type = \"mtbMomentumManagement\"``.\n\n``mtbMomentumManagement`` sits between the ``rwMotorTorque`` allocation and\nthe wheels: it commands dipoles whose torque moves each wheel toward its\ntarget speed, and adds to the wheel torques the part that cancels the bars'\ntorque on the body. Requires ``reactionWheels`` and ``mtb`` effectors plus\nan ``[environment.magnetic_field]`` model.\n\nAttributes:\n    gain: Gain on the wheel-speed error (``cGain``) [1/s].\n    target_speeds_rpm: Speed each wheel is driven toward; 0 when unset.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "mtbMomentumManagement",
+          "default": "mtbMomentumManagement",
+          "title": "Type",
+          "type": "string"
+        },
+        "gain": {
+          "default": 0.003,
+          "exclusiveMinimum": 0,
+          "title": "Gain",
+          "type": "number",
+          "x-doc": "Gain on the wheel-speed error (``cGain``) [1/s]."
+        },
+        "target_speeds_rpm": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Speeds Rpm",
+          "x-doc": "Speed each wheel is driven toward; 0 when unset."
+        }
+      },
+      "title": "MtbMomentumManagementMM",
+      "type": "object",
+      "x-summary": "Hold the wheels at set speeds with MTBs: ``type = \"mtbMomentumManagement\"``."
+    },
     "MtbMomentumManagementSimpleMM": {
       "additionalProperties": false,
-      "description": "Dump RW momentum through MTBs: ``type = \"mtbMomentumManagementSimple\"``.\n\nRequires ``reactionWheels`` and ``mtb`` effectors plus an\n``[environment.magnetic_field]`` model.\n\nAttributes:\n    kp: Proportional gain on the wheel-momentum error.",
+      "description": "Dump RW momentum through MTBs: ``type = \"mtbMomentumManagementSimple\"``.\n\nRequires ``reactionWheels`` and ``mtb`` effectors plus an\n``[environment.magnetic_field]`` model.\n\nAttributes:\n    kp: Proportional gain on the wheel-momentum error.\n    feedforward: Take the bars' torque out of the wheels' command\n        (``mtbFeedforward``); needs the ``rwMotorTorque`` allocation.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -5673,11 +7377,1090 @@
           "title": "Kp",
           "type": "number",
           "x-doc": "Proportional gain on the wheel-momentum error."
+        },
+        "feedforward": {
+          "default": false,
+          "title": "Feedforward",
+          "type": "boolean",
+          "x-doc": "Take the bars' torque out of the wheels' command (``mtbFeedforward``); needs the ``rwMotorTorque`` allocation."
         }
       },
       "title": "MtbMomentumManagementSimpleMM",
       "type": "object",
       "x-summary": "Dump RW momentum through MTBs: ``type = \"mtbMomentumManagementSimple\"``."
+    },
+    "MujocoActuatorInput": {
+      "additionalProperties": false,
+      "description": "Input to an actuator of the model over time: ``[[mujoco.actuators]]``.\n\nAttributes:\n    name: Actuator name in the model.\n    points: Seconds and input, interpolated between and held past the ends.\n    min: Lowest input passed on (``saturationSingleActuator``).\n    max: Highest input passed on.\n    lag: Lag after the limits (``SingleActuatorLTI``).",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "x-doc": "Actuator name in the model."
+        },
+        "points": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array",
+          "x-doc": "Seconds and input, interpolated between and held past the ends."
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min",
+          "x-doc": "Lowest input passed on (``saturationSingleActuator``)."
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max",
+          "x-doc": "Highest input passed on."
+        },
+        "lag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActuatorLag"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Lag after the limits (``SingleActuatorLTI``)."
+        }
+      },
+      "required": [
+        "name",
+        "points"
+      ],
+      "title": "MujocoActuatorInput",
+      "type": "object",
+      "x-summary": "Input to an actuator of the model over time: ``[[mujoco.actuators]]``."
+    },
+    "MujocoAttitudeControl": {
+      "additionalProperties": false,
+      "description": "Hold a body's attitude with its wheels: ``[mujoco.attitude_control]``.\n\n``simpleNav`` reads the body's centre of mass, ``inertial3D`` and\n``attTrackingError`` give the error, ``mrpFeedback`` the torque and\n``rwMotorTorque`` the wheel commands, each limited to the wheel's\n``max_torque``. Streams ``<scene>.attitude_error`` and\n``<scene>.<joint>_torque`` per wheel.\n\nAttributes:\n    body: Body whose attitude is held.\n    inertia: Principal inertia about the centre of mass [kg\u00b7m^2].\n    sigma_R0N: Reference attitude, as MRP.\n    k: Proportional gain.\n    p: Rate gain.\n    ki: Integral gain; negative turns the integral off.\n    wheels: The body's wheels.",
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "Body whose attitude is held."
+        },
+        "inertia": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Inertia",
+          "type": "array",
+          "x-doc": "Principal inertia about the centre of mass [kg\u00b7m^2]."
+        },
+        "sigma_R0N": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Sigma R0N",
+          "type": "array",
+          "x-doc": "Reference attitude, as MRP."
+        },
+        "k": {
+          "default": 3.5,
+          "title": "K",
+          "type": "number",
+          "x-doc": "Proportional gain."
+        },
+        "p": {
+          "default": 30.0,
+          "title": "P",
+          "type": "number",
+          "x-doc": "Rate gain."
+        },
+        "ki": {
+          "default": -1.0,
+          "title": "Ki",
+          "type": "number",
+          "x-doc": "Integral gain; negative turns the integral off."
+        },
+        "wheels": {
+          "items": {
+            "$ref": "#/$defs/MujocoWheel"
+          },
+          "minItems": 1,
+          "title": "Wheels",
+          "type": "array",
+          "x-doc": "The body's wheels."
+        }
+      },
+      "required": [
+        "body",
+        "inertia",
+        "wheels"
+      ],
+      "title": "MujocoAttitudeControl",
+      "type": "object",
+      "x-summary": "Hold a body's attitude with its wheels: ``[mujoco.attitude_control]``."
+    },
+    "MujocoBodyState": {
+      "additionalProperties": false,
+      "description": "Initial state of a free body: ``[[mujoco.bodies]]``.\n\nAttributes:\n    name: Body name in the model.\n    orbit: Orbit of the body about the central body.\n    sigma_BN: Initial attitude, as MRP.\n    omega_BN_B: Initial body rate [rad/s].",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "x-doc": "Body name in the model."
+        },
+        "orbit": {
+          "discriminator": {
+            "mapping": {
+              "elements": "#/$defs/ElementsOrbit",
+              "rv": "#/$defs/RVOrbit"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ElementsOrbit"
+            },
+            {
+              "$ref": "#/$defs/RVOrbit"
+            }
+          ],
+          "title": "Orbit",
+          "x-doc": "Orbit of the body about the central body."
+        },
+        "sigma_BN": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Sigma Bn",
+          "type": "array",
+          "x-doc": "Initial attitude, as MRP."
+        },
+        "omega_BN_B": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Omega Bn B",
+          "type": "array",
+          "x-doc": "Initial body rate [rad/s]."
+        }
+      },
+      "required": [
+        "name",
+        "orbit"
+      ],
+      "title": "MujocoBodyState",
+      "type": "object",
+      "x-summary": "Initial state of a free body: ``[[mujoco.bodies]]``."
+    },
+    "MujocoDamper": {
+      "additionalProperties": false,
+      "description": "Damp a two-hinge gimbal with ``twoHingeDamper``: ``[[mujoco.dampers]]``.\n\nAttributes:\n    phi_body: Body of the first hinge.\n    phi_joint: First hinge.\n    theta_body: Body of the second hinge.\n    theta_joint: Second hinge.\n    damping: Damping coefficient [N\u00b7m\u00b7s].",
+      "properties": {
+        "phi_body": {
+          "title": "Phi Body",
+          "type": "string",
+          "x-doc": "Body of the first hinge."
+        },
+        "phi_joint": {
+          "title": "Phi Joint",
+          "type": "string",
+          "x-doc": "First hinge."
+        },
+        "theta_body": {
+          "title": "Theta Body",
+          "type": "string",
+          "x-doc": "Body of the second hinge."
+        },
+        "theta_joint": {
+          "title": "Theta Joint",
+          "type": "string",
+          "x-doc": "Second hinge."
+        },
+        "damping": {
+          "exclusiveMinimum": 0,
+          "title": "Damping",
+          "type": "number",
+          "x-doc": "Damping coefficient [N\u00b7m\u00b7s]."
+        }
+      },
+      "required": [
+        "phi_body",
+        "phi_joint",
+        "theta_body",
+        "theta_joint",
+        "damping"
+      ],
+      "title": "MujocoDamper",
+      "type": "object",
+      "x-summary": "Damp a two-hinge gimbal with ``twoHingeDamper``: ``[[mujoco.dampers]]``."
+    },
+    "MujocoDrag": {
+      "additionalProperties": false,
+      "description": "Cannonball drag on a body: ``[[mujoco.drag]]``.\n\nDensity comes from ``[environment.atmosphere]`` and streams as\n``<scene>.<body>_density``. Noise on the density or the drag coefficient\nneeds a stochastic integrator: ``density_noise = \"additive\"``\n(``StochasticAtmDensity``) takes ``\"sosra\"`` or ``\"sriw1\"``, ``\"igbm\"``\n(``IgbmAtmDensity``, multiplicative and positive) takes ``\"sriw1\"``.\n\nAttributes:\n    body: Body the drag acts on, at its centre of mass.\n    drag_coeff: Drag coefficient.\n    area: Projected area [m^2].\n    density_noise: Kind of density noise.\n    density_sigma: Relative one-sigma of the density noise.\n    density_time_constant_s: Correlation time of the density noise [s].\n    drag_coeff_sigma: One-sigma of mean-reverting noise on the drag\n        coefficient (``StochasticDragCoeff``).\n    drag_coeff_time_constant_s: Correlation time of that noise [s].",
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "Body the drag acts on, at its centre of mass."
+        },
+        "drag_coeff": {
+          "default": 2.2,
+          "exclusiveMinimum": 0,
+          "title": "Drag Coeff",
+          "type": "number",
+          "x-doc": "Drag coefficient."
+        },
+        "area": {
+          "exclusiveMinimum": 0,
+          "title": "Area",
+          "type": "number",
+          "x-doc": "Projected area [m^2]."
+        },
+        "density_noise": {
+          "anyOf": [
+            {
+              "enum": [
+                "additive",
+                "igbm"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Density Noise",
+          "x-doc": "Kind of density noise."
+        },
+        "density_sigma": {
+          "default": 0.15,
+          "exclusiveMinimum": 0,
+          "title": "Density Sigma",
+          "type": "number",
+          "x-doc": "Relative one-sigma of the density noise."
+        },
+        "density_time_constant_s": {
+          "default": 108.0,
+          "exclusiveMinimum": 0,
+          "title": "Density Time Constant S",
+          "type": "number",
+          "x-doc": "Correlation time of the density noise [s]."
+        },
+        "drag_coeff_sigma": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Drag Coeff Sigma",
+          "x-doc": "One-sigma of mean-reverting noise on the drag coefficient (``StochasticDragCoeff``)."
+        },
+        "drag_coeff_time_constant_s": {
+          "default": 108.0,
+          "exclusiveMinimum": 0,
+          "title": "Drag Coeff Time Constant S",
+          "type": "number",
+          "x-doc": "Correlation time of that noise [s]."
+        }
+      },
+      "required": [
+        "body",
+        "area"
+      ],
+      "title": "MujocoDrag",
+      "type": "object",
+      "x-summary": "Cannonball drag on a body: ``[[mujoco.drag]]``."
+    },
+    "MujocoEquality": {
+      "additionalProperties": false,
+      "description": "A model equality switched on and off: ``[[mujoco.equalities]]``.\n\nA weld equality joins two bodies, as for docking.\n\nAttributes:\n    name: Equality name in the model.\n    active: Whether the constraint holds at the start.\n    switches: Seconds and the state from then on.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "x-doc": "Equality name in the model."
+        },
+        "active": {
+          "default": false,
+          "title": "Active",
+          "type": "boolean",
+          "x-doc": "Whether the constraint holds at the start."
+        },
+        "switches": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Switches",
+          "type": "array",
+          "x-doc": "Seconds and the state from then on."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "MujocoEquality",
+      "type": "object",
+      "x-summary": "A model equality switched on and off: ``[[mujoco.equalities]]``."
+    },
+    "MujocoJointArray": {
+      "additionalProperties": false,
+      "description": "Move every hinge of the model together: ``[mujoco.joint_array]``.\n\n``hingedJointArrayMotor`` sets motor torques from the mass matrix, with the\nhub free to translate and held in rotation. Each kinematic tree is a free\nbody with hinges only, and ``joints`` lists every hinge of the model in model\norder. With ``hub_torques``, ``jointMotionCompensator`` cancels the\nreaction on each hub. Streams ``<scene>.joint_reference`` and\n``<scene>.<joint>_torque`` per joint.\n\nAttributes:\n    joints: Every hinge of the model, in model order.\n    moves: Targets over time; before the first, the initial joint positions.\n    reference: How targets become a reference.\n    stiffness: Proportional gain on angle error [1/s^2].\n    damping: Gain on rate error [1/s].\n    hub_torques: Hub torque actuators per free body.\n    hub_max_torque: Torque limit of each hub torque actuator [N\u00b7m].",
+      "properties": {
+        "joints": {
+          "items": {
+            "$ref": "#/$defs/ArrayJoint"
+          },
+          "minItems": 1,
+          "title": "Joints",
+          "type": "array",
+          "x-doc": "Every hinge of the model, in model order."
+        },
+        "moves": {
+          "items": {
+            "$ref": "#/$defs/JointMove"
+          },
+          "title": "Moves",
+          "type": "array",
+          "x-doc": "Targets over time; before the first, the initial joint positions."
+        },
+        "reference": {
+          "$ref": "#/$defs/JointReference",
+          "x-doc": "How targets become a reference."
+        },
+        "stiffness": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Stiffness",
+          "type": "number",
+          "x-doc": "Proportional gain on angle error [1/s^2]."
+        },
+        "damping": {
+          "default": 2.0,
+          "exclusiveMinimum": 0,
+          "title": "Damping",
+          "type": "number",
+          "x-doc": "Gain on rate error [1/s]."
+        },
+        "hub_torques": {
+          "items": {
+            "$ref": "#/$defs/HubTorques"
+          },
+          "title": "Hub Torques",
+          "type": "array",
+          "x-doc": "Hub torque actuators per free body."
+        },
+        "hub_max_torque": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hub Max Torque",
+          "x-doc": "Torque limit of each hub torque actuator [N\u00b7m]."
+        }
+      },
+      "required": [
+        "joints"
+      ],
+      "title": "MujocoJointArray",
+      "type": "object",
+      "x-summary": "Move every hinge of the model together: ``[mujoco.joint_array]``."
+    },
+    "MujocoJointProfile": {
+      "additionalProperties": false,
+      "description": "Drive a joint along an angle profile: ``[[mujoco.joint_profiles]]``.\n\n``control = \"pid\"`` adds a motor on the joint driven by a\n``JointPIDController``; ``\"prescribed\"`` holds the joint to the profile\nas a constraint.\n\nAttributes:\n    body: Body the joint moves.\n    joint: Joint name in the model.\n    points: Seconds and joint position, interpolated between.\n    control: How the joint follows the profile.\n    kp: Proportional gain [N\u00b7m/rad].\n    kd: Derivative gain [N\u00b7m\u00b7s/rad].\n    ki: Integral gain [N\u00b7m/(rad\u00b7s)].",
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "Body the joint moves."
+        },
+        "joint": {
+          "title": "Joint",
+          "type": "string",
+          "x-doc": "Joint name in the model."
+        },
+        "points": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "minItems": 2,
+          "title": "Points",
+          "type": "array",
+          "x-doc": "Seconds and joint position, interpolated between."
+        },
+        "control": {
+          "default": "pid",
+          "enum": [
+            "pid",
+            "prescribed"
+          ],
+          "title": "Control",
+          "type": "string",
+          "x-doc": "How the joint follows the profile."
+        },
+        "kp": {
+          "default": 1.0,
+          "title": "Kp",
+          "type": "number",
+          "x-doc": "Proportional gain [N\u00b7m/rad]."
+        },
+        "kd": {
+          "default": 1.0,
+          "title": "Kd",
+          "type": "number",
+          "x-doc": "Derivative gain [N\u00b7m\u00b7s/rad]."
+        },
+        "ki": {
+          "default": 0.0,
+          "title": "Ki",
+          "type": "number",
+          "x-doc": "Integral gain [N\u00b7m/(rad\u00b7s)]."
+        }
+      },
+      "required": [
+        "body",
+        "joint",
+        "points"
+      ],
+      "title": "MujocoJointProfile",
+      "type": "object",
+      "x-summary": "Drive a joint along an angle profile: ``[[mujoco.joint_profiles]]``."
+    },
+    "MujocoJointState": {
+      "additionalProperties": false,
+      "description": "Initial state of a hinge or slide joint: ``[[mujoco.joints]]``.\n\nAttributes:\n    body: Body the joint moves.\n    name: Joint name in the model.\n    position: Initial angle [rad] or offset [m].\n    velocity: Initial rate [rad/s or m/s].\n    stream: Stream the joint state as ``<scene>.<joint>``.",
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "Body the joint moves."
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "x-doc": "Joint name in the model."
+        },
+        "position": {
+          "default": 0.0,
+          "title": "Position",
+          "type": "number",
+          "x-doc": "Initial angle [rad] or offset [m]."
+        },
+        "velocity": {
+          "default": 0.0,
+          "title": "Velocity",
+          "type": "number",
+          "x-doc": "Initial rate [rad/s or m/s]."
+        },
+        "stream": {
+          "default": true,
+          "title": "Stream",
+          "type": "boolean",
+          "x-doc": "Stream the joint state as ``<scene>.<joint>``."
+        }
+      },
+      "required": [
+        "body",
+        "name"
+      ],
+      "title": "MujocoJointState",
+      "type": "object",
+      "x-summary": "Initial state of a hinge or slide joint: ``[[mujoco.joints]]``."
+    },
+    "MujocoOrbitControl": {
+      "additionalProperties": false,
+      "description": "Steer a body's orbit elements with a force: ``[[mujoco.orbit_control]]``.\n\n``OrbitalElementControl`` drives the body's elements (``orbElemConvert`` on\nits centre of mass) to ``target``, or with ``relative_to`` to that body's\nelements plus ``offsets`` (``orbElemOffset``). Streams\n``<scene>.<body>_elements``, ``<scene>.<body>_control_force`` (inertial) and\n``<scene>.<body>_applied_force`` (at the body, after any lag).\n\nAttributes:\n    body: Body the force acts on.\n    target: Elements to reach.\n    relative_to: Body whose elements, offset, are the target.\n    offsets: Element differences from ``relative_to``.\n    mean_anomaly_offset: Offset the mean anomaly, not the true anomaly.\n    kp: Proportional gains on a, e, i, raan, omega, anomaly.\n    ki: Integral gains in the same order.\n    lag: Lag on each axis of the force (``ForceAtSiteLTI``).",
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "Body the force acts on."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassicalElements"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Elements to reach."
+        },
+        "relative_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Relative To",
+          "x-doc": "Body whose elements, offset, are the target."
+        },
+        "offsets": {
+          "$ref": "#/$defs/ElementOffsets",
+          "x-doc": "Element differences from ``relative_to``."
+        },
+        "mean_anomaly_offset": {
+          "default": true,
+          "title": "Mean Anomaly Offset",
+          "type": "boolean",
+          "x-doc": "Offset the mean anomaly, not the true anomaly."
+        },
+        "kp": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 6,
+          "minItems": 6,
+          "title": "Kp",
+          "type": "array",
+          "x-doc": "Proportional gains on a, e, i, raan, omega, anomaly."
+        },
+        "ki": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 6,
+          "minItems": 6,
+          "title": "Ki",
+          "type": "array",
+          "x-doc": "Integral gains in the same order."
+        },
+        "lag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActuatorLag"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Lag on each axis of the force (``ForceAtSiteLTI``)."
+        }
+      },
+      "required": [
+        "body",
+        "kp"
+      ],
+      "title": "MujocoOrbitControl",
+      "type": "object",
+      "x-summary": "Steer a body's orbit elements with a force: ``[[mujoco.orbit_control]]``."
+    },
+    "MujocoScene": {
+      "additionalProperties": false,
+      "description": "One MuJoCo scene: ``[[mujoco]]``.\n\nEvery body is pulled by the scenario's gravity bodies (``NBodyGravity``).\nStreams: ``<name>.<site>`` for each site in ``sites``, ``<name>.<joint>``\nfor each joint state, ``<name>.com`` for the scene's centre of mass and,\nwith ``reaction_forces``, ``<name>.reaction_forces``.\n\nAttributes:\n    name: Scene name, the prefix of its streams.\n    model: MJCF file; a relative path is from the scenario file.\n    integrator: ``\"rk4\"``, ``\"rkf45\"`` (adaptive; equalities and\n        prescribed joints need it), or ``\"sosra\"`` and ``\"sriw1\"`` (stochastic, for\n        noisy drag).\n    tolerance: Absolute tolerance of an adaptive integrator.\n    bodies: Initial states of free bodies.\n    joints: Initial states of joints.\n    actuators: Inputs to the model's actuators.\n    joint_profiles: Joints driven along profiles.\n    drag: Drag on bodies.\n    equalities: Equality constraints switched over the run.\n    dampers: Two-hinge dampers.\n    sites: Sites whose states stream.\n    reaction_forces: Stream the joint reaction forces.\n    mass_matrix: Stream the system mass matrix as ``<name>.mass_matrix``.\n    attitude_control: Wheel attitude control of one body.\n    orbit_control: Orbit-element control of bodies.\n    joint_array: Every hinge moved together to targets.\n    thruster_arms: Station keeping with thrusters on jointed arms.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "x-doc": "Scene name, the prefix of its streams."
+        },
+        "model": {
+          "title": "Model",
+          "type": "string",
+          "x-doc": "MJCF file; a relative path is from the scenario file."
+        },
+        "integrator": {
+          "default": "rk4",
+          "enum": [
+            "rk4",
+            "rkf45",
+            "sosra",
+            "sriw1"
+          ],
+          "title": "Integrator",
+          "type": "string",
+          "x-doc": "``\"rk4\"``, ``\"rkf45\"`` (adaptive; equalities and prescribed joints need it), or ``\"sosra\"`` and ``\"sriw1\"`` (stochastic, for noisy drag)."
+        },
+        "tolerance": {
+          "default": 1e-08,
+          "exclusiveMinimum": 0,
+          "title": "Tolerance",
+          "type": "number",
+          "x-doc": "Absolute tolerance of an adaptive integrator."
+        },
+        "bodies": {
+          "items": {
+            "$ref": "#/$defs/MujocoBodyState"
+          },
+          "title": "Bodies",
+          "type": "array",
+          "x-doc": "Initial states of free bodies."
+        },
+        "joints": {
+          "items": {
+            "$ref": "#/$defs/MujocoJointState"
+          },
+          "title": "Joints",
+          "type": "array",
+          "x-doc": "Initial states of joints."
+        },
+        "actuators": {
+          "items": {
+            "$ref": "#/$defs/MujocoActuatorInput"
+          },
+          "title": "Actuators",
+          "type": "array",
+          "x-doc": "Inputs to the model's actuators."
+        },
+        "joint_profiles": {
+          "items": {
+            "$ref": "#/$defs/MujocoJointProfile"
+          },
+          "title": "Joint Profiles",
+          "type": "array",
+          "x-doc": "Joints driven along profiles."
+        },
+        "drag": {
+          "items": {
+            "$ref": "#/$defs/MujocoDrag"
+          },
+          "title": "Drag",
+          "type": "array",
+          "x-doc": "Drag on bodies."
+        },
+        "equalities": {
+          "items": {
+            "$ref": "#/$defs/MujocoEquality"
+          },
+          "title": "Equalities",
+          "type": "array",
+          "x-doc": "Equality constraints switched over the run."
+        },
+        "dampers": {
+          "items": {
+            "$ref": "#/$defs/MujocoDamper"
+          },
+          "title": "Dampers",
+          "type": "array",
+          "x-doc": "Two-hinge dampers."
+        },
+        "sites": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sites",
+          "type": "array",
+          "x-doc": "Sites whose states stream."
+        },
+        "reaction_forces": {
+          "default": false,
+          "title": "Reaction Forces",
+          "type": "boolean",
+          "x-doc": "Stream the joint reaction forces."
+        },
+        "mass_matrix": {
+          "default": false,
+          "title": "Mass Matrix",
+          "type": "boolean",
+          "x-doc": "Stream the system mass matrix as ``<name>.mass_matrix``."
+        },
+        "attitude_control": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MujocoAttitudeControl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Wheel attitude control of one body."
+        },
+        "orbit_control": {
+          "items": {
+            "$ref": "#/$defs/MujocoOrbitControl"
+          },
+          "title": "Orbit Control",
+          "type": "array",
+          "x-doc": "Orbit-element control of bodies."
+        },
+        "joint_array": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MujocoJointArray"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Every hinge moved together to targets."
+        },
+        "thruster_arms": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MujocoThrusterArms"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Station keeping with thrusters on jointed arms."
+        }
+      },
+      "required": [
+        "name",
+        "model"
+      ],
+      "title": "MujocoScene",
+      "type": "object",
+      "x-summary": "One MuJoCo scene: ``[[mujoco]]``."
+    },
+    "MujocoThrusterArms": {
+      "additionalProperties": false,
+      "description": "Hold a hub at a point with thrusters on jointed arms.\n\n``[mujoco.thruster_arms]``: every ``period_s``, ``mrpFeedback`` and\n``inertialCartFeedback`` ask for a torque and force,\n``jointThrAllocation`` picks joint angles and thrusts for them and\n``thrFiringRound`` rounds the thrusts to on-times. The arms then move\n(``hingedJointArrayMotor``, with ``jointMotionCompensator`` holding the hub),\nand when they settle the thrusters fire (``thrOnTimeToForce``, with\n``thrJointCompensation`` holding the joints). The hub then coasts until the\nnext period. The point is ``relative_to``'s centre of mass plus\n``offset_N``, with its gravity fed forward.\n\nStreams ``<scene>.arms_vehicle``, ``<scene>.arms_attitude_error``,\n``<scene>.arms_force_command``, ``<scene>.arms_joint_targets``,\n``<scene>.arms_on_times``, ``<scene>.arms_mode`` (0 coasting, 1 moving,\n2 firing) and ``<scene>.<actuator>`` for every joint, thruster and hub\ntorque. Needs SciPy (``bskforge[arms]``).\n\nAttributes:\n    hub: The hub body.\n    hub_mass: Hub mass [kg].\n    hub_com_B: Hub origin to its centre of mass, in the hub frame [m].\n    inertia: Principal inertia of the vehicle about its centre of mass\n        [kg\u00b7m^2].\n    relative_to: Free body whose centre of mass the point follows.\n    offset_N: Point relative to that body, in the inertial frame [m].\n    sigma_R0N: Attitude to hold, as MRP.\n    period_s: Time between allocations [s].\n    k_position: Position gain [N/m].\n    p_position: Velocity gain [N\u00b7s/m].\n    k_attitude: Attitude gain [N\u00b7m].\n    p_attitude: Rate gain [N\u00b7m\u00b7s].\n    ki_attitude: Integral gain; negative turns the integral off.\n    stiffness: Joint motor gain on angle error [1/s^2].\n    damping: Joint motor gain on rate error [1/s].\n    control_weight: Weight on matching the asked-for force and torque.\n    thrust_weight: Weight on thrust.\n    motion_weight: Weight on joint motion away from the current angles.\n    min_fire_time_s: Shortest firing; shorter ones are dropped.\n    settle_angle: Joint angle error under which the arms have arrived [rad].\n    settle_rate: Joint rate under which the arms have arrived [rad/s].\n    reference: How joint targets become a reference.\n    hub_torques: Hub torque actuators about x, y and z.\n    hub_max_torque: Torque limit of each hub torque actuator [N\u00b7m].\n    arms: The arms, packed in model order.",
+      "properties": {
+        "hub": {
+          "title": "Hub",
+          "type": "string",
+          "x-doc": "The hub body."
+        },
+        "hub_mass": {
+          "exclusiveMinimum": 0,
+          "title": "Hub Mass",
+          "type": "number",
+          "x-doc": "Hub mass [kg]."
+        },
+        "hub_com_B": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Hub Com B",
+          "type": "array",
+          "x-doc": "Hub origin to its centre of mass, in the hub frame [m]."
+        },
+        "inertia": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Inertia",
+          "type": "array",
+          "x-doc": "Principal inertia of the vehicle about its centre of mass [kg\u00b7m^2]."
+        },
+        "relative_to": {
+          "title": "Relative To",
+          "type": "string",
+          "x-doc": "Free body whose centre of mass the point follows."
+        },
+        "offset_N": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Offset N",
+          "type": "array",
+          "x-doc": "Point relative to that body, in the inertial frame [m]."
+        },
+        "sigma_R0N": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Sigma R0N",
+          "type": "array",
+          "x-doc": "Attitude to hold, as MRP."
+        },
+        "period_s": {
+          "default": 10.0,
+          "exclusiveMinimum": 0,
+          "title": "Period S",
+          "type": "number",
+          "x-doc": "Time between allocations [s]."
+        },
+        "k_position": {
+          "exclusiveMinimum": 0,
+          "title": "K Position",
+          "type": "number",
+          "x-doc": "Position gain [N/m]."
+        },
+        "p_position": {
+          "exclusiveMinimum": 0,
+          "title": "P Position",
+          "type": "number",
+          "x-doc": "Velocity gain [N\u00b7s/m]."
+        },
+        "k_attitude": {
+          "exclusiveMinimum": 0,
+          "title": "K Attitude",
+          "type": "number",
+          "x-doc": "Attitude gain [N\u00b7m]."
+        },
+        "p_attitude": {
+          "exclusiveMinimum": 0,
+          "title": "P Attitude",
+          "type": "number",
+          "x-doc": "Rate gain [N\u00b7m\u00b7s]."
+        },
+        "ki_attitude": {
+          "default": -1.0,
+          "title": "Ki Attitude",
+          "type": "number",
+          "x-doc": "Integral gain; negative turns the integral off."
+        },
+        "stiffness": {
+          "exclusiveMinimum": 0,
+          "title": "Stiffness",
+          "type": "number",
+          "x-doc": "Joint motor gain on angle error [1/s^2]."
+        },
+        "damping": {
+          "exclusiveMinimum": 0,
+          "title": "Damping",
+          "type": "number",
+          "x-doc": "Joint motor gain on rate error [1/s]."
+        },
+        "control_weight": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Control Weight",
+          "type": "number",
+          "x-doc": "Weight on matching the asked-for force and torque."
+        },
+        "thrust_weight": {
+          "default": 1e-06,
+          "minimum": 0,
+          "title": "Thrust Weight",
+          "type": "number",
+          "x-doc": "Weight on thrust."
+        },
+        "motion_weight": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Motion Weight",
+          "x-doc": "Weight on joint motion away from the current angles."
+        },
+        "min_fire_time_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Fire Time S",
+          "x-doc": "Shortest firing; shorter ones are dropped."
+        },
+        "settle_angle": {
+          "default": 0.001,
+          "exclusiveMinimum": 0,
+          "title": "Settle Angle",
+          "type": "number",
+          "x-doc": "Joint angle error under which the arms have arrived [rad]."
+        },
+        "settle_rate": {
+          "default": 0.001,
+          "exclusiveMinimum": 0,
+          "title": "Settle Rate",
+          "type": "number",
+          "x-doc": "Joint rate under which the arms have arrived [rad/s]."
+        },
+        "reference": {
+          "$ref": "#/$defs/JointReference",
+          "x-doc": "How joint targets become a reference."
+        },
+        "hub_torques": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Hub Torques",
+          "type": "array",
+          "x-doc": "Hub torque actuators about x, y and z."
+        },
+        "hub_max_torque": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hub Max Torque",
+          "x-doc": "Torque limit of each hub torque actuator [N\u00b7m]."
+        },
+        "arms": {
+          "items": {
+            "$ref": "#/$defs/ThrusterArm"
+          },
+          "minItems": 1,
+          "title": "Arms",
+          "type": "array",
+          "x-doc": "The arms, packed in model order."
+        }
+      },
+      "required": [
+        "hub",
+        "hub_mass",
+        "inertia",
+        "relative_to",
+        "k_position",
+        "p_position",
+        "k_attitude",
+        "p_attitude",
+        "stiffness",
+        "damping",
+        "hub_torques",
+        "arms"
+      ],
+      "title": "MujocoThrusterArms",
+      "type": "object",
+      "x-summary": "Hold a hub at a point with thrusters on jointed arms."
+    },
+    "MujocoWheel": {
+      "additionalProperties": false,
+      "description": "A reaction wheel of the model: a body spun by a hinge joint.\n\nAttributes:\n    body: Wheel body.\n    joint: Spin joint.\n    axis_B: Spin axis in the hub's body frame.\n    js: Spin-axis inertia [kg\u00b7m^2].\n    max_torque: Motor torque limit [N\u00b7m].",
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "Wheel body."
+        },
+        "joint": {
+          "title": "Joint",
+          "type": "string",
+          "x-doc": "Spin joint."
+        },
+        "axis_B": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Axis B",
+          "type": "array",
+          "x-doc": "Spin axis in the hub's body frame."
+        },
+        "js": {
+          "exclusiveMinimum": 0,
+          "title": "Js",
+          "type": "number",
+          "x-doc": "Spin-axis inertia [kg\u00b7m^2]."
+        },
+        "max_torque": {
+          "exclusiveMinimum": 0,
+          "title": "Max Torque",
+          "type": "number",
+          "x-doc": "Motor torque limit [N\u00b7m]."
+        }
+      },
+      "required": [
+        "body",
+        "joint",
+        "axis_B",
+        "js",
+        "max_torque"
+      ],
+      "title": "MujocoWheel",
+      "type": "object",
+      "x-summary": "A reaction wheel of the model: a body spun by a hinge joint."
     },
     "NHingedRigidBodyConfig": {
       "additionalProperties": false,
@@ -5776,6 +8559,190 @@
       "title": "OmegaDispersion",
       "type": "object",
       "x-summary": "Gaussian initial body rate: ``quantity = \"omega_BN_B\"``."
+    },
+    "OpNavConfig": {
+      "additionalProperties": false,
+      "description": "Optical navigation on one of the vehicle's cameras: ``[spacecraft.fsw.opnav]``.\n\nThe image processing finds ``target`` in the frames of camera ``camera``;\n``pixelLineConverter`` (circles) or ``horizonOpNav`` (limb points) turns it\ninto a position relative to the body, streamed as ``<vehicle>.opnav``.\nThe target is the central body, so that position is the inertial one.\n\nAttributes:\n    camera: ``camera_id`` of a ``[[camera]]`` on this vehicle.\n    target: ``\"earth\"``, ``\"mars\"`` or ``\"jupiter\"``.\n    processing: How the body is found in a frame.\n    fault_detection: A second measurement to check the first against.\n    filter: Orbit determination from the measurements.",
+      "properties": {
+        "camera": {
+          "title": "Camera",
+          "type": "integer",
+          "x-doc": "``camera_id`` of a ``[[camera]]`` on this vehicle."
+        },
+        "target": {
+          "title": "Target",
+          "type": "string",
+          "x-doc": "``\"earth\"``, ``\"mars\"`` or ``\"jupiter\"``."
+        },
+        "processing": {
+          "discriminator": {
+            "mapping": {
+              "centerRadiusCNN": "#/$defs/CenterRadiusCnnProcessing",
+              "houghCircles": "#/$defs/HoughCirclesProcessing",
+              "limbFinding": "#/$defs/LimbFindingProcessing"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/HoughCirclesProcessing"
+            },
+            {
+              "$ref": "#/$defs/LimbFindingProcessing"
+            },
+            {
+              "$ref": "#/$defs/CenterRadiusCnnProcessing"
+            }
+          ],
+          "title": "Processing",
+          "x-doc": "How the body is found in a frame."
+        },
+        "fault_detection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FaultDetectionConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "A second measurement to check the first against."
+        },
+        "filter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpNavFilterConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Orbit determination from the measurements."
+        }
+      },
+      "required": [
+        "camera",
+        "target"
+      ],
+      "title": "OpNavConfig",
+      "type": "object",
+      "x-summary": "Optical navigation on one of the vehicle's cameras: ``[spacecraft.fsw.opnav]``."
+    },
+    "OpNavFilterConfig": {
+      "additionalProperties": false,
+      "description": "Orbit determination from the measurements with ``relativeODuKF``.\n\nThe estimate is the vehicle's translation estimate for its flight software.\n\nAttributes:\n    type: Which filter.\n    position_sigma_m: Initial position one-sigma [m].\n    velocity_sigma_mps: Initial velocity one-sigma [m/s].\n    noise_scale: Scale on the measurement noise.\n    initial_error_m: Offset of the filter's initial position from the\n        vehicle's [m].",
+      "properties": {
+        "type": {
+          "const": "relativeODuKF",
+          "default": "relativeODuKF",
+          "title": "Type",
+          "type": "string",
+          "x-doc": "Which filter."
+        },
+        "position_sigma_m": {
+          "default": 1000.0,
+          "exclusiveMinimum": 0,
+          "title": "Position Sigma M",
+          "type": "number",
+          "x-doc": "Initial position one-sigma [m]."
+        },
+        "velocity_sigma_mps": {
+          "default": 141.0,
+          "exclusiveMinimum": 0,
+          "title": "Velocity Sigma Mps",
+          "type": "number",
+          "x-doc": "Initial velocity one-sigma [m/s]."
+        },
+        "noise_scale": {
+          "default": 7.5,
+          "exclusiveMinimum": 0,
+          "title": "Noise Scale",
+          "type": "number",
+          "x-doc": "Scale on the measurement noise."
+        },
+        "initial_error_m": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Initial Error M",
+          "type": "array",
+          "x-doc": "Offset of the filter's initial position from the vehicle's [m]."
+        }
+      },
+      "title": "OpNavFilterConfig",
+      "type": "object",
+      "x-summary": "Orbit determination from the measurements with ``relativeODuKF``."
+    },
+    "OpNavPointGuidance": {
+      "additionalProperties": false,
+      "description": "Point the camera at the optical-navigation target: ``type = \"opNavPoint\"``.\n\n``opNavPoint`` turns ``align_axis_C`` onto the body seen in the frames of\n``[spacecraft.fsw.opnav]``; with no recent sighting it searches by spinning\nat ``search_rate_deg_s``.\n\nAttributes:\n    align_axis_C: Camera-frame axis to point at the body.\n    search_rate_deg_s: Body rates of the search [deg/s].\n    timeout_s: Seconds without a sighting before the search begins.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "opNavPoint",
+          "default": "opNavPoint",
+          "title": "Type",
+          "type": "string"
+        },
+        "align_axis_C": {
+          "default": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Align Axis C",
+          "type": "array",
+          "x-doc": "Camera-frame axis to point at the body."
+        },
+        "search_rate_deg_s": {
+          "default": [
+            0.06,
+            0.0,
+            -0.06
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Search Rate Deg S",
+          "type": "array",
+          "x-doc": "Body rates of the search [deg/s]."
+        },
+        "timeout_s": {
+          "default": 100.0,
+          "exclusiveMinimum": 0,
+          "title": "Timeout S",
+          "type": "number",
+          "x-doc": "Seconds without a sighting before the search begins."
+        }
+      },
+      "title": "OpNavPointGuidance",
+      "type": "object",
+      "x-summary": "Point the camera at the optical-navigation target: ``type = \"opNavPoint\"``."
     },
     "OrbitElementsDispersion": {
       "additionalProperties": false,
@@ -6058,7 +9025,7 @@
     },
     "PlasmaSection": {
       "additionalProperties": false,
-      "description": "GEO plasma: ``[plasma]``.\n\n``dentonFluxModel`` gives the mean electron and ion flux at the first\ncharged vehicle's local time, for one Kp index. With a ``potential =\n\"equilibrium\"`` vehicle, ``spacecraftChargingEquilibrium`` solves the two\ncharged vehicles against it; ``params`` reach that module. The\n``plasma.flux`` stream records the flux.\n\nAttributes:\n    kp: Kp index, ``\"0o\"`` to ``\"9o\"`` in thirds (``\"2+\"``, ``\"3-\"``).\n    data: Denton table set: all Kp, or the low, mid or high range.\n    energies: Energy bins between 100 eV and 40 keV.\n    yields: Emission yields, each with ``energies`` entries at least;\n        unset means the surfaces emit nothing.",
+      "description": "GEO plasma: ``[plasma]``.\n\n``dentonFluxModel`` gives the mean electron and ion flux at the first\ncharged vehicle's local time, for one Kp index. With a ``potential =\n\"equilibrium\"`` vehicle, ``spacecraftChargingEquilibrium`` solves the two\ncharged vehicles against it; ``params`` reach that module. The\n``plasma.flux`` stream records the flux. ``thermal`` describes the plasma\nthat ``potential = \"dynamic\"`` vehicles charge in.\n\nAttributes:\n    kp: Kp index, ``\"0o\"`` to ``\"9o\"`` in thirds (``\"2+\"``, ``\"3-\"``).\n    data: Denton table set: all Kp, or the low, mid or high range.\n    energies: Energy bins between 100 eV and 40 keV.\n    yields: Emission yields, each with ``energies`` entries at least;\n        unset means the surfaces emit nothing.\n    thermal: Plasma for ``potential = \"dynamic\"`` vehicles.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -6103,6 +9070,10 @@
           ],
           "default": null,
           "x-doc": "Emission yields, each with ``energies`` entries at least; unset means the surfaces emit nothing."
+        },
+        "thermal": {
+          "$ref": "#/$defs/ThermalPlasma",
+          "x-doc": "Plasma for ``potential = \"dynamic\"`` vehicles."
         }
       },
       "title": "PlasmaSection",
@@ -6146,6 +9117,56 @@
       "title": "PlasmaYields",
       "type": "object",
       "x-summary": "Emission yields of the vehicles' surfaces, one per plasma energy bin."
+    },
+    "PlatformMotors": {
+      "additionalProperties": false,
+      "description": "PID motors that drive a thruster platform's axes, through ``torqueScheduler``.\n\nAttributes:\n    kp: Angle gain [N*m/rad].\n    kd: Rate gain [N*m*s/rad].\n    ki: Integral gain [N*m/(rad*s)].\n    schedule: ``\"both\"`` drives both axes at once; ``\"first\"`` drives the\n        first axis until ``switch_s`` and then the second; ``\"second\"``\n        the reverse. An axis not driven is locked.\n    switch_s: When a ``\"first\"`` or ``\"second\"`` schedule changes axis [s].",
+      "properties": {
+        "kp": {
+          "exclusiveMinimum": 0,
+          "title": "Kp",
+          "type": "number",
+          "x-doc": "Angle gain [N*m/rad]."
+        },
+        "kd": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Kd",
+          "type": "number",
+          "x-doc": "Rate gain [N*m*s/rad]."
+        },
+        "ki": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Ki",
+          "type": "number",
+          "x-doc": "Integral gain [N*m/(rad*s)]."
+        },
+        "schedule": {
+          "default": "both",
+          "enum": [
+            "both",
+            "first",
+            "second"
+          ],
+          "title": "Schedule",
+          "type": "string",
+          "x-doc": "``\"both\"`` drives both axes at once; ``\"first\"`` drives the first axis until ``switch_s`` and then the second; ``\"second\"`` the reverse. An axis not driven is locked."
+        },
+        "switch_s": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Switch S",
+          "type": "number",
+          "x-doc": "When a ``\"first\"`` or ``\"second\"`` schedule changes axis [s]."
+        }
+      },
+      "required": [
+        "kp"
+      ],
+      "title": "PlatformMotors",
+      "type": "object",
+      "x-summary": "PID motors that drive a thruster platform's axes, through ``torqueScheduler``."
     },
     "PointingDeadbandConfig": {
       "additionalProperties": false,
@@ -6191,6 +9212,89 @@
       "title": "PointingDeadbandConfig",
       "type": "object",
       "x-summary": "``[spacecraft.fsw.deadband]``: pointing deadband with hysteresis."
+    },
+    "PointingGate": {
+      "additionalProperties": false,
+      "description": "Runs a simple instrument only while it points at ``target``.\n\n``scan`` (``scanningInstrumentController``) keeps it on while the station\nhas access and the attitude error is within ``max_error_deg``. ``capture``\n(``simpleInstrumentController``) turns it on for one FSW step, the first\ntime those hold for ``hold_s`` and, with ``at``, within ``tolerance_s`` of\nit. The instrument's ``on`` and ``windows`` enable the gate.\n\nAttributes:\n    target: One of the vehicle's ``ground_stations``.\n    max_error_deg: Largest attitude error, as a principal angle [deg].\n    max_rate_deg_s: Largest rate error [deg/s]; unchecked when omitted.\n    mode: ``scan`` or ``capture``.\n    hold_s: Seconds the conditions hold before a capture.\n    at: Capture time [s]; any time when omitted.\n    tolerance_s: Seconds either side of ``at`` a capture may happen.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string",
+          "x-doc": "One of the vehicle's ``ground_stations``."
+        },
+        "max_error_deg": {
+          "default": 1.0,
+          "exclusiveMaximum": 360,
+          "exclusiveMinimum": 0,
+          "title": "Max Error Deg",
+          "type": "number",
+          "x-doc": "Largest attitude error, as a principal angle [deg]."
+        },
+        "max_rate_deg_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Rate Deg S",
+          "x-doc": "Largest rate error [deg/s]; unchecked when omitted."
+        },
+        "mode": {
+          "default": "scan",
+          "enum": [
+            "scan",
+            "capture"
+          ],
+          "title": "Mode",
+          "type": "string",
+          "x-doc": "``scan`` or ``capture``."
+        },
+        "hold_s": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Hold S",
+          "type": "number",
+          "x-doc": "Seconds the conditions hold before a capture."
+        },
+        "at": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "At",
+          "x-doc": "Capture time [s]; any time when omitted."
+        },
+        "tolerance_s": {
+          "default": 10.0,
+          "exclusiveMinimum": 0,
+          "title": "Tolerance S",
+          "type": "number",
+          "x-doc": "Seconds either side of ``at`` a capture may happen."
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "title": "PointingGate",
+      "type": "object",
+      "x-summary": "Runs a simple instrument only while it points at ``target``."
     },
     "PowerMonitorConfig": {
       "additionalProperties": false,
@@ -6344,6 +9448,9 @@
               "$ref": "#/$defs/Rotation2DOFProfile"
             },
             {
+              "$ref": "#/$defs/StepperProfile"
+            },
+            {
               "type": "null"
             }
           ],
@@ -6435,6 +9542,52 @@
       "title": "RVState",
       "type": "object",
       "x-summary": "Direct inertial position/velocity initial state."
+    },
+    "RasterLeg": {
+      "additionalProperties": false,
+      "description": "One leg of a raster: start angles, rates and how long it lasts.\n\nAttributes:\n    angles_deg: Yaw, pitch and roll at the start of the leg.\n    rates_dps: Their rates during the leg [deg/s].\n    duration_s: Length of the leg [s].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "angles_deg": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Angles Deg",
+          "type": "array",
+          "x-doc": "Yaw, pitch and roll at the start of the leg."
+        },
+        "rates_dps": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Rates Dps",
+          "type": "array",
+          "x-doc": "Their rates during the leg [deg/s]."
+        },
+        "duration_s": {
+          "exclusiveMinimum": 0,
+          "title": "Duration S",
+          "type": "number",
+          "x-doc": "Length of the leg [s]."
+        }
+      },
+      "required": [
+        "angles_deg",
+        "duration_s"
+      ],
+      "title": "RasterLeg",
+      "type": "object",
+      "x-summary": "One leg of a raster: start angles, rates and how long it lasts."
     },
     "RateServoControl": {
       "additionalProperties": false,
@@ -6547,7 +9700,7 @@
     },
     "ReactionWheelsConfig": {
       "additionalProperties": false,
-      "description": "Reaction-wheel set: ``type = \"reactionWheels\"``.\n\nAttributes:\n    wheels: Individual wheel devices of this set.\n    inertia: Spin-axis moment of inertia, shared by all wheels.\n    recorder: Recorder for the aggregate wheel-speed message.",
+      "description": "Reaction-wheel set: ``type = \"reactionWheels\"``.\n\nAttributes:\n    wheels: Individual wheel devices of this set.\n    inertia: Spin-axis moment of inertia, shared by all wheels.\n    voltage: Drive the motors through a voltage.\n    encoder: Give the flight software encoder-measured wheel speeds.\n    recorder: Recorder for the aggregate wheel-speed message.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -6576,6 +9729,30 @@
           "title": "Inertia",
           "type": "number",
           "x-doc": "Spin-axis moment of inertia, shared by all wheels."
+        },
+        "voltage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WheelVoltageConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Drive the motors through a voltage."
+        },
+        "encoder": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WheelEncoderConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Give the flight software encoder-measured wheel speeds."
         },
         "recorder": {
           "$ref": "#/$defs/RecorderConfig",
@@ -6943,6 +10120,264 @@
       "type": "object",
       "x-summary": "``[simulation]``: global run parameters."
     },
+    "SlewBoresight": {
+      "additionalProperties": false,
+      "description": "A body direction and the half-angle it keeps out of or inside a zone.\n\nAttributes:\n    boresight_B: Instrument boresight in the body frame.\n    fov_deg: Half-angle of the zone around the body's direction [deg].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "boresight_B": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Boresight B",
+          "type": "array",
+          "x-doc": "Instrument boresight in the body frame."
+        },
+        "fov_deg": {
+          "exclusiveMaximum": 180,
+          "exclusiveMinimum": 0,
+          "title": "Fov Deg",
+          "type": "number",
+          "x-doc": "Half-angle of the zone around the body's direction [deg]."
+        }
+      },
+      "required": [
+        "boresight_B",
+        "fov_deg"
+      ],
+      "title": "SlewBoresight",
+      "type": "object",
+      "x-summary": "A body direction and the half-angle it keeps out of or inside a zone."
+    },
+    "SlewZone": {
+      "additionalProperties": false,
+      "description": "A celestial body and the boresights its zone constrains.\n\nAttributes:\n    body: ``sun``, or another body with an ephemeris.\n    boresights: Up to ten body directions.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "body": {
+          "default": "sun",
+          "title": "Body",
+          "type": "string",
+          "x-doc": "``sun``, or another body with an ephemeris."
+        },
+        "boresights": {
+          "items": {
+            "$ref": "#/$defs/SlewBoresight"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "title": "Boresights",
+          "type": "array",
+          "x-doc": "Up to ten body directions."
+        }
+      },
+      "required": [
+        "boresights"
+      ],
+      "title": "SlewZone",
+      "type": "object",
+      "x-summary": "A celestial body and the boresights its zone constrains."
+    },
+    "SmallBodyNavConfig": {
+      "additionalProperties": false,
+      "description": "Relative navigation near a small body: ``[spacecraft.fsw.small_body_nav]``.\n\n``smallBodyNavEKF`` estimates the vehicle's position and velocity in the\nbody's Hill frame and the body's attitude and rate; its estimate feeds a\n``smallBodyWaypoint`` translation. ``smallBodyNavUKF`` estimates position,\nvelocity and the non-Keplerian acceleration in the body-fixed frame. Both\nstart from their first measurement. Measurements come from a ``simpleNav``\nwith ``position_sigma_m`` and ``velocity_sigma`` and, for the EKF, a\n``planetNav`` with ``attitude_sigma_deg`` and ``rate_sigma_dps``; each\nnoise wanders within its sigma.\n\nAttributes:\n    type: ``smallBodyNavEKF`` or ``smallBodyNavUKF``.\n    body: The small body, a gravity body with an ephemeris.\n    position_sigma_m: Measured position noise [m].\n    velocity_sigma: Measured velocity noise [m/s].\n    attitude_sigma_deg: Measured body attitude noise [deg]; EKF only.\n    rate_sigma_dps: Measured body rate noise [deg/s]; EKF only.\n    process_noise: Process noise variances by state group: position,\n        velocity, then attitude and rate (EKF) or acceleration (UKF).\n    initial_variance: Starting variance of each state.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "default": "smallBodyNavEKF",
+          "enum": [
+            "smallBodyNavEKF",
+            "smallBodyNavUKF"
+          ],
+          "title": "Type",
+          "type": "string",
+          "x-doc": "``smallBodyNavEKF`` or ``smallBodyNavUKF``."
+        },
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "The small body, a gravity body with an ephemeris."
+        },
+        "position_sigma_m": {
+          "default": 10.0,
+          "exclusiveMinimum": 0,
+          "title": "Position Sigma M",
+          "type": "number",
+          "x-doc": "Measured position noise [m]."
+        },
+        "velocity_sigma": {
+          "default": 0.01,
+          "exclusiveMinimum": 0,
+          "title": "Velocity Sigma",
+          "type": "number",
+          "x-doc": "Measured velocity noise [m/s]."
+        },
+        "attitude_sigma_deg": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Attitude Sigma Deg",
+          "type": "number",
+          "x-doc": "Measured body attitude noise [deg]; EKF only."
+        },
+        "rate_sigma_dps": {
+          "default": 0.1,
+          "exclusiveMinimum": 0,
+          "title": "Rate Sigma Dps",
+          "type": "number",
+          "x-doc": "Measured body rate noise [deg/s]; EKF only."
+        },
+        "process_noise": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Process Noise",
+          "x-doc": "Process noise variances by state group: position, velocity, then attitude and rate (EKF) or acceleration (UKF)."
+        },
+        "initial_variance": {
+          "default": 0.1,
+          "exclusiveMinimum": 0,
+          "title": "Initial Variance",
+          "type": "number",
+          "x-doc": "Starting variance of each state."
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "title": "SmallBodyNavConfig",
+      "type": "object",
+      "x-summary": "Relative navigation near a small body: ``[spacecraft.fsw.small_body_nav]``."
+    },
+    "SmallBodyWaypoint": {
+      "additionalProperties": false,
+      "description": "A point near a small body, held from ``at`` until the next waypoint.\n\nAttributes:\n    at: When the vehicle starts for this waypoint [s].\n    position_O: Position in the body's Hill frame [m].\n    velocity_O: Velocity relative to the body, in its Hill frame [m/s].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "at": {
+          "minimum": 0,
+          "title": "At",
+          "type": "number",
+          "x-doc": "When the vehicle starts for this waypoint [s]."
+        },
+        "position_O": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Position O",
+          "type": "array",
+          "x-doc": "Position in the body's Hill frame [m]."
+        },
+        "velocity_O": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Velocity O",
+          "type": "array",
+          "x-doc": "Velocity relative to the body, in its Hill frame [m/s]."
+        }
+      },
+      "required": [
+        "at",
+        "position_O"
+      ],
+      "title": "SmallBodyWaypoint",
+      "type": "object",
+      "x-summary": "A point near a small body, held from ``at`` until the next waypoint."
+    },
+    "SmallBodyWaypointTranslation": {
+      "additionalProperties": false,
+      "description": "Fly between points near a small body: ``type = \"smallBodyWaypoint\"``.\n\n``smallBodyWaypointFeedback`` applies an ideal body-frame force, a\nLyapunov law that models the body's point-mass gravity, solar gravity and\nSRP, toward the active waypoint. The Hill frame ``O`` has its first axis\nfrom the Sun to the body and its third along the body's orbit normal.\n\nAttributes:\n    body: The small body, a gravity body with an ephemeris.\n    waypoints: Points flown in time order.\n    position_gain: Diagonal position gain.\n    velocity_gain: Diagonal velocity gain.\n    area_m2: Area the law's SRP model sees [m^2].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "smallBodyWaypoint",
+          "default": "smallBodyWaypoint",
+          "title": "Type",
+          "type": "string"
+        },
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "The small body, a gravity body with an ephemeris."
+        },
+        "waypoints": {
+          "items": {
+            "$ref": "#/$defs/SmallBodyWaypoint"
+          },
+          "minItems": 1,
+          "title": "Waypoints",
+          "type": "array",
+          "x-doc": "Points flown in time order."
+        },
+        "position_gain": {
+          "default": 0.0005,
+          "exclusiveMinimum": 0,
+          "title": "Position Gain",
+          "type": "number",
+          "x-doc": "Diagonal position gain."
+        },
+        "velocity_gain": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Velocity Gain",
+          "type": "number",
+          "x-doc": "Diagonal velocity gain."
+        },
+        "area_m2": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Area M2",
+          "type": "number",
+          "x-doc": "Area the law's SRP model sees [m^2]."
+        }
+      },
+      "required": [
+        "body",
+        "waypoints"
+      ],
+      "title": "SmallBodyWaypointTranslation",
+      "type": "object",
+      "x-summary": "Fly between points near a small body: ``type = \"smallBodyWaypoint\"``."
+    },
     "SolarArrayPointGuidance": {
       "additionalProperties": false,
       "description": "Point one axis and keep the arrays sunlit: ``type = \"solarArrayPoint\"``.\n\n``oneAxisSolarArrayPoint`` aligns ``heading_B`` with ``heading_N`` or the\ndirection to ``target_body``, and turns about it so the array drive axis\n``array_axis_B`` is as near perpendicular to the Sun as it can be. The Sun\ndirection comes from the vehicle's ``simpleNav``.\n\nAttributes:\n    heading_B: Body axis to point.\n    heading_N: Fixed inertial direction to point it at.\n    target_body: Gravity body to point it at, instead of ``heading_N``.\n    array_axis_B: Solar-array drive axis.\n    array_normal_B: Body axis kept nearest the Sun when two attitudes fit.\n    priority: ``\"heading\"`` holds the heading exactly; ``\"array\"`` holds\n        the array drive perpendicular to the Sun.",
@@ -7055,7 +10490,7 @@
     },
     "SolarRadiationPressureDisturbance": {
       "additionalProperties": false,
-      "description": "Solar radiation pressure: ``type = \"solarRadiationPressure\"``.\n\nSun position comes from ``[world]`` (static) or SPICE; add\n``[environment.eclipse]`` to shadow the spacecraft in eclipse.\n\nAttributes:\n    model: ``\"cannonball\"`` (single area/cr) or ``\"faceted\"``.\n    area: Cannonball area.\n    reflection_coeff: Momentum transfer coefficient\n        ``coefficientReflection`` (1 = absorbing, 2 = specular).\n    facets: Facet list when ``model = \"faceted\"``.",
+      "description": "Solar radiation pressure: ``type = \"solarRadiationPressure\"``.\n\nSun position comes from ``[world]`` (static) or SPICE; add\n``[environment.eclipse]`` to shadow the spacecraft in eclipse.\n\nAttributes:\n    model: ``\"cannonball\"`` (single area/cr), ``\"faceted\"`` (fixed\n        ``facets``), or ``\"surface\"`` (``facetedSRPEffector`` on\n        ``[spacecraft.surface]``, whose facets may turn).\n    area: Cannonball area.\n    reflection_coeff: Momentum transfer coefficient\n        ``coefficientReflection`` (1 = absorbing, 2 = specular).\n    facets: Facet list when ``model = \"faceted\"``.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -7073,11 +10508,12 @@
           "default": "cannonball",
           "enum": [
             "cannonball",
-            "faceted"
+            "faceted",
+            "surface"
           ],
           "title": "Model",
           "type": "string",
-          "x-doc": "``\"cannonball\"`` (single area/cr) or ``\"faceted\"``."
+          "x-doc": "``\"cannonball\"`` (single area/cr), ``\"faceted\"`` (fixed ``facets``), or ``\"surface\"`` (``facetedSRPEffector`` on ``[spacecraft.surface]``, whose facets may turn)."
         },
         "area": {
           "default": 20.0,
@@ -7138,9 +10574,98 @@
       "type": "object",
       "x-summary": "Per-message recorder switches: ``[spacecraft.logging]``."
     },
+    "SpacecraftPointingGuidance": {
+      "additionalProperties": false,
+      "description": "Point a body axis at another vehicle: ``type = \"spacecraftPointing\"``.\n\n``spacecraftPointing`` aligns ``alignment_B`` with the line to ``target``\nand feeds forward the line's rate.\n\nAttributes:\n    target: Vehicle to point at.\n    alignment_B: Body axis that points at it.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "spacecraftPointing",
+          "default": "spacecraftPointing",
+          "title": "Type",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string",
+          "x-doc": "Vehicle to point at."
+        },
+        "alignment_B": {
+          "default": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Alignment B",
+          "type": "array",
+          "x-doc": "Body axis that points at it."
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "title": "SpacecraftPointingGuidance",
+      "type": "object",
+      "x-summary": "Point a body axis at another vehicle: ``type = \"spacecraftPointing\"``."
+    },
+    "SpacecraftReconfigTranslation": {
+      "additionalProperties": false,
+      "description": "Reach a mean-element offset by thruster burns: ``type = \"spacecraftReconfig\"``.\n\n``spacecraftReconfig`` plans up to three burns over one orbit, two at\nperiapsis and apoapsis, that take the vehicle to ``target_difference`` from\n``chief``. It turns the vehicle's thrusters along each burn ``slew_s``\nbefore it and fires them; burns closer than that merge. Between burns the\nvehicle follows its own guidance.\n\nAttributes:\n    chief: Vehicle the elements are relative to.\n    target_difference: Wanted classic element difference; ``a`` divided by\n        the chief's ``a`` and angles in radians.\n    slew_s: Seconds the vehicle gets to turn to a burn.",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "spacecraftReconfig",
+          "default": "spacecraftReconfig",
+          "title": "Type",
+          "type": "string"
+        },
+        "chief": {
+          "title": "Chief",
+          "type": "string",
+          "x-doc": "Vehicle the elements are relative to."
+        },
+        "target_difference": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 6,
+          "minItems": 6,
+          "title": "Target Difference",
+          "type": "array",
+          "x-doc": "Wanted classic element difference; ``a`` divided by the chief's ``a`` and angles in radians."
+        },
+        "slew_s": {
+          "default": 600.0,
+          "exclusiveMinimum": 0,
+          "title": "Slew S",
+          "type": "number",
+          "x-doc": "Seconds the vehicle gets to turn to a burn."
+        }
+      },
+      "required": [
+        "chief",
+        "target_difference"
+      ],
+      "title": "SpacecraftReconfigTranslation",
+      "type": "object",
+      "x-summary": "Reach a mean-element offset by thruster burns: ``type = \"spacecraftReconfig\"``."
+    },
     "SpacecraftSection": {
       "additionalProperties": false,
-      "description": "``[[spacecraft]]``: one complete space vehicle.\n\nAttributes:\n    name: Unique vehicle name (used as Basilisk ModelTag prefix).\n    hub: Rigid-body hub.\n    orbit: Translational initial state.\n    attitude: Rotational initial state.\n    sensors: Sensor payload list.\n    css_constellations: CSS groups feeding sunline estimators.\n    effectors: Control effector list.\n    hinge: Hinged appendages, each a flexible structure element.\n    bodies: Articulated bodies: spinning, translating, hinged chains and\n        prescribed motion.\n    disturbances: Environmental disturbance effectors.\n    fsw: Flight-software stack.\n    environment: Per-vehicle override of the global ``[environment]``.\n    logging: Recorder switches for this vehicle.\n    viz: Per-vehicle scene appearance hints.\n    ground_stations: ``[[ground_station]]`` names to compute access for.\n    strips: ``[[strip]]`` names to compute access for.\n    ground_mapping: Ground points an instrument sees.\n    data: Onboard storage, instruments and transmitters.\n    maneuvers: Lambert transfers and impulses applied to the hub.\n    vehicle_access: Line of sight to other vehicles.\n    link: RF links to ground stations, one per station.\n    power: Electrical system; absent builds no power modules.\n    thermal: Thermal nodes and gauges; absent builds no thermal modules.\n    modules: Basilisk modules named by class, owned by this vehicle.",
+      "description": "``[[spacecraft]]``: one complete space vehicle.\n\nAttributes:\n    name: Unique vehicle name (used as Basilisk ModelTag prefix).\n    hub: Rigid-body hub.\n    orbit: Translational initial state.\n    attitude: Rotational initial state.\n    sensors: Sensor payload list.\n    css_constellations: CSS groups feeding sunline estimators.\n    effectors: Control effector list.\n    hinge: Hinged appendages, each a flexible structure element.\n    bodies: Articulated bodies: spinning, translating, hinged chains and\n        prescribed motion.\n    disturbances: Environmental disturbance effectors.\n    fsw: Flight-software stack.\n    environment: Per-vehicle override of the global ``[environment]``.\n    logging: Recorder switches for this vehicle.\n    viz: Per-vehicle scene appearance hints.\n    ground_stations: ``[[ground_station]]`` names to compute access for.\n    strips: ``[[strip]]`` names to compute access for.\n    ground_mapping: Ground points an instrument sees.\n    data: Onboard storage, instruments and transmitters.\n    maneuvers: Lambert transfers and impulses applied to the hub.\n    hull: Spheres bounding the vehicle, checked for contact with other hulls.\n    vehicle_access: Line of sight to other vehicles.\n    link: RF links to ground stations, one per station.\n    power: Electrical system; absent builds no power modules.\n    thermal: Thermal nodes and gauges; absent builds no thermal modules.\n    modules: Basilisk modules named by class, owned by this vehicle.",
       "properties": {
         "name": {
           "title": "Name",
@@ -7388,6 +10913,50 @@
             }
           ],
           "default": null
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SurfaceConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "elements": {
+          "default": false,
+          "description": "Stream the osculating elements as <vehicle>.elements",
+          "title": "Elements",
+          "type": "boolean"
+        },
+        "boresights": {
+          "items": {
+            "$ref": "#/$defs/BoresightConfig"
+          },
+          "title": "Boresights",
+          "type": "array"
+        },
+        "headings": {
+          "description": "Bodies whose direction streams on <vehicle>.heading_<body>",
+          "items": {
+            "type": "string"
+          },
+          "title": "Headings",
+          "type": "array"
+        },
+        "hull": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HullConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Spheres bounding the vehicle, checked for contact with other hulls."
         },
         "data": {
           "anyOf": [
@@ -8103,6 +11672,84 @@
       "type": "object",
       "x-summary": "One ``[[spacecraft.link]]``: this spacecraft's link to a ground station."
     },
+    "StepCommand": {
+      "additionalProperties": false,
+      "description": "A stepper motor's target angle from ``at`` on.",
+      "properties": {
+        "at": {
+          "description": "time [s]",
+          "minimum": 0,
+          "title": "At",
+          "type": "number"
+        },
+        "angle_deg": {
+          "description": "target angle [deg]",
+          "title": "Angle Deg",
+          "type": "number"
+        }
+      },
+      "required": [
+        "at",
+        "angle_deg"
+      ],
+      "title": "StepCommand",
+      "type": "object",
+      "x-summary": "A stepper motor's target angle from ``at`` on."
+    },
+    "StepperProfile": {
+      "additionalProperties": false,
+      "description": "``stepperMotor``: whole steps about one axis toward each commanded angle.\n\nEach step is a bang-bang turn of ``step_angle_deg`` taking ``step_time_s``;\na new command waits for the step under way to finish.",
+      "properties": {
+        "type": {
+          "const": "stepper",
+          "title": "Type",
+          "type": "string"
+        },
+        "axis_M": {
+          "description": "rotation axis",
+          "items": {
+            "type": "number"
+          },
+          "title": "Axis M",
+          "type": "array"
+        },
+        "angle_init_deg": {
+          "default": 0.0,
+          "description": "thetaInit [deg]",
+          "title": "Angle Init Deg",
+          "type": "number"
+        },
+        "step_angle_deg": {
+          "description": "stepAngle [deg]",
+          "exclusiveMinimum": 0,
+          "title": "Step Angle Deg",
+          "type": "number"
+        },
+        "step_time_s": {
+          "description": "stepTime [s]",
+          "exclusiveMinimum": 0,
+          "title": "Step Time S",
+          "type": "number"
+        },
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/StepCommand"
+          },
+          "minItems": 1,
+          "title": "Commands",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "step_angle_deg",
+        "step_time_s",
+        "commands"
+      ],
+      "title": "StepperProfile",
+      "type": "object",
+      "x-summary": "``stepperMotor``: whole steps about one axis toward each commanded angle."
+    },
     "StoreSection": {
       "additionalProperties": false,
       "description": "``[[store]]``: one payload's recorder on one vehicle.\n\nBounded by both volume and file count, since frame size varies with the\nscene. All cameras of one payload share the store.\n\nAttributes:\n    parent: Vehicle whose recorder this is (a ``[[spacecraft]]`` name).\n    payload: The payload that owns the data.\n    capacity_files: Files held before the oldest confirmed-received file is\n        removed.",
@@ -8380,6 +12027,125 @@
       "type": "object",
       "x-summary": "A CSS sun-line filter, by ``type``: one of ``SUNLINE_FILTERS``."
     },
+    "SurfaceConfig": {
+      "additionalProperties": false,
+      "description": "The vehicle's surface: ``[spacecraft.surface]``.\n\n``facetedSpacecraftModel`` places the facets in the body frame, turning\nthose on a body, and ``facetedSpacecraftProjectedArea`` gives the area\nfacing the Sun. Charging with ``potential = \"dynamic\"`` and solar pressure\nwith ``model = \"surface\"`` read it. Streams: ``<vehicle>.surface_area`` and\n``<vehicle>.sunlit_area``.\n\nAttributes:\n    facets: The facets.",
+      "properties": {
+        "facets": {
+          "items": {
+            "$ref": "#/$defs/SurfaceFacet"
+          },
+          "minItems": 1,
+          "title": "Facets",
+          "type": "array",
+          "x-doc": "The facets."
+        }
+      },
+      "required": [
+        "facets"
+      ],
+      "title": "SurfaceConfig",
+      "type": "object",
+      "x-summary": "The vehicle's surface: ``[spacecraft.surface]``."
+    },
+    "SurfaceFacet": {
+      "additionalProperties": false,
+      "description": "One flat facet of a vehicle's surface, for its exposed areas.\n\nAttributes:\n    area: Facet area [m^2].\n    normal_B: Outward normal in the body frame.\n    location_B: Facet centre in the body frame [m].\n    body: A one-axis body the facet turns with; unset keeps it fixed.\n    axis_B: Hinge axis in the body frame, with ``body``.\n    hinge_B: A point on the hinge axis in the body frame [m].\n    diffuse_coeff: Diffuse reflection fraction, for solar pressure.\n    specular_coeff: Specular reflection fraction, for solar pressure.",
+      "properties": {
+        "area": {
+          "exclusiveMinimum": 0,
+          "title": "Area",
+          "type": "number",
+          "x-doc": "Facet area [m^2]."
+        },
+        "normal_B": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Normal B",
+          "type": "array",
+          "x-doc": "Outward normal in the body frame."
+        },
+        "location_B": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Location B",
+          "type": "array",
+          "x-doc": "Facet centre in the body frame [m]."
+        },
+        "body": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Body",
+          "x-doc": "A one-axis body the facet turns with; unset keeps it fixed."
+        },
+        "axis_B": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Axis B",
+          "x-doc": "Hinge axis in the body frame, with ``body``."
+        },
+        "hinge_B": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Hinge B",
+          "type": "array",
+          "x-doc": "A point on the hinge axis in the body frame [m]."
+        },
+        "diffuse_coeff": {
+          "default": 0.2,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Diffuse Coeff",
+          "type": "number",
+          "x-doc": "Diffuse reflection fraction, for solar pressure."
+        },
+        "specular_coeff": {
+          "default": 0.5,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Specular Coeff",
+          "type": "number",
+          "x-doc": "Specular reflection fraction, for solar pressure."
+        }
+      },
+      "required": [
+        "area",
+        "normal_B"
+      ],
+      "title": "SurfaceFacet",
+      "type": "object",
+      "x-summary": "One flat facet of a vehicle's surface, for its exposed areas."
+    },
     "SurfacePoint": {
       "additionalProperties": false,
       "description": "A point on the central body.",
@@ -8639,6 +12405,64 @@
       "type": "object",
       "x-summary": "A body-mounted thermal node: ``[[spacecraft.thermal.sensors]]``."
     },
+    "ThermalPlasma": {
+      "additionalProperties": false,
+      "description": "Maxwellian plasma and photoemission for ``potential = \"dynamic\"`` vehicles.\n\nAttributes:\n    electron_temperature_eV: Electron temperature [eV].\n    electron_density: Electron density [1/m^3].\n    ion_temperature_eV: Ion temperature [eV].\n    ion_density: Ion density [1/m^3].\n    ion_bulk_velocity: Bulk ion speed [m/s].\n    photoelectron_temperature_eV: Photoelectron temperature [eV].\n    photoelectron_flux: Photoelectron current density [A/m^2].",
+      "properties": {
+        "electron_temperature_eV": {
+          "default": 2.0,
+          "exclusiveMinimum": 0,
+          "title": "Electron Temperature Ev",
+          "type": "number",
+          "x-doc": "Electron temperature [eV]."
+        },
+        "electron_density": {
+          "default": 950000.0,
+          "exclusiveMinimum": 0,
+          "title": "Electron Density",
+          "type": "number",
+          "x-doc": "Electron density [1/m^3]."
+        },
+        "ion_temperature_eV": {
+          "default": 2.0,
+          "exclusiveMinimum": 0,
+          "title": "Ion Temperature Ev",
+          "type": "number",
+          "x-doc": "Ion temperature [eV]."
+        },
+        "ion_density": {
+          "default": 950000.0,
+          "exclusiveMinimum": 0,
+          "title": "Ion Density",
+          "type": "number",
+          "x-doc": "Ion density [1/m^3]."
+        },
+        "ion_bulk_velocity": {
+          "default": 400000.0,
+          "minimum": 0,
+          "title": "Ion Bulk Velocity",
+          "type": "number",
+          "x-doc": "Bulk ion speed [m/s]."
+        },
+        "photoelectron_temperature_eV": {
+          "default": 2.0,
+          "exclusiveMinimum": 0,
+          "title": "Photoelectron Temperature Ev",
+          "type": "number",
+          "x-doc": "Photoelectron temperature [eV]."
+        },
+        "photoelectron_flux": {
+          "default": 1e-06,
+          "minimum": 0,
+          "title": "Photoelectron Flux",
+          "type": "number",
+          "x-doc": "Photoelectron current density [A/m^2]."
+        }
+      },
+      "title": "ThermalPlasma",
+      "type": "object",
+      "x-summary": "Maxwellian plasma and photoemission for ``potential = \"dynamic\"`` vehicles."
+    },
     "ThermalSection": {
       "additionalProperties": false,
       "description": "``[spacecraft.thermal]``: thermal nodes and the gauges that read them.\n\nAttributes:\n    sensors: Body-mounted thermal nodes.\n    motors: Reaction-wheel motor nodes.\n    gauges: Thermometers, each reading one node by name.",
@@ -8722,9 +12546,84 @@
       "type": "object",
       "x-summary": "Dump RW momentum through the thrusters: ``type = \"thrMomentumDumping\"``."
     },
+    "ThrustRWDesat": {
+      "additionalProperties": false,
+      "description": "Unload the wheels with thruster pulses: ``type = \"thrustRWDesat\"``.\n\n``thrustRWDesat`` fires the thruster whose torque best opposes the wheel\nmomentum once it passes ``threshold``, one pulse per ``firing_period_s``.\n\nAttributes:\n    threshold: Momentum magnitude that starts a dump [N*m*s].\n    firing_period_s: Seconds between pulses.\n    max_firing_s: Longest pulse [s].",
+      "properties": {
+        "params": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Params",
+          "type": "object"
+        },
+        "type": {
+          "const": "thrustRWDesat",
+          "default": "thrustRWDesat",
+          "title": "Type",
+          "type": "string"
+        },
+        "threshold": {
+          "default": 0.01,
+          "exclusiveMinimum": 0,
+          "title": "Threshold",
+          "type": "number",
+          "x-doc": "Momentum magnitude that starts a dump [N*m*s]."
+        },
+        "firing_period_s": {
+          "default": 10.0,
+          "exclusiveMinimum": 0,
+          "title": "Firing Period S",
+          "type": "number",
+          "x-doc": "Seconds between pulses."
+        },
+        "max_firing_s": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Max Firing S",
+          "type": "number",
+          "x-doc": "Longest pulse [s]."
+        }
+      },
+      "title": "ThrustRWDesat",
+      "type": "object",
+      "x-summary": "Unload the wheels with thruster pulses: ``type = \"thrustRWDesat\"``."
+    },
+    "ThrusterArm": {
+      "additionalProperties": false,
+      "description": "One serial arm carrying one thruster.",
+      "properties": {
+        "joints": {
+          "items": {
+            "$ref": "#/$defs/ArmJoint"
+          },
+          "minItems": 1,
+          "title": "Joints",
+          "type": "array"
+        },
+        "masses": {
+          "items": {
+            "$ref": "#/$defs/ArmMass"
+          },
+          "minItems": 1,
+          "title": "Masses",
+          "type": "array"
+        },
+        "thruster": {
+          "$ref": "#/$defs/ArmThruster"
+        }
+      },
+      "required": [
+        "joints",
+        "masses",
+        "thruster"
+      ],
+      "title": "ThrusterArm",
+      "type": "object",
+      "x-summary": "One serial arm carrying one thruster."
+    },
     "ThrusterDevice": {
       "additionalProperties": false,
-      "description": "A single thruster device.\n\nAttributes:\n    name: Optional device label (5 characters max).\n    direction_B: Force direction unit vector in the body frame.\n    position_B: Thruster location in the body frame.\n    max_thrust: Peak force; forwarded as ``MaxThrust``.\n    min_on_time: Smallest firing; forwarded as ``MinOnTime``.\n    model: ``simIncludeThruster`` preset name (e.g.\n        ``\"MOOG_Monarc_5\"``); ``\"Blank_Thruster\"`` takes its\n        characteristics from the knobs and ``params`` below.\n    params: Extra keyword arguments forwarded to\n        :meth:`simIncludeThruster.thrusterFactory.create` (e.g.\n        ``steadyIsp``, ``areaNozzle``, ``useMinPulseTime``).",
+      "description": "A single thruster device.\n\nAttributes:\n    name: Optional device label (5 characters max).\n    direction_B: Force direction unit vector in the body frame.\n    position_B: Thruster location in the body frame.\n    max_thrust: Peak force; forwarded as ``MaxThrust``.\n    min_on_time: Smallest firing; forwarded as ``MinOnTime``.\n    model: ``simIncludeThruster`` preset name (e.g.\n        ``\"MOOG_Monarc_5\"``); ``\"Blank_Thruster\"`` takes its\n        characteristics from the knobs and ``params`` below.\n    mount: A ``spinningBodyTwoDOF`` body that carries the thruster;\n        ``position_B`` and ``direction_B`` are then in its second stage's\n        frame.\n    params: Extra keyword arguments forwarded to\n        :meth:`simIncludeThruster.thrusterFactory.create` (e.g.\n        ``steadyIsp``, ``areaNozzle``, ``useMinPulseTime``).",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -8745,6 +12644,19 @@
           "default": null,
           "title": "Name",
           "x-doc": "Optional device label (5 characters max)."
+        },
+        "mount": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mount",
+          "x-doc": "A ``spinningBodyTwoDOF`` body that carries the thruster; ``position_B`` and ``direction_B`` are then in its second stage's frame."
         },
         "direction_B": {
           "default": [
@@ -8827,9 +12739,125 @@
       "type": "object",
       "x-summary": "A single thruster device."
     },
+    "ThrusterPlatformConfig": {
+      "additionalProperties": false,
+      "description": "``[spacecraft.fsw.thruster_platform]``: aim a gimballed thruster.\n\n``thrusterPlatformReference`` turns the two axes of ``body`` so the\nmounted ``thruster`` points through the centre of mass, offset by ``k``\ntimes the wheel momentum to dump it; ``thrusterPlatformState`` gives the\nthruster's body-frame direction and location from the axis angles. Each\naxis tracks its reference with the body's own stiffness and damping, or\nwith ``motors``.\n\nAttributes:\n    body: The ``spinningBodyTwoDOF`` carrying the thruster.\n    thruster: The mounted thruster's name.\n    sigma_MB: Mount frame M relative to the body frame.\n    r_BM_M: Body origin from the mount origin, in M [m].\n    r_FM_F: Platform frame origin from the mount origin, in F [m].\n    max_angles_deg: Largest first and second axis angles [deg].\n    k: Momentum-dumping gain [1/s]; needs reaction wheels.\n    ki: Momentum-dumping integral gain.\n    fire: Fire the thruster continuously.\n    cm_estimation: Estimate the centre of mass in flight.\n    motors: Drive the axes with motors instead of their springs.",
+      "properties": {
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "x-doc": "The ``spinningBodyTwoDOF`` carrying the thruster."
+        },
+        "thruster": {
+          "title": "Thruster",
+          "type": "string",
+          "x-doc": "The mounted thruster's name."
+        },
+        "sigma_MB": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "Sigma Mb",
+          "type": "array",
+          "x-doc": "Mount frame M relative to the body frame."
+        },
+        "r_BM_M": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "R Bm M",
+          "type": "array",
+          "x-doc": "Body origin from the mount origin, in M [m]."
+        },
+        "r_FM_F": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "title": "R Fm F",
+          "type": "array",
+          "x-doc": "Platform frame origin from the mount origin, in F [m]."
+        },
+        "max_angles_deg": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Max Angles Deg",
+          "type": "array",
+          "x-doc": "Largest first and second axis angles [deg]."
+        },
+        "k": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "K",
+          "type": "number",
+          "x-doc": "Momentum-dumping gain [1/s]; needs reaction wheels."
+        },
+        "ki": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Ki",
+          "type": "number",
+          "x-doc": "Momentum-dumping integral gain."
+        },
+        "fire": {
+          "default": true,
+          "title": "Fire",
+          "type": "boolean",
+          "x-doc": "Fire the thruster continuously."
+        },
+        "cm_estimation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CmEstimationConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Estimate the centre of mass in flight."
+        },
+        "motors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlatformMotors"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "Drive the axes with motors instead of their springs."
+        }
+      },
+      "required": [
+        "body",
+        "thruster"
+      ],
+      "title": "ThrusterPlatformConfig",
+      "type": "object",
+      "x-summary": "``[spacecraft.fsw.thruster_platform]``: aim a gimballed thruster."
+    },
     "ThrusterTorqueAllocation": {
       "additionalProperties": false,
-      "description": "Map commanded torque to thruster pulses: ``type = \"thrusterTorque\"``.\n\nUses ``thrForceMapping`` followed by a firing-logic stage.\n\nAttributes:\n    force_sign: Sign convention between commanded and produced torque.\n    ang_err_thresh: Null-space steering angle threshold [rad]; above pi\n        disables re-steering.\n    firing: ``\"schmitt\"`` adds hysteresis; ``\"round\"`` snaps on-times.\n    level_on: Schmitt trigger turn-on force fraction (of peak force).\n    level_off: Schmitt trigger turn-off force fraction.",
+      "description": "Map commanded torque to thruster pulses: ``type = \"thrusterTorque\"``.\n\nUses ``thrForceMapping`` followed by a firing-logic stage. With\n``carry_force`` the thrusters also deliver the translation law's force\nthrough ``forceTorqueThrForceMapping``, in place of the ideal force.\n\nAttributes:\n    force_sign: Sign convention between commanded and produced torque.\n    ang_err_thresh: Null-space steering angle threshold [rad]; above pi\n        disables re-steering.\n    firing: ``\"schmitt\"`` adds hysteresis; ``\"round\"`` snaps on-times;\n        ``\"remainder\"`` carries each on-time's unfired fraction to the\n        next step (``thrFiringRemainder``).\n    level_on: Schmitt trigger turn-on force fraction (of peak force).\n    level_off: Schmitt trigger turn-off force fraction.\n    carry_force: Map the translation law's force onto the thrusters too.",
       "properties": {
         "params": {
           "additionalProperties": true,
@@ -8870,11 +12898,18 @@
           "default": "schmitt",
           "enum": [
             "schmitt",
-            "round"
+            "round",
+            "remainder"
           ],
           "title": "Firing",
           "type": "string",
-          "x-doc": "``\"schmitt\"`` adds hysteresis; ``\"round\"`` snaps on-times."
+          "x-doc": "``\"schmitt\"`` adds hysteresis; ``\"round\"`` snaps on-times; ``\"remainder\"`` carries each on-time's unfired fraction to the next step (``thrFiringRemainder``)."
+        },
+        "carry_force": {
+          "default": false,
+          "title": "Carry Force",
+          "type": "boolean",
+          "x-doc": "Map the translation law's force onto the thrusters too."
         },
         "min_fire_time": {
           "default": 0.002,
@@ -9548,6 +13583,31 @@
       "type": "object",
       "x-summary": "``[visualization]``: stream the scene to a renderer, live or recorded."
     },
+    "VoltEstimateConfig": {
+      "additionalProperties": false,
+      "description": "``simpleVoltEstimator``: a measured potential that wanders about the truth.\n\nAttributes:\n    sigma_v: One-sigma step of the error's random walk [V].\n    bound_v: Largest error [V].",
+      "properties": {
+        "sigma_v": {
+          "exclusiveMinimum": 0,
+          "title": "Sigma V",
+          "type": "number",
+          "x-doc": "One-sigma step of the error's random walk [V]."
+        },
+        "bound_v": {
+          "exclusiveMinimum": 0,
+          "title": "Bound V",
+          "type": "number",
+          "x-doc": "Largest error [V]."
+        }
+      },
+      "required": [
+        "sigma_v",
+        "bound_v"
+      ],
+      "title": "VoltEstimateConfig",
+      "type": "object",
+      "x-summary": "``simpleVoltEstimator``: a measured potential that wanders about the truth."
+    },
     "WaypointReferenceGuidance": {
       "additionalProperties": false,
       "description": "File-driven attitude timeline: ``type = \"waypointReference\"``.\n\nAttributes:\n    waypoint_file: CSV/TXT with columns time, attitude, rate and\n        angular acceleration per row (relative paths resolve against\n        the scenario file's directory).\n    delimiter: Column separator.\n    attitude_type: 0 = MRP, 1 = quaternion (w, x, y, z),\n        2 = quaternion (x, y, z, w).\n    reference_frame: Rates/accelerations expressed in the reference\n        frame (True) or the inertial frame (False).\n    header_lines: Rows to skip at the top of the file.",
@@ -9690,6 +13750,88 @@
       "type": "object",
       "x-summary": "A single reaction wheel device."
     },
+    "WheelEncoderConfig": {
+      "additionalProperties": false,
+      "description": "``encoder``: wheel speeds counted in clicks over each step.\n\nAttributes:\n    clicks_per_rotation: Encoder resolution.",
+      "properties": {
+        "clicks_per_rotation": {
+          "exclusiveMinimum": 0,
+          "title": "Clicks Per Rotation",
+          "type": "integer",
+          "x-doc": "Encoder resolution."
+        }
+      },
+      "required": [
+        "clicks_per_rotation"
+      ],
+      "title": "WheelEncoderConfig",
+      "type": "object",
+      "x-summary": "``encoder``: wheel speeds counted in clicks over each step."
+    },
+    "WheelVoltageConfig": {
+      "additionalProperties": false,
+      "description": "Wheel motors driven through a voltage.\n\n``rwMotorVoltage`` turns each commanded torque into a voltage, scaled so\na wheel's ``max_torque`` asks for ``max_v``; ``motorVoltageInterface``\nturns the voltage back into torque through ``gain`` times the wheel's\nscale factor plus its bias.\n\nAttributes:\n    max_v: Largest voltage [V].\n    min_v: Voltage added to any non-zero command, modelling a motor dead\n        band [V].\n    speed_gain: Gain of the loop that compares each wheel's measured spin\n        acceleration with its command; 0 runs open loop.\n    scale_factors: Per-wheel torque scale errors; 1 when unset.\n    biases_Nm: Per-wheel torque biases [N*m]; 0 when unset.",
+      "properties": {
+        "max_v": {
+          "exclusiveMinimum": 0,
+          "title": "Max V",
+          "type": "number",
+          "x-doc": "Largest voltage [V]."
+        },
+        "min_v": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Min V",
+          "type": "number",
+          "x-doc": "Voltage added to any non-zero command, modelling a motor dead band [V]."
+        },
+        "speed_gain": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Speed Gain",
+          "type": "number",
+          "x-doc": "Gain of the loop that compares each wheel's measured spin acceleration with its command; 0 runs open loop."
+        },
+        "scale_factors": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scale Factors",
+          "x-doc": "Per-wheel torque scale errors; 1 when unset."
+        },
+        "biases_Nm": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Biases Nm",
+          "x-doc": "Per-wheel torque biases [N*m]; 0 when unset."
+        }
+      },
+      "required": [
+        "max_v"
+      ],
+      "title": "WheelVoltageConfig",
+      "type": "object",
+      "x-summary": "Wheel motors driven through a voltage."
+    },
     "Window": {
       "additionalProperties": false,
       "description": "A span of the run [s].",
@@ -9714,7 +13856,7 @@
     },
     "WorldSection": {
       "additionalProperties": false,
-      "description": "``[world]``: gravitational environment shared by all vehicles.\n\nAttributes:\n    central_body: Central body; created from presets if not in ``gravities``.\n    epoch: SPICE time string, e.g. ``\"2026-01-01 00:00:00.0 TDB\"``;\n        required with SPICE and also sets the WMM epoch.\n    sun: Fixed sun position; ignored when SPICE provides the sun.",
+      "description": "``[world]``: gravitational environment shared by all vehicles.\n\nAttributes:\n    central_body: Central body; created from presets if not in ``gravities``.\n    epoch: SPICE time string, e.g. ``\"2026-01-01 00:00:00.0 TDB\"``;\n        required with SPICE and also sets the WMM epoch.\n    sun: Fixed sun position; ignored when SPICE provides the sun.\n    ephemeris_errors: Errors on the ephemerides the flight software reads.",
       "properties": {
         "central_body": {
           "default": "earth",
@@ -9748,6 +13890,14 @@
         "sun": {
           "$ref": "#/$defs/SunConfig",
           "x-doc": "Fixed sun position; ignored when SPICE provides the sun."
+        },
+        "ephemeris_errors": {
+          "items": {
+            "$ref": "#/$defs/EphemerisErrors"
+          },
+          "title": "Ephemeris Errors",
+          "type": "array",
+          "x-doc": "Errors on the ephemerides the flight software reads."
         }
       },
       "title": "WorldSection",
@@ -11770,6 +15920,20 @@
         "$ref": "#/$defs/ModuleConfig"
       },
       "title": "Modules",
+      "type": "array"
+    },
+    "merged_states": {
+      "items": {
+        "$ref": "#/$defs/MergedStateConfig"
+      },
+      "title": "Merged States",
+      "type": "array"
+    },
+    "mujoco": {
+      "items": {
+        "$ref": "#/$defs/MujocoScene"
+      },
+      "title": "Mujoco",
       "type": "array"
     },
     "external_sections": {
