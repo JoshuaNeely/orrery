@@ -163,6 +163,20 @@ def test_validation_locates_a_misspelt_field(client: TestClient) -> None:
     assert broken.splitlines()[errors[0]["line"] - 1].startswith("duraton"), errors[0]
 
 
+def test_sections_declared_external_pass_the_schema_check(client: TestClient) -> None:
+    """``docking`` validates with ``[[telemetry]]`` and ``[[commands]]`` in external_sections."""
+    text = client.get("/api/scenarios/examples/docking").json()["text"]
+    report = client.post("/api/validate", json={"text": text, "stem": "docking"}).json()
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert not errors, f"expected no errors for docking, saw {errors}"
+    bad = text.replace("[[telemetry.chaser]]", "[[telemetry.ghost]]", 1)
+    report = client.post("/api/validate", json={"text": bad, "stem": "docking"}).json()
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert errors and "ghost" in errors[0]["message"], (
+        f"expected a ghost-vehicle error, saw {errors}"
+    )
+
+
 def test_events_validate_and_a_misnamed_target_is_located(client: TestClient) -> None:
     """``[[events]]`` passes bskforge's check; an event naming a missing wheel is an error there."""
     text = client.get("/api/scenarios/examples/pair_cam").json()["text"]
