@@ -134,8 +134,9 @@ class EffectorMixin(VehicleBase):
             )
 
         # With reaction wheels, torque goes through the wheel motors; otherwise as external
-        # body torque. A declared attitude algorithm keeps rwMotorCmdInMsg, so the cFS
-        # message is built but not subscribed.
+        # body torque. The motor torques enter at bskforge's torque_in, ahead of any voltage
+        # drive. A declared attitude algorithm keeps that input, so the cFS message is built
+        # but not subscribed.
         self._motor_msg = None
         self._wheel_sub = None
         self._num_wheels = 0
@@ -145,8 +146,10 @@ class EffectorMixin(VehicleBase):
         if bundle.rw is not None:
             restore_effector_order(ctx.sim, bundle.rw.effector)
             self._motor_msg = messaging.ArrayMotorTorqueMsg()
+            # A voltage drive reads its input before the first tick writes it.
+            self._motor_msg.write(messaging.ArrayMotorTorqueMsgPayload())
             if self._attitude_controller is None:
-                bundle.rw.effector.rwMotorCmdInMsg.subscribeTo(self._motor_msg)
+                bundle.rw.torque_in.subscribeTo(self._motor_msg)
             self._wheel_sub = bundle.rw.effector.rwSpeedOutMsg.addSubscriber()
             rw_cfg = sc_cfg.reaction_wheels()
             self._num_wheels = len(rw_cfg.wheels) if rw_cfg is not None else 0
@@ -345,7 +348,7 @@ class EffectorMixin(VehicleBase):
     def _effector_inlet(self, group: str) -> Any:  # noqa: ANN401 - Basilisk message reader
         """Return the effector's command input message, which a handover re-points."""
         if group == "wheels":
-            return self.bundle.rw.effector.rwMotorCmdInMsg if self.bundle.rw is not None else None
+            return self.bundle.rw.torque_in if self.bundle.rw is not None else None
         if group == "torquers":
             return self.bundle.mtb.effector.mtbCmdInMsg if self.bundle.mtb is not None else None
         thruster = self.bundle.thruster
