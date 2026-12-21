@@ -202,7 +202,11 @@ def _check_events(doc: dict[str, Any], path: Path) -> None:
         events = parse_events(raw)
     except ValueError as exc:
         raise PlanError(f"{path.name} [[events]]: {exc}") from exc
-    found = catalogue(doc.get("spacecraft", []), pdu_sections(doc), payload_sections(doc))
+    # The pack's devices are known once control resolves it; the world checks their names.
+    unresolved: dict[str, list[str] | None] = dict.fromkeys(pack_sections(doc))
+    found = catalogue(
+        doc.get("spacecraft", []), pdu_sections(doc), payload_sections(doc), unresolved
+    )
     problems = check_events(events, found)
     names = set(doc.get("crosslink", {}))
     for i, event in enumerate(events):

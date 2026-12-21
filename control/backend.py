@@ -46,6 +46,7 @@ from sim.flight_report import (
     write_report,
 )
 from sim.grading import grade_flight
+from sim.pack_devices import TRACE_FILE as DEVICE_TRACE_FILE
 from sim.playback import DOWNLINK_DIR
 from sim.run_control import EVENTS_FILE
 from sim.samples import SAMPLES_FILE
@@ -365,6 +366,7 @@ class ServicesBackend:
                 raise Failed(f"{v.name}: {exc}") from exc
             flight.packs[v.pack] = record
             flight.stamps[v.name] = record.flight_stamp
+            ctx.record.devices[v.name] = list(record.devices)
             ctx.build_state(v.name, "stored")
             ctx.log("build", f"{v.name}: flight image of {v.pack} ({record.flight_stamp[:12]})")
         flight.stamps.update(
@@ -512,6 +514,11 @@ class ServicesBackend:
                     for v in plan.vehicles
                     if v.pack and flight.packs[v.pack].effectors
                 },
+                "pack_devices": {
+                    v.name: flight.packs[v.pack].devices
+                    for v in plan.vehicles
+                    if v.pack and flight.packs[v.pack].devices
+                },
                 "duration": options.duration,
                 "pace": options.pace,
                 "renderer": renderer,
@@ -613,6 +620,7 @@ class ServicesBackend:
             if plan.cameras:
                 await self._mirror_frames(ctx)
             await self._mirror_track(ctx)
+            await self._mirror_device_trace(ctx)
             await self._act_on_events(ctx, plan, flight)
             ticks += 1
             if ticks % 2 == 0:
@@ -666,6 +674,22 @@ class ServicesBackend:
                 with path.open("ab") as handle:
                     handle.write(data)
 
+    async def _mirror_device_trace(self, ctx: RunContext) -> None:
+        """Append the world's new pack device trace lines to the run's copy."""
+        if not any(ctx.record.devices.values()):
+            return
+        path = ctx.run_dir / DEVICE_TRACE_FILE
+        while True:
+            offset = path.stat().st_size if path.is_file() else 0
+            try:
+                data = await self._world(ctx).device_trace(offset)
+            except AgentError:
+                return
+            if not data:
+                return
+            with path.open("ab") as handle:
+                handle.write(data)
+
     async def _collect(
         self, ctx: RunContext, plan: RunPlan, flight: _Flight, exit_code: int | None
     ) -> str:
@@ -682,6 +706,9 @@ class ServicesBackend:
             (out / EVENTS_FILE).write_bytes(await self._world(ctx).events())
         with contextlib.suppress(AgentError):
             (out / SAMPLES_FILE).write_bytes(await self._world(ctx).samples())
+        await self._mirror_device_trace(ctx)
+        if (ctx.run_dir / DEVICE_TRACE_FILE).is_file():
+            shutil.copyfile(ctx.run_dir / DEVICE_TRACE_FILE, out / DEVICE_TRACE_FILE)
         await asyncio.sleep(FOLLOW_SETTLE_S)
         split_run_log(ctx.run_dir / "run.log", out, [v.name for v in plan.vehicles])
         scenario = out / f"{plan.stem}.toml"

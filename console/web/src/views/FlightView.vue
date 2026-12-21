@@ -7,6 +7,7 @@ import { api } from '@/api/client'
 import type { FlightRecord, Frame, FrameIndex, LogLine } from '@/api/types'
 import CameraGrid, { type CameraTile } from '@/components/run/CameraGrid.vue'
 import FrameViewer from '@/components/run/FrameViewer.vue'
+import DeviceTracePanel from '@/components/run/DeviceTracePanel.vue'
 import GradePanel from '@/components/run/GradePanel.vue'
 import LogView from '@/components/run/LogView.vue'
 
@@ -17,6 +18,7 @@ const lines = shallowRef<LogLine[]>([])
 const error = ref<string | null>(null)
 const open = ref<string | null>(null)
 const openFrames = ref<Frame[]>([])
+const traced = ref(true)
 
 async function openCamera(camera: string): Promise<void> {
   open.value = camera
@@ -84,6 +86,7 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
         <div class="panel-title">Cameras</div>
         <CameraGrid v-if="tiles.length" :cameras="tiles" :url-for="urlFor" @open="openCamera" />
         <p v-else class="faint">This flight recorded no frames.</p>
+        <DeviceTracePanel v-if="traced" kind="flight" :source="name" @missing="traced = false" />
       </section>
       <LogView :lines="lines" class="logs" />
     </div>

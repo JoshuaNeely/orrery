@@ -15,6 +15,7 @@ import EventTimeline from '@/components/run/EventTimeline.vue'
 import InstructorPanel from '@/components/run/InstructorPanel.vue'
 import GradePanel from '@/components/run/GradePanel.vue'
 import CrewPanel from '@/components/run/CrewPanel.vue'
+import DeviceTracePanel from '@/components/run/DeviceTracePanel.vue'
 import PortsTable from '@/components/run/PortsTable.vue'
 import { flightName } from '@/components/run/grade'
 import {
@@ -155,6 +156,7 @@ watch(
 )
 
 const active = computed(() => (run.value ? isActive(run.value.status) : false))
+const hasDevices = computed(() => Object.values(run.value?.devices ?? {}).some((names) => names.length > 0))
 const flight = computed(() => flightName(run.value?.flight_dir))
 
 /** The launch-time firmware plan, or one built from live build states for runs started without one. */
@@ -370,6 +372,10 @@ async function showSnapshot(): Promise<void> {
         <LogView :lines="lines" :vehicles="run.vehicles" class="logs" />
       </div>
 
+      <section v-if="hasDevices && run.phases.flying" class="card devices">
+        <DeviceTracePanel kind="run" :source="run.id" :live="active" />
+      </section>
+
       <FrameViewer
         v-if="viewer"
         :title="cameraTiles.find((c) => c.id === viewer!.camera)?.label ?? `camera ${viewer.camera}`"
@@ -394,6 +400,9 @@ async function showSnapshot(): Promise<void> {
 </template>
 
 <style scoped>
+.devices {
+  margin-top: var(--space-4);
+}
 .run {
   display: flex;
   flex-direction: column;

@@ -31,6 +31,9 @@ from control.agents import AgentError
 from control.backend import ServicesBackend
 from control.builds import Builds
 from control.config import Settings
+from control.device_trace import KINDS as TRACE_KINDS
+from control.device_trace import PAGE as TRACE_PAGE
+from control.device_trace import trace_page
 from control.events import Channel, Event
 from control.frames import dump_frames, resolve_frame, store_frames
 from control.packs import PackStoreError
@@ -52,6 +55,7 @@ from packs.manifest import cosmos_target
 from sim.debrief import flight_timeline
 from sim.faults import catalogue_json
 from sim.grading import grade_flight
+from sim.pack_devices import TRACE_FILE as DEVICE_TRACE_FILE
 from sim.playback import recorded, summary
 
 _FLIGHT = re.compile(r"^[A-Za-z0-9_-]+-\d{8}T\d{6}Z$")
@@ -188,6 +192,35 @@ async def _sse(
             with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
                 await pending
         await stream.aclose()
+
+
+def _device_trace_route(app: FastAPI, prefix: str, base: Callable[[str], Path]) -> None:
+    """The pack device trace route at ``prefix``, reading the trace under ``base(key)``."""
+
+    @app.get(prefix, dependencies=[OBSERVER])
+    def device_trace(
+        key: str,
+        vehicle: str | None = None,
+        device: str | None = None,
+        kind: str | None = None,
+        faulted: bool = False,
+        after: int = Query(0, ge=0),
+        limit: int = Query(TRACE_PAGE, ge=1, le=TRACE_PAGE),
+    ) -> dict[str, Any]:
+        if kind is not None and kind not in TRACE_KINDS:
+            raise HTTPException(422, f"kind is one of {', '.join(sorted(TRACE_KINDS))}")
+        path = base(key) / DEVICE_TRACE_FILE
+        if not path.is_file():
+            raise HTTPException(404, "no device trace recorded")
+        return trace_page(
+            path,
+            vehicle=vehicle,
+            device=device,
+            kind=kind,
+            faulted=faulted,
+            after=after,
+            limit=limit,
+        )
 
 
 def _track_routes(
@@ -553,6 +586,7 @@ def create_app(
         return runs.run_dir(run_id)
 
     _track_routes(app, "/api/runs/{key}/track", run_base, lambda key: runs.get(key).active)
+    _device_trace_route(app, "/api/runs/{key}/devices", run_base)
 
     # ---- the caller's own runs: what a crew member may see ---------------------------
 
@@ -703,6 +737,7 @@ def create_app(
         return _frame_file(flight_dir(name) / "store", frame)
 
     _track_routes(app, "/api/flights/{key}/track", flight_dir, lambda _key: False)
+    _device_trace_route(app, "/api/flights/{key}/devices", flight_dir)
 
     @app.get("/api/flights/{name}/log", dependencies=[OBSERVER])
     def flight_log(name: str) -> dict[str, Any]:

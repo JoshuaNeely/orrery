@@ -768,10 +768,12 @@ def _parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_pace)
     p = sub.add_parser("inject", help=cmd_inject.__doc__)
     p.add_argument("vehicle")
-    p.add_argument("component", help="as the scenario names it: rw1, imu, battery, fsw, ...")
+    p.add_argument(
+        "component", help="as the scenario names it: rw1, imu, battery, fsw, device:<name>, ..."
+    )
     p.add_argument(
         "fault",
-        help="fail, friction, bias, noise, dropout, app_kill, processor_reset, memory_upset, ...",
+        help="fail, friction, bias, noise, dropout, silent, corrupt, app_kill, memory_upset, ...",
     )
     p.add_argument("value", nargs="*", help="the fault's size: one number, or three")
     p.add_argument("--app", help="the cFS app for app_kill")

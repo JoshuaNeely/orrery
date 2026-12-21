@@ -14,6 +14,8 @@ import type {
   FrameIndex,
   InstructorCommand,
   DelayOverride,
+  DeviceTraceFilter,
+  DeviceTracePage,
   LinkMode,
   AccessEvent,
   PathQuery,
@@ -274,6 +276,19 @@ export const api = {
   runFrameUrl: (id: string, name: string) => `/api/runs/${enc(id)}/frames/${name}`,
 
   flights: () => request<{ flights: FlightRecord[] }>('GET', '/api/flights'),
+
+  /** A page of a run's or flight record's pack device trace, the lines after `after`. */
+  deviceTrace: (kind: 'run' | 'flight', key: string, filter: DeviceTraceFilter, after = 0) =>
+    request<DeviceTracePage>(
+      'GET',
+      `/api/${kind === 'run' ? 'runs' : 'flights'}/${enc(key)}/devices${query({
+        vehicle: filter.vehicle,
+        device: filter.device,
+        kind: filter.kind,
+        faulted: filter.faulted ? 'true' : undefined,
+        after,
+      })}`,
+    ),
 
   /** The track routes of a run (`runs/<id>`) or a flight record (`flights/<name>`). */
   trackBase: (kind: 'run' | 'flight', key: string) => `/api/${kind === 'run' ? 'runs' : 'flights'}/${enc(key)}/track`,

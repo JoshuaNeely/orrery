@@ -82,6 +82,21 @@ flight image that runs on the link contract alone (a pack); orrery's own
 | `SimTimeS` | float64 | simulation time [s] |
 | `Frame` | uint64 | step number |
 
+**`DEVFAULTS`**, `<dQI4x` then 32 entries of `<I4xd`, 536 bytes: every placed
+device's fault for step N, sent before `STEP` to a flight image whose pack places
+devices ([pack devices](pack-devices.md)). Sent each step, so a fault holds across
+a flight computer reset.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `SimTimeS` | float64 | simulation time [s] |
+| `Frame` | uint64 | step number |
+| `Count` | uint32 | entries filled, in mapping order |
+| padding | 4 bytes | zero |
+| `Fault` | uint32 | per entry: 0 none, 1 silent, 2 stuck, 3 corrupt, 4 dropout, 5 latency |
+| padding | 4 bytes | zero |
+| `Value` | float64 | per entry: corrupt's probability per byte, dropout's per transaction, latency's steps (1 to 64); 0 otherwise |
+
 **Part frames.** Each declared part sends its own frame after `SENSOR`, on the
 topic its `registry/parts.toml` row names (`zmq_topic`): wheels and instruments,
 GNSS, star tracker, sun sensors, power, thermal, hinges, contact, the link
@@ -130,6 +145,21 @@ at step N's time and are clipped to the step.
 A group's count must equal the vehicle's actuators of that kind, or the group
 is refused and counted. An actuator a Basilisk algorithm of the scenario flies
 refuses commands from the flight image.
+
+**`DEVTRACE`**, `<QI4x` then records, sent before step N's `ACK` when its devices
+carried traffic: the step, the records the flight image could not hold, padding,
+then each transaction since the last `DEVTRACE`. A record is `<QBBHI`, 16 bytes,
+followed by its data:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `Step` | uint64 | the step open when the transaction happened |
+| `Device` | uint8 | the device, in mapping order |
+| `Kind` | uint8 | 1 serial from the driver, 2 serial to it, 3 I2C transfer, 4 I2C not acknowledged, 5 CAN from a driver, 6 CAN from the device; bit 7 set when a fault dropped or altered it |
+| `Length` | uint16 | data bytes that follow |
+| `Id` | uint32 | CAN: the identifier; I2C: the address, with the bytes written in bits 16-31 |
+
+An I2C record's data is the bytes written, then the bytes read.
 
 **`HELLO`**, `<II32s`, 40 bytes, sent once when the flight image connects: the
 contract version it speaks, a zero word, and its name, NUL-padded ASCII. The

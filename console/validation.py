@@ -253,8 +253,10 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
     for message in pdu_problems:
         where: list[PathPart] = [PDU_SECTION]
         report.diagnostics.append(Diagnostic("error", "orrery", message, where, locate(where)))
+    # Device names are the installed pack's; the world checks them when the run starts.
+    unresolved: dict[str, list[str] | None] = {}
     try:
-        pack_sections(doc)
+        unresolved = dict.fromkeys(pack_sections(doc))
     except PackSectionError as exc:
         at_pack: list[PathPart] = ["pack"]
         report.diagnostics.append(Diagnostic("error", "orrery", str(exc), at_pack, locate(at_pack)))
@@ -280,7 +282,7 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
             except error as exc:
                 at = [section]
                 report.diagnostics.append(Diagnostic("error", "orrery", str(exc), at, locate(at)))
-        found = catalogue(list(config.spacecraft), pdu_sections(doc), payloads)
+        found = catalogue(list(config.spacecraft), pdu_sections(doc), payloads, unresolved)
         for event_index, message in check_events(events, found):
             where: list[PathPart] = [EVENTS_SECTION, event_index]
             report.diagnostics.append(Diagnostic("error", "orrery", message, where, locate(where)))

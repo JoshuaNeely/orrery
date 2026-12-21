@@ -149,6 +149,13 @@ def _parser() -> argparse.ArgumentParser:
         help="append every applied run-control command to PATH as JSON lines",
     )
     ap.add_argument(
+        "--devices",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="write each mission pack device's bus traffic to PATH (sim/pack_devices.py)",
+    )
+    ap.add_argument(
         "--samples",
         type=Path,
         default=None,
@@ -274,6 +281,8 @@ def _attach_control(
     control = RunControl(args.control or None, args.events)
     world.driver.attach_control(control)
     instructor.attach(control)
+    if args.devices is not None and world.devices:
+        world.record_device_trace(args.devices)
     if args.samples is not None:
         driver = world.driver
         recorder = SampleRecorder(
