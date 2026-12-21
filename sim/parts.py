@@ -271,13 +271,15 @@ def wire_sizes(parts: list[Part] | None = None) -> dict[str, int]:
     return {name: size for p in rows for name, size in p.wire_sizes.items()}
 
 
+@functools.cache
 def max_wheels() -> int:
-    """Wheel slots in ``BSK_LINK/OnboardState``."""
+    """Wheel slots in ``BSK_LINK/OnboardState``; read once, since the world packs it each tick."""
     return wire_sizes()["BSK_LINK_MAX_WHEELS"]
 
 
+@functools.cache
 def max_torquers() -> int:
-    """Magnetorquer slots in ``BSK_LINK/DipoleCommand`` and ``BSK_LINK/TorquerState``."""
+    """Magnetorquer slots in ``BSK_LINK/DipoleCommand`` and ``BSK_LINK/TorquerState``; read once."""
     return wire_sizes()["BSK_LINK_MAX_TORQUERS"]
 
 
