@@ -11859,14 +11859,9 @@
     },
     "SunConfig": {
       "additionalProperties": false,
-      "description": "Fixed inertial sun position for sensors and SRP when SPICE is off.",
+      "description": "A fixed inertial Sun position [m], for a scenario without SPICE ephemerides.",
       "properties": {
         "position": {
-          "default": [
-            149600000000.0,
-            0.0,
-            0.0
-          ],
           "items": {
             "type": "number"
           },
@@ -11874,9 +11869,12 @@
           "type": "array"
         }
       },
+      "required": [
+        "position"
+      ],
       "title": "SunConfig",
       "type": "object",
-      "x-summary": "Fixed inertial sun position for sensors and SRP when SPICE is off."
+      "x-summary": "A fixed inertial Sun position [m], for a scenario without SPICE ephemerides."
     },
     "SunSafePointGuidance": {
       "additionalProperties": false,
@@ -13857,7 +13855,7 @@
     },
     "WorldSection": {
       "additionalProperties": false,
-      "description": "``[world]``: gravitational environment shared by all vehicles.\n\nAttributes:\n    central_body: Central body; created from presets if not in ``gravities``.\n    epoch: SPICE time string, e.g. ``\"2026-01-01 00:00:00.0 TDB\"``;\n        required with SPICE and also sets the WMM epoch.\n    sun: Fixed sun position; ignored when SPICE provides the sun.\n    ephemeris_errors: Errors on the ephemerides the flight software reads.",
+      "description": "``[world]``: gravitational environment shared by all vehicles.\n\nAttributes:\n    central_body: Central body; created from presets if not in ``gravities``.\n    epoch: SPICE time string, e.g. ``\"2026-01-01 00:00:00.0 TDB\"``;\n        required with SPICE and also sets the WMM epoch.\n    sun: A fixed Sun, set on purpose; ignored when SPICE provides the sun. Without\n        either, a scenario that needs the Sun does not build.\n    ephemeris_errors: Errors on the ephemerides the flight software reads.",
       "properties": {
         "central_body": {
           "default": "earth",
@@ -13889,8 +13887,16 @@
           "$ref": "#/$defs/SpiceConfig"
         },
         "sun": {
-          "$ref": "#/$defs/SunConfig",
-          "x-doc": "Fixed sun position; ignored when SPICE provides the sun."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SunConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "x-doc": "A fixed Sun, set on purpose; ignored when SPICE provides the sun. Without either, a scenario that needs the Sun does not build."
         },
         "ephemeris_errors": {
           "items": {

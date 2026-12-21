@@ -92,7 +92,11 @@ def variant(
     if not moon:
         text = text.replace('[[world.gravities]]\nname = "moon"\n', "")
     if not sun:
-        text = text.replace('[[world.gravities]]\nname = "sun"\n', "")
+        # Without Sun gravity the kernels do not place the Sun: light it from a fixed vector.
+        text = text.replace(
+            '[[world.gravities]]\nname = "sun"\n',
+            "[world.sun]\nposition = [1.496e11, 0.0, 0.0]\n",
+        )
     if not spice:
         text = text.replace("[world.spice]\nenabled = true\n", "")
     if epoch:
