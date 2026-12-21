@@ -12,7 +12,12 @@ import httpx
 
 
 class AgentError(RuntimeError):
-    """A service refused a request, or did not answer."""
+    """A service refused a request, or did not answer; ``status`` is its HTTP status if any."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        """Keep the service's status beside the message."""
+        super().__init__(message)
+        self.status = status
 
 
 async def _call(
@@ -33,7 +38,7 @@ async def _call(
             detail = response.json().get("error", response.text)
         except ValueError:
             detail = response.text
-        raise AgentError(f"{method} {url}: {response.status_code} {detail}")
+        raise AgentError(f"{method} {url}: {response.status_code} {detail}", response.status_code)
     if response.headers.get("content-type", "").startswith("application/json"):
         return response.json()
     return response.content
@@ -278,6 +283,26 @@ class World:
         """Return whole records of the track file ``name`` from byte ``offset``."""
         raw = await _call(
             self.client, "GET", f"{self.base}/track/{name}", params={"offset": offset}, timeout=60
+        )
+        return raw if isinstance(raw, bytes) else b""
+
+    async def predict(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Snapshot the flying world and start a prediction from it (``sim/predict.py``)."""
+        return await _call(self.client, "POST", f"{self.base}/predictions", json=body, timeout=45)
+
+    async def predictions(self) -> list[dict[str, Any]]:
+        """Return every prediction of the bound run, oldest first."""
+        reply = await _call(self.client, "GET", f"{self.base}/predictions", timeout=30)
+        return list(reply.get("predictions", [])) if isinstance(reply, dict) else []
+
+    async def prediction_track(self, ident: str, name: str, offset: int) -> bytes:
+        """Return whole records of one prediction's track file ``name`` from byte ``offset``."""
+        raw = await _call(
+            self.client,
+            "GET",
+            f"{self.base}/predictions/{ident}/track/{name}",
+            params={"offset": offset},
+            timeout=60,
         )
         return raw if isinstance(raw, bytes) else b""
 

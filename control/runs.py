@@ -27,6 +27,7 @@ from control.crew import CrewError
 from control.crew import check as check_crew
 from control.events import Channel
 from control.frames import dump_frames
+from control.predictions import next_id, read_entries
 from control.slots import (
     Block,
     NoSlots,
@@ -293,6 +294,14 @@ class Backend(Protocol):
 
     async def timeline(self, ctx: RunContext) -> bytes:
         """Return the flying world's applied commands, one JSON line each."""
+        ...
+
+    async def predict(self, ctx: RunContext, body: dict[str, Any]) -> dict[str, Any]:
+        """Snapshot the flying world and start a prediction (``sim/predict.py``) from it."""
+        ...
+
+    async def predictions(self, ctx: RunContext) -> list[dict[str, Any]]:
+        """Return the world's predictions of the run, keeping each under the run directory."""
         ...
 
     async def describe(self) -> dict[str, Any]:
@@ -629,6 +638,26 @@ class RunManager:
         )
         self._publish(record, self._channels[run_id])
         return reply
+
+    async def predict(self, run_id: str, horizon_s: float, sample_s: float) -> dict[str, Any]:
+        """Start a prediction of a flying run from its state at the next tick boundary."""
+        record = self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        if record.status != "flying" or ctx is None or ctx.stopping.is_set():
+            raise RunNotFlying(f"run {run_id} is {record.status}, not flying")
+        known = await self.backend.predictions(ctx)
+        body = {"id": next_id(known), "horizon_s": horizon_s, "sample_s": sample_s}
+        return await self.backend.predict(ctx, body)
+
+    async def predictions(self, run_id: str) -> list[dict[str, Any]]:
+        """Every prediction of a run: the world's while it flies, the kept ones after."""
+        self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        if ctx is not None and not ctx.stopping.is_set():
+            entries = await self.backend.predictions(ctx)
+            if entries:
+                return entries
+        return read_entries(self.run_dir(run_id))
 
     async def timeline(self, run_id: str) -> dict[str, Any]:
         """Return a run's applied commands with their ticks, and its scenario's scheduled events."""

@@ -36,6 +36,7 @@ from control.agents import (
 from control.config import Settings
 from control.packs import Installed, PackServices, PackStore, PackStoreError
 from control.plan import PlanError, RunPlan, VehiclePlan, plan_scenario
+from control.predictions import PREDICTIONS_DIR, track_dir, write_entry
 from control.runs import BuildState, Outcome, RunBusy, RunContext, RunError, SlotMissing
 from control.track import TRACK_DIR
 from sim.flight_report import (
@@ -282,6 +283,53 @@ class ServicesBackend:
             return await self._world(ctx).events()
         except AgentError:
             return b""
+
+    async def predict(self, ctx: RunContext, body: dict[str, Any]) -> dict[str, Any]:
+        """Snapshot the flying world and start a prediction from it."""
+        flight = self._flights.get(ctx.record.id)
+        if flight is None or not flight.world_started:
+            raise RunError(f"run {ctx.record.id} is not flying")
+        try:
+            entry = await self._world(ctx).predict(body)
+        except AgentError as exc:
+            raise _refusal(exc, "the world refused the prediction") from exc
+        write_entry(ctx.run_dir, entry)
+        return entry
+
+    async def predictions(self, ctx: RunContext) -> list[dict[str, Any]]:
+        """Return the world's predictions of the run, keeping each and its finished track."""
+        try:
+            entries = await self._world(ctx).predictions()
+        except AgentError:
+            return []
+        for entry in entries:
+            if entry.get("state") == "done":
+                await self._mirror_prediction(ctx, str(entry["id"]))
+            write_entry(ctx.run_dir, entry)
+        return entries
+
+    async def _mirror_prediction(self, ctx: RunContext, ident: str) -> None:
+        """Copy a finished prediction's track, once."""
+        target = track_dir(ctx.run_dir, ident)
+        if (target / HEADER_FILE).is_file():
+            return
+        partial = target.with_name(f".{target.name}")
+        shutil.rmtree(partial, ignore_errors=True)
+        partial.mkdir(parents=True)
+        for name in (HEADER_FILE, ROWS_FILE, ACCESS_FILE):
+            path = partial / name
+            path.touch()
+            while True:
+                try:
+                    data = await self._world(ctx).prediction_track(ident, name, path.stat().st_size)
+                except AgentError:
+                    shutil.rmtree(partial, ignore_errors=True)
+                    return
+                if not data:
+                    break
+                with path.open("ab") as handle:
+                    handle.write(data)
+        partial.rename(target)
 
     async def _act_on_events(self, ctx: RunContext, plan: RunPlan, flight: _Flight) -> None:
         """Carry out the timeline entries control owns: a reset restarts the core.
@@ -700,6 +748,11 @@ class ServicesBackend:
         await self._mirror_track(ctx)
         if (ctx.run_dir / TRACK_DIR).is_dir():
             shutil.copytree(ctx.run_dir / TRACK_DIR, out / TRACK_DIR, dirs_exist_ok=True)
+        await self.predictions(ctx)
+        if (ctx.run_dir / PREDICTIONS_DIR).is_dir():
+            shutil.copytree(
+                ctx.run_dir / PREDICTIONS_DIR, out / PREDICTIONS_DIR, dirs_exist_ok=True
+            )
         log = await self._world(ctx).full_log()
         (out / "world.log").write_text(log, encoding="utf-8")
         with contextlib.suppress(AgentError):
@@ -806,3 +859,11 @@ class ServicesBackend:
             if started:
                 with contextlib.suppress(AgentError):
                     await agent.remove()
+
+
+def _refusal(exc: AgentError, what: str) -> RunError:
+    """A service's refusal as a run error with the same HTTP status."""
+    error = RunBusy(f"{what}: {exc}") if exc.status == 409 else RunError(f"{what}: {exc}")
+    if exc.status in (400, 404):
+        error.status = exc.status
+    return error

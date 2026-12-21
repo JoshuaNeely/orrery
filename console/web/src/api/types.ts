@@ -170,6 +170,51 @@ export interface ScheduledEvent {
   action: Record<string, unknown> & { kind: string }
 }
 
+/** A station pass a prediction finds; null at an edge of its window. */
+export interface PredictedPass {
+  station: string
+  spacecraft: string
+  aos: number | null
+  los: number | null
+}
+
+/** A shadow interval a prediction finds; null at an edge of its window. */
+export interface PredictedEclipse {
+  spacecraft: string
+  kind: 'penumbra' | 'umbra'
+  entry: number | null
+  exit: number | null
+}
+
+/** The closest two spacecraft come in a prediction's window. */
+export interface PredictedApproach {
+  a: string
+  b: string
+  t: number
+  range_m: number
+}
+
+/** What a finished coast prediction found (`sim/predict.py`). */
+export interface PredictionSummary {
+  from: { tick: number; t: number }
+  until: number
+  horizon_s: number
+  coast: boolean
+  wall_s: number
+  passes: PredictedPass[]
+  eclipses: PredictedEclipse[]
+  closest: PredictedApproach[]
+}
+
+/** A forward prediction of a run: the world's copy of it, flown ahead from one tick. */
+export interface Prediction {
+  id: string
+  state: 'running' | 'done' | 'failed'
+  from: { tick: number; t: number }
+  summary: PredictionSummary | null
+  error: string | null
+}
+
 export interface RunTimeline {
   events: TimelineEvent[]
   scheduled: ScheduledEvent[]

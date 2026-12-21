@@ -163,6 +163,13 @@ def _parser() -> argparse.ArgumentParser:
         help="write each spacecraft's truth and FCS mode at every tick to PATH (sim/samples.py)",
     )
     ap.add_argument(
+        "--predictions",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="serve the snapshot command, writing DIR/<id>/state.json (sim/predict.py)",
+    )
+    ap.add_argument(
         "--clock-offset",
         type=float,
         default=0.0,
@@ -281,6 +288,10 @@ def _attach_control(
     control = RunControl(args.control or None, args.events)
     world.driver.attach_control(control)
     instructor.attach(control)
+    if args.predictions is not None:
+        from sim.predict import register
+
+        register(control, world, args.predictions)
     if args.devices is not None and world.devices:
         world.record_device_trace(args.devices)
     if args.samples is not None:
