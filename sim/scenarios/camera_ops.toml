@@ -21,9 +21,21 @@ fsw = 1.0
 
 [world]
 central_body = "earth"
+# The kernels place the Sun and Moon at the epoch, when the Sun is 0.48 deg off inertial +X.
+epoch = "2026-03-20 12:00:00.0 TDB"
 
-[world.sun]
-position = [1.496e11, 0.0, 0.0]
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+[[world.gravities]]
+name = "moon"
+
+[[world.gravities]]
+name = "sun"
 
 [environment]
 

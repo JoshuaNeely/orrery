@@ -208,11 +208,10 @@ def rel(rows: list[tuple[float, dict]]) -> list[list[float]]:
 # --- scenario declarations ------------------------------------------------
 
 
-def test_the_world_names_three_bodies_and_a_written_sun_vector() -> None:
-    """The scenario declares Earth, Moon and Sun gravity and a `[world.sun]` matching the kernels.
+def test_the_world_names_three_bodies_at_its_epoch() -> None:
+    """The scenario declares Earth, Moon and Sun gravity at an epoch that lights its arrays.
 
-    Only bodies in ``[[world.gravities]]`` get an ephemeris sun message. The fallback vector is the
-    kernel answer at the declared epoch, 1.35 deg off inertial -X, where the array normals point.
+    Only bodies in ``[[world.gravities]]`` get an ephemeris sun message.
     """
     doc = tomllib.loads(SIM.read_text(encoding="utf-8"))
     world = doc["world"]
@@ -223,13 +222,6 @@ def test_the_world_names_three_bodies_and_a_written_sun_vector() -> None:
     )
     names = {g["name"]: bool(g.get("central")) for g in world["gravities"]}
     assert names == {"earth": True, "moon": False, "sun": False}, names
-    fallback = np.asarray(world["sun"]["position"], dtype=float)
-    assert np.linalg.norm(fallback) == pytest.approx(1.496e11, rel=0.02), fallback
-    off = math.degrees(math.acos(np.clip(-fallback[0] / np.linalg.norm(fallback), -1.0, 1.0)))
-    assert off == pytest.approx(1.35, abs=0.2), (
-        f"the fallback sun sits {off:.2f} deg off inertial -X: it has to be the kernels' answer "
-        "at the declared epoch, not a round number someone preferred"
-    )
     normals = {tuple(v["power"]["array"]["nHat_B"]) for v in doc["spacecraft"]}
     assert normals == {(-1.0, 0.0, 0.0)}, (
         f"array normals {normals}: body -X is the normal this epoch's sun crosses, and it is "
@@ -256,11 +248,9 @@ def test_the_sun_the_world_runs_on_is_the_kernels_one(tmp_path: Path) -> None:
         f"the sun moved only {swept:.1f} deg between epochs six months apart: a fixed vector "
         "would move none, and the simulation would be running on the fallback"
     )
-    # The declared fallback agrees with the ephemeris at the declared epoch.
-    declared = np.asarray(tomllib.loads(SIM.read_text())["world"]["sun"]["position"], dtype=float)
-    cos_agree = float(declared @ dirs["2026-09-22"] / np.linalg.norm(declared))
-    agree = math.degrees(math.acos(np.clip(cos_agree, -1.0, 1.0)))
-    assert agree < 2.0, f"the declared fallback is {agree:.1f} deg from the live sun at that epoch"
+    # At the scenario's epoch the Sun lies 1.35 deg off inertial -X, along the array normals.
+    off = math.degrees(math.acos(np.clip(-float(dirs["2026-09-22"][0]), -1.0, 1.0)))
+    assert off == pytest.approx(1.35, abs=0.2), f"the sun sits {off:.2f} deg off inertial -X"
 
 
 def test_a_body_without_ephemerides_is_refused(tmp_path: Path) -> None:

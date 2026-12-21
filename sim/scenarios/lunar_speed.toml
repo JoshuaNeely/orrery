@@ -36,10 +36,7 @@ name = "moon"
 
 # Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
 name = "sun"
-[world.sun]
 
-# Used only when the Sun is not in [[world.gravities]]; set to the kernels' value at the epoch.
-position = [-1.501336e11, 3.251692e9, 1.410326e9]
 [environment]
 
 [environment.magnetic_field]

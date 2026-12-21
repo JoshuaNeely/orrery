@@ -3,8 +3,8 @@
 #
 #   uv run python -m sim.forge_scenario --scenario sim/scenarios/chief_contact.toml --duration 60
 #
-# The site at 20.5 deg east gives acquisition of signal (min elevation 5 deg)
-# at t ~= 12 s, inside the checked window.
+# The site 20.5 deg east of chief's start gives acquisition of signal (min
+# elevation 5 deg) at t ~= 12 s, inside the checked window.
 
 [simulation]
 name = "chief operations sim"
@@ -18,15 +18,28 @@ fsw = 1.0
 
 [world]
 central_body = "earth"
+# The kernels place the Sun and Moon at the epoch, when the Sun is 0.48 deg off inertial +X.
+epoch = "2026-03-20 12:00:00.0 TDB"
 
-[world.sun]
-position = [1.496e11, 0.0, 0.0]
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+[[world.gravities]]
+name = "moon"
+
+[[world.gravities]]
+name = "sun"
 
 # --- ground station -----------------------------------------------------------
 [[ground_station]]
 name = "bench_site"
 lat = 0.0
-long = 20.5
+# At the epoch the kernels put the prime meridian 2.68 deg west of inertial +X.
+long = 23.18
 elevation = 0.0
 min_elevation = 5.0
 

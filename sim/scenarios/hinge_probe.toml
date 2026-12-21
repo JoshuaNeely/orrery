@@ -36,9 +36,6 @@ name = "moon"
 [[world.gravities]]
 name = "sun"
 
-[world.sun]
-position = [-1.501336e11, 3.251692e9, 1.410326e9]
-
 [environment]
 
 [environment.magnetic_field]

@@ -1,6 +1,6 @@
 # Contact window test: one complete pass followed by loss of signal.
 #
-# chief's 7000 km equatorial orbit with a site 2.5 deg east and a 75 deg minimum
+# chief's 7000 km equatorial orbit with a site 2.5 deg east of its start and a 75 deg minimum
 # elevation: contact opens at t ~= 19.8 s and closes at t ~= 67 s. The later
 # runs exercise `python -m control contact` force-link and release out of contact.
 # The narrow window is chosen for test speed. The controller stays off until the
@@ -17,15 +17,28 @@ fsw = 1.0
 
 [world]
 central_body = "earth"
+# The kernels place the Sun and Moon at the epoch, when the Sun is 0.48 deg off inertial +X.
+epoch = "2026-03-20 12:00:00.0 TDB"
 
-[world.sun]
-position = [1.496e11, 0.0, 0.0]
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+[[world.gravities]]
+name = "moon"
+
+[[world.gravities]]
+name = "sun"
 
 # --- ground station -----------------------------------------------------------
 [[ground_station]]
 name = "bench_gate"
 lat = 0.0
-long = 2.5
+# At the epoch the kernels put the prime meridian 2.68 deg west of inertial +X.
+long = 5.18
 elevation = 0.0
 min_elevation = 75.0
 
