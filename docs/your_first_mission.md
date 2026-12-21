@@ -263,7 +263,7 @@ uv run python -m control grade
 
 While a run flies, `python -m control inject`, `pause`, `pace` and `contact`
 act as the instructor; the console's run page has the same controls. The
-[README](../README.md#training) lists the lessons and commands, and
+[README](../README.md#conducting-a-run) lists the lessons and commands, and
 [adding a scenario](adding_a_scenario.md#lessons-events-and-objectives) shows how
 to write one.
 

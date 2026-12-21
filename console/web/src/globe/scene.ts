@@ -13,7 +13,7 @@ import type { GeometryCollection, Topology } from 'topojson-specification'
 import countries from 'world-atlas/countries-50m.json'
 import { apply, applyT, cross, densify, dot, fromRic, splitAtSeams, norm, normalize, ricBasis, scale, sub, toRic, type Mat3, type Vec3 } from './math'
 import { BODY_ARROWS, cameraArrow, MOON_ARROW, RIC_ARROWS, SUN_ARROW, type ArrowSpec } from './arrows'
-import { covers, drawable, pointNear, pointsBetween, type PathFeed, type PathSet } from './paths'
+import { covers, drawable, pointNear, pointsBetween, vertex, type Path, type PathFeed, type PathSet } from './paths'
 import { relativeAtRow, relativeNow } from './relative'
 import { epochDate } from './time'
 import type { PathQuery } from '@/api/types'
@@ -63,6 +63,19 @@ function frameMatrix(x: Vec3, y: Vec3, z: Vec3, origin: Vec3): Cesium.Matrix4 {
   return Cesium.Matrix4.fromRotationTranslation(rotation, asCartesian(origin))
 }
 
+/** The frames a prediction is drawn in. */
+export type PredictionFrame = 'fixed' | 'inertial'
+
+/** A path's vertices on the globe: Earth-fixed as they are, inertial turned by `pfix`. */
+function positionsOf(path: Path, pfix: Mat3 | null): Cesium.Cartesian3[] {
+  const out: Cesium.Cartesian3[] = []
+  for (let i = 0; i < path.t.length; i++) {
+    const p = vertex(path, i)
+    out.push(asCartesian(pfix ? apply(pfix, p) : p))
+  }
+  return out
+}
+
 export class GlobeScene {
   readonly widget: Cesium.CesiumWidget
   private readonly scene: Cesium.Scene
@@ -80,6 +93,8 @@ export class GlobeScene {
   private stationPoints: Cesium.PointPrimitive[] = []
   private stationLabels: Cesium.Label[] = []
   private accessLines = new Map<string, Cesium.Polyline>()
+  /** A forward prediction's paths in the frame they were fetched in, drawn dashed. */
+  private predicted: { frame: PredictionFrame; craft: Path[]; lines: Cesium.Polyline[] } | null = null
   /** The arrows at the selected spacecraft, by `ArrowSpec` key. */
   private arrows = new Map<string, { spec: ArrowSpec; line: Cesium.Polyline; label: Cesium.Label }>()
   private coast: Cesium.PolylineCollection | null = null
@@ -162,6 +177,7 @@ export class GlobeScene {
     this.labels.removeAll()
     this.lines.removeAll()
     this.accessLines.clear()
+    this.predicted = null
     const parsed = epochDate(track.header.epoch)
     this.epoch = parsed ? Cesium.JulianDate.fromDate(parsed) : Cesium.JulianDate.fromIso8601('2000-01-01T12:00:00Z')
     const font = '500 12px Inter, system-ui, sans-serif'
@@ -294,6 +310,25 @@ export class GlobeScene {
     this.rate = Math.abs(rate)
   }
 
+  /** Draw `craft`, a prediction's paths in `frame`, as dashed lines; null draws none. */
+  setPrediction(craft: Path[] | null, frame: PredictionFrame): void {
+    for (const line of this.predicted?.lines ?? []) this.lines.remove(line)
+    this.predicted = null
+    if (!craft || !this.track) return
+    const lines = craft.map((path, k) =>
+      this.lines.add({
+        width: 2,
+        positions: frame === 'fixed' ? positionsOf(path, null) : [],
+        material: Cesium.Material.fromType('PolylineDash', {
+          color: color(SPACECRAFT_COLORS[k % SPACECRAFT_COLORS.length], 0.95),
+          gapColor: Cesium.Color.TRANSPARENT,
+          dashLength: 8,
+        }),
+      }),
+    )
+    this.predicted = { frame, craft, lines }
+  }
+
   /** Draw trails from the path sets `feed` fetches for this scene. */
   setPaths(feed: PathFeed): void {
     this.feed = feed
@@ -354,6 +389,7 @@ export class GlobeScene {
 
     this.drawStations(t, fixed)
     this.drawArrows(t, pfix, states, fixed)
+    this.drawPrediction(pfix)
     this.scene.requestRender()
   }
 
@@ -456,6 +492,17 @@ export class GlobeScene {
     const end = leadEnd > t && known ? pointNear(set, track, k, leadEnd, exact) : null
     this.leads[k].show = leadEnd > t
     if (leadEnd > t) this.leads[k].positions = [now, ...future.map((q) => q.p), ...(end ? [end] : [])].map(toWorld)
+  }
+
+  /** Show the prediction in the frame it was fetched in; inertial paths turn with the Earth. */
+  private drawPrediction(pfix: Mat3): void {
+    const shown = this.predicted
+    if (!shown) return
+    const visible = shown.frame === this.options.frame
+    shown.lines.forEach((line, k) => {
+      line.show = visible
+      if (visible && shown.frame === 'inertial') line.positions = positionsOf(shown.craft[k], pfix)
+    })
   }
 
   private drawStations(t: number, fixed: Vec3[]): void {

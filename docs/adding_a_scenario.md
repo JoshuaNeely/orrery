@@ -22,7 +22,7 @@ Copy the nearest file in `sim/scenarios/` and edit it:
 | `lunar_speed.toml` | `lunar_pair` without imagery, for measuring simulation speed |
 | `thermal_probe.toml` | one spacecraft, one panel and one thermometer passing into shadow; the smallest SPICE scenario |
 | `downlink_probe.toml` | one spacecraft, one ground site and one queue (2e6 bits over a 47 s pass); the only scenario with `[[downlinks]]` |
-| `lesson_*.toml`, `momentum_unload*.toml`, `power_link_drill.toml` | lessons with `[[events]]` and `[[objectives]]` ([README](../README.md#lessons)) |
+| `lesson_*.toml`, `momentum_unload*.toml`, `power_link_drill.toml` | lessons with `[[events]]` and `[[objectives]]` ([README](../README.md#scripted-events-and-objectives)) |
 | `module_telemetry.toml` | a Basilisk module added by class, with its outputs as telemetry |
 | `articulated_bodies.toml` | a hinge motor deploying an array, a two-axis gimbal and a sprung boom, with their states as telemetry, ground commands to new targets, and an inspection camera drawing each part |
 | `docking.toml` | a chaser flown to a station's port by bskforge's dock approach, a `[[constraints]]` joint that captures it, the joint's status and switch on the ground, and a camera on each vehicle's port face |

@@ -38,6 +38,8 @@ from control.events import Channel, Event
 from control.frames import dump_frames, resolve_frame, store_frames
 from control.packs import PackStoreError
 from control.plan import PlanError, RunPlan, plan_scenario, summarize
+from control.predictions import TRACK_KEY
+from control.predictions import directory as prediction_dir
 from control.runs import RunError, RunManager, RunOptions, read_flight_summary, strip_ansi
 from control.slots import UnknownReservation
 from control.track import (
@@ -57,6 +59,7 @@ from sim.faults import catalogue_json
 from sim.grading import grade_flight
 from sim.pack_devices import TRACE_FILE as DEVICE_TRACE_FILE
 from sim.playback import recorded, summary
+from sim.predict import MAX_HORIZON_S
 
 _FLIGHT = re.compile(r"^[A-Za-z0-9_-]+-\d{8}T\d{6}Z$")
 STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -133,6 +136,13 @@ class DelayBody(BaseModel):
     vehicle: str = "all"
     fixed_s: float | None = Field(default=None, ge=0, le=3600)
     scale: float | None = Field(default=None, ge=0, le=3600)
+
+
+class PredictBody(BaseModel):
+    """Look ahead ``horizon_s`` seconds from the run's next tick, one track row per ``sample_s``."""
+
+    horizon_s: float = Field(gt=0, le=MAX_HORIZON_S)
+    sample_s: float = Field(1.0, gt=0, le=600)
 
 
 class PaceBody(BaseModel):
@@ -586,6 +596,23 @@ def create_app(
         return runs.run_dir(run_id)
 
     _track_routes(app, "/api/runs/{key}/track", run_base, lambda key: runs.get(key).active)
+
+    @app.post("/api/runs/{run_id}/predictions", dependencies=[INSTRUCTOR])
+    async def predict_run(run_id: str, body: PredictBody) -> dict[str, Any]:
+        return await runs.predict(run_id, body.horizon_s, body.sample_s)
+
+    @app.get("/api/runs/{run_id}/predictions", dependencies=[OBSERVER])
+    async def run_predictions(run_id: str) -> dict[str, Any]:
+        return {"predictions": await runs.predictions(run_id)}
+
+    def prediction_base(key: str) -> Path:
+        found = TRACK_KEY.match(key)
+        if found is None:
+            raise HTTPException(404, f"no prediction {key!r}")
+        runs.get(found["run"])
+        return prediction_dir(runs.run_dir(found["run"]), found["id"])
+
+    _track_routes(app, "/api/predictions/{key}/track", prediction_base, lambda _key: False)
     _device_trace_route(app, "/api/runs/{key}/devices", run_base)
 
     # ---- the caller's own runs: what a crew member may see ---------------------------

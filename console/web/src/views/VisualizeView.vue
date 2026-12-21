@@ -31,12 +31,14 @@ import { useWindowed } from '@/components/ui/windowed'
 import { arrowsFor } from '@/globe/arrows'
 import { asPlane, PLANES, type Plane } from '@/globe/chart'
 import { apply, geodetic, norm } from '@/globe/math'
-import { covers, PathFeed, type PathSet } from '@/globe/paths'
+import { covers, decodePaths, PathFeed, type PathSet } from '@/globe/paths'
+import { outlook, when } from '@/globe/prediction'
 import { formatDistance, relativeTo } from '@/globe/relative'
 import type { RicHover, RicScene, RicSceneOptions } from '@/globe/ricScene'
 import { GlobeScene, SPACECRAFT_COLORS, type EarthStyle, type SceneOptions, type ViewFrame } from '@/globe/scene'
 import { epochLabel, formatElapsed } from '@/globe/time'
 import { useTrack, type TrackSource } from '@/globe/useTrack'
+import type { Prediction } from '@/api/types'
 import { isActive, useRunsStore } from '@/stores/runs'
 
 const props = defineProps<{ id?: string; name?: string }>()
@@ -298,6 +300,110 @@ function recenter(): void {
     dirty = true
   }
 }
+
+// ---- forward prediction ---------------------------------------------------------------
+
+const HORIZONS = [
+  { value: 5400, label: '90 min' },
+  { value: 3 * 3600, label: '3 h' },
+  { value: 6 * 3600, label: '6 h' },
+  { value: 24 * 3600, label: '24 h' },
+]
+/** Milliseconds between looks at a prediction being flown. */
+const PREDICTION_POLL_MS = 2000
+const predictions = ref<Prediction[]>([])
+const shownPrediction = ref<string | null>(null)
+const horizon = ref(HORIZONS[0].value)
+const predicting = ref(false)
+const predictError = ref<string | null>(null)
+let predictionPoll = 0
+const predictionChoices = computed(() => [
+  { value: '', label: 'None' },
+  ...predictions.value.map((p) => ({
+    value: p.id,
+    label: `${p.id} from ${formatElapsed(p.from.t)}${p.state === 'done' ? '' : ` (${p.state})`}`,
+  })),
+])
+const predictionChoice = computed({
+  get: () => shownPrediction.value ?? '',
+  set: (id: string) => (shownPrediction.value = id || null),
+})
+const prediction = computed(() => predictions.value.find((p) => p.id === shownPrediction.value) ?? null)
+const predictionLines = computed(() => (prediction.value?.summary ? outlook(prediction.value.summary) : []))
+/** Instructors predict a run in flight; anyone who sees the run sees its predictions. */
+const canPredict = computed(() => activeRun.value?.status === 'flying' && session.can('instructor'))
+
+async function refreshPredictions(): Promise<void> {
+  if (!props.id) return
+  try {
+    predictions.value = (await api.predictions(props.id)).predictions
+  } catch {
+    /* the next look retries */
+  }
+  const running = predictions.value.some((p) => p.state === 'running')
+  if (!running) {
+    window.clearInterval(predictionPoll)
+    predictionPoll = 0
+  } else if (!predictionPoll) predictionPoll = window.setInterval(() => void refreshPredictions(), PREDICTION_POLL_MS)
+}
+watch(
+  () => props.id,
+  () => {
+    predictions.value = []
+    shownPrediction.value = null
+    void refreshPredictions()
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => window.clearInterval(predictionPoll))
+
+async function predictNow(): Promise<void> {
+  if (!props.id) return
+  predicting.value = true
+  predictError.value = null
+  try {
+    const made = await api.predict(props.id, horizon.value)
+    predictions.value = [...predictions.value.filter((p) => p.id !== made.id), made]
+    shownPrediction.value = made.id
+    await refreshPredictions()
+  } catch (err) {
+    predictError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    predicting.value = false
+  }
+}
+
+/** Draw the shown prediction once it is done, fetched again when the frame changes. */
+let predictionAsk = 0
+watch(
+  [() => (prediction.value ? `${prediction.value.id}:${prediction.value.state}` : ''), () => options.frame, track, scene],
+  async () => {
+    const mine = ++predictionAsk
+    const p = prediction.value
+    const frame = options.frame
+    const globe = scene.value
+    if (!globe) return
+    if (!props.id || !p?.summary || p.state !== 'done' || frame === 'ric') {
+      globe.setPrediction(null, 'fixed')
+      dirty = true
+      return
+    }
+    try {
+      const values = await api.trackPath(api.predictionTrackBase(props.id, p.id), {
+        frame,
+        ref: 0,
+        since: p.summary.from.t,
+        until: p.summary.until,
+        tol: 200,
+      })
+      if (mine !== predictionAsk || scene.value !== globe || !track.value) return
+      globe.setPrediction(decodePaths(values, track.value.header.spacecraft.length), frame)
+      dirty = true
+    } catch (err) {
+      if (mine === predictionAsk) predictError.value = err instanceof Error ? err.message : String(err)
+    }
+  },
+)
 
 // ---- time -----------------------------------------------------------------------------
 
@@ -835,6 +941,38 @@ const planeTitle = computed(() => PLANES.find((p) => p.value === planeView.value
       </template>
 
       <template v-else>
+      <section v-if="props.id && (canPredict || predictions.length)">
+        <div class="panel-title">Prediction</div>
+        <div v-if="canPredict" class="predict-row">
+          <SelectBox v-model="horizon" :options="HORIZONS" aria-label="How far ahead to predict" />
+          <button class="btn btn-sm" :disabled="predicting" @click="predictNow">
+            <LoaderCircle v-if="predicting" class="spin" />
+            Predict
+          </button>
+        </div>
+        <label v-if="predictions.length" class="toggle">
+          <span>Show</span>
+          <SelectBox v-model="predictionChoice" :options="predictionChoices" aria-label="Prediction shown" />
+        </label>
+        <p v-if="predictError" class="hint error-text">{{ predictError }}</p>
+        <p v-else-if="prediction?.state === 'failed'" class="hint error-text">{{ prediction.error || 'The prediction failed.' }}</p>
+        <p v-else-if="prediction?.state === 'running'" class="hint faint">Flying the copy ahead…</p>
+        <template v-else-if="prediction?.summary">
+          <p class="hint faint">
+            Coasting from {{ formatElapsed(prediction.summary.from.t) }} to {{ formatElapsed(prediction.summary.until) }}:
+            no commands, wheels hold their speed. Dashed in the Earth-fixed and inertial frames.
+          </p>
+          <ul class="outlook">
+            <li v-if="!predictionLines.length" class="faint">No passes, eclipses or approaches in the window.</li>
+            <li v-for="(line, i) in predictionLines" :key="i">
+              <span class="mono">{{ when(line.at, 'under way') }}</span>
+              {{ line.what }} · <span class="faint">{{ line.who }}</span>
+              <span v-if="line.until !== line.at" class="faint mono"> until {{ when(line.until, 'past the window') }}</span>
+            </li>
+          </ul>
+        </template>
+      </section>
+
       <section>
         <div class="panel-title">Frame</div>
         <div class="segmented" role="radiogroup" aria-label="Frame">
@@ -1299,6 +1437,24 @@ h1 {
 }
 .credits {
   margin-top: auto;
+}
+.predict-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.error-text {
+  color: var(--danger);
+}
+.outlook {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  max-height: 220px;
+  overflow-y: auto;
 }
 .segmented {
   display: flex;

@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from control.api import create_app
 from control.backend import ServicesBackend
 from control.config import Settings
+from control.predictions import read_entries, write_entry
 from control.runs import Outcome, RunBusy, RunContext, RunOptions, RunRecord
 
 REPO = Path(__file__).resolve().parent.parent
@@ -59,6 +60,7 @@ class FakeBackend:
         self.commands: list[dict[str, Any]] = []
         self.applied: list[dict[str, Any]] = []
         self.clock: dict[str, Any] = {"paused": False, "pace": 1.0}
+        self.predicted: list[dict[str, Any]] = []
 
     async def preflight(self) -> None:
         """Refuse when ``busy`` stands in for a world that is already flying."""
@@ -112,6 +114,25 @@ class FakeBackend:
     async def timeline(self, ctx: RunContext) -> bytes:
         """Return the instructor commands applied so far, one JSON line each."""
         return b"".join(json.dumps(line).encode() + b"\n" for line in self.applied)
+
+    async def predict(self, ctx: RunContext, body: dict[str, Any]) -> dict[str, Any]:
+        """Finish a prediction at once: a copy of the fake track, from t = 10 s."""
+        entry = {
+            "id": body["id"],
+            "state": "done",
+            "from": {"tick": 20, "t": 10.0},
+            "snapshot": {},
+            "summary": {"horizon_s": body["horizon_s"], "passes": [], "eclipses": []},
+            "error": None,
+        }
+        write_entry(ctx.run_dir, entry)
+        _write_track(ctx.run_dir / "predictions" / body["id"])
+        self.predicted.append(body)
+        return entry
+
+    async def predictions(self, ctx: RunContext) -> list[dict[str, Any]]:
+        """Return the predictions kept so far."""
+        return read_entries(ctx.run_dir)
 
     async def describe(self) -> dict[str, Any]:
         """Name the backend."""
@@ -244,6 +265,33 @@ def test_runs_fly_side_by_side_until_the_slots_run_out(tmp_path: Path) -> None:
         assert client.get(f"/api/runs/{second.json()['id']}").json()["status"] == "flying"
         client.post(f"/api/runs/{second.json()['id']}/stop")
         _wait_status(client, second.json()["id"], {"stopped"})
+
+
+def test_an_instructor_predicts_a_flying_run_and_reads_the_track(tmp_path: Path) -> None:
+    """A prediction starts only in flight, gets the next id and serves its track by key."""
+    backend = FakeBackend(hold=True)
+    with _app(tmp_path, backend) as client:
+        run_id = client.post("/api/runs", json=_body()).json()["id"]
+        _wait_status(client, run_id, {"flying"})
+        first = client.post(f"/api/runs/{run_id}/predictions", json={"horizon_s": 5400})
+        assert first.status_code == 200, first.text
+        second = client.post(f"/api/runs/{run_id}/predictions", json={"horizon_s": 60})
+        assert [first.json()["id"], second.json()["id"]] == ["p1", "p2"]
+        assert backend.predicted[0] == {"id": "p1", "horizon_s": 5400.0, "sample_s": 1.0}
+        too_far = client.post(f"/api/runs/{run_id}/predictions", json={"horizon_s": 1e9})
+        assert too_far.status_code == 422, too_far.text
+        listed = client.get(f"/api/runs/{run_id}/predictions").json()["predictions"]
+        assert [p["id"] for p in listed] == ["p1", "p2"]
+        track = client.get(f"/api/predictions/{run_id}.p1/track").json()
+        assert track["rows"] == 251 and track["live"] is False, track
+        assert client.get(f"/api/predictions/{run_id}.p9/track").json()["header"] is None
+        assert client.get("/api/predictions/nokey/track").status_code == 404
+        client.post(f"/api/runs/{run_id}/stop")
+        _wait_status(client, run_id, {"stopped"})
+        late = client.post(f"/api/runs/{run_id}/predictions", json={"horizon_s": 60})
+        assert late.status_code == 409, f"a stopped run predicted: {late.text}"
+        kept = client.get(f"/api/runs/{run_id}/predictions").json()["predictions"]
+        assert [p["id"] for p in kept] == ["p1", "p2"], "the kept predictions outlive the flight"
 
 
 def test_a_flying_world_blocks_a_launch(tmp_path: Path) -> None:

@@ -43,6 +43,7 @@ from services.mjcf import MjcfStore
 from services.pack_files import PACK_REF, PackFileError, WheelStore
 from sim.pack_devices import ENV as DEVICES_ENV
 from sim.pack_devices import TRACE_FILE
+from sim.predict import MAX_HORIZON_S, PREDICTION_ID, STATE_FILE, SUMMARY_FILE, TRACK_DIR
 from sim.run_control import EVENTS_FILE, send_command
 from sim.samples import SAMPLES_FILE, last_sample, link_delays
 from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
@@ -103,6 +104,13 @@ def track_file(directory: Path, name: str, offset: int) -> bytes:
     return track_chunk(directory / name, offset, row=width)
 
 
+def _last_lines(path: Path, count: int = 5) -> str:
+    """The last ``count`` lines of a log, or an empty string when there is none."""
+    if not path.is_file():
+        return ""
+    return "\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-count:])
+
+
 @dataclass(frozen=True)
 class Settings:
     """Where runs live and where the API listens."""
@@ -138,6 +146,10 @@ class Run:
         self.clock: dict[str, Any] = {"paused": False, "pace": None}
         # The MuJoCo models the run copied beside its scenario, by name.
         self.mujoco: dict[str, dict[str, str]] = {}
+        # The world's environment, which a prediction of the run reuses.
+        self.env: dict[str, str] = {}
+        # Each prediction's process, by prediction id.
+        self.forecasts: dict[str, Process] = {}
 
     @property
     def scenario(self) -> Path:
@@ -148,6 +160,11 @@ class Run:
     def track(self) -> Path:
         """The flight track directory the world appends to."""
         return self.root / "track"
+
+    @property
+    def predictions(self) -> Path:
+        """Each prediction's snapshot, track and summary (``sim/predict.py``)."""
+        return self.root / "predictions"
 
     @property
     def stores(self) -> Path:
@@ -277,6 +294,7 @@ class World:
                 env["ORRERY_RENDER_PORT"] = str(render_port)
             link_host = body.get("link_host")
             relay = ["--link-host", link_host] if isinstance(link_host, str) and link_host else []
+            run.env = env
             run.argv = [*self._argv(run, body), *relay]
             pace = body.get("pace", 1.0)
             run.clock = {"paused": False, "pace": None if pace is None else float(pace)}
@@ -319,6 +337,7 @@ class World:
         argv += ["--track", str(run.track)]
         argv += ["--control", run.control_endpoint, "--events", str(run.events)]
         argv += ["--samples", str(run.samples), "--devices", str(run.device_trace)]
+        argv += ["--predictions", str(run.predictions)]
         pace = body.get("pace", 1.0)
         if pace is not None:
             argv += ["--pace", f"{float(pace):g}"]
@@ -344,7 +363,7 @@ class World:
     def _remove(self, run_id: str) -> None:
         run = self.runs.pop(run_id, None)
         if run is not None:
-            stop_all(run.truth.values(), 5)
+            stop_all([*run.truth.values(), *run.forecasts.values()], 5)
             shutil.rmtree(run.root, ignore_errors=True)
 
     def _prune(self) -> None:
@@ -397,6 +416,87 @@ class World:
             run.clock = {"paused": bool(reply["paused"]), "pace": reply.get("pace")}
         log.info("world: %s at tick %s", command["kind"], reply.get("tick"))
         return reply
+
+    def predict(self, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Snapshot the flying world and start a prediction from it; one runs at a time."""
+        run = self.get(run_id)
+        ident = require(body, "id", str)
+        if not PREDICTION_ID.match(ident):
+            raise HttpError(HTTPStatus.BAD_REQUEST, f"'{ident}' is not a prediction id")
+        horizon = body.get("horizon_s")
+        if not isinstance(horizon, (int, float)) or not 0 < horizon <= MAX_HORIZON_S:
+            raise HttpError(
+                HTTPStatus.BAD_REQUEST, f"horizon_s is more than 0 and at most {MAX_HORIZON_S:g}"
+            )
+        sample = body.get("sample_s", 1.0)
+        if not isinstance(sample, (int, float)) or sample <= 0:
+            raise HttpError(HTTPStatus.BAD_REQUEST, "sample_s is a positive number of seconds")
+        with self.lock:
+            if any(p.running for p in run.forecasts.values()):
+                raise HttpError(HTTPStatus.CONFLICT, "a prediction of this run is running")
+            if ident in run.forecasts:
+                raise HttpError(HTTPStatus.CONFLICT, f"prediction {ident} exists")
+            reply = self.control(run_id, {"kind": "snapshot", "id": ident})
+            out = run.predictions / ident
+            proc = Process(
+                f"predict-{ident}",
+                [
+                    sys.executable,
+                    "-m",
+                    "sim.predict",
+                    "--scenario",
+                    str(run.scenario),
+                    "--state",
+                    str(out / STATE_FILE),
+                    "--horizon",
+                    f"{float(horizon):g}",
+                    "--sample",
+                    f"{float(sample):g}",
+                    "--out",
+                    str(out),
+                ],
+                cwd=Path.cwd(),
+                env=run.env,
+                log_path=out / "predict.log",
+            )
+            proc.start()
+            run.forecasts[ident] = proc
+        log.info("world: prediction %s of %s from t=%s", ident, run.stem, reply.get("t"))
+        return self._forecast(run, ident)
+
+    @staticmethod
+    def _forecast(run: Run, ident: str) -> dict[str, Any]:
+        out = run.predictions / ident
+        proc = run.forecasts.get(ident)
+        summary = out / SUMMARY_FILE
+        if proc is not None and proc.running:
+            state = "running"
+        elif summary.is_file():
+            state = "done"
+        else:
+            state = "failed"
+        snapshot = json.loads((out / STATE_FILE).read_text(encoding="utf-8"))
+        return {
+            "id": ident,
+            "state": state,
+            "from": {"tick": snapshot["tick"], "t": snapshot["t"]},
+            "snapshot": snapshot,
+            "summary": json.loads(summary.read_text(encoding="utf-8")) if state == "done" else None,
+            "error": _last_lines(out / "predict.log") if state == "failed" else None,
+        }
+
+    def predictions(self, run_id: str) -> list[dict[str, Any]]:
+        """Every prediction of the run, oldest first."""
+        run = self.get(run_id)
+        idents = sorted(p.name for p in run.predictions.glob("*") if (p / STATE_FILE).is_file())
+        return [self._forecast(run, ident) for ident in idents]
+
+    def prediction_track(self, run_id: str, ident: str) -> Path:
+        """A prediction's track directory."""
+        run = self.get(run_id)
+        if not PREDICTION_ID.match(ident) or not (run.predictions / ident).is_dir():
+            raise HttpError(HTTPStatus.NOT_FOUND, f"no prediction {ident}")
+        return run.predictions / ident / TRACK_DIR
 
     def store_archive(self, run_id: str, name: str) -> bytes:
         """Return one camera store as an uncompressed tar."""
@@ -543,6 +643,25 @@ def build_server(world: World) -> Server:
             body=track_file(
                 world.get(request.params["run"]).track, request.params["name"], int(raw)
             ),
+            content_type="application/octet-stream",
+        )
+
+    @server.route("POST", f"{base}/predictions")
+    def predict(request: Request) -> Reply:
+        return Reply(json=world.predict(request.params["run"], request.json()))
+
+    @server.route("GET", f"{base}/predictions")
+    def predictions(request: Request) -> Reply:
+        return Reply(json={"predictions": world.predictions(request.params["run"])})
+
+    @server.route("GET", f"{base}/predictions/(?P<id>[a-z0-9_-]+)/track/(?P<name>[a-z0-9.]+)")
+    def prediction_track(request: Request) -> Reply:
+        raw = request.query.get("offset", "0")
+        if not raw.isdigit():
+            raise HttpError(HTTPStatus.BAD_REQUEST, "offset must be a byte count")
+        directory = world.prediction_track(request.params["run"], request.params["id"])
+        return Reply(
+            body=track_file(directory, request.params["name"], int(raw)),
             content_type="application/octet-stream",
         )
 
