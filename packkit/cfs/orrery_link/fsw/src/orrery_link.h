@@ -28,6 +28,10 @@
 #define ORRERY_LINK_CMD_BYTES       40
 #define ORRERY_LINK_HELLO_BYTES     40
 #define ORRERY_LINK_ACTUATORS_BYTES 288
+#define ORRERY_LINK_DEVFAULTS_BYTES 536
+#define ORRERY_LINK_DEVFAULTS_MAX   32
+#define ORRERY_LINK_DEVTRACE_HEAD   16
+#define ORRERY_LINK_DEVTRACE_MAX    65536
 #define ORRERY_LINK_ACK_MODE_NONE   255
 
 #define ORRERY_LINK_FLAG_WHEELS    1
@@ -93,6 +97,7 @@ typedef struct
     bool   EndSeen;
     int64  WaitSinceMs;
     bool   WaitReported;
+    uint8  Trace[ORRERY_LINK_DEVTRACE_HEAD + ORRERY_LINK_DEVTRACE_MAX];
 
     bool ClockLinked;
     bool TimeFollowing;

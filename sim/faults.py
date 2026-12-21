@@ -4,7 +4,8 @@ A component is named as the scenario names it: sensors by their ``name``, wheels
 thrusters and magnetorquer rods by their ``name`` or ``rw1``/``thr1``/``mtb1``… in
 declaration order, ``battery`` and ``array`` for ``[spacecraft.power]``, each
 ``[pdu.<vehicle>]`` switch by its ``name``, ``instrument`` and ``storage`` for
-``[payload.<vehicle>]``, and ``fsw`` for the flight computer. Every
+``[payload.<vehicle>]``, ``fsw`` for the flight computer, and ``device:<name>`` for each
+device a mission pack's mapping places. Every
 run-control command an instructor or a scenario sends is checked here before the world
 applies it, so an unknown target is refused with the names that exist.
 """
@@ -13,10 +14,11 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from sim.contract import MAX_DEVICE_LATENCY
 from sim.memory import TABLE_NAME
 
 if TYPE_CHECKING:
@@ -61,6 +63,13 @@ FAULTS: dict[str, dict[str, str | None]] = {
     "switch": {"stuck": None, "stuck_on": None},
     "instrument": {"stuck_off": None},
     "storage": {"partition_fail": "partition"},
+    "device": {
+        "silent": None,
+        "stuck": None,
+        "dropout": "probability per transaction",
+        "latency": "steps",
+        "corrupt": "probability per byte",
+    },
     "fsw": {
         "app_kill": None,
         "processor_reset": None,
@@ -89,17 +98,27 @@ FAULT_HELP = {
     "power_on_reset": "the core restarts with its critical data store cleared; files stay",
     "memory_upset": "flips one bit of a table in memory; CS reports the miscompare",
     "partition_fail": "the storage partition (1-based) loses its data and keeps none",
+    "silent": "answers nothing on its bus, and what it drives gets no command",
+    "corrupt": "flips one bit of each byte it sends with this probability",
+    "latency": "answers this many steps late; an I2C device answers from the world that long ago",
 }
 
 #: Help text where a fault means something else on this kind of component.
 KIND_FAULT_HELP = {
+    ("device", "dropout"): "loses each bus transaction with this probability",
     ("torquer", "fail"): "the rod produces no dipole",
     ("torquer", "stuck"): "the rod holds the dipole it applied when the fault started",
     ("solar_array", "degrade"): "scales the array's conversion efficiency",
     ("switch", "stuck"): "the switch holds its position against commands and the cutoff",
     ("instrument", "stuck_off"): "the instrument produces no data when commanded to collect",
     ("switch", "stuck_on"): "the switch closes and stays closed (a heater stuck on)",
+    ("device", "stuck"): "its model reads the world values it had when the fault started",
 }
+
+#: A mission pack device's component name is this prefix and its mapping name.
+DEVICE_PREFIX = "device:"
+#: Stands for every device of a pack vehicle whose devices are not known yet.
+ANY_DEVICE = f"{DEVICE_PREFIX}*"
 
 #: The table a ``memory_upset`` flips a bit of when the command names none.
 UPSET_TABLE = "FCS.Limits"
@@ -167,11 +186,15 @@ def _attr(obj: object, key: str, default: object = None) -> Any:  # noqa: ANN401
 
 
 def vehicle_components(
-    spacecraft: object, pdu: Pdu | None = None, payload: Payload | None = None
+    spacecraft: object,
+    pdu: Pdu | None = None,
+    payload: Payload | None = None,
+    devices: Sequence[str] | None = (),
 ) -> dict[str, Component]:
     """Return one spacecraft's components from its bskforge section (model or TOML table).
 
-    ``pdu`` adds the vehicle's PDU switches and ``payload`` its instrument and storage.
+    ``pdu`` adds the vehicle's PDU switches, ``payload`` its instrument and storage, and
+    ``devices`` its pack's devices in mapping order; None stands for devices not known yet.
     """
     out: dict[str, Component] = {}
 
@@ -216,6 +239,10 @@ def vehicle_components(
         add(Component("instrument", "instrument"))
         add(Component("storage", "storage"))
     add(Component("fsw", "fsw"))
+    if devices is None:
+        add(Component(ANY_DEVICE, "device", -1))
+    for index, device in enumerate(devices or ()):
+        add(Component(f"{DEVICE_PREFIX}{device}", "device", index))
     return out
 
 
@@ -223,17 +250,23 @@ def catalogue(
     spacecraft: list[Any],
     pdus: Mapping[str, Pdu] | None = None,
     payloads: Mapping[str, Payload] | None = None,
+    devices: Mapping[str, Sequence[str] | None] | None = None,
 ) -> Catalogue:
     """Return every spacecraft's components, keyed by spacecraft name.
 
-    ``pdus`` holds each vehicle's ``[pdu.<vehicle>]`` section, for its switches, and
-    ``payloads`` its ``[payload.<vehicle>]`` section.
+    ``pdus`` holds each vehicle's ``[pdu.<vehicle>]`` section, for its switches,
+    ``payloads`` its ``[payload.<vehicle>]`` section, and ``devices`` each pack vehicle's
+    devices, None for a pack whose devices are not known yet.
     """
     found = pdus or {}
     carried = payloads or {}
+    placed = devices or {}
     return {
         str(_attr(sc, "name")): vehicle_components(
-            sc, found.get(str(_attr(sc, "name"))), carried.get(str(_attr(sc, "name")))
+            sc,
+            found.get(str(_attr(sc, "name"))),
+            carried.get(str(_attr(sc, "name"))),
+            placed.get(str(_attr(sc, "name")), ()),
         )
         for sc in spacecraft
     }
@@ -241,7 +274,10 @@ def catalogue(
 
 def catalogue_json(found: Catalogue) -> dict[str, list[dict[str, Any]]]:
     """Return the catalogue as JSON-ready data."""
-    return {v: [c.to_json() for c in comps.values()] for v, comps in found.items()}
+    return {
+        v: [c.to_json() for c in comps.values() if c.name != ANY_DEVICE]
+        for v, comps in found.items()
+    }
 
 
 def _vehicle(command: Mapping[str, Any], found: Catalogue, allow_all: bool = False) -> str:
@@ -257,8 +293,12 @@ def _vehicle(command: Mapping[str, Any], found: Catalogue, allow_all: bool = Fal
 def _component(command: Mapping[str, Any], vehicle: str, found: Catalogue) -> Component:
     name = command.get("component")
     comps = found[vehicle]
+    if isinstance(name, str) and name not in comps and ANY_DEVICE in comps:
+        if name.startswith(DEVICE_PREFIX) and len(name) > len(DEVICE_PREFIX):
+            return Component(name, "device", -1)
     if not isinstance(name, str) or name not in comps:
-        raise ValueError(f"{vehicle} has no component {name!r}; it has {', '.join(comps)}")
+        named = ", ".join(c for c in comps if c != ANY_DEVICE)
+        raise ValueError(f"{vehicle} has no component {name!r}; it has {named}")
     return comps[name]
 
 
@@ -300,7 +340,15 @@ def check_fault(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
     if unit is not None:
         if value is None:
             raise ValueError(f"{fault} on {vehicle} {component.name} needs a value in {unit}")
-        if isinstance(value, list) and fault in ("friction", "torque_limit", "degrade", "noise"):
+        if isinstance(value, list) and fault in (
+            "friction",
+            "torque_limit",
+            "degrade",
+            "noise",
+            "corrupt",
+            "dropout",
+            "latency",
+        ):
             raise ValueError(f"{fault} takes one number, not {value!r}")
         scalar = value if isinstance(value, float) else None
         if fault in ("friction", "noise") and scalar is not None and scalar < 0:
@@ -309,6 +357,14 @@ def check_fault(command: Mapping[str, Any], found: Catalogue) -> dict[str, Any]:
             raise ValueError(f"torque_limit must be positive, not {scalar:g}")
         if fault == "degrade" and scalar is not None and not 0 < scalar <= 1:
             raise ValueError(f"degrade is a fraction in (0, 1], not {scalar:g}")
+        if fault == "corrupt" and (scalar is None or not 0 < scalar <= 1):
+            raise ValueError(f"corrupt is a probability in (0, 1], not {value!r}")
+        if fault == "dropout" and (scalar is None or not 0 < scalar <= 1):
+            raise ValueError(f"dropout is a probability in (0, 1], not {value!r}")
+        if fault == "latency" and (
+            scalar is None or scalar != int(scalar) or not 1 <= scalar <= MAX_DEVICE_LATENCY
+        ):
+            raise ValueError(f"latency is whole steps, 1 to {MAX_DEVICE_LATENCY}, not {value!r}")
         if fault == "partition_fail" and (scalar is None or scalar < 1 or scalar != int(scalar)):
             raise ValueError(f"partition_fail names a partition, 1 or more, not {value!r}")
         out["value"] = value

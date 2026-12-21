@@ -41,6 +41,8 @@ from services.agent import (
 )
 from services.mjcf import MjcfStore
 from services.pack_files import PACK_REF, PackFileError, WheelStore
+from sim.pack_devices import ENV as DEVICES_ENV
+from sim.pack_devices import TRACE_FILE
 from sim.run_control import EVENTS_FILE, send_command
 from sim.samples import SAMPLES_FILE, last_sample, link_delays
 from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
@@ -163,6 +165,11 @@ class Run:
         return self.root / EVENTS_FILE
 
     @property
+    def device_trace(self) -> Path:
+        """Every mission pack device's bus traffic (``sim/pack_devices.py``)."""
+        return self.root / TRACE_FILE
+
+    @property
     def samples(self) -> Path:
         """Each spacecraft's truth and FCS mode at every tick."""
         return self.root / SAMPLES_FILE
@@ -250,6 +257,11 @@ class World:
                 )
             if effectors:
                 env["ORRERY_PACK_EFFECTORS"] = json.dumps(effectors)
+            devices = body.get("pack_devices") or {}
+            if not isinstance(devices, dict):
+                raise HttpError(HTTPStatus.BAD_REQUEST, "pack_devices maps spacecraft to devices")
+            if devices:
+                env[DEVICES_ENV] = json.dumps(devices)
             sites = self._pack_sites(body.get("packs", []))
             if sites:
                 path = [*sites, os.environ.get("PYTHONPATH", "")]
@@ -306,7 +318,7 @@ class World:
         argv += ["--duration", "inf" if duration is None else f"{float(duration):g}", "--zmq"]
         argv += ["--track", str(run.track)]
         argv += ["--control", run.control_endpoint, "--events", str(run.events)]
-        argv += ["--samples", str(run.samples)]
+        argv += ["--samples", str(run.samples), "--devices", str(run.device_trace)]
         pace = body.get("pace", 1.0)
         if pace is not None:
             argv += ["--pace", f"{float(pace):g}"]
@@ -496,6 +508,16 @@ def build_server(world: World) -> Server:
         if not path.is_file():
             raise HttpError(HTTPStatus.NOT_FOUND, "the run wrote no samples")
         return Reply(file=path, content_type="text/plain")
+
+    @server.route("GET", f"{base}/devices\\.jsonl")
+    def device_trace(request: Request) -> Reply:
+        path = world.get(request.params["run"]).device_trace
+        raw = request.query.get("offset", "0")
+        if not raw.isdigit():
+            raise HttpError(HTTPStatus.BAD_REQUEST, "offset must be a byte count")
+        if not path.is_file():
+            raise HttpError(HTTPStatus.NOT_FOUND, "the run placed no pack devices")
+        return Reply(body=track_chunk(path, int(raw)), content_type="text/plain")
 
     @server.route("GET", f"{base}/log")
     def world_log(request: Request) -> Reply:

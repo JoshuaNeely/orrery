@@ -118,6 +118,59 @@ orrery_device_models(my_models ${MISSION_DEFS}/../devices/my_models.c)
 This builds `orrery_devices.so` and `devices/my_models.so` into the CPU's
 directory.
 
+## Faults
+
+An instructor or a scenario's `[[events]]` faults a device as `device:<name>` on
+its spacecraft, like any other component:
+
+```toml
+[[events]]
+at = 60.0
+action = { kind = "fault", vehicle = "chief", component = "device:gyro", fault = "silent" }
+```
+
+```sh
+python -m control inject chief device:wheels corrupt 0.01
+```
+
+| Fault | Value | The device |
+|---|---|---|
+| `silent` | none | answers nothing: I2C does not acknowledge, serial and CAN carry nothing to or from it, its model does not step, and its outputs read zero, so what it drives gets no command; a silent device holds no step open |
+| `stuck` | none | its model reads the world values it had when the fault started |
+| `dropout` | probability per transaction, (0, 1] | loses each transaction with that probability: an I2C transfer is not acknowledged, a serial write or CAN frame does not arrive |
+| `latency` | steps, 1 to 64 | what it sends on serial or CAN reaches the driver that many steps late; an I2C device, which answers at once, answers from the world values of that many steps ago |
+| `corrupt` | probability per byte, (0, 1] | flips one bit of each byte it sends with that probability: serial bytes, I2C reads and CAN data |
+
+The device host applies a fault, so models need no fault code. The world sends
+every device's fault each step, so a fault holds across a flight computer reset;
+a `clear` ends it. One device acts on one fault, the first of silent, stuck,
+dropout, latency and corrupt. Dropout and corruption draw from a generator seeded
+by the step and the device, so a replay loses and flips the same bytes. A send
+that latency holds arrives at its step even if the fault clears first; a flight
+computer reset discards it. The world's own sensor faults reach a device too: a
+biased gyro in the scenario feeds a biased rate to the gyro's model.
+
+The plan and the console accept any `device:<name>` on a spacecraft that flies a
+pack; the world refuses a name the pack does not place when the run starts.
+
+## Trace
+
+The device host records every transaction on a device and the link app sends
+them each step. The flight record keeps them in `devices.jsonl`, one line per
+transaction:
+
+```json
+{"t": 3.0, "vehicle": "chief", "step": 3, "device": "gyro", "kind": "i2c", "faulted": false, "address": 104, "write": "10", "read": "00120034ff9c"}
+{"t": 3.0, "vehicle": "chief", "step": 3, "device": "wheels", "kind": "can_in", "faulted": false, "id": 256, "data": "0000803f"}
+```
+
+`kind` is `serial_in` (driver to device), `serial_out`, `i2c`, `i2c_nak`,
+`can_in` (a driver's frame the device took) or `can_out`. `faulted` marks
+traffic a fault dropped or altered: a silent device's `i2c_nak`, the bytes a
+corrupt device sent as the driver read them, a late send at the step it arrived.
+The console shows the trace on a run's page and in its flight record. A step holds up to 64 KiB of
+records; a line with `dropped` counts the rest.
+
 ## Limits
 
 - Drivers that reach a device through stdio (`fopen`, `fprintf`) are not

@@ -62,13 +62,14 @@ class ForgeBody(
         payload: Payload | None = None,
         telemetry: list[TelemetrySet] | None = None,
         commands: list[CommandSet] | None = None,
+        devices: list[str] | None = None,
     ) -> None:
         """Fix effector order and subscribe to the vehicle's messages.
 
         The simulation must be built but not yet initialized. ``pdu``, ``payload``,
         ``telemetry`` and ``commands`` are the vehicle's ``[pdu.<vehicle>]``,
         ``[payload.<vehicle>]``, ``[[telemetry.<vehicle>]]`` and ``[[commands.<vehicle>]]``
-        sections, if declared.
+        sections, if declared; ``devices`` its mission pack's devices, in mapping order.
         """
         bundle = ctx.bundles[sc_cfg.name]
         self.name = sc_cfg.name
@@ -133,7 +134,7 @@ class ForgeBody(
             raise ForgeError(f"{self.name}: {violations[0]}")
 
         self._wire_sensor_reads(sc_cfg)
-        self._wire_faults(ctx, sc_cfg, pdu, payload)
+        self._wire_faults(ctx, sc_cfg, pdu, payload, devices or [])
         self._bias = np.asarray(gyro_bias_rads, dtype=float)
         self._noise_sigma = gyro_noise_sigma_rads
         self._rng = np.random.default_rng(seed)

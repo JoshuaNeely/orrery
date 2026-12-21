@@ -60,6 +60,8 @@ class Installed:
     ground: dict[str, Any] | None = None
     #: ``[kind, module class]`` of each effector the world attaches for the pack.
     effectors: list[list[str]] = field(default_factory=list)
+    #: The devices the pack's mapping places, in mapping order.
+    devices: list[str] = field(default_factory=list)
 
     def describe(self) -> dict[str, Any]:
         """The record as the API answers it."""
@@ -86,7 +88,7 @@ class PackStore:
         """Every installed pack, by name then version."""
         found = []
         for path in sorted(self.root.glob("*/record.json")):
-            found.append(Installed(**json.loads(path.read_text(encoding="utf-8"))))
+            found.append(self._record(path))
         return found
 
     def get(self, ref: str) -> Installed:
@@ -94,7 +96,17 @@ class PackStore:
         path = self.root / ref / "record.json" if REF.match(ref) else None
         if path is None or not path.is_file():
             raise PackStoreError(f"no pack {ref} is installed", 404)
-        return Installed(**json.loads(path.read_text(encoding="utf-8")))
+        return self._record(path)
+
+    @staticmethod
+    def _record(path: Path) -> Installed:
+        """Read a record; one written without device names takes them from its pack."""
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if "devices" not in raw:
+            pack = load_pack((path.parent / "pack.zip").read_bytes())
+            raw["devices"] = [d.name for d in pack.mapping.device]
+            path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+        return Installed(**raw)
 
     def pack(self, ref: str) -> Pack:
         """The whole installed pack, read back from control's copy."""
@@ -135,6 +147,7 @@ class PackStore:
                 effectors=[[e.kind, e.module] for e in manifest.world.effectors]
                 if manifest.world
                 else [],
+                devices=[d.name for d in pack.mapping.device],
             )
             await services.give(record, pack, image)
             staged = self.root / f".{ref}"

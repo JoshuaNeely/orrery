@@ -253,6 +253,13 @@ class World:
         raw = await _call(self.client, "GET", f"{self.base}/events.jsonl", timeout=30)
         return raw if isinstance(raw, bytes) else b""
 
+    async def device_trace(self, offset: int) -> bytes:
+        """Return whole lines of the pack device trace (``sim/pack_devices.py``) from ``offset``."""
+        raw = await _call(
+            self.client, "GET", f"{self.base}/devices.jsonl", params={"offset": offset}, timeout=60
+        )
+        return raw if isinstance(raw, bytes) else b""
+
     async def samples(self) -> bytes:
         """Return each spacecraft's per-tick samples (``sim/samples.py``)."""
         raw = await _call(self.client, "GET", f"{self.base}/samples.jsonl", timeout=120)

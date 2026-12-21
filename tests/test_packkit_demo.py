@@ -22,10 +22,14 @@ import zmq
 
 from sim.contract import (
     CONTRACT_VERSION,
+    DEVICE_FAULTS,
     STEP_FMT,
     Actuators,
     Hello,
+    TraceRecord,
+    pack_device_faults,
     unpack_actuators,
+    unpack_device_trace,
     unpack_hello,
 )
 from sim.eds_link import available
@@ -126,6 +130,22 @@ def _core_log(name: str) -> str:
     return logs.stdout + logs.stderr
 
 
+#: demo-sat's devices in mapping order, and each step's faults by device: (fault, value).
+DEVICES = ("gyro", "wheels", "tracker")
+FAULTS: dict[int, dict[str, tuple[str, float]]] = {}
+TRACE: list[TraceRecord] = []
+
+
+def _faults_frame(sim_time_s: float, frame: int) -> bytes:
+    """DEVFAULTS for ``frame`` from ``FAULTS``."""
+    due = FAULTS.get(frame, {})
+    return pack_device_faults(
+        sim_time_s,
+        frame,
+        [(DEVICE_FAULTS[due[d][0]], due[d][1]) if d in due else (0, 0.0) for d in DEVICES],
+    )
+
+
 @pytest.fixture
 def world(
     monkeypatch: pytest.MonkeyPatch,
@@ -134,6 +154,8 @@ def world(
     monkeypatch.setenv("ORRERY_FIRST_TICK_WAIT_S", "60")
     sensor, cmd, truth, echo = (f"tcp://127.0.0.1:{p}" for p in _free_ports(4))
     actuators: list[Actuators] = []
+    FAULTS.clear()
+    TRACE.clear()
     channel = LockstepChannel(
         name=VEHICLE,
         gyro=lambda: OMEGA,
@@ -142,6 +164,8 @@ def world(
         kp=np.zeros(3),
         actuator_sink=actuators.append,
         step_marker=True,
+        device_fault_provider=_faults_frame,
+        device_trace_sink=lambda body: TRACE.extend(unpack_device_trace(body)[2]),
     )
     driver = LockstepDriver(
         _Sim(),
@@ -194,6 +218,49 @@ def test_demo_sat_acks_every_step_and_commands_its_wheels(
         "orrery_devices tracker: streaming on",
         "devices: 3 placed, 10 inputs, 3 outputs",
         "gyro on /dev/i2c-1 at 0x68, wheels on can0, star tracker on /dev/ttyS1",
+    ):
+        assert line in log, f"the core's log lacks {line!r}:\n{log[-3000:]}"
+
+
+def test_device_faults_reach_the_drivers_and_the_trace_shows_them(
+    world: tuple[LockstepDriver, LockstepChannel, list[Actuators], str],
+) -> None:
+    """Silent wheel controllers command nothing; a silent gyro stops acknowledging; both clear."""
+    driver, channel, actuators, name = world
+    for frame in (4, 5, 6):
+        FAULTS[frame] = {"wheels": ("silent", 0.0)}
+    for frame in (7, 8, 9):
+        FAULTS[frame] = {"gyro": ("silent", 0.0)}
+    for _ in range(12):
+        driver.control_tick()
+        driver.sim.TotalSim.SingleStepProcesses()
+
+    want = tuple(GAIN * OMEGA)
+    torques = {a.frame: a.wheel_torques_nm for a in actuators}
+    for frame in range(1, 13):
+        expected = (0.0, 0.0, 0.0) if frame in (4, 5, 6) else want
+        assert torques.get(frame) == pytest.approx(expected), (
+            f"step {frame}: wheel torques {torques.get(frame)}, want {expected}"
+        )
+    by_step: dict[int, set[tuple[str, str, bool]]] = {}
+    for record in TRACE:
+        entry = (DEVICES[record.device], record.kind, record.faulted)
+        by_step.setdefault(record.step, set()).add(entry)
+    assert ("gyro", "i2c", False) in by_step[2], by_step[2]
+    assert ("wheels", "can_out", False) in by_step[2], by_step[2]
+    assert ("wheels", "can_in", True) in by_step[5], by_step[5]
+    assert not any(e[:2] == ("wheels", "can_out") for e in by_step[5]), by_step[5]
+    assert ("gyro", "i2c_nak", True) in by_step[8], by_step[8]
+    assert ("gyro", "i2c", False) in by_step[11], by_step[11]
+    assert any(r.kind == "serial_out" and r.data.startswith(b"$ATT") for r in TRACE)
+    assert channel.device_trace_frames >= 12, channel.device_trace_frames
+    assert (driver.stale_torques, driver.foreign_frames, driver.bad_frames) == (0, 0, 0)
+    log = _core_log(name)
+    for line in (
+        "orrery_devices wheels: fault silent",
+        "orrery_devices wheels: fault cleared",
+        "orrery_devices gyro: fault silent",
+        "a gyro read failed",
     ):
         assert line in log, f"the core's log lacks {line!r}:\n{log[-3000:]}"
 
@@ -274,15 +341,15 @@ def test_the_link_app_keeps_the_repeat_and_restart_rules() -> None:
         wire.sensor_frame(5)
         wire.step(5)
         five = wire.until_ack(5)
-        assert [t for t, _ in five] == [b"ACTUATORS", b"ACK"], five
-        assert unpack_actuators(five[0][1]).frame == 5
+        assert [t for t, _ in five] == [b"DEVTRACE", b"ACTUATORS", b"ACK"], five
+        assert unpack_actuators(five[1][1]).frame == 5
 
         # A lower step number is a restarted world: step 2 runs, it is not re-acked as old.
         wire.sensor_frame(2)
         wire.step(2)
         two = wire.until_ack(2)
-        assert [t for t, _ in two] == [b"ACTUATORS", b"ACK"], two
-        assert unpack_actuators(two[0][1]).wheel_torques_nm == pytest.approx(tuple(GAIN * OMEGA))
+        assert [t for t, _ in two] == [b"DEVTRACE", b"ACTUATORS", b"ACK"], two
+        assert unpack_actuators(two[1][1]).wheel_torques_nm == pytest.approx(tuple(GAIN * OMEGA))
     finally:
         _stop_core(name)
         wire.close()

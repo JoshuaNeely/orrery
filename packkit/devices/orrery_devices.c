@@ -6,6 +6,8 @@
  * path opens a pseudo-terminal, an I2C path answers the i2c-dev ioctls, and a CAN interface
  * gives raw CAN sockets. Every other call passes to the C library untouched. Models run
  * synchronously under one lock, so a run's device traffic is the same on every replay.
+ * The link app sets each device's fault before a step opens and drains the trace of every
+ * transaction after it closes; a fault acts here, so models need no fault code of their own.
  */
 #define _GNU_SOURCE
 #include "orrery_device.h"
@@ -43,6 +45,27 @@
 #define OD_MAP_MAX      65536
 #define OD_IFINDEX_BASE 1000
 #define OD_RDWR_MAX     42
+#define OD_TRACE_MAX    65536
+#define OD_TRACE_HEAD   16
+#define OD_HELD_MAX     65536
+#define OD_LATENCY_MAX  64
+
+/* Faults the world sets, by the code DEVFAULTS carries (docs/link-contract.md). */
+#define OD_FAULT_NONE    0
+#define OD_FAULT_SILENT  1 /* answers nothing and commands nothing */
+#define OD_FAULT_STUCK   2 /* its inputs hold their values from before the fault */
+#define OD_FAULT_CORRUPT 3 /* each byte it sends flips one bit with the fault's probability */
+#define OD_FAULT_DROPOUT 4 /* each transaction is lost with the fault's probability */
+#define OD_FAULT_LATENCY 5 /* it answers the fault's number of steps late */
+
+/* Trace record kinds; OD_TRACE_FAULTED marks a record a fault dropped or altered. */
+#define OD_TRACE_SERIAL_IN  1
+#define OD_TRACE_SERIAL_OUT 2
+#define OD_TRACE_I2C        3
+#define OD_TRACE_I2C_NAK    4
+#define OD_TRACE_CAN_IN     5
+#define OD_TRACE_CAN_OUT    6
+#define OD_TRACE_FAULTED    0x80
 
 struct orrery_device
 {
@@ -59,6 +82,9 @@ struct orrery_device
     int                        Master; /* serial: the pseudo-terminal's master side, or -1 */
     int                        Hold;   /* serial: a slave descriptor that keeps the line's settings */
     char                       Slave[OD_PATH_MAX];
+    uint32_t                   Fault;
+    double                     FaultValue;
+    uint64_t                   Rng; /* corrupt: reseeded from the step, so replays agree */
 };
 
 typedef struct
@@ -116,6 +142,13 @@ static struct
     uint64_t              Step;
     int                   MaxFd;
     OD_Fd_t              *Fd;
+    uint8_t               Trace[OD_TRACE_MAX];
+    uint32_t              TraceLen;
+    uint32_t              TraceDropped;
+    double                InPast[OD_LATENCY_MAX + 1][OD_MAX_INPUTS]; /* inputs by step, for latency */
+    uint64_t              PastFrom; /* the first step InPast holds since the world started */
+    uint8_t               Held[OD_HELD_MAX]; /* late sends: the OD_TRACE_HEAD layout, due step first */
+    uint32_t              HeldLen;
 } OD;
 
 static pthread_mutex_t OD_Lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
@@ -177,6 +210,121 @@ static void OD_Log(orrery_device *Dev, const char *Fmt, ...)
     fputc('\n', stderr);
 }
 
+static void OD_PutLe(uint8_t *At, uint64_t Value, int Bytes)
+{
+    int i;
+
+    for (i = 0; i < Bytes; ++i)
+    {
+        At[i] = (uint8_t)(Value >> (8 * i));
+    }
+}
+
+/** Append one transaction to the trace; a record that does not fit is counted as dropped. */
+static void OD_Trace(const orrery_device *Dev, int Kind, uint32_t Id, const uint8_t *A, size_t NA,
+                     const uint8_t *B, size_t NB)
+{
+    uint8_t *At;
+
+    if (NA + NB > 0xFFFF || OD.TraceLen + OD_TRACE_HEAD + NA + NB > OD_TRACE_MAX)
+    {
+        OD.TraceDropped++;
+        return;
+    }
+    At = OD.Trace + OD.TraceLen;
+    OD_PutLe(At, OD.Step, 8);
+    At[8] = (uint8_t)Dev->Index;
+    At[9] = (uint8_t)Kind;
+    OD_PutLe(At + 10, NA + NB, 2);
+    OD_PutLe(At + 12, Id, 4);
+    if (NA > 0)
+    {
+        memcpy(At + OD_TRACE_HEAD, A, NA);
+    }
+    if (NB > 0)
+    {
+        memcpy(At + OD_TRACE_HEAD + NA, B, NB);
+    }
+    OD.TraceLen += (uint32_t)(OD_TRACE_HEAD + NA + NB);
+}
+
+static bool OD_Silent(const orrery_device *Dev)
+{
+    return Dev->Fault == OD_FAULT_SILENT;
+}
+
+/** The device's next draw: splitmix64, reseeded each step so replays agree. */
+static uint64_t OD_Draw(orrery_device *Dev)
+{
+    uint64_t Z;
+
+    Dev->Rng += 0x9E3779B97F4A7C15ULL;
+    Z = Dev->Rng;
+    Z = (Z ^ (Z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    Z = (Z ^ (Z >> 27)) * 0x94D049BB133111EBULL;
+    return Z ^ (Z >> 31);
+}
+
+static bool OD_Chance(uint64_t Z, double P)
+{
+    return (double)(Z >> 11) * 0x1.0p-53 < P;
+}
+
+/** True when this transaction is lost: the device is silent, or dropout draws it. */
+static bool OD_Lost(orrery_device *Dev)
+{
+    return OD_Silent(Dev) || (Dev->Fault == OD_FAULT_DROPOUT && OD_Chance(OD_Draw(Dev), Dev->FaultValue));
+}
+
+static uint64_t OD_Latency(const orrery_device *Dev)
+{
+    return Dev->Fault == OD_FAULT_LATENCY ? (uint64_t)Dev->FaultValue : 0;
+}
+
+/** Flip one bit of each byte with the corrupt fault's probability; true when any flipped. */
+static bool OD_Corrupt(orrery_device *Dev, uint8_t *Data, size_t Len)
+{
+    bool   Any = false;
+    size_t i;
+
+    if (Dev->Fault != OD_FAULT_CORRUPT)
+    {
+        return false;
+    }
+    for (i = 0; i < Len; ++i)
+    {
+        uint64_t Z = OD_Draw(Dev);
+
+        if (OD_Chance(Z, Dev->FaultValue))
+        {
+            Data[i] ^= (uint8_t)(1u << (Z & 7));
+            Any = true;
+        }
+    }
+    return Any;
+}
+
+/** Keep a send for step Due; false when the held buffer is full. */
+static bool OD_Hold(const orrery_device *Dev, uint64_t Due, int Kind, uint32_t Id, const uint8_t *Data,
+                    size_t Len)
+{
+    uint8_t *At;
+
+    if (OD.HeldLen + OD_TRACE_HEAD + Len > OD_HELD_MAX)
+    {
+        return false;
+    }
+    At = OD.Held + OD.HeldLen;
+    OD_PutLe(At, Due, 8);
+    At[8] = (uint8_t)Dev->Index;
+    At[9] = (uint8_t)Kind;
+    OD_PutLe(At + 10, Len, 2);
+    OD_PutLe(At + 12, Id, 4);
+    memcpy(At + OD_TRACE_HEAD, Data, Len);
+    OD.HeldLen += (uint32_t)(OD_TRACE_HEAD + Len);
+    return true;
+}
+
 static const char *OD_HostConfig(orrery_device *Dev, const char *Key)
 {
     int i;
@@ -216,6 +364,13 @@ static double OD_HostRead(orrery_device *Dev, int Input)
     {
         return NAN;
     }
+    if (OD_Latency(Dev) > 0 && Dev->Kind == ORRERY_BUS_I2C)
+    {
+        uint64_t Late = OD_Latency(Dev);
+        uint64_t Then = OD.Step >= OD.PastFrom + Late ? OD.Step - Late : OD.PastFrom;
+
+        return OD.InPast[Then % (OD_LATENCY_MAX + 1)][Input];
+    }
     return OD.InValue[Input];
 }
 
@@ -250,14 +405,38 @@ static uint64_t OD_HostStep(orrery_device *Dev)
 
 static void OD_HostSend(orrery_device *Dev, const uint8_t *Data, size_t Len)
 {
+    uint8_t Out[4096];
+    bool    Altered;
+
     OD_Resolve();
-    if (Dev->Kind == ORRERY_BUS_SERIAL && Dev->Master >= 0 && Len > 0)
+    if (Dev->Kind != ORRERY_BUS_SERIAL || Dev->Master < 0 || Len == 0)
     {
-        if (Real_write(Dev->Master, Data, Len) < 0 && errno != EAGAIN)
-        {
-            OD_Log(Dev, "serial bytes not delivered: %s", strerror(errno));
-        }
+        return;
     }
+    pthread_mutex_lock(&OD_Lock);
+    while (Len > 0)
+    {
+        size_t Part = Len < sizeof(Out) ? Len : sizeof(Out);
+
+        memcpy(Out, Data, Part);
+        if (OD_Lost(Dev) ||
+            (OD_Latency(Dev) > 0 && !OD_Hold(Dev, OD.Step + OD_Latency(Dev), OD_TRACE_SERIAL_OUT, 0, Out, Part)))
+        {
+            OD_Trace(Dev, OD_TRACE_SERIAL_OUT | OD_TRACE_FAULTED, 0, Out, Part, NULL, 0);
+        }
+        else if (OD_Latency(Dev) == 0)
+        {
+            Altered = OD_Corrupt(Dev, Out, Part);
+            OD_Trace(Dev, OD_TRACE_SERIAL_OUT | (Altered ? OD_TRACE_FAULTED : 0), 0, Out, Part, NULL, 0);
+            if (Real_write(Dev->Master, Out, Part) < 0 && errno != EAGAIN)
+            {
+                OD_Log(Dev, "serial bytes not delivered: %s", strerror(errno));
+            }
+        }
+        Data += Part;
+        Len -= Part;
+    }
+    pthread_mutex_unlock(&OD_Lock);
 }
 
 static bool OD_CanPasses(const OD_Fd_t *E, canid_t Id)
@@ -323,7 +502,19 @@ static void OD_HostSendCan(orrery_device *Dev, uint32_t CanId, const uint8_t *Da
     Frame.can_dlc = Len;
     memcpy(Frame.data, Data, Len);
     pthread_mutex_lock(&OD_Lock);
-    OD_CanDeliver(Dev->Bus, &Frame, CAN_MTU, CanId, -1);
+    if (OD_Lost(Dev) ||
+        (OD_Latency(Dev) > 0 &&
+         !OD_Hold(Dev, OD.Step + OD_Latency(Dev), OD_TRACE_CAN_OUT, CanId, Frame.data, Len)))
+    {
+        OD_Trace(Dev, OD_TRACE_CAN_OUT | OD_TRACE_FAULTED, CanId, Frame.data, Len, NULL, 0);
+    }
+    else if (OD_Latency(Dev) == 0)
+    {
+        bool Altered = OD_Corrupt(Dev, Frame.data, Len);
+
+        OD_Trace(Dev, OD_TRACE_CAN_OUT | (Altered ? OD_TRACE_FAULTED : 0), CanId, Frame.data, Len, NULL, 0);
+        OD_CanDeliver(Dev->Bus, &Frame, CAN_MTU, CanId, -1);
+    }
     pthread_mutex_unlock(&OD_Lock);
 }
 
@@ -355,21 +546,78 @@ int orrery_devices_attach(uint32_t Inputs, uint32_t Outputs)
     return OD.DevCount;
 }
 
+/** Deliver every held send due by Step, in the order it was sent; trace each as faulted. */
+static void OD_Release(uint64_t Step)
+{
+    uint32_t At = 0, Kept = 0;
+
+    while (At < OD.HeldLen)
+    {
+        uint8_t        *R    = OD.Held + At;
+        uint32_t        Len  = (uint32_t)(R[10] | (R[11] << 8));
+        uint32_t        Size = OD_TRACE_HEAD + Len;
+        uint64_t        Due  = 0;
+        orrery_device  *Dev  = &OD.Dev[R[8]];
+        const uint8_t  *Data = R + OD_TRACE_HEAD;
+        int             i;
+
+        for (i = 7; i >= 0; --i)
+        {
+            Due = (Due << 8) | R[i];
+        }
+        if (Due > Step)
+        {
+            memmove(OD.Held + Kept, R, Size);
+            Kept += Size;
+        }
+        else if (R[9] == OD_TRACE_SERIAL_OUT)
+        {
+            OD_Trace(Dev, OD_TRACE_SERIAL_OUT | OD_TRACE_FAULTED, 0, Data, Len, NULL, 0);
+            (void)Real_write(Dev->Master, Data, Len);
+        }
+        else
+        {
+            struct can_frame Frame;
+            uint32_t         Id = (uint32_t)(R[12] | (R[13] << 8) | (R[14] << 16) | ((uint32_t)R[15] << 24));
+
+            memset(&Frame, 0, sizeof(Frame));
+            Frame.can_id  = Id;
+            Frame.can_dlc = (uint8_t)Len;
+            memcpy(Frame.data, Data, Len);
+            OD_Trace(Dev, OD_TRACE_CAN_OUT | OD_TRACE_FAULTED, Id, Data, Len, NULL, 0);
+            OD_CanDeliver(Dev->Bus, &Frame, CAN_MTU, Id, -1);
+        }
+        At += Size;
+    }
+    OD.HeldLen = Kept;
+}
+
 /** A step opened: its time, number and every input, in map order. */
 void orrery_devices_step(uint64_t Step, double SimTimeS, const double *Inputs, uint32_t Count)
 {
     int i;
 
     pthread_mutex_lock(&OD_Lock);
+    if (Step <= OD.Step || OD.PastFrom == 0)
+    {
+        OD.PastFrom = Step;
+        OD.HeldLen  = 0;
+    }
     OD.Step  = Step;
     OD.TimeS = SimTimeS;
     for (i = 0; i < OD.InCount && (uint32_t)i < Count; ++i)
     {
-        OD.InValue[i] = Inputs[i];
+        OD.InPast[Step % (OD_LATENCY_MAX + 1)][i] = Inputs[i];
+        if (OD.Dev[OD.In[i].Device].Fault != OD_FAULT_STUCK)
+        {
+            OD.InValue[i] = Inputs[i];
+        }
     }
+    OD_Release(Step);
     for (i = 0; i < OD.DevCount; ++i)
     {
-        if (OD.Dev[i].M->on_step != NULL)
+        OD.Dev[i].Rng = Step * 0x100000001B3ULL ^ (uint64_t)(i + 1);
+        if (OD.Dev[i].M->on_step != NULL && !OD_Silent(&OD.Dev[i]))
         {
             OD.Dev[i].M->on_step(OD.Dev[i].Self);
         }
@@ -386,7 +634,9 @@ const char *orrery_devices_waiting(void)
     pthread_mutex_lock(&OD_Lock);
     for (i = 0; i < OD.OutCount && Name == NULL; ++i)
     {
-        if (OD.Dev[OD.Out[i].Device].Closes && !OD.OutWritten[i])
+        const orrery_device *D = &OD.Dev[OD.Out[i].Device];
+
+        if (D->Closes && !OD_Silent(D) && !OD.OutWritten[i])
         {
             Name = OD.Dev[OD.Out[i].Device].Name;
         }
@@ -395,7 +645,10 @@ const char *orrery_devices_waiting(void)
     return Name;
 }
 
-/** Copy every output and whether it was written since the last take, then clear the marks. */
+/**
+ * Copy every output and whether it was written since the last take, then clear the marks.
+ * A silent device's outputs read zero, written: what it drives gets no command.
+ */
 uint32_t orrery_devices_take(double *Values, uint8_t *Written, uint32_t Count)
 {
     uint32_t i;
@@ -403,12 +656,80 @@ uint32_t orrery_devices_take(double *Values, uint8_t *Written, uint32_t Count)
     pthread_mutex_lock(&OD_Lock);
     for (i = 0; i < (uint32_t)OD.OutCount && i < Count; ++i)
     {
-        Values[i]        = OD.OutValue[i];
-        Written[i]       = OD.OutWritten[i];
+        bool Silent = OD_Silent(&OD.Dev[OD.Out[i].Device]);
+
+        Values[i]        = Silent ? 0.0 : OD.OutValue[i];
+        Written[i]       = Silent || OD.OutWritten[i];
         OD.OutWritten[i] = false;
     }
     pthread_mutex_unlock(&OD_Lock);
     return i;
+}
+
+/** Set one device's fault, OD_FAULT_NONE to clear it; unknown devices and codes are ignored. */
+void orrery_devices_fault(uint32_t Device, uint32_t Fault, double Value)
+{
+    static const char *const Names[] = {"cleared", "silent", "stuck", "corrupt", "dropout", "latency"};
+    orrery_device           *D;
+
+    if (Device >= (uint32_t)OD.DevCount || Fault > OD_FAULT_LATENCY ||
+        (Fault == OD_FAULT_LATENCY && !(Value >= 1 && Value <= OD_LATENCY_MAX)))
+    {
+        return;
+    }
+    pthread_mutex_lock(&OD_Lock);
+    D = &OD.Dev[Device];
+    if (D->Fault != Fault || D->FaultValue != Value)
+    {
+        D->Fault      = Fault;
+        D->FaultValue = Value;
+        if (Fault == OD_FAULT_CORRUPT || Fault == OD_FAULT_DROPOUT)
+        {
+            OD_Log(D, "fault %s, %g per %s", Names[Fault], Value,
+                   Fault == OD_FAULT_CORRUPT ? "byte" : "transaction");
+        }
+        else if (Fault == OD_FAULT_LATENCY)
+        {
+            OD_Log(D, "fault latency, %g steps", Value);
+        }
+        else
+        {
+            OD_Log(D, "fault %s", Names[Fault]);
+        }
+    }
+    pthread_mutex_unlock(&OD_Lock);
+}
+
+/**
+ * Move the trace into Buf: whole records up to Cap bytes; the rest are counted in *Dropped,
+ * with the records the buffer could not hold since the last call.
+ */
+uint32_t orrery_devices_trace(uint8_t *Buf, uint32_t Cap, uint32_t *Dropped)
+{
+    uint32_t Len = 0;
+    uint32_t At  = 0;
+
+    pthread_mutex_lock(&OD_Lock);
+    *Dropped = OD.TraceDropped;
+    while (At < OD.TraceLen)
+    {
+        uint32_t Size = OD_TRACE_HEAD + (uint32_t)(OD.Trace[At + 10] | (OD.Trace[At + 11] << 8));
+
+        if (Len + Size <= Cap)
+        {
+            memcpy(Buf + Len, OD.Trace + At, Size);
+            Len += Size;
+        }
+        else
+        {
+            (*Dropped)++;
+        }
+        At += Size;
+    }
+    OD.TraceLen     = 0;
+    OD.TraceDropped = 0;
+    pthread_mutex_unlock(&OD_Lock);
+    return Len;
 }
 
 /* --------------------------------------------------------------------------
@@ -946,7 +1267,30 @@ static int OD_I2c(int Bus, uint16_t Address, const uint8_t *Wr, size_t NWr, uint
     {
         memset(Rd, 0xFF, NRd);
     }
-    Status = (D == NULL) ? -1 : D->M->on_i2c(D->Self, Wr, NWr, Rd, NRd);
+    if (D == NULL)
+    {
+        Status = -1;
+    }
+    else if (OD_Lost(D))
+    {
+        Status = -1;
+        OD_Trace(D, OD_TRACE_I2C_NAK | OD_TRACE_FAULTED, Address | ((uint32_t)NWr << 16), Wr, NWr, NULL, 0);
+    }
+    else
+    {
+        Status = D->M->on_i2c(D->Self, Wr, NWr, Rd, NRd);
+        if (Status != 0)
+        {
+            OD_Trace(D, OD_TRACE_I2C_NAK, Address | ((uint32_t)NWr << 16), Wr, NWr, NULL, 0);
+        }
+        else
+        {
+            bool Altered = OD_Corrupt(D, Rd, NRd) || OD_Latency(D) > 0;
+
+            OD_Trace(D, OD_TRACE_I2C | (Altered ? OD_TRACE_FAULTED : 0), Address | ((uint32_t)NWr << 16), Wr,
+                     NWr, Rd, NRd);
+        }
+    }
     pthread_mutex_unlock(&OD_Lock);
     if (Status != 0)
     {
@@ -1339,9 +1683,17 @@ static ssize_t OD_CanSend(int Fd, OD_Fd_t *E, const void *Buf, size_t Len, int B
     pthread_mutex_lock(&OD_Lock);
     for (i = 0; i < OD.DevCount; ++i)
     {
-        const struct orrery_device *D = &OD.Dev[i];
+        struct orrery_device *D = &OD.Dev[i];
+        bool                  Lost;
 
-        if (D->Kind == ORRERY_BUS_CAN && D->Bus == Bus && D->M->on_can != NULL)
+        if (D->Kind != ORRERY_BUS_CAN || D->Bus != Bus)
+        {
+            continue;
+        }
+        Lost = OD_Lost(D);
+        OD_Trace(D, OD_TRACE_CAN_IN | (Lost ? OD_TRACE_FAULTED : 0), Frame->can_id, Frame->data, Frame->len,
+                 NULL, 0);
+        if (D->M->on_can != NULL && !Lost)
         {
             D->M->on_can(D->Self, Frame->can_id, Frame->data, Frame->len);
         }
@@ -1409,9 +1761,16 @@ ssize_t write(int Fd, const void *Buf, size_t Len)
         return OD_CanSend(Fd, E, Buf, Len, E->AnyBus ? -1 : E->Bus);
     }
     pthread_mutex_lock(&OD_Lock);
-    if (OD.Dev[E->Device].M->on_bytes != NULL && Len > 0)
+    if (Len > 0)
     {
-        OD.Dev[E->Device].M->on_bytes(OD.Dev[E->Device].Self, Buf, Len);
+        struct orrery_device *D    = &OD.Dev[E->Device];
+        bool                  Lost = OD_Lost(D);
+
+        OD_Trace(D, OD_TRACE_SERIAL_IN | (Lost ? OD_TRACE_FAULTED : 0), 0, Buf, Len, NULL, 0);
+        if (D->M->on_bytes != NULL && !Lost)
+        {
+            D->M->on_bytes(D->Self, Buf, Len);
+        }
     }
     pthread_mutex_unlock(&OD_Lock);
     return (ssize_t)Len;

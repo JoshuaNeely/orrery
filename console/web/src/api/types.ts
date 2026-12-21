@@ -306,6 +306,53 @@ export interface RunRecord {
   slot_base?: number
   /** Each spacecraft's slot, COSMOS targets and ground ports. */
   ports?: VehiclePorts[]
+  /** Each pack spacecraft's devices, in mapping order. */
+  devices?: Record<string, string[]>
+}
+
+/** A bus transaction's kind: `_in` runs driver to device, `_out` device to driver. */
+export type DeviceTraceKind = 'serial_in' | 'serial_out' | 'i2c' | 'i2c_nak' | 'can_in' | 'can_out'
+
+/** One line of a pack device trace: a transaction, or a count of records the flight image dropped. */
+export interface DeviceTraceLine {
+  /** The line's number in the trace; pages continue after it. */
+  n: number
+  t: number
+  vehicle: string
+  step: number
+  device?: string
+  kind?: DeviceTraceKind
+  faulted?: boolean
+  /** I2C: the 7- or 10-bit address, the bytes written and, for `i2c`, the bytes read, in hex. */
+  address?: number
+  write?: string
+  read?: string
+  /** CAN: the identifier. */
+  id?: number
+  /** Serial and CAN: the bytes, in hex. */
+  data?: string
+  dropped?: number
+}
+
+/** A page of a pack device trace and its counts. */
+export interface DeviceTracePage {
+  spacecraft: Record<string, string[]>
+  /** Records and faulted records per spacecraft and device, over the whole trace. */
+  summary: Record<string, Record<string, { records: number; faulted: number }>>
+  dropped: number
+  /** Lines matching the filter, over the whole trace. */
+  matched: number
+  records: DeviceTraceLine[]
+  /** More matching lines follow this page. */
+  more: boolean
+}
+
+/** What a device trace page holds. */
+export interface DeviceTraceFilter {
+  vehicle?: string
+  device?: string
+  kind?: DeviceTraceKind
+  faulted?: boolean
 }
 
 /** A run as a crew member sees it: status and clock, no logs, faults or truth. */

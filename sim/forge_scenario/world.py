@@ -37,6 +37,8 @@ from sim.module_commands import CommandError
 from sim.module_commands import load as load_commands
 from sim.module_telemetry import TelemetryError
 from sim.module_telemetry import load as load_telemetry
+from sim.pack_devices import DeviceTrace, PackDeviceError
+from sim.pack_devices import declared as declared_devices
 from sim.pack_effectors import PackEffectorError
 from sim.pack_effectors import attach as attach_effectors
 from sim.pack_effectors import declared as declared_effectors
@@ -170,9 +172,11 @@ class _ForgeWorld:
             load_memory(scenario_path)
             self.crosslinks = load_crosslinks(scenario_path)
             self.packs: dict[str, str] = load_packs(scenario_path)
+            self.devices: dict[str, list[str]] = declared_devices()
         except (
             CrosslinkError,
             PackSectionError,
+            PackDeviceError,
             PduError,
             PayloadError,
             TelemetryError,
@@ -300,6 +304,16 @@ class _ForgeWorld:
         """Return (labelled sim time, frame) of the most recent tick."""
         return self._driver.sim_time_s, self._driver.frame
 
+    def record_device_trace(self, path: Path) -> DeviceTrace:
+        """Write every pack device's bus traffic to ``path`` (``sim/pack_devices.py``)."""
+        self.device_trace = DeviceTrace(path, self.devices)
+        return self.device_trace
+
+    def _device_traced(self, vehicle: str, frame: bytes) -> None:
+        trace = getattr(self, "device_trace", None)
+        if trace is not None:
+            trace.write(vehicle, self._clock()[0], frame)
+
     def _channel_callbacks(
         self,
         body: ForgeBody,
@@ -328,6 +342,10 @@ class _ForgeWorld:
             "dipole_sink": body.apply_dipoles if body.has_torquers else None,
             "actuator_sink": body.apply_actuators,
             "step_marker": body.name in self.packs,
+            "device_fault_provider": body.device_faults_frame if body.devices else None,
+            "device_trace_sink": (
+                (lambda frame: self._device_traced(body.name, frame)) if body.devices else None
+            ),
             "pdu_sink": body.apply_pdu_command if body.has_pdu else None,
             "payload_sink": body.apply_payload_command if body.has_payload else None,
             "module_command_sink": (
@@ -452,6 +470,7 @@ class ForgeScenario(_ForgeWorld):
             payload=self.payloads.get(sc_cfg.name),
             telemetry=self.telemetry.get(sc_cfg.name),
             commands=self.commands.get(sc_cfg.name),
+            devices=self.devices.get(sc_cfg.name),
         )
         self.bundle = self.body.bundle
 
@@ -589,6 +608,7 @@ class ForgeFleet(_ForgeWorld):
                 payload=self.payloads.get(sc_cfg.name),
                 telemetry=self.telemetry.get(sc_cfg.name),
                 commands=self.commands.get(sc_cfg.name),
+                devices=self.devices.get(sc_cfg.name),
             )
             for index, sc_cfg in enumerate(config.spacecraft)
         ]

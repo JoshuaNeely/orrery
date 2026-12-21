@@ -26,6 +26,8 @@ from bskforge import step_processes
 from sim.contract import (
     CONTRACT_VERSION,
     TOPIC_ACTUATORS,
+    TOPIC_DEVFAULTS,
+    TOPIC_DEVTRACE,
     TOPIC_HELLO,
     TOPIC_STEP,
     Actuators,
@@ -280,6 +282,10 @@ class LockstepChannel:
     actuator_sink: Callable[[Actuators], None] | None = None
     # Send STEP after a step's last frame: a flight image built on the link contract waits for it.
     step_marker: bool = False
+    # A pack's DEVFAULTS body for a step's (time, frame), sent ahead of STEP.
+    device_fault_provider: Callable[[float, int], bytes] | None = None
+    # Takes each DEVTRACE body the flight image sends.
+    device_trace_sink: Callable[[bytes], None] | None = None
     # Takes the newest link emulator state received before a tick, at the start of that tick.
     link_state_sink: Callable[[bytes], None] | None = None
     sockets: dict[str, zmq.Socket] = field(default_factory=dict)
@@ -295,6 +301,7 @@ class LockstepChannel:
     foreign_frames: int = 0  # frames for a later frame number: a protocol error
     bad_frames: int = 0  # undecodable or malformed multipart frames
     actuator_frames: int = 0  # ACTUATORS frames received
+    device_trace_frames: int = 0  # DEVTRACE frames received
     contract_version: int | None = None  # the version the flight image's HELLO declared
     flight_name: str | None = None  # the name the flight image's HELLO gave
     cam_configs: int = 0  # camera configs received
@@ -355,6 +362,8 @@ class LockstepDriver:
         module_command_sink: Callable[[ModuleCommand], None] | None = None,
         actuator_sink: Callable[[Actuators], None] | None = None,
         step_marker: bool = False,
+        device_fault_provider: Callable[[float, int], bytes] | None = None,
+        device_trace_sink: Callable[[bytes], None] | None = None,
         link_state_sink: Callable[[bytes], None] | None = None,
         truth_contact_provider: Callable[[], bytes] | None = None,
         time_origin_s: float = 0.0,
@@ -399,6 +408,8 @@ class LockstepDriver:
                     module_command_sink=module_command_sink,
                     actuator_sink=actuator_sink,
                     step_marker=step_marker,
+                    device_fault_provider=device_fault_provider,
+                    device_trace_sink=device_trace_sink,
                     link_state_sink=link_state_sink,
                     truth_contact_provider=truth_contact_provider,
                 )
@@ -802,6 +813,11 @@ class LockstepDriver:
                     if ch.actuator_sink is not None:
                         ch.actuator_sink(actuators)
                     continue
+                if topic == TOPIC_DEVTRACE:
+                    ch.device_trace_frames += 1
+                    if ch.device_trace_sink is not None:
+                        ch.device_trace_sink(body)
+                    continue
                 if topic == TOPIC_HELLO:
                     hello = unpack_hello(body)
                     ch.contract_version, ch.flight_name = hello.version, hello.name
@@ -1010,6 +1026,10 @@ class LockstepDriver:
                     sampled = provider()
                     for payload in sampled if isinstance(sampled, list) else [sampled]:
                         ch.sockets["sensor"].send_multipart([topic.encode("ascii"), payload])
+                if ch.device_fault_provider is not None:
+                    ch.sockets["sensor"].send_multipart(
+                        [TOPIC_DEVFAULTS, ch.device_fault_provider(sim_time_s, self.frame)]
+                    )
                 if ch.step_marker:
                     ch.sockets["sensor"].send_multipart(
                         [TOPIC_STEP, pack_step(sim_time_s, self.frame)]

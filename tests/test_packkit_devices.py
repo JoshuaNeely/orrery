@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from sim.contract import TraceRecord, unpack_device_trace
+
 REPO = Path(__file__).resolve().parents[1]
 DEVICES = REPO / "packkit/devices"
 
@@ -141,6 +143,94 @@ typedef int (*Attach)(uint32_t, uint32_t);
 typedef void (*Step)(uint64_t, double, const double *, uint32_t);
 typedef const char *(*Waiting)(void);
 typedef uint32_t (*Take)(double *, uint8_t *, uint32_t);
+typedef void (*Fault)(uint32_t, uint32_t, double);
+typedef uint32_t (*Trace)(uint8_t *, uint32_t, uint32_t *);
+
+static uint8_t TraceBuf[65536];
+
+/* Print the trace as one DEVTRACE body in hex: a 16-byte head, then the records. */
+static void DumpTrace(Trace trace)
+{
+    uint32_t dropped = 0, n = trace(TraceBuf, sizeof(TraceBuf), &dropped), i;
+    printf("trace ");
+    for (i = 0; i < 8; ++i) printf("00");
+    for (i = 0; i < 4; ++i) printf("%02x", (dropped >> (8 * i)) & 0xFF);
+    printf("00000000");
+    for (i = 0; i < n; ++i) printf("%02x", TraceBuf[i]);
+    printf("\n");
+}
+
+/* Silent, stuck and corrupt on each bus, then cleared; the trace of it all. */
+static int Faults(Step step, Waiting waiting, Take take, Fault fault, Trace trace)
+{
+    double in[2] = {0.42, 1.5}, moved[2] = {0.77, 1.5}, values[2];
+    uint8_t written[2], reg = 0x20, got = 0;
+    struct i2c_msg msgs[2] = {{0x50, 0, 1, &reg}, {0x50, I2C_M_RD, 1, &got}};
+    struct i2c_rdwr_ioctl_data xfer = {msgs, 2};
+    char buf[64];
+    int line, i2c;
+    ssize_t n;
+
+    CHECK(fault && trace, "the fault and trace hooks resolve");
+    step(1, 0.0, in, 2);
+    line = open("/dev/ttyX9", O_RDWR | O_NOCTTY);
+    i2c = open("/dev/i2c-7", O_RDWR);
+    ioctl(i2c, I2C_SLAVE, 0x50);
+    (void)trace(TraceBuf, sizeof(TraceBuf), (uint32_t *)values);
+
+    fault(1, 1, 0.0);
+    CHECK(ioctl(i2c, I2C_RDWR, &xfer) == -1 && errno == ENXIO,
+          "a silent i2c device does not acknowledge");
+    fault(0, 1, 0.0);
+    CHECK(write(line, "ab", 2) == 2, "a write to a silent serial device is taken");
+    CHECK(ReadWait(line, buf, sizeof(buf)) == -1, "a silent serial device answers nothing");
+    fault(2, 1, 0.0);
+    CHECK(waiting() == NULL, "a silent closing device holds no step");
+    CHECK(take(values, written, 2) == 2 && written[0] && values[0] == 0.0,
+          "a silent device's outputs read zero");
+    DumpTrace(trace);
+
+    fault(0, 0, 0.0);
+    fault(1, 2, 0.0);
+    fault(2, 0, 0.0);
+    step(2, 1.0, moved, 2);
+    got = 0;
+    CHECK(ioctl(i2c, I2C_RDWR, &xfer) == 2 && got == 42, "a stuck device reads its old input");
+    fault(1, 0, 0.0);
+    step(3, 2.0, moved, 2);
+    CHECK(ioctl(i2c, I2C_RDWR, &xfer) == 2 && got == 77, "a cleared device reads the new input");
+
+    while (ReadWait(line, buf, sizeof(buf)) > 0 && strstr(buf, "\n") == NULL) {}
+    tcflush(line, TCIFLUSH);
+    (void)trace(TraceBuf, sizeof(TraceBuf), (uint32_t *)values);
+    fault(0, 3, 1.0);
+    CHECK(write(line, "hi\n", 3) == 3, "a write to a corrupt device is taken");
+    n = ReadWait(line, buf, sizeof(buf));
+    CHECK(n == 3 && buf[0] != 'H' && buf[1] != 'I' && buf[2] != '\n',
+          "a corrupt device flips a bit of every byte at probability 1");
+    DumpTrace(trace);
+
+    fault(0, 0, 0.0);
+    fault(1, 4, 1.0);
+    CHECK(ioctl(i2c, I2C_RDWR, &xfer) == -1 && errno == ENXIO,
+          "dropout at probability 1 loses every transfer");
+    fault(1, 5, 1.0);
+    fault(0, 5, 2.0);
+    tcflush(line, TCIFLUSH);
+    step(4, 3.0, in, 2);
+    step(5, 4.0, moved, 2);
+    got = 0;
+    CHECK(ioctl(i2c, I2C_RDWR, &xfer) == 2 && got == 42,
+          "a late i2c device answers from the inputs one step back");
+    step(6, 5.0, moved, 2);
+    n = ReadWait(line, buf, sizeof(buf));
+    CHECK(n >= 7 && memcmp(buf, "STEP 4\n", 7) == 0,
+          "a serial device two steps late sends step 4's line at step 6");
+    fault(0, 0, 0.0);
+    fault(1, 0, 0.0);
+    DumpTrace(trace);
+    return Failed;
+}
 
 int main(int argc, char **argv)
 {
@@ -166,6 +256,10 @@ int main(int argc, char **argv)
     ssize_t n;
 
     CHECK(attach && step && waiting && take, "the link hooks resolve");
+    if (argc > 1 && strcmp(argv[1], "faults") == 0) {
+        return Faults(step, waiting, take, (Fault)dlsym(RTLD_DEFAULT, "orrery_devices_fault"),
+                      (Trace)dlsym(RTLD_DEFAULT, "orrery_devices_trace"));
+    }
     if (argc > 1 && strcmp(argv[1], "attach") == 0) {
         printf("attach %d\n", attach ? attach(0, 0) : -2);
         return 0;
@@ -333,3 +427,39 @@ def test_a_map_without_devices_routes_nothing(built: dict[str, Path]) -> None:
     """With no device lines the host loads nothing, and the hooks report no devices."""
     run = _run(built, "orrery-link-map 1\ncounts 0 0 0\nend 1\n", "attach")
     assert "attach 0" in run.stdout and run.stderr == "", f"{run.stdout}\n{run.stderr}"
+
+
+def _traces(stdout: str) -> list[list[TraceRecord]]:
+    """Each trace the driver printed, decoded as the world decodes DEVTRACE."""
+    return [
+        unpack_device_trace(bytes.fromhex(line.split()[1]))[2]
+        for line in stdout.splitlines()
+        if line.startswith("trace ")
+    ]
+
+
+def test_faults_act_on_every_bus_and_the_trace_shows_them(built: dict[str, Path]) -> None:
+    """Silent, stuck and corrupt act in the host; the trace marks what a fault touched."""
+    run = _run(built, _map(built["models"]), "faults")
+    failed = [line for line in run.stdout.splitlines() if line.startswith("FAIL")]
+    assert run.returncode == 0 and not failed, f"{failed}\n{run.stdout}\n{run.stderr}"
+    assert "orrery_devices regs: fault silent" in run.stderr, run.stderr
+    assert "orrery_devices line: fault corrupt, 1 per byte" in run.stderr, run.stderr
+    assert "orrery_devices regs: fault dropout, 1 per transaction" in run.stderr, run.stderr
+    assert "orrery_devices line: fault latency, 2 steps" in run.stderr, run.stderr
+    silent, corrupt, late = _traces(run.stdout)
+    seen = {(r.device, r.kind, r.faulted) for r in silent}
+    assert seen == {(1, "i2c_nak", True), (0, "serial_in", True)}, f"silent run traced {seen}"
+    nak = next(r for r in silent if r.kind == "i2c_nak")
+    assert (nak.ident & 0x3FF, nak.ident >> 16, nak.data) == (0x50, 1, b"\x20"), nak
+    written = [r for r in corrupt if r.kind == "serial_in"]
+    answered = [r for r in corrupt if r.kind == "serial_out"]
+    assert [r.data for r in written] == [b"hi\n"] and not written[0].faulted, written
+    assert len(answered) == 1 and answered[0].faulted, answered
+    assert answered[0].data != b"HI\n" and len(answered[0].data) == 3, answered
+    dropped = [r for r in late if r.kind == "i2c_nak"]
+    assert len(dropped) == 1 and dropped[0].faulted and dropped[0].step == 3, dropped
+    lagged = [r for r in late if r.kind == "i2c"]
+    assert [(r.step, r.faulted, r.data[-1]) for r in lagged] == [(5, True, 42)], lagged
+    held = [r for r in late if r.kind == "serial_out"]
+    assert held and (held[0].step, held[0].data, held[0].faulted) == (6, b"STEP 4\n", True), held

@@ -25,6 +25,8 @@ extern void        orrery_devices_step(uint64 Step, double SimTimeS, const doubl
     __attribute__((weak));
 extern const char *orrery_devices_waiting(void) __attribute__((weak));
 extern uint32      orrery_devices_take(double *Values, uint8 *Written, uint32 Count) __attribute__((weak));
+extern void        orrery_devices_fault(uint32 Device, uint32 Fault, double Value) __attribute__((weak));
+extern uint32      orrery_devices_trace(uint8 *Buf, uint32 Cap, uint32 *Dropped) __attribute__((weak));
 
 ORRERY_LINK_Data_t ORRERY_LINK_Data;
 
@@ -292,6 +294,53 @@ static void OL_TakeDeviceOutputs(void)
     }
 }
 
+/** Apply DEVFAULTS: each placed device's fault, so a fault holds across a core restart. */
+static void OL_ApplyDeviceFaults(const uint8 *Body, size_t Len)
+{
+    ORRERY_LINK_Data_t *D = &ORRERY_LINK_Data;
+    uint32              Count;
+    uint32              i;
+
+    if (Len != ORRERY_LINK_DEVFAULTS_BYTES)
+    {
+        D->Malformed++;
+        return;
+    }
+    if (!D->Devices || orrery_devices_fault == NULL)
+    {
+        return;
+    }
+    Count = (uint32)OL_ReadLeInt(Body + 16, OL_U32);
+    for (i = 0; i < Count && i < ORRERY_LINK_DEVFAULTS_MAX && i < D->Map.DevCount; ++i)
+    {
+        const uint8 *Entry = Body + 24 + 16 * i;
+
+        orrery_devices_fault(i, (uint32)OL_ReadLeInt(Entry, OL_U32), OL_ReadLe(Entry + 8, OL_F64));
+    }
+}
+
+/** Send the step's device transactions as DEVTRACE, ahead of its ACK. */
+static void OL_SendDeviceTrace(void)
+{
+    ORRERY_LINK_Data_t *D = &ORRERY_LINK_Data;
+    uint32              Dropped = 0;
+    uint32              Len;
+
+    if (orrery_devices_trace == NULL)
+    {
+        return;
+    }
+    Len = orrery_devices_trace(D->Trace + ORRERY_LINK_DEVTRACE_HEAD, ORRERY_LINK_DEVTRACE_MAX, &Dropped);
+    if (Len == 0 && Dropped == 0)
+    {
+        return;
+    }
+    OL_PutU64(D->Trace, D->OpenStep);
+    OL_PutU32(D->Trace + 8, Dropped);
+    OL_PutU32(D->Trace + 12, 0);
+    OL_Send("DEVTRACE", D->Trace, ORRERY_LINK_DEVTRACE_HEAD + Len);
+}
+
 static void OL_ResendAck(void)
 {
     ORRERY_LINK_Data_t *D = &ORRERY_LINK_Data;
@@ -394,6 +443,7 @@ static void OL_FinishStep(void)
     if (D->Devices)
     {
         OL_TakeDeviceOutputs();
+        OL_SendDeviceTrace();
     }
     D->EndSeen = false;
     if (D->TorqueTouched)
@@ -514,6 +564,11 @@ static void OL_HandleFrame(const char *Topic, const uint8 *Body, size_t Len)
         OL_ApplyIns(Topic, Body, Len);
         OL_ApplyDevIns(Topic, Body, Len);
         OL_StepAsked(Frame, SimTimeS);
+        return;
+    }
+    if (strcmp(Topic, "DEVFAULTS") == 0)
+    {
+        OL_ApplyDeviceFaults(Body, Len);
         return;
     }
     OL_ApplyIns(Topic, Body, Len);

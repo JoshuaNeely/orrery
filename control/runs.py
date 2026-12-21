@@ -38,6 +38,7 @@ from control.slots import (
 )
 from sim.faults import Catalogue, catalogue, check_command
 from sim.grading import grade_summary
+from sim.pack_section import load as load_packs
 from sim.payload import load as load_payloads
 from sim.pdu import load as load_pdus
 from sim.run_control import EVENTS_FILE
@@ -163,6 +164,8 @@ class RunRecord:
     crew: dict[str, list[str]] = field(default_factory=dict)
     #: The first flight slot; spacecraft *n* flies in slot ``slot_base + n``.
     slot_base: int = 0
+    #: Each pack spacecraft's devices, in mapping order, once its pack is resolved.
+    devices: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def block(self) -> Block:
@@ -566,17 +569,25 @@ class RunManager:
         return list(reply.get("vehicles", []))
 
     def components(self, run_id: str) -> Catalogue:
-        """Return every spacecraft's faultable components, from the run's scenario snapshot."""
+        """Return every spacecraft's faultable components, from the run's scenario snapshot.
+
+        A pack spacecraft's devices are its pack's once control has resolved the pack.
+        """
         record = self.get(run_id)
         cached = self._catalogues.get(run_id)
         if cached is None:
             path = self.run_dir(run_id) / f"{record.stem}.toml"
             try:
                 config, _events = load_config(path)
-                cached = catalogue(list(config.spacecraft), load_pdus(path), load_payloads(path))
+                packs = load_packs(path)
+                devices = {name: record.devices.get(name) for name in packs}
+                cached = catalogue(
+                    list(config.spacecraft), load_pdus(path), load_payloads(path), devices
+                )
             except (OSError, ValueError) as exc:
                 raise RunError(f"run {run_id}'s scenario does not load: {exc}") from exc
-            self._catalogues[run_id] = cached
+            if all(name in record.devices for name in packs):
+                self._catalogues[run_id] = cached
         return cached
 
     def apps(self, run_id: str) -> dict[str, list[str]]:

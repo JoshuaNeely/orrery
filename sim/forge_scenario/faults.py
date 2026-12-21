@@ -5,7 +5,8 @@ degraded battery or solar array, a wheel's deadband, friction and torque limit. 
 and dropout are applied where orrery reads a sensor, once per tick, so every frame of one
 tick agrees.
 A failed or stuck magnetorquer rod is applied where orrery writes the rod commands, and a
-stuck PDU switch where orrery applies switch commands. An unpowered or failed wheel takes
+stuck PDU switch where orrery applies switch commands. A mission pack device's fault goes to
+the flight image every step, whose device host applies it. An unpowered or failed wheel takes
 no torque and spins down under drag scaled to its torque limit.
 Noise draws from a generator seeded by vehicle, component and fault, so a fault injected
 at the same tick gives the same run.
@@ -23,7 +24,14 @@ from Basilisk.architecture import messaging
 from Basilisk.simulation import coarseSunSensor, magnetometer
 from Basilisk.utilities import macros
 
-from sim.faults import FAIL_FRICTION_NM, FAIL_FRICTION_RATIO, Component, vehicle_components
+from sim.contract import DEVICE_FAULTS, DEVICE_PRECEDENCE, pack_device_faults
+from sim.faults import (
+    DEVICE_PREFIX,
+    FAIL_FRICTION_NM,
+    FAIL_FRICTION_RATIO,
+    Component,
+    vehicle_components,
+)
 from sim.forge_scenario.common import ForgeError, VehicleBase
 from sim.payload import Payload
 from sim.pdu import Pdu
@@ -77,6 +85,7 @@ class FaultMixin(VehicleBase):
     _array_panel: Any
     _array_efficiency: float
     _wheels_powered: bool | None
+    _devices: list[str]
 
     def _wire_faults(
         self,
@@ -84,9 +93,11 @@ class FaultMixin(VehicleBase):
         sc_cfg: Any,  # noqa: ANN401 - bskforge SpacecraftSection
         pdu: Pdu | None = None,
         payload: Payload | None = None,
+        devices: list[str] | None = None,
     ) -> None:
         """Name this vehicle's components and find the Basilisk modules their faults touch."""
-        self._components = vehicle_components(sc_cfg, pdu, payload)
+        self._devices = list(devices or [])
+        self._components = vehicle_components(sc_cfg, pdu, payload, self._devices)
         powered = getattr(sc_cfg, "power", None) is not None
         self._array_panel = ctx.modules_by_tag.get(f"{self.name}_array") if powered else None
         self._array_efficiency = (
@@ -107,6 +118,23 @@ class FaultMixin(VehicleBase):
     def components(self) -> dict[str, Component]:
         """This vehicle's faultable components by scenario name."""
         return dict(self._components)
+
+    @property
+    def devices(self) -> list[str]:
+        """The mission pack devices this vehicle's flight image places, in mapping order."""
+        return list(self._devices)
+
+    def device_faults_frame(self, sim_time_s: float, frame: int) -> bytes:
+        """Return the ``DEVFAULTS`` body: each device's first fault in ``DEVICE_PRECEDENCE``."""
+        faults: list[tuple[int, float]] = []
+        for device in self._devices:
+            active = self._active(f"{DEVICE_PREFIX}{device}")
+            fault = next((f for f in DEVICE_PRECEDENCE if f in active), None)
+            if fault is None:
+                faults.append((0, 0.0))
+            else:
+                faults.append((DEVICE_FAULTS[fault], float(active[fault].get("value") or 0.0)))
+        return pack_device_faults(sim_time_s, frame, faults)
 
     @property
     def active_faults(self) -> dict[str, dict[str, Any]]:
