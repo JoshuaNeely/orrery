@@ -34,9 +34,11 @@ declares ports or ground identities.
 New scenarios also need to:
 
 - **Place bodies from the ephemeris.** Set `[world.spice] enabled = true`, an
-  `epoch`, and the `[[world.gravities]]` that apply, so shadows, insolation and
-  third-body forces are real. `tests/test_world_policy.py` enforces this and
-  lists the exceptions.
+  `epoch`, and `[[world.gravities]]` with the central body (`central = true`)
+  and the Sun, plus the Moon where its pull matters, so shadows, insolation and
+  third-body forces belong to a real date. A fixed `[world.sun]` is refused.
+  The plan, the console and `tests/test_world_policy.py` enforce this
+  (`sim/world_policy.py`).
 - **Run in seconds.** Keep the duration to what the scenario needs to show
   (`thermal_probe` crosses a terminator in 180 s) so its tests stay cheap.
 

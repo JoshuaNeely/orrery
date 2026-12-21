@@ -1,150 +1,147 @@
-"""Every scenario either takes Sun and Moon positions from SPICE kernels or is a listed exception.
+"""Every scenario flies on SPICE ephemerides, and orrery refuses one that does not.
 
-New scenarios declare ``[world.spice]``, an epoch and their gravity bodies. Kernels are not in
-the repository, so these tests read declarations only and never build a simulation.
+Kernels are not in the repository, so these tests read declarations only and never build a
+simulation.
 """
 
 from __future__ import annotations
 
 import tomllib
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+
+import pytest
+
+from sim.scenario_events import load_document
+from sim.world_policy import world_problems
 
 REPO = Path(__file__).resolve().parents[1]
 SCENARIOS = REPO / "sim" / "scenarios"
 
-# Scenarios without SPICE: a point-mass central body, a fixed sun vector, no third bodies.
-GRANDFATHERED = frozenset(
-    {
-        "burn.toml",
-        "camera_downlink.toml",
-        "camera_ops.toml",
-        "camera_record.toml",
-        "camera_snap.toml",
-        "chief.toml",
-        "chief_contact.toml",
-        "contact_window.toml",
-        "detumble_forge.toml",
-        "formation_camera.toml",
-        "fuel.toml",
-        "hohmann.toml",
-        "rendezvous.toml",
-        "subsecond.toml",
-        "pair_cam.toml",
-        "two_cameras.toml",
-    }
-)
+#: Every flown scenario, the repository's and the pack examples'.
+FLOWN = sorted([*SCENARIOS.glob("*.toml"), *(REPO / "examples").glob("**/scenario*.toml")])
 
-# Gravity bodies of each SPICE scenario.
+# Gravity bodies of each scenario.
 KERNELS_BODIES = {
-    "hinge_probe.toml": ["earth", "moon", "sun"],
+    "articulated_bodies.toml": ["earth", "sun"],
+    "burn.toml": ["earth", "moon", "sun"],
+    "camera_downlink.toml": ["earth", "moon", "sun"],
+    "camera_ops.toml": ["earth", "moon", "sun"],
+    "camera_record.toml": ["earth", "moon", "sun"],
+    "camera_snap.toml": ["earth", "moon", "sun"],
+    "chief.toml": ["earth", "moon", "sun"],
+    "chief_contact.toml": ["earth", "moon", "sun"],
+    "contact_window.toml": ["earth", "moon", "sun"],
+    "detumble_forge.toml": ["earth", "moon", "sun"],
+    "docking.toml": ["earth", "moon", "sun"],
     "downlink_probe.toml": ["earth", "moon", "sun"],
     "fault_protection_overspeed.toml": ["earth", "moon", "sun"],
-    "lunar_pair.toml": ["earth", "moon", "sun"],
+    "formation_camera.toml": ["earth", "moon", "sun"],
+    "fuel.toml": ["earth", "moon", "sun"],
+    "hinge_probe.toml": ["earth", "moon", "sun"],
+    "hohmann.toml": ["earth", "moon", "sun"],
+    "lesson_crosslink_relay.toml": ["earth", "moon", "sun"],
+    "lesson_detumble.toml": ["earth", "sun"],
+    "lesson_health_safety.toml": ["earth", "sun"],
+    "lesson_lunar_delay.toml": ["earth", "sun"],
+    "lesson_memory_upset.toml": ["earth", "sun"],
+    "lesson_payload_ops.toml": ["earth", "sun"],
+    "lesson_power.toml": ["earth", "sun"],
+    "lesson_propulsion.toml": ["earth", "sun"],
     "lesson_wheel_failure.toml": ["earth", "moon", "sun"],
     "lesson_wheel_failure_pyramid.toml": ["earth", "moon", "sun"],
+    "lunar_pair.toml": ["earth", "moon", "sun"],
     "lunar_speed.toml": ["earth", "moon", "sun"],
-    "thermal_probe.toml": ["earth", "moon", "sun"],
-    "pair_ops.toml": ["earth", "moon", "sun"],
-    "lesson_crosslink_relay.toml": ["earth", "moon", "sun"],
-    "sat_train.toml": ["earth", "moon", "sun"],
-    "lesson_detumble.toml": ["earth", "sun"],
-    "lesson_power.toml": ["earth", "sun"],
+    "module_telemetry.toml": ["earth", "sun"],
     "momentum_unload.toml": ["earth", "sun"],
     "momentum_unload_drag.toml": ["earth", "sun"],
+    "pair_cam.toml": ["earth", "moon", "sun"],
+    "pair_ops.toml": ["earth", "moon", "sun"],
     "power_link_drill.toml": ["earth", "sun"],
-    "lesson_payload_ops.toml": ["earth", "sun"],
-    "module_telemetry.toml": ["earth", "sun"],
-    "articulated_bodies.toml": ["earth", "sun"],
-    "docking.toml": ["earth", "moon", "sun"],
-    "lesson_lunar_delay.toml": ["earth", "sun"],
-    "lesson_health_safety.toml": ["earth", "sun"],
-    "lesson_propulsion.toml": ["earth", "sun"],
-    "lesson_memory_upset.toml": ["earth", "sun"],
+    "rendezvous.toml": ["earth", "moon", "sun"],
+    "sat_train.toml": ["earth", "moon", "sun"],
+    "subsecond.toml": ["earth", "moon", "sun"],
+    "thermal_probe.toml": ["earth", "moon", "sun"],
+    "two_cameras.toml": ["earth", "moon", "sun"],
+}
+
+#: The smallest ``[world]`` orrery flies.
+WORLD = {
+    "central_body": "earth",
+    "epoch": "2026-03-20 12:00:00.0 TDB",
+    "spice": {"enabled": True},
+    "gravities": [{"name": "earth", "central": True}, {"name": "sun"}],
 }
 
 
-@dataclass(frozen=True)
-class DeclaredWorld:
-    """One scenario's ``[world]`` declarations.
-
-    `asks_kernels` requires SPICE enabled, an epoch and a central gravity body.
-    """
-
-    name: str
-    asks_kernels: bool
-    epoch: str
-    bodies: list[str]
-    sun: list[float] | None
+@pytest.mark.parametrize("path", FLOWN, ids=lambda p: str(p.relative_to(REPO)))
+def test_every_scenario_takes_the_sun_from_the_kernels(path: Path) -> None:
+    """Each scenario enables SPICE, sets an epoch, lists the Sun and fixes no Sun of its own."""
+    assert world_problems(load_document(path)) == []
 
 
-def _declared_world(name: str) -> DeclaredWorld:
-    """Read one scenario's ``[world]`` table from raw TOML."""
-    with (SCENARIOS / name).open("rb") as fh:
-        loaded: dict[str, Any] = tomllib.load(fh)
-    world: dict[str, Any] = loaded.get("world", {})
-    gravities = [g for g in world.get("gravities", []) if isinstance(g, dict)]
-    epoch = world.get("epoch")
-    spice: dict[str, Any] = world.get("spice", {})
-    sun = world.get("sun")
-    position = sun.get("position") if isinstance(sun, dict) else None
-    return DeclaredWorld(
-        name=name,
-        asks_kernels=bool(
-            spice.get("enabled") is True
-            and isinstance(epoch, str)
-            and epoch
-            and gravities
-            and any(g.get("central") for g in gravities)
-        ),
-        epoch=epoch if isinstance(epoch, str) else "",
-        bodies=[str(g.get("name", "")) for g in gravities],
-        sun=[float(v) for v in position] if isinstance(position, list) else None,
+def test_each_scenario_names_its_gravity_bodies() -> None:
+    """The scenarios and their gravity bodies match `KERNELS_BODIES`."""
+    declared = {
+        p.name: [str(g.get("name")) for g in tomllib.loads(p.read_text())["world"]["gravities"]]
+        for p in sorted(SCENARIOS.glob("*.toml"))
+    }
+    assert declared == KERNELS_BODIES
+
+
+def test_the_smallest_kernels_world_passes() -> None:
+    """SPICE, an epoch, the central body and the Sun are enough."""
+    assert world_problems({"world": WORLD}) == []
+    assert world_problems({"world": {**WORLD, "central_body": "sun", "gravities": [
+        {"name": "sun", "central": True}]}}) == []  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("change", "path", "says"),
+    [
+        ({"sun": {"position": [1.496e11, 0.0, 0.0]}}, ["world", "sun"], "fixes the Sun"),
+        ({"spice": {"enabled": False}}, ["world"], "lacks [world.spice] enabled = true"),
+        ({"epoch": None}, ["world"], "lacks an epoch"),
+        ({"gravities": [{"name": "sun"}]}, ["world", "gravities"], "the central body 'earth'"),
+        ({"gravities": [{"name": "earth", "central": True}]}, ["world", "gravities"], '"sun"'),
+    ],
+)
+def test_a_world_off_the_kernels_is_refused_where_it_goes_wrong(
+    change: dict, path: list[str], says: str
+) -> None:
+    """Each missing piece is named at its section."""
+    world = {k: v for k, v in {**WORLD, **change}.items() if v is not None}
+    problems = world_problems({"world": world})
+    assert [p for p, m in problems if says in m] == [path], problems
+
+
+def test_a_scenario_with_no_world_is_refused() -> None:
+    """A scenario that says nothing of its world flies on no date, so it is refused."""
+    problems = world_problems({})
+    assert {tuple(p) for p, _ in problems} == {("world",), ("world", "gravities")}, problems
+
+
+def test_plan_and_console_refuse_a_fixed_sun(tmp_path: Path) -> None:
+    """The plan refuses a fixed-Sun scenario; the console marks the line."""
+    from console.validation import validate_text
+    from control.plan import PlanError, plan_scenario
+
+    text = (SCENARIOS / "chief.toml").read_text(encoding="utf-8")
+    fixed = text.replace(
+        "[world.spice]\nenabled = true\n", "[world.sun]\nposition = [1.0, 0.0, 0.0]\n"
     )
+    assert fixed != text
+    path = tmp_path / "fixed_sun.toml"
+    path.write_text(fixed, encoding="utf-8")
+    with pytest.raises(PlanError, match=r"\[world.sun\] fixes the Sun in place"):
+        plan_scenario(path)
+    report = validate_text(fixed, stem="fixed_sun", scratch=tmp_path)
+    errors = [d for d in report.diagnostics if d.severity == "error" and d.source == "orrery"]
+    assert {tuple(d.path or ()) for d in errors} == {("world", "sun"), ("world",)}, errors
+    assert all(d.line is not None for d in errors), errors
 
 
-def _kernels_worlds() -> list[DeclaredWorld]:
-    """Return every scenario that uses the ephemeris, in file-name order."""
-    return [w for w in (_declared_world(n) for n in sorted(_on_disk())) if w.asks_kernels]
+def test_the_consoles_blank_scenario_flies_on_the_kernels() -> None:
+    """A scenario made from the console's blank template passes the rule as made."""
+    from console.scenarios import BLANK_TEMPLATE
 
-
-def _on_disk() -> list[str]:
-    """Return every scenario file name."""
-    return sorted(p.name for p in SCENARIOS.glob("*.toml"))
-
-
-def test_every_scenario_is_a_kernels_world_or_a_named_exception() -> None:
-    """Every scenario uses kernels or is in `GRANDFATHERED`, and every exception exists."""
-    on_disk = set(_on_disk())
-    kernels = {w.name for w in _kernels_worlds()}
-    stray = on_disk - kernels - GRANDFATHERED
-    assert not stray, f"neither a kernels world nor a named exception: {sorted(stray)}"
-    gone = GRANDFATHERED - on_disk
-    assert not gone, f"the exception list names scenarios that are gone: {sorted(gone)}"
-
-
-def test_an_exception_is_still_the_world_it_was_named_for() -> None:
-    """No scenario in `GRANDFATHERED` uses the ephemeris."""
-    drifted = sorted(n for n in GRANDFATHERED if _declared_world(n).asks_kernels)
-    assert not drifted, f"declares an ephemeris world, still an exception: {drifted}"
-
-
-def test_the_kernels_worlds_and_the_bodies_they_name() -> None:
-    """Kernel scenarios and their gravity bodies match `KERNELS_BODIES`."""
-    assert {w.name: w.bodies for w in _kernels_worlds()} == KERNELS_BODIES
-
-
-def test_kernels_worlds_that_share_an_epoch_share_their_spelled_sun() -> None:
-    """Kernel scenarios at the same epoch declare the same ``[world.sun]`` vector.
-
-    ``[world.sun]`` holds the kernel answer at the epoch, used when the Sun is not a gravity body.
-    """
-    by_epoch: dict[str, list[DeclaredWorld]] = {}
-    for world in _kernels_worlds():
-        assert world.sun is not None, f"{world.name}: a kernels world with no sun vector"
-        by_epoch.setdefault(world.epoch, []).append(world)
-    assert by_epoch, "no kernels world spells its sun, so nothing checks the row"
-    for epoch, worlds in by_epoch.items():
-        for world in worlds[1:]:
-            assert world.sun == worlds[0].sun, f"{world.name} spells the Sun elsewhere at {epoch}"
+    assert world_problems(tomllib.loads(BLANK_TEMPLATE.format(title="t"))) == []

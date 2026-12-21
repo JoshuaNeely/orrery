@@ -41,9 +41,6 @@ central = true
 [[world.gravities]]
 name = "sun"
 
-[world.sun]
-position = [1.489e11, 1.0e9, 4.0e8]
-
 [environment]
 
 # --- ground station -----------------------------------------------------------------

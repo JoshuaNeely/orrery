@@ -37,8 +37,10 @@ from sim.payload import sections as payload_sections
 from sim.pdu import check_scenario as check_pdus
 from sim.pdu import sections as pdu_sections
 from sim.scenario_events import check as check_events
+from sim.scenario_events import load_document
 from sim.scenario_events import parse as parse_events
 from sim.scenario_events import split as split_events
+from sim.world_policy import world_problems
 
 #: A spacecraft name the build and the flight computers accept.
 VEHICLE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -108,14 +110,20 @@ def plan_scenario(path: Path, port_base: int = 0) -> RunPlan:
         packs = pack_sections(doc)
     except PackSectionError as exc:
         raise PlanError(f"{path.name}: {exc}") from exc
+    listed = scenario_vehicles(path, port_base)
+    if not listed:
+        raise PlanError(f"{path.name} has no [[spacecraft]] blocks")
+    for v in listed:
+        _check_name(v.name)
+    world = world_problems(load_document(path))
+    if world:
+        raise PlanError(f"{path.name}: " + "; ".join(message for _, message in world))
     vehicles = [
         _pack_vehicle(v.name, v.instance, v.ports, packs[v.name])
         if v.name in packs
         else _vehicle(path, v.name, v.instance, v.ports, registry, parts)
-        for v in scenario_vehicles(path, port_base)
+        for v in listed
     ]
-    if not vehicles:
-        raise PlanError(f"{path.name} has no [[spacecraft]] blocks")
     pdu_problems = check_pdus(doc)
     if pdu_problems:
         raise PlanError(f"{path.name} [pdu]: " + "; ".join(pdu_problems))
@@ -263,14 +271,17 @@ def _check_commands(doc: dict[str, Any], path: Path, vehicles: list[str]) -> Non
             )
 
 
-def _vehicle(
-    path: Path, name: str, slot: int, ports: Ports, registry: list[AppRow], parts: list[Part]
-) -> VehiclePlan:
+def _check_name(name: str) -> None:
     if not VEHICLE_NAME.match(name):
         raise PlanError(
             f"spacecraft name '{name}' must be lowercase letters, digits, '_' or '-',"
             " starting with a letter or digit"
         )
+
+
+def _vehicle(
+    path: Path, name: str, slot: int, ports: Ports, registry: list[AppRow], parts: list[Part]
+) -> VehiclePlan:
     try:
         apps = vehicle_apps(registry, parts, path, name)
         table = startup_table(registry, parts, path, name)
@@ -292,11 +303,6 @@ def _vehicle(
 
 
 def _pack_vehicle(name: str, slot: int, ports: Ports, pack: str) -> VehiclePlan:
-    if not VEHICLE_NAME.match(name):
-        raise PlanError(
-            f"spacecraft name '{name}' must be lowercase letters, digits, '_' or '-',"
-            " starting with a letter or digit"
-        )
     return VehiclePlan(name, slot, ports, [], "", "", "", pack=pack)
 
 

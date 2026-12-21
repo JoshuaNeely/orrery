@@ -53,6 +53,7 @@ from sim.scenario_events import ScenarioEvent
 from sim.scenario_events import check as check_events
 from sim.scenario_events import parse as parse_events
 from sim.scenario_events import split as split_events
+from sim.world_policy import world_problems
 
 Severity = Literal["error", "warning"]
 Source = Literal["toml", "schema", "orrery"]
@@ -249,6 +250,13 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
                 )
             )
 
+    # A file that extends a base takes its [world] from it, checked at launch.
+    if "extends" not in report.doc:
+        for at_world, message in world_problems(doc):
+            world_path: list[PathPart] = list(at_world)
+            report.diagnostics.append(
+                Diagnostic("error", "orrery", message, world_path, locate(world_path))
+            )
     pdu_problems = check_pdus(doc)
     for message in pdu_problems:
         where: list[PathPart] = [PDU_SECTION]
