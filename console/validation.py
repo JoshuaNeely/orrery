@@ -35,6 +35,7 @@ from sim.module_commands import sections as command_sections
 from sim.module_telemetry import SECTION as TELEMETRY_SECTION
 from sim.module_telemetry import TelemetryError
 from sim.module_telemetry import sections as telemetry_sections
+from sim.mujoco_library import scene_models
 from sim.objectives import SECTION as OBJECTIVES_SECTION
 from sim.objectives import Objective, raw_objectives
 from sim.objectives import check as check_objectives
@@ -359,6 +360,11 @@ def _orrery_checks(
                         locate(where),
                     )
                 )
+        for scene in scene_models(doc):
+            problem = scene.problem()
+            if problem is not None:
+                where = ["mujoco", scene.index, "model"]
+                out.append(Diagnostic("error", "orrery", problem, where, locate(where)))
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
     return out

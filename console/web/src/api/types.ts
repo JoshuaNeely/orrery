@@ -560,3 +560,47 @@ export interface ModelEntry {
   summary: ModelSummary
   warnings?: string[]
 }
+
+/** What the MuJoCo model library shows of one model, from MuJoCo loading it. */
+export interface MujocoSummary {
+  bodies?: string[]
+  geoms?: number
+  /** Geoms the renderer draws: boxes, spheres, cylinders, capsules and ellipsoids. */
+  drawn?: number
+  joints?: string[]
+  actuators?: string[]
+  sites?: string[]
+  size_m?: [number, number, number]
+}
+
+/** A MuJoCo model a `[[mujoco]]` scene flies, as `model = "<name>.xml"`. */
+export interface MujocoEntry {
+  name: string
+  /** `mine` for uploads, `examples` for orrery's own. */
+  library: 'mine' | 'examples'
+  writable: boolean
+  sha256: string
+  uploaded?: number
+  summary: MujocoSummary
+  warnings?: string[]
+}
+
+/** One geom at the model's starting pose, in the model's world frame. */
+export interface MujocoGeom {
+  body: string
+  type: string
+  /** MuJoCo's size: radius, half-lengths or half-extents by type. */
+  size: number[]
+  position: [number, number, number]
+  /** Unit quaternion (w, x, y, z) of the geom frame in the model frame. */
+  quaternion: [number, number, number, number]
+  rgba: [number, number, number, number]
+  drawn: boolean
+}
+
+/** A MuJoCo model laid out at its starting pose, for the preview. */
+export interface MujocoLayout {
+  bodies: { name: string; parent: string; position: [number, number, number]; quaternion: [number, number, number, number] }[]
+  geoms: MujocoGeom[]
+  world_geoms?: string[]
+}

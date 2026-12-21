@@ -20,6 +20,8 @@ import type {
   TrackSummary,
   Library,
   ModelEntry,
+  MujocoEntry,
+  MujocoLayout,
   Registry,
   Report,
   RunComponents,
@@ -188,6 +190,21 @@ export const api = {
     return request<ModelEntry>('PUT', `/api/models/${enc(name)}`, { files: body })
   },
   deleteModel: (name: string) => request<{ removed: string }>('DELETE', `/api/models/${enc(name)}`),
+
+  /** Every MuJoCo model a `[[mujoco]]` scene may fly: uploads, then examples. */
+  mujocoModels: () => request<{ models: MujocoEntry[] }>('GET', '/api/mujoco'),
+  /** A MuJoCo model's geoms at its starting pose, as MuJoCo laid it out. */
+  mujocoLayout: (name: string) => request<MujocoLayout>('GET', `/api/mujoco/${enc(name)}/layout`),
+  /** A MuJoCo model's XML, as stored. */
+  mujocoFile: async (name: string): Promise<string> => {
+    const response = await authFetch(`/api/mujoco/${enc(name)}/model.xml`)
+    if (!response.ok) throw await failure(response)
+    return response.text()
+  },
+  /** Store one MuJoCo XML file under `name`; the world loads it with MuJoCo to check it. */
+  uploadMujoco: async (name: string, file: File) =>
+    request<MujocoEntry>('PUT', `/api/mujoco/${enc(name)}`, { xml: await file.text() }),
+  deleteMujoco: (name: string) => request<{ removed: string }>('DELETE', `/api/mujoco/${enc(name)}`),
 
   packs: () => request<{ packs: PackEntry[] }>('GET', '/api/packs'),
   pack: (ref: string) => request<PackDetail>('GET', `/api/packs/${enc(ref)}`),

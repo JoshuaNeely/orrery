@@ -84,6 +84,8 @@ class _Flight:
     render_started: bool = False
     #: The renderer's record: scryer's identity and the models the run pinned.
     renderer: dict[str, Any] = field(default_factory=dict)
+    #: The MuJoCo models the world pinned, by name: their library and hash.
+    mujoco: dict[str, Any] = field(default_factory=dict)
     followers: list[asyncio.Task[None]] = field(default_factory=list)
     #: Lines of the world's events file already acted on.
     events_seen: int = 0
@@ -498,10 +500,11 @@ class ServicesBackend:
         if plan.crosslinks:
             self._follow(ctx, flight, self._link(ctx).crosslink_log_url(), CROSSLINK_LOG)
         options = ctx.record.options
-        await self._world(ctx).start(
+        world = await self._world(ctx).start(
             {
                 "stem": plan.stem,
                 "scenario": ctx.scenario_path.read_text(encoding="utf-8"),
+                "mujoco_models": plan.mujoco_models,
                 "vehicles": [{"name": v.name, "instance": v.slot} for v in plan.vehicles],
                 "packs": sorted(ref for ref, r in flight.packs.items() if r.wheels),
                 "pack_effectors": {
@@ -520,6 +523,9 @@ class ServicesBackend:
             }
         )
         flight.world_started = True
+        flight.mujoco = world.get("mujoco") or {}
+        for name, pin in flight.mujoco.items():
+            ctx.log("control", f"MuJoCo model {name}: {pin['library']} {pin['sha256'][:12]}")
         self._follow(ctx, flight, self._world(ctx).log_url(), "world")
         for v in plan.vehicles:
             self._check_stop(ctx)
@@ -733,6 +739,8 @@ class ServicesBackend:
         if flight.renderer:
             renderer = {k: v for k, v in flight.renderer.items() if k != "port"}
             (out / "renderer.json").write_text(json.dumps(renderer, indent=2), encoding="utf-8")
+        if flight.mujoco:
+            (out / "mujoco.json").write_text(json.dumps(flight.mujoco, indent=2), encoding="utf-8")
         payload["grade"] = grade_flight(out)
         write_report(out, payload)
         ctx.log("control", f"flight record: {out}")

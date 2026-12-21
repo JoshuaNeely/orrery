@@ -28,6 +28,7 @@ from sim.fsw_tables import TableError
 from sim.module_commands import CommandError
 from sim.module_commands import vehicle_layouts as command_layouts
 from sim.module_telemetry import TelemetryError, check_item, vehicle_layouts
+from sim.mujoco_library import scene_models
 from sim.pack_section import PackSectionError
 from sim.pack_section import sections as pack_sections
 from sim.parts import Part, load_registry
@@ -90,6 +91,8 @@ class RunPlan:
     crosslinks: list[Link] = field(default_factory=list)
     #: Each spacecraft's ``[spacecraft.viz] model_key``, for the renderer to pin.
     models: list[str] = field(default_factory=list)
+    #: The MuJoCo model library names the ``[[mujoco]]`` scenes fly, for the world to pin.
+    mujoco_models: list[str] = field(default_factory=list)
 
 
 def plan_scenario(path: Path, port_base: int = 0) -> RunPlan:
@@ -121,6 +124,7 @@ def plan_scenario(path: Path, port_base: int = 0) -> RunPlan:
     except PayloadError as exc:
         raise PlanError(f"{path.name}: {exc}") from exc
     _check_events(doc, path)
+    mujoco = mujoco_models(doc, path)
     _check_telemetry(doc, path, [v.name for v in vehicles])
     _check_commands(doc, path, [v.name for v in vehicles])
     try:
@@ -149,6 +153,7 @@ def plan_scenario(path: Path, port_base: int = 0) -> RunPlan:
         world_options=options,
         crosslinks=crosslinks,
         models=model_keys(doc),
+        mujoco_models=mujoco,
     )
 
 
@@ -163,6 +168,18 @@ def model_keys(doc: dict[str, Any]) -> list[str]:
         names += _part_models([craft.get("hinge"), craft.get("bodies")])
         keys += [n for n in dict.fromkeys(names) if isinstance(n, str) and n and n not in keys]
     return keys
+
+
+def mujoco_models(doc: dict[str, Any], path: Path) -> list[str]:
+    """Return the library names the ``[[mujoco]]`` scenes fly, refusing a model path."""
+    names: list[str] = []
+    for scene in scene_models(doc):
+        problem = scene.problem()
+        if problem is not None:
+            raise PlanError(f"{path.name}: {problem}")
+        if scene.name not in names:
+            names.append(str(scene.name))
+    return names
 
 
 def _part_models(node: object) -> list[object]:

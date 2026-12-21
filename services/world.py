@@ -39,6 +39,7 @@ from services.agent import (
     require,
     stop_all,
 )
+from services.mjcf import MjcfStore
 from services.pack_files import PACK_REF, PackFileError, WheelStore
 from sim.run_control import EVENTS_FILE, send_command
 from sim.samples import SAMPLES_FILE, last_sample, link_delays
@@ -133,6 +134,8 @@ class Run:
         self.finished: float | None = None
         # The world's paused state and pace as of its last control reply.
         self.clock: dict[str, Any] = {"paused": False, "pace": None}
+        # The MuJoCo models the run copied beside its scenario, by name.
+        self.mujoco: dict[str, dict[str, str]] = {}
 
     @property
     def scenario(self) -> Path:
@@ -175,6 +178,7 @@ class Run:
             "started": self.started,
             "finished": self.finished,
             "clock": self.clock,
+            "mujoco": self.mujoco,
             "truth": {name: proc.describe() for name, proc in self.truth.items()},
             "stores": sorted(p.name for p in self.stores.glob("cam_store_*") if p.is_dir()),
             "link_delays": link_delays(last_sample(self.samples)),
@@ -190,6 +194,7 @@ class World:
         self.runs: dict[str, Run] = {}
         self.lock = threading.Lock()
         self.wheels = WheelStore(settings.work / "packs")
+        self.mujoco = MjcfStore(settings.work / "mujoco")
 
     def get(self, run_id: str) -> Run:
         """Return a hosted run, refusing with 404 when there is none by that id."""
@@ -209,6 +214,10 @@ class World:
         raw_vehicles = require(body, "vehicles", list)
         if not STEM.match(stem):
             raise HttpError(HTTPStatus.BAD_REQUEST, f"'{stem}' is not a scenario stem")
+        names = body.get("mujoco_models") or []
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise HttpError(HTTPStatus.BAD_REQUEST, "mujoco_models is a list of model names")
+        models = self.mujoco.resolve(names)
         vehicles: list[tuple[str, int]] = []
         for item in raw_vehicles:
             if not isinstance(item, dict) or not VEHICLE.match(str(item.get("name", ""))):
@@ -224,6 +233,9 @@ class World:
             run = Run(root, stem, vehicles)
             run.stores.mkdir(parents=True)
             run.scenario.write_text(text, encoding="utf-8")
+            for model in models:
+                shutil.copyfile(model.path, root / f"{model.name}.xml")
+                run.mujoco[model.name] = model.record()
             record = body.get("renderer")
             env = {
                 **os.environ,
@@ -423,6 +435,34 @@ def build_server(world: World) -> Server:
     def remove_pack(request: Request) -> Reply:
         world.wheels.remove(request.params["ref"])
         return Reply(json={"removed": request.params["ref"]})
+
+    mujoco = "/mujoco/(?P<name>[a-z][a-z0-9_-]{0,47})"
+
+    @server.route("GET", "/mujoco")
+    def mujoco_models(_: Request) -> Reply:
+        return Reply(json={"models": world.mujoco.entries()})
+
+    @server.route("GET", mujoco)
+    def mujoco_model(request: Request) -> Reply:
+        return Reply(json=world.mujoco.get(request.params["name"]))
+
+    @server.route("GET", f"{mujoco}/model\\.xml")
+    def mujoco_file(request: Request) -> Reply:
+        return Reply(file=world.mujoco.file(request.params["name"]), content_type="application/xml")
+
+    @server.route("GET", f"{mujoco}/layout")
+    def mujoco_layout(request: Request) -> Reply:
+        return Reply(json=world.mujoco.layout(request.params["name"]))
+
+    @server.route("PUT", mujoco)
+    def put_mujoco(request: Request) -> Reply:
+        text = require(request.json(), "xml", str)
+        return Reply(json=world.mujoco.put(request.params["name"], text.encode("utf-8")))
+
+    @server.route("DELETE", mujoco)
+    def remove_mujoco(request: Request) -> Reply:
+        world.mujoco.delete(request.params["name"])
+        return Reply(json={"removed": request.params["name"]})
 
     @server.route("PUT", base)
     def start(request: Request) -> Reply:
