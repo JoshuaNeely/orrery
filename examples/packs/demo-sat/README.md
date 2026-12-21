@@ -22,6 +22,14 @@ python -m control packs install examples/packs/demo-sat/build/demo-sat.zip
 python -m control run examples/packs/demo-sat/scenario.toml
 ```
 
+Both builds need only Docker and the `orrery-firmware` image, which carries the
+pinned cFS core; a local `cfs_mission/cFS` checkout or `CFS=<path>` builds
+against that instead. Without the repository's `.venv`, `build.sh` pins and
+zips in the `orrery-app` image. Each step's output streams to the terminal and
+stays in `build/*.log` and `world/dist/build.log`. Without a local Python,
+install `build/demo-sat.zip` from the console's Packs page and fly
+`scenario.toml` from the editor.
+
 `scenario.toml` tumbles a three-wheel spacecraft that flies the pack with
 `[pack] chief = "demo-sat@1.3.0"`. The damper runs from boot, against the
 extension's residual torque placed with
