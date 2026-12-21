@@ -12,12 +12,16 @@ import httpx
 
 
 class AgentError(RuntimeError):
-    """A service refused a request, or did not answer; ``status`` is its HTTP status if any."""
+    """A service refused a request, or did not answer.
 
-    def __init__(self, message: str, status: int | None = None) -> None:
-        """Keep the service's status beside the message."""
+    ``status`` is its HTTP status and ``detail`` its own reason, when it answered.
+    """
+
+    def __init__(self, message: str, status: int | None = None, detail: str | None = None) -> None:
+        """Keep the service's status and reason beside the message."""
         super().__init__(message)
         self.status = status
+        self.detail = detail
 
 
 async def _call(
@@ -38,7 +42,9 @@ async def _call(
             detail = response.json().get("error", response.text)
         except ValueError:
             detail = response.text
-        raise AgentError(f"{method} {url}: {response.status_code} {detail}", response.status_code)
+        raise AgentError(
+            f"{method} {url}: {response.status_code} {detail}", response.status_code, str(detail)
+        )
     if response.headers.get("content-type", "").startswith("application/json"):
         return response.json()
     return response.content
@@ -294,6 +300,11 @@ class World:
         """Return every prediction of the bound run, oldest first."""
         reply = await _call(self.client, "GET", f"{self.base}/predictions", timeout=30)
         return list(reply.get("predictions", [])) if isinstance(reply, dict) else []
+
+    async def delete_prediction(self, ident: str) -> list[str]:
+        """Delete one prediction of the bound run and the plans based on it; return their ids."""
+        reply = await _call(self.client, "DELETE", f"{self.base}/predictions/{ident}", timeout=30)
+        return [str(i) for i in reply.get("deleted", [])] if isinstance(reply, dict) else []
 
     async def prediction_track(self, ident: str, name: str, offset: int) -> bytes:
         """Return whole records of one prediction's track file ``name`` from byte ``offset``."""

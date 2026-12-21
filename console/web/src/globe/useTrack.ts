@@ -2,13 +2,16 @@ import { onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
 import { api } from '@/api/client'
 import { Track } from './track'
 
-export type TrackSource = { kind: 'run'; id: string } | { kind: 'flight'; name: string }
+export type TrackSource =
+  | { kind: 'run'; id: string }
+  | { kind: 'flight'; name: string }
+  | { kind: 'prediction'; run: string; id: string }
 
 /** Seconds between checks of a live run's recorded span. */
 const LIVE_POLL_MS = 1000
 
 /**
- * Load a run's or flight record's track and keep exact rows held around the time shown.
+ * Load a run's, flight record's or prediction's track and keep exact rows held around the time shown.
  * `revision` changes whenever rows or the span change, for views that redraw on new data.
  */
 export function useTrack(source: Ref<TrackSource>) {
@@ -89,7 +92,12 @@ export function useTrack(source: Ref<TrackSource>) {
     loading.value = true
     fetching = false
     const s = source.value
-    base.value = s.kind === 'run' ? api.trackBase('run', s.id) : api.trackBase('flight', s.name)
+    base.value =
+      s.kind === 'run'
+        ? api.trackBase('run', s.id)
+        : s.kind === 'flight'
+          ? api.trackBase('flight', s.name)
+          : api.predictionTrackBase(s.run, s.id)
     try {
       const summary = await api.trackSummary(base.value)
       if (mine !== generation) return

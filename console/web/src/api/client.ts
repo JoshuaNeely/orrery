@@ -29,6 +29,7 @@ import type {
   RunComponents,
   RunOptions,
   RunRecord,
+  Maneuver,
   Prediction,
   RunTimeline,
   ScenarioFile,
@@ -270,9 +271,15 @@ export const api = {
   timeline: (id: string) => request<RunTimeline>('GET', `/api/runs/${enc(id)}/timeline`),
   predictions: (id: string) =>
     request<{ predictions: Prediction[] }>('GET', `/api/runs/${enc(id)}/predictions`),
-  /** Snapshot the flying run at its next tick and fly a copy of it `horizon_s` ahead. */
-  predict: (id: string, horizon_s: number) =>
-    request<Prediction>('POST', `/api/runs/${enc(id)}/predictions`, { horizon_s }),
+  /**
+   * Fly a copy of the run `horizon_s` ahead: from a snapshot at its next tick, or from an
+   * earlier prediction's (`from`), flying `maneuvers` if given.
+   */
+  predict: (id: string, horizon_s: number, plan?: { from: string; maneuvers: Maneuver[] }) =>
+    request<Prediction>('POST', `/api/runs/${enc(id)}/predictions`, { horizon_s, ...plan }),
+  /** Delete a prediction and every plan based on it; returns the ids deleted. */
+  deletePrediction: (id: string, predictionId: string) =>
+    request<{ deleted: string[] }>('DELETE', `/api/runs/${enc(id)}/predictions/${enc(predictionId)}`),
   predictionTrackBase: (runId: string, predictionId: string) => `/api/predictions/${enc(`${runId}.${predictionId}`)}/track`,
   components: (id: string) => request<RunComponents>('GET', `/api/runs/${enc(id)}/components`),
   deleteRun: (id: string) => request<void>('DELETE', `/api/runs/${enc(id)}`),

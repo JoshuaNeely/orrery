@@ -41,9 +41,17 @@ from services.agent import (
 )
 from services.mjcf import MjcfStore
 from services.pack_files import PACK_REF, PackFileError, WheelStore
+from sim.maneuvers import PlanError, parse
 from sim.pack_devices import ENV as DEVICES_ENV
 from sim.pack_devices import TRACE_FILE
-from sim.predict import MAX_HORIZON_S, PREDICTION_ID, STATE_FILE, SUMMARY_FILE, TRACK_DIR
+from sim.predict import (
+    MAX_HORIZON_S,
+    PLAN_FILE,
+    PREDICTION_ID,
+    STATE_FILE,
+    SUMMARY_FILE,
+    TRACK_DIR,
+)
 from sim.run_control import EVENTS_FILE, send_command
 from sim.samples import SAMPLES_FILE, last_sample, link_delays
 from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
@@ -418,7 +426,11 @@ class World:
         return reply
 
     def predict(self, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        """Snapshot the flying world and start a prediction from it; one runs at a time."""
+        """Start a prediction, one at a time, from a new snapshot or an earlier one's (``from``).
+
+        ``maneuvers`` is a plan (``sim/maneuvers.py``); it is compared with ``base``, the coast
+        prediction that took the snapshot.
+        """
         run = self.get(run_id)
         ident = require(body, "id", str)
         if not PREDICTION_ID.match(ident):
@@ -431,13 +443,37 @@ class World:
         sample = body.get("sample_s", 1.0)
         if not isinstance(sample, (int, float)) or sample <= 0:
             raise HttpError(HTTPStatus.BAD_REQUEST, "sample_s is a positive number of seconds")
+        source = body.get("from")
+        maneuvers = body.get("maneuvers") or []
         with self.lock:
             if any(p.running for p in run.forecasts.values()):
                 raise HttpError(HTTPStatus.CONFLICT, "a prediction of this run is running")
-            if ident in run.forecasts:
-                raise HttpError(HTTPStatus.CONFLICT, f"prediction {ident} exists")
-            reply = self.control(run_id, {"kind": "snapshot", "id": ident})
             out = run.predictions / ident
+            if ident in run.forecasts or out.exists():
+                raise HttpError(HTTPStatus.CONFLICT, f"prediction {ident} exists")
+            if source is None:
+                base = None
+                self.control(run_id, {"kind": "snapshot", "id": ident})
+                snapshot = json.loads((out / STATE_FILE).read_text(encoding="utf-8"))
+            else:
+                earlier = self._earlier(run, source)
+                snapshot = json.loads((earlier / STATE_FILE).read_text(encoding="utf-8"))
+                base = _plan(earlier).get("base") or source
+            names = [v["name"] for v in snapshot["vehicles"]]
+            try:
+                plan = [m.to_dict() for m in parse(maneuvers, names, snapshot["t"], horizon)]
+            except PlanError as exc:
+                if source is None:
+                    shutil.rmtree(out, ignore_errors=True)
+                raise HttpError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+            out.mkdir(parents=True, exist_ok=True)
+            if source is not None:
+                (out / STATE_FILE).write_text(json.dumps(snapshot) + "\n", encoding="utf-8")
+            planned = source is not None or bool(plan)
+            if planned:
+                (out / PLAN_FILE).write_text(
+                    json.dumps({"maneuvers": plan, "base": base}) + "\n", encoding="utf-8"
+                )
             proc = Process(
                 f"predict-{ident}",
                 [
@@ -454,6 +490,7 @@ class World:
                     f"{float(sample):g}",
                     "--out",
                     str(out),
+                    *(["--plan", str(out / PLAN_FILE)] if planned else []),
                 ],
                 cwd=Path.cwd(),
                 env=run.env,
@@ -461,8 +498,18 @@ class World:
             )
             proc.start()
             run.forecasts[ident] = proc
-        log.info("world: prediction %s of %s from t=%s", ident, run.stem, reply.get("t"))
+        log.info("world: prediction %s of %s from t=%s", ident, run.stem, snapshot["t"])
         return self._forecast(run, ident)
+
+    @staticmethod
+    def _earlier(run: Run, ident: Any) -> Path:  # noqa: ANN401 - JSON
+        """An earlier prediction's directory, for its snapshot."""
+        if not isinstance(ident, str) or not PREDICTION_ID.match(ident):
+            raise HttpError(HTTPStatus.BAD_REQUEST, "from names a prediction")
+        earlier = run.predictions / ident
+        if not (earlier / STATE_FILE).is_file():
+            raise HttpError(HTTPStatus.NOT_FOUND, f"no prediction {ident}")
+        return earlier
 
     @staticmethod
     def _forecast(run: Run, ident: str) -> dict[str, Any]:
@@ -476,10 +523,13 @@ class World:
         else:
             state = "failed"
         snapshot = json.loads((out / STATE_FILE).read_text(encoding="utf-8"))
+        plan = _plan(out)
         return {
             "id": ident,
             "state": state,
             "from": {"tick": snapshot["tick"], "t": snapshot["t"]},
+            "base": plan.get("base"),
+            "plan": plan.get("maneuvers") or [],
             "snapshot": snapshot,
             "summary": json.loads(summary.read_text(encoding="utf-8")) if state == "done" else None,
             "error": _last_lines(out / "predict.log") if state == "failed" else None,
@@ -490,6 +540,22 @@ class World:
         run = self.get(run_id)
         idents = sorted(p.name for p in run.predictions.glob("*") if (p / STATE_FILE).is_file())
         return [self._forecast(run, ident) for ident in idents]
+
+    def delete_prediction(self, run_id: str, ident: str) -> list[str]:
+        """Delete a prediction and every plan based on it, stopping any being flown."""
+        run = self.get(run_id)
+        if not PREDICTION_ID.match(ident) or not (run.predictions / ident / STATE_FILE).is_file():
+            raise HttpError(HTTPStatus.NOT_FOUND, f"no prediction {ident}")
+        with self.lock:
+            plans = (p.name for p in run.predictions.glob("*") if _plan(p).get("base") == ident)
+            doomed = [ident, *sorted(plans)]
+            for name in doomed:
+                proc = run.forecasts.pop(name, None)
+                if proc is not None and proc.running:
+                    proc.stop(5)
+                shutil.rmtree(run.predictions / name, ignore_errors=True)
+        log.info("world: deleted predictions %s of %s", ", ".join(doomed), run.stem)
+        return doomed
 
     def prediction_track(self, run_id: str, ident: str) -> Path:
         """A prediction's track directory."""
@@ -508,6 +574,12 @@ class World:
         with tarfile.open(fileobj=buffer, mode="w") as tar:
             tar.add(source, arcname=name)
         return buffer.getvalue()
+
+
+def _plan(directory: Path) -> dict[str, Any]:
+    """A prediction's plan file, or an empty plan."""
+    path = directory / PLAN_FILE
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
 def build_server(world: World) -> Server:
@@ -653,6 +725,11 @@ def build_server(world: World) -> Server:
     @server.route("GET", f"{base}/predictions")
     def predictions(request: Request) -> Reply:
         return Reply(json={"predictions": world.predictions(request.params["run"])})
+
+    @server.route("DELETE", f"{base}/predictions/(?P<id>[a-z0-9_-]+)")
+    def delete_prediction(request: Request) -> Reply:
+        deleted = world.delete_prediction(request.params["run"], request.params["id"])
+        return Reply(json={"deleted": deleted})
 
     @server.route("GET", f"{base}/predictions/(?P<id>[a-z0-9_-]+)/track/(?P<name>[a-z0-9.]+)")
     def prediction_track(request: Request) -> Reply:

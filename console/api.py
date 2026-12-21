@@ -1,7 +1,7 @@
 """HTTP API and static web app for the orrery console.
 
-The console owns scenario editing and validation; it forwards runs, flight records and
-system requests to the control service.
+The console owns scenario editing and validation; it forwards runs, flight records,
+predictions and system requests to the control service.
 """
 
 from __future__ import annotations
@@ -517,6 +517,10 @@ def create_app(
     @app.api_route("/api/flights/{rest:path}", methods=["GET"], dependencies=[SIGNED_IN])
     async def flight_routes(request: Request, rest: str) -> Response:
         return await forward(request, f"/api/flights/{rest}")
+
+    @app.api_route("/api/predictions/{rest:path}", methods=["GET"], dependencies=[SIGNED_IN])
+    async def prediction_routes(request: Request, rest: str) -> Response:
+        return await forward(request, f"/api/predictions/{rest}")
 
     @app.api_route("/api/system", methods=["GET"], dependencies=[SIGNED_IN])
     async def system(request: Request) -> Response:

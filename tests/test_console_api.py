@@ -311,14 +311,17 @@ def test_an_impossible_pace_is_refused(
         ("POST", "/api/runs/r1/stop"),
         ("GET", "/api/flights"),
         ("GET", "/api/flights/pair_cam-20261216T000000Z/log"),
+        ("POST", "/api/runs/r1/predictions"),
+        ("DELETE", "/api/runs/r1/predictions/p1"),
+        ("GET", "/api/predictions/r1.p1/track/path"),
         ("GET", "/api/system"),
         ("POST", "/api/system/reset"),
     ],
 )
-def test_runs_flights_and_system_are_control_s(
+def test_runs_flights_predictions_and_system_are_control_s(
     client: TestClient, control: FakeControl, method: str, path: str
 ) -> None:
-    """The console forwards run, flight and system requests to control unchanged."""
+    """The console forwards run, flight, prediction and system requests to control unchanged."""
     answer = client.request(method, path, params={"since": "3"})
     assert answer.status_code == 200, answer.text
     assert answer.json() == {"path": path, "query": "since=3"}

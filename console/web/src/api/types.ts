@@ -194,12 +194,43 @@ export interface PredictedApproach {
   range_m: number
 }
 
-/** What a finished coast prediction found (`sim/predict.py`). */
+/** How a planned Δv is delivered (`sim/maneuvers.py`). */
+export type ManeuverMethod = 'impulse' | 'thrusters' | 'point'
+
+/** One planned Δv: who, at what run time, how much [m/s], in which frame, by which method. */
+export interface Maneuver {
+  spacecraft: string
+  t: number
+  dv_mps: [number, number, number]
+  frame: 'ric' | 'inertial'
+  method: ManeuverMethod
+}
+
+/** A maneuver as the copy flew it; a burn says why it ended. */
+export interface FlownManeuver {
+  spacecraft: string
+  t: number
+  method: ManeuverMethod
+  planned_mps: number
+  delivered_mps: number
+  dv_N: [number, number, number]
+  duration_s: number
+  thrust_n?: number
+  fuel_kg: number | null
+  ended: 'complete' | 'fuel' | 'window' | 'limit'
+}
+
+/** What a finished prediction found (`sim/predict.py`). */
 export interface PredictionSummary {
   from: { tick: number; t: number }
   until: number
   horizon_s: number
+  /** True when nothing commanded the copy. */
   coast: boolean
+  /** The coast prediction a plan is compared with. */
+  base?: string | null
+  plan?: Maneuver[]
+  maneuvers?: FlownManeuver[]
   wall_s: number
   passes: PredictedPass[]
   eclipses: PredictedEclipse[]
@@ -211,6 +242,9 @@ export interface Prediction {
   id: string
   state: 'running' | 'done' | 'failed'
   from: { tick: number; t: number }
+  /** For a plan, the coast prediction whose snapshot it starts from. */
+  base: string | null
+  plan: Maneuver[]
   summary: PredictionSummary | null
   error: string | null
 }

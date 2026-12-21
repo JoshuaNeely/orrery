@@ -2,14 +2,17 @@
 
 A snapshot (``state.json``) is every vehicle's truth at a tick boundary, taken by the world's
 ``snapshot`` run-control command. The copy is the run's scenario with its epoch moved to the
-snapshot and each vehicle starting from it. Nothing commands the copy, so it coasts: wheels
-keep their speed, thrusters stay off and the scenario's ``[[events]]`` do not fire. Cameras,
-the renderer interface and the flight-software link are not built.
+snapshot and each vehicle starting from it. Only a plan (``plan.json``, ``sim/maneuvers.py``)
+commands the copy; without one it coasts: wheels keep their speed, thrusters stay off and the
+scenario's ``[[events]]`` do not fire. Cameras, the renderer interface and the
+flight-software link are not built.
 
 The copy writes a track (``sim/track.py``) whose time column continues the run's, and
-``prediction.json``: station passes, eclipses and each pair's closest approach.
+``prediction.json``: the maneuvers as flown, station passes, eclipses and each pair's
+closest approach.
 
-    uv run python -m sim.predict --scenario S.toml --state DIR/state.json --horizon 5400 --out DIR
+    uv run python -m sim.predict --scenario S.toml --state DIR/state.json --horizon 5400 --out DIR \
+        [--plan DIR/plan.json]
 """
 
 from __future__ import annotations
@@ -29,6 +32,17 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from sim.maneuvers import (
+    BURN_TOLERANCE,
+    MAX_BURN_S,
+    Maneuver,
+    PlanError,
+    along,
+    inertial_dv,
+    parse,
+    strongest_axis,
+    turned_toward,
+)
 from sim.track import (
     ACCESS_FILE,
     LEADING,
@@ -45,6 +59,7 @@ if TYPE_CHECKING:
 
 #: The snapshot, the summary and the track, inside one prediction's directory.
 STATE_FILE = "state.json"
+PLAN_FILE = "plan.json"
 SUMMARY_FILE = "prediction.json"
 TRACK_DIR = "track"
 #: A prediction id: it names a directory, so it is a plain slug.
@@ -333,16 +348,99 @@ def summarize(directory: Path) -> dict[str, Any]:
     }
 
 
+class _Burner:
+    """One vehicle's thrusters and state in the copy, for flying its maneuvers."""
+
+    def __init__(self, ctx: Any, name: str, craft: Any) -> None:  # noqa: ANN401 - bskforge
+        from Basilisk.architecture import messaging
+
+        self.name = name
+        self.sc = ctx.bundles[name].sc
+        self.thruster = ctx.bundles[name].thruster
+        self.mounted = any(
+            getattr(d, "mount", None)
+            for e in craft.effectors or []
+            if getattr(e, "type", None) == "thrusters"
+            for d in e.thrusters
+        )
+        self.command = None
+        if self.thruster is not None:
+            from sim.forge_scenario.common import restore_effector_order
+
+            devices = list(self.thruster.factory.thrusterList.values())
+            self.directions = np.array(
+                [np.asarray(d.thrDir_B, dtype=float).ravel() for d in devices]
+            )
+            self.max_thrusts = np.array([float(d.MaxThrust) for d in devices])
+            self.command = messaging.THRArrayOnTimeCmdMsg()
+            self.thruster.effector.cmdsInMsg.subscribeTo(self.command)
+            restore_effector_order(ctx.sim, self.thruster.effector)
+
+    def state(self, center: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:  # noqa: ANN401
+        """Return r and v from the central body, sigma_BN and the accumulated Δv (inertial)."""
+        msg = self.sc.scStateOutMsg.read()
+        body = center.read()
+        r = np.asarray(msg.r_BN_N, dtype=float) - np.asarray(body.PositionVector, dtype=float)
+        v = np.asarray(msg.v_BN_N, dtype=float) - np.asarray(body.VelocityVector, dtype=float)
+        return r, v, np.asarray(msg.sigma_BN, dtype=float), np.asarray(msg.TotalAccumDV_CN_N)
+
+    def kick(self, dv_N: np.ndarray) -> None:
+        """Add ``dv_N`` to the hub's velocity."""
+        velocity = self.sc.dynManager.getStateObject(self.sc.hub.nameOfHubVelocity)
+        v = np.asarray(velocity.getState(), dtype=float).ravel() + dv_N
+        velocity.setState([[float(c)] for c in v])
+
+    def hold(self, sigma_BN: np.ndarray) -> None:
+        """Put the hub at ``sigma_BN`` with no body rate."""
+        hub = self.sc.hub
+        self.sc.dynManager.getStateObject(hub.nameOfHubSigma).setState(
+            [[float(c)] for c in sigma_BN]
+        )
+        self.sc.dynManager.getStateObject(hub.nameOfHubOmega).setState([[0.0]] * 3)
+
+    def mass_kg(self) -> float:
+        """Return the vehicle's mass now."""
+        return float(self.sc.scMassOutMsg.read().massSC)
+
+    def fuel_kg(self) -> float | None:
+        """Return the fuel left in the tank, or None without one."""
+        tank = self.thruster.tank if self.thruster is not None else None
+        if tank is None:
+            return None
+        msg = tank.fuelTankOutMsg.read()
+        # An unwritten message reads all zero; a written one has maxFuelMass > 0.
+        if float(msg.maxFuelMass) <= 0.0:
+            return float(self.thruster.tank_model.propMassInit)
+        return float(msg.fuelMass)
+
+    def fire(self, on_times_s: np.ndarray, now_ns: int) -> None:
+        """Fire each thruster for its on-time from ``now_ns``."""
+        from Basilisk.architecture import messaging
+
+        payload = messaging.THRArrayOnTimeCmdMsgPayload()  # ty: ignore[not-callable]
+        payload.OnTimeRequest = [float(c) for c in on_times_s]
+        assert self.command is not None
+        self.command.write(payload, now_ns)
+
+
+def _clock(t: float) -> str:
+    return f"t={t:.1f} s"
+
+
 def predict(
     scenario: Path,
     snapshot: Snapshot,
     horizon_s: float,
     out: Path,
     sample_s: float = SAMPLE_S,
+    plan: Sequence[dict[str, Any]] | None = None,
+    base: str | None = None,
 ) -> dict[str, Any]:
     """Fly the copy of ``scenario`` from ``snapshot`` for ``horizon_s`` into ``out``.
 
-    The track keeps one row per ``sample_s``, at least one per dynamics step.
+    ``plan`` is maneuvers as ``sim/maneuvers.py`` reads them; ``base`` names the coast
+    prediction they are compared with. The track keeps one row per ``sample_s``, at least
+    one per dynamics step.
     """
     from Basilisk.utilities import macros
     from bskforge import ScenarioRunner
@@ -394,24 +492,159 @@ def predict(
         recorders,
         snapshot.t,
     )
+    maneuvers = parse(list(plan or []), names, snapshot.t, horizon_s)
+    crafts = {c.name: c for c in config.spacecraft}
+    burners = {m.spacecraft: _Burner(ctx, m.spacecraft, crafts[m.spacecraft]) for m in maneuvers}
+    dt = float(config.simulation.dt.dynamics)
+    center = ctx.central_state_msg()
     ctx.sim.InitializeSimulation()
     elapsed = 0.0
-    while elapsed < horizon_s - 1e-9:
-        elapsed = min(elapsed + CHUNK_S, horizon_s)
-        ctx.sim.ConfigureStopTime(macros.sec2nano(elapsed))
-        ctx.sim.ExecuteSimulation()
-        track.tick()
+
+    def advance(until: float) -> None:
+        nonlocal elapsed
+        while elapsed < until - 1e-9:
+            elapsed = min(elapsed + CHUNK_S, until)
+            ctx.sim.ConfigureStopTime(macros.sec2nano(elapsed))
+            ctx.sim.ExecuteSimulation()
+            track.tick()
+
+    flown = []
+    for n, maneuver in enumerate(maneuvers, start=1):
+        at = round((maneuver.t - snapshot.t) / dt) * dt
+        if at < elapsed - 1e-9:
+            raise PredictError(
+                f"maneuver {n} at {_clock(maneuver.t)} is due before the burn before it ends "
+                f"at {_clock(snapshot.t + elapsed)}"
+            )
+        advance(at)
+        flown.append(
+            _fly(maneuver, burners[maneuver.spacecraft], center, ctx, dt, horizon_s, track)
+        )
+        elapsed = ctx.sim.TotalSim.CurrentNanos * 1e-9
+    advance(horizon_s)
     track.close()
+    for entry in flown:
+        entry["t"] += snapshot.t
     summary = {
         "from": {"tick": snapshot.tick, "t": snapshot.t},
         "until": snapshot.t + horizon_s,
         "horizon_s": horizon_s,
-        "coast": True,
+        "coast": not maneuvers,
+        "base": base,
+        "plan": [m.to_dict() for m in maneuvers],
+        "maneuvers": flown,
         "wall_s": round(time.monotonic() - started, 3),
         **summarize(track_dir),
     }
     (out / SUMMARY_FILE).write_text(json.dumps(summary) + "\n", encoding="utf-8")
     return summary
+
+
+def _fly(
+    maneuver: Maneuver,
+    burner: _Burner,
+    center: Any,  # noqa: ANN401 - Basilisk message
+    ctx: Any,  # noqa: ANN401 - bskforge context
+    dt: float,
+    horizon_s: float,
+    track: TrackRecorder,
+) -> dict[str, Any]:
+    """Deliver one maneuver now; return what was flown, ``t`` in copy seconds."""
+    from Basilisk.utilities import RigidBodyKinematics as rbk
+    from Basilisk.utilities import macros
+
+    start = ctx.sim.TotalSim.CurrentNanos * 1e-9
+    r, v, sigma, accum0 = burner.state(center)
+    dv_N = inertial_dv(maneuver, r, v)
+    size = float(np.linalg.norm(dv_N))
+    entry: dict[str, Any] = {
+        "spacecraft": maneuver.spacecraft,
+        "t": start,
+        "method": maneuver.method,
+        "planned_mps": size,
+    }
+    if maneuver.method == "impulse":
+        burner.kick(dv_N)
+        return {
+            **entry,
+            "dv_N": dv_N.tolist(),
+            "delivered_mps": size,
+            "duration_s": 0.0,
+            "fuel_kg": 0.0,
+            "ended": "complete",
+        }
+    if burner.thruster is None:
+        raise PredictError(f"{maneuver.spacecraft} has no thrusters for a {maneuver.method} burn")
+    if burner.mounted:
+        raise PredictError(f"{maneuver.spacecraft}'s thrusters sit on a mount; plan an impulse")
+    C_BN = np.asarray(rbk.MRP2C(sigma))
+    if maneuver.method == "point":
+        axis_B = strongest_axis(burner.directions, burner.max_thrusts)
+        C_held = turned_toward(C_BN, axis_B, dv_N)
+    else:
+        axis_B = None
+        C_held = C_BN
+    held = np.asarray(rbk.C2MRP(C_held)).ravel()
+    fuel0 = burner.fuel_kg()
+    peak = 0.0
+    ended = "complete"
+    now = start
+    ordered_N = np.zeros(3)
+    while True:
+        # Steer on the impulse ordered so far, as a burn executive does; the thrusters'
+        # ramps make what arrives differ slightly, and that is reported, not chased.
+        left_N = dv_N - ordered_N
+        if float(np.dot(left_N, dv_N)) <= size * size * BURN_TOLERANCE:
+            break
+        want_B = C_held @ left_N
+        if axis_B is not None:
+            push = float(np.dot(want_B, axis_B) / np.linalg.norm(axis_B))
+            if push <= size * BURN_TOLERANCE:
+                break
+            want_B = axis_B * push / np.linalg.norm(axis_B)
+        force, on_times = along(burner.directions, burner.max_thrusts, want_B, dt)
+        if force <= 1e-9:
+            if now == start:
+                raise PredictError(
+                    f"{maneuver.spacecraft}'s thrusters cannot push along maneuver at "
+                    f"{_clock(start)} at its attitude; plan it as 'point'"
+                )
+            break
+        if now - start >= MAX_BURN_S - 1e-9:
+            ended = "limit"
+            break
+        if now + dt > horizon_s + 1e-9:
+            ended = "window"
+            break
+        fuel = burner.fuel_kg()
+        if fuel is not None and fuel <= 0.0:
+            ended = "fuel"
+            break
+        peak = max(peak, force)
+        step_mps = force * dt / burner.mass_kg()
+        scale = min(1.0, float(np.linalg.norm(want_B)) / step_mps)
+        burner.hold(held)
+        burner.fire(on_times * scale, macros.sec2nano(now))
+        thrust_B = (burner.directions * (burner.max_thrusts * on_times * scale / dt)[:, None]).sum(
+            0
+        )
+        ordered_N += C_held.T @ thrust_B * dt / burner.mass_kg()
+        now += dt
+        ctx.sim.ConfigureStopTime(macros.sec2nano(now))
+        ctx.sim.ExecuteSimulation()
+    burner.hold(held)
+    track.tick()
+    accum = burner.state(center)[3] - accum0
+    fuel1 = burner.fuel_kg()
+    return {
+        **entry,
+        "dv_N": accum.tolist(),
+        "delivered_mps": float(np.linalg.norm(accum)),
+        "duration_s": round(now - start, 9),
+        "thrust_n": peak,
+        "fuel_kg": None if fuel0 is None or fuel1 is None else fuel0 - fuel1,
+        "ended": ended,
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -424,11 +657,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--horizon", type=float, required=True, help="seconds to look ahead")
     parser.add_argument("--out", type=Path, required=True, help="the prediction's directory")
     parser.add_argument("--sample", type=float, default=SAMPLE_S, help="seconds between track rows")
+    parser.add_argument("--plan", type=Path, default=None, help="a plan.json of maneuvers")
     args = parser.parse_args(argv)
     snapshot = Snapshot.from_dict(json.loads(args.state.read_text(encoding="utf-8")))
+    plan = json.loads(args.plan.read_text(encoding="utf-8")) if args.plan else {}
     try:
-        summary = predict(args.scenario, snapshot, args.horizon, args.out, args.sample)
-    except PredictError as exc:
+        summary = predict(
+            args.scenario,
+            snapshot,
+            args.horizon,
+            args.out,
+            args.sample,
+            plan=plan.get("maneuvers") or [],
+            base=plan.get("base"),
+        )
+    except (PredictError, PlanError) as exc:
         print(f"prediction refused: {exc}", file=sys.stderr)
         return 2
     print(
