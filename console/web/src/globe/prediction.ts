@@ -1,5 +1,5 @@
 // What a forward prediction says comes next, as lines for the Visualize panel.
-import type { PredictionSummary } from '@/api/types'
+import type { FlownManeuver, PredictionSummary } from '@/api/types'
 import { formatElapsed } from './time'
 
 /** One line of a prediction's outlook: what happens, to whom, and when in run time. */
@@ -44,4 +44,55 @@ export function outlook(summary: PredictionSummary): Outlook[] {
     until: c.t,
   }))
   return [...timed, ...closest]
+}
+
+/** A run time typed as seconds, `m:ss` or `h:mm:ss`, with or without `T+`; null if unreadable. */
+export function parseRunTime(text: string): number | null {
+  const m = /^\s*(?:T\s*\+\s*)?(\d+(?:\.\d+)?(?::\d{1,2}(?:\.\d+)?){0,2})\s*s?\s*$/i.exec(text)
+  if (!m) return null
+  const parts = m[1].split(':').map(Number)
+  if (parts.slice(1).some((p) => p >= 60)) return null
+  return parts.reduce((total, p) => total * 60 + p, 0)
+}
+
+const ENDED: Record<FlownManeuver['ended'], string> = {
+  complete: '',
+  fuel: ' · fuel ran out',
+  window: ' · cut by the window',
+  limit: ' · stopped at the longest burn',
+}
+
+/** One flown maneuver as a line: who, when, how, and what it delivered against the plan. */
+export function flownLine(m: FlownManeuver): string {
+  const how = m.method === 'impulse' ? 'impulse' : `${m.method === 'point' ? 'pointed ' : ''}burn ${m.duration_s.toFixed(1)} s`
+  const fuel = m.fuel_kg ? ` · ${m.fuel_kg.toFixed(3)} kg` : ''
+  return (
+    `${formatElapsed(m.t)} ${m.spacecraft} ${how}: ${m.delivered_mps.toFixed(3)} of ` +
+    `${m.planned_mps.toFixed(3)} m/s${fuel}${ENDED[m.ended]}`
+  )
+}
+
+/** One row of a plan set against its coast. */
+export interface Compared {
+  what: string
+  plan: string
+  coast: string
+}
+
+/** The plan's closest approaches, Δv and fuel beside the coast's. */
+export function compare(plan: PredictionSummary, coast: PredictionSummary): Compared[] {
+  const rows: Compared[] = plan.closest.map((c) => {
+    const other = coast.closest.find((o) => o.a === c.a && o.b === c.b)
+    return {
+      what: `closest ${c.a} – ${c.b}`,
+      plan: `${distance(c.range_m)} at ${formatElapsed(c.t)}`,
+      coast: other ? `${distance(other.range_m)} at ${formatElapsed(other.t)}` : '—',
+    }
+  })
+  const flown = plan.maneuvers ?? []
+  const dv = flown.reduce((total, m) => total + m.delivered_mps, 0)
+  const fuel = flown.reduce((total, m) => total + (m.fuel_kg ?? 0), 0)
+  rows.push({ what: 'Δv delivered', plan: `${dv.toFixed(3)} m/s`, coast: '0 m/s' })
+  if (fuel > 0) rows.push({ what: 'fuel used', plan: `${fuel.toFixed(3)} kg`, coast: '0 kg' })
+  return rows
 }

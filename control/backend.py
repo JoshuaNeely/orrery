@@ -37,6 +37,8 @@ from control.config import Settings
 from control.packs import Installed, PackServices, PackStore, PackStoreError
 from control.plan import PlanError, RunPlan, VehiclePlan, plan_scenario
 from control.predictions import PREDICTIONS_DIR, track_dir, write_entry
+from control.predictions import delete as delete_kept
+from control.predictions import directory as prediction_dir
 from control.runs import BuildState, Outcome, RunBusy, RunContext, RunError, SlotMissing
 from control.track import TRACK_DIR
 from sim.flight_report import (
@@ -307,6 +309,18 @@ class ServicesBackend:
                 await self._mirror_prediction(ctx, str(entry["id"]))
             write_entry(ctx.run_dir, entry)
         return entries
+
+    async def delete_prediction(self, ctx: RunContext, ident: str) -> list[str]:
+        """Delete a prediction and its plans from the world and from the run's directory."""
+        try:
+            deleted = await self._world(ctx).delete_prediction(ident)
+        except AgentError as exc:
+            if exc.status != 404:
+                raise _refusal(exc, "the world refused the deletion") from exc
+            deleted = []
+        for name in deleted:
+            shutil.rmtree(prediction_dir(ctx.run_dir, name), ignore_errors=True)
+        return sorted({*deleted, *delete_kept(ctx.run_dir, ident)}, key=lambda i: (len(i), i))
 
     async def _mirror_prediction(self, ctx: RunContext, ident: str) -> None:
         """Copy a finished prediction's track, once."""
@@ -863,7 +877,8 @@ class ServicesBackend:
 
 def _refusal(exc: AgentError, what: str) -> RunError:
     """A service's refusal as a run error with the same HTTP status."""
-    error = RunBusy(f"{what}: {exc}") if exc.status == 409 else RunError(f"{what}: {exc}")
+    reason = exc.detail if exc.detail else str(exc)
+    error = RunBusy(f"{what}: {reason}") if exc.status == 409 else RunError(f"{what}: {reason}")
     if exc.status in (400, 404):
         error.status = exc.status
     return error

@@ -10,7 +10,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { RIC_COLORS } from './arrows'
 import { norm, type Vec3 } from './math'
-import type { PathSet } from './paths'
+import { vertex, type Path, type PathSet } from './paths'
 import { niceTicks, relativeHistory, relativeNow, roundLimit, tickLabel, type RelPoint } from './relative'
 import type { Track } from './track'
 
@@ -115,6 +115,8 @@ export class RicScene {
   private reference = 0
   private hidden = new Set<number>()
   private trails: THREE.Line[] = []
+  /** Another track's RIC paths, drawn dashed for comparison, by spacecraft. */
+  private comparison: { k: number; line: THREE.Line }[] = []
   private labels: CSS2DObject[] = []
   private positions: Vec3[] = []
   private paths = new Map<number, RelPoint[]>()
@@ -253,6 +255,47 @@ export class RicScene {
     this.trailsAt = null
   }
 
+  /**
+   * Draw `craft`, another track's paths in the reference's RIC frame (metres), dashed in
+   * each spacecraft's colour; null draws none.
+   */
+  setComparison(craft: Path[] | null): void {
+    for (const { line } of this.comparison) {
+      line.geometry.dispose()
+      ;(line.material as THREE.Material).dispose()
+      line.removeFromParent()
+    }
+    this.comparison = []
+    if (!craft) return
+    const p = new THREE.Vector3()
+    craft.forEach((path, k) => {
+      const count = path.t.length
+      if (k === this.reference || count < 2) return
+      const buffer = new Float32Array(count * 3)
+      let extent = 1
+      for (let i = 0; i < count; i++) {
+        const q = vertex(path, i)
+        scenePoint(q, p).toArray(buffer, i * 3)
+        extent = Math.max(extent, norm(q))
+      }
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(buffer, 3)),
+        new THREE.LineDashedMaterial({
+          color: this.colorOf(k),
+          transparent: true,
+          opacity: 0.6,
+          dashSize: extent / 60,
+          gapSize: extent / 90,
+        }),
+      )
+      line.computeLineDistances()
+      line.frustumCulled = false
+      this.scene.add(line)
+      this.comparison.push({ k, line })
+    })
+    this.render()
+  }
+
   /** Metres that span half a pixel at the orbit target, the finest the trails need. */
   tolerance(): number {
     const height = this.container.clientHeight || 1
@@ -314,6 +357,7 @@ export class RicScene {
       }
       if (on && k !== ref) extent = Math.max(extent, norm(ric))
     }
+    for (const { k, line } of this.comparison) line.visible = shown(k)
     if (this.options.trails) extent = Math.max(extent, this.pathExtent)
     attr.needsUpdate = true
     this.markers.frustumCulled = false

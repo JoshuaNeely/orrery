@@ -13,8 +13,8 @@ The same flight serves three uses:
 
 - **Mission analysis.** Rehearse an operations concept, a rendezvous and
   proximity operations (RPOD) approach or a contingency with the flight
-  software that will fly it, and predict what comes next from any moment of a
-  run.
+  software that will fly it, and from any moment of a run predict what comes
+  next and try maneuvers against it.
 - **Training.** Crews fly scripted scenarios against faults and are graded
   from the record.
 - **Wargaming.** Crews named per spacecraft fly in one shared world while the
@@ -246,9 +246,11 @@ sensors, magnetometer, GNSS receiver, battery, solar array, PDU switches, the
 payload instrument and storage, and the flight software, named as the scenario
 names them ([fault list](docs/architecture.md#instructor-commands-and-scenario-events)).
 
-A run can also look ahead: Visualize on a flying run predicts the coming orbits from
-the run's state now, drawing the path and listing passes, eclipses and closest
-approaches, without touching the run ([forward prediction](docs/forward-prediction.md)).
+A run can also look ahead and plan: Visualize on a flying run predicts the coming orbits
+from the run's state now, listing passes, eclipses and closest approaches, and flies
+planned maneuvers (impulses or burns on the vehicle's own thrusters) in a copy, set
+beside the coast, without touching the run
+([forward prediction and planning](docs/forward-prediction.md)).
 
 ### Scripted events and objectives
 

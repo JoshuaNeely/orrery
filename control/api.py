@@ -22,7 +22,7 @@ import httpx
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from auth.api import ANY_ROLE, Auth, install, loopback_or, require
 from auth.tokens import Principal
@@ -57,6 +57,7 @@ from packs.manifest import cosmos_target
 from sim.debrief import flight_timeline
 from sim.faults import catalogue_json
 from sim.grading import grade_flight
+from sim.maneuvers import MAX_MANEUVERS
 from sim.pack_devices import TRACE_FILE as DEVICE_TRACE_FILE
 from sim.playback import recorded, summary
 from sim.predict import MAX_HORIZON_S
@@ -138,11 +139,31 @@ class DelayBody(BaseModel):
     scale: float | None = Field(default=None, ge=0, le=3600)
 
 
+class ManeuverBody(BaseModel):
+    """One planned Δv (``sim/maneuvers.py``): run time, vector [m/s], frame and method."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    spacecraft: str
+    t: float
+    dv_mps: list[float] = Field(min_length=3, max_length=3)
+    frame: Literal["ric", "inertial"] = "ric"
+    method: Literal["impulse", "thrusters", "point"] = "impulse"
+
+
 class PredictBody(BaseModel):
-    """Look ahead ``horizon_s`` seconds from the run's next tick, one track row per ``sample_s``."""
+    """Look ahead ``horizon_s`` seconds, one track row per ``sample_s``.
+
+    From the run's next tick, or from an earlier prediction's snapshot (``from``); with
+    ``maneuvers`` the copy flies that plan.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
 
     horizon_s: float = Field(gt=0, le=MAX_HORIZON_S)
     sample_s: float = Field(1.0, gt=0, le=600)
+    from_: str | None = Field(None, alias="from", pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    maneuvers: list[ManeuverBody] = Field(default_factory=list, max_length=MAX_MANEUVERS)
 
 
 class PaceBody(BaseModel):
@@ -599,7 +620,17 @@ def create_app(
 
     @app.post("/api/runs/{run_id}/predictions", dependencies=[INSTRUCTOR])
     async def predict_run(run_id: str, body: PredictBody) -> dict[str, Any]:
-        return await runs.predict(run_id, body.horizon_s, body.sample_s)
+        return await runs.predict(
+            run_id,
+            body.horizon_s,
+            body.sample_s,
+            source=body.from_,
+            maneuvers=[m.model_dump() for m in body.maneuvers],
+        )
+
+    @app.delete("/api/runs/{run_id}/predictions/{prediction_id}", dependencies=[INSTRUCTOR])
+    async def delete_prediction(run_id: str, prediction_id: str) -> dict[str, Any]:
+        return {"deleted": await runs.delete_prediction(run_id, prediction_id)}
 
     @app.get("/api/runs/{run_id}/predictions", dependencies=[OBSERVER])
     async def run_predictions(run_id: str) -> dict[str, Any]:

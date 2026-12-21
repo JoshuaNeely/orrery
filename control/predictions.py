@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +22,36 @@ ENTRY_FILE = "prediction.json"
 TRACK_KEY = re.compile(r"^(?P<run>[^.]+)\.(?P<id>[a-z0-9][a-z0-9_-]{0,63})$")
 
 
-def next_id(entries: list[dict[str, Any]]) -> str:
-    """Return the id after every one in ``entries``: ``p1``, ``p2``, ..."""
-    numbers = [int(e["id"][1:]) for e in entries if re.fullmatch(r"p\d+", str(e.get("id")))]
+#: The last id issued for the run, so a deleted prediction's id is never reused.
+ISSUED_FILE = "issued"
+
+
+def next_id(entries: list[dict[str, Any]], run_dir: Path | None = None) -> str:
+    """Return the id after every one in ``entries`` and every one issued: ``p1``, ``p2``, ..."""
+    ids = [str(e.get("id")) for e in entries]
+    issued = run_dir / PREDICTIONS_DIR / ISSUED_FILE if run_dir is not None else None
+    if issued is not None and issued.is_file():
+        ids.append(issued.read_text(encoding="utf-8").strip())
+    numbers = [int(i[1:]) for i in ids if re.fullmatch(r"p\d+", i)]
     return f"p{max(numbers, default=0) + 1}"
+
+
+def issue(run_dir: Path, ident: str) -> None:
+    """Record ``ident`` as issued for the run."""
+    root = run_dir / PREDICTIONS_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    (root / ISSUED_FILE).write_text(ident + "\n", encoding="utf-8")
+
+
+def delete(run_dir: Path, ident: str) -> list[str]:
+    """Delete a kept prediction and every kept plan based on it; return their ids."""
+    entries = {str(e["id"]): e for e in read_entries(run_dir)}
+    if ident not in entries:
+        return []
+    doomed = [ident, *sorted(i for i, e in entries.items() if e.get("base") == ident)]
+    for name in doomed:
+        shutil.rmtree(directory(run_dir, name), ignore_errors=True)
+    return doomed
 
 
 def directory(run_dir: Path, ident: str) -> Path:

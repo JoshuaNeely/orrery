@@ -27,7 +27,8 @@ from control.crew import CrewError
 from control.crew import check as check_crew
 from control.events import Channel
 from control.frames import dump_frames
-from control.predictions import next_id, read_entries
+from control.predictions import delete as delete_kept
+from control.predictions import issue, next_id, read_entries
 from control.slots import (
     Block,
     NoSlots,
@@ -93,6 +94,12 @@ class RunBusy(RunError):
 
 class RunNotFound(RunError):
     """No run by that id."""
+
+    status = 404
+
+
+class PredictionNotFound(RunError):
+    """The run has no prediction by that id."""
 
     status = 404
 
@@ -302,6 +309,10 @@ class Backend(Protocol):
 
     async def predictions(self, ctx: RunContext) -> list[dict[str, Any]]:
         """Return the world's predictions of the run, keeping each under the run directory."""
+        ...
+
+    async def delete_prediction(self, ctx: RunContext, ident: str) -> list[str]:
+        """Delete a prediction and the plans based on it; return their ids."""
         ...
 
     async def describe(self) -> dict[str, Any]:
@@ -639,15 +650,41 @@ class RunManager:
         self._publish(record, self._channels[run_id])
         return reply
 
-    async def predict(self, run_id: str, horizon_s: float, sample_s: float) -> dict[str, Any]:
-        """Start a prediction of a flying run from its state at the next tick boundary."""
+    async def predict(
+        self,
+        run_id: str,
+        horizon_s: float,
+        sample_s: float,
+        source: str | None = None,
+        maneuvers: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Start a prediction of a flying run, from its next tick or ``source``'s snapshot."""
         record = self.get(run_id)
         ctx = self._contexts.get(run_id)
         if record.status != "flying" or ctx is None or ctx.stopping.is_set():
             raise RunNotFlying(f"run {run_id} is {record.status}, not flying")
         known = await self.backend.predictions(ctx)
-        body = {"id": next_id(known), "horizon_s": horizon_s, "sample_s": sample_s}
-        return await self.backend.predict(ctx, body)
+        ident = next_id(known, self.run_dir(run_id))
+        body: dict[str, Any] = {"id": ident, "horizon_s": horizon_s, "sample_s": sample_s}
+        if source is not None:
+            body["from"] = source
+        if maneuvers:
+            body["maneuvers"] = maneuvers
+        made = await self.backend.predict(ctx, body)
+        issue(self.run_dir(run_id), ident)
+        return made
+
+    async def delete_prediction(self, run_id: str, ident: str) -> list[str]:
+        """Delete a prediction of the run and every plan based on it; return their ids."""
+        record = self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        if record.status == "flying" and ctx is not None and not ctx.stopping.is_set():
+            deleted = await self.backend.delete_prediction(ctx, ident)
+        else:
+            deleted = delete_kept(self.run_dir(run_id), ident)
+        if not deleted:
+            raise PredictionNotFound(f"run {run_id} has no prediction {ident!r}")
+        return deleted
 
     async def predictions(self, run_id: str) -> list[dict[str, Any]]:
         """Every prediction of a run: the world's while it flies, the kept ones after."""

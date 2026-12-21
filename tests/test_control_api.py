@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from control.api import create_app
 from control.backend import ServicesBackend
 from control.config import Settings
+from control.predictions import delete as delete_kept
 from control.predictions import read_entries, write_entry
 from control.runs import Outcome, RunBusy, RunContext, RunOptions, RunRecord
 
@@ -124,6 +125,8 @@ class FakeBackend:
             "snapshot": {},
             "summary": {"horizon_s": body["horizon_s"], "passes": [], "eclipses": []},
             "error": None,
+            "base": body.get("from"),
+            "plan": body.get("maneuvers", []),
         }
         write_entry(ctx.run_dir, entry)
         _write_track(ctx.run_dir / "predictions" / body["id"])
@@ -133,6 +136,10 @@ class FakeBackend:
     async def predictions(self, ctx: RunContext) -> list[dict[str, Any]]:
         """Return the predictions kept so far."""
         return read_entries(ctx.run_dir)
+
+    async def delete_prediction(self, ctx: RunContext, ident: str) -> list[str]:
+        """Delete a kept prediction and the plans based on it."""
+        return delete_kept(ctx.run_dir, ident)
 
     async def describe(self) -> dict[str, Any]:
         """Name the backend."""
@@ -280,8 +287,21 @@ def test_an_instructor_predicts_a_flying_run_and_reads_the_track(tmp_path: Path)
         assert backend.predicted[0] == {"id": "p1", "horizon_s": 5400.0, "sample_s": 1.0}
         too_far = client.post(f"/api/runs/{run_id}/predictions", json={"horizon_s": 1e9})
         assert too_far.status_code == 422, too_far.text
+        burn = {"spacecraft": "chief", "t": 90.0, "dv_mps": [0, 0.5, 0], "method": "point"}
+        planned = client.post(
+            f"/api/runs/{run_id}/predictions",
+            json={"horizon_s": 600, "from": "p1", "maneuvers": [burn]},
+        )
+        assert planned.status_code == 200, planned.text
+        assert backend.predicted[2]["from"] == "p1", backend.predicted[2]
+        assert backend.predicted[2]["maneuvers"] == [{**burn, "frame": "ric"}], backend.predicted[2]
+        for bad in ({**burn, "method": "warp"}, {**burn, "dv_mps": [1, 2]}, {**burn, "x": 1}):
+            refused = client.post(
+                f"/api/runs/{run_id}/predictions", json={"horizon_s": 600, "maneuvers": [bad]}
+            )
+            assert refused.status_code == 422, f"{bad} was accepted: {refused.text}"
         listed = client.get(f"/api/runs/{run_id}/predictions").json()["predictions"]
-        assert [p["id"] for p in listed] == ["p1", "p2"]
+        assert [p["id"] for p in listed] == ["p1", "p2", "p3"]
         track = client.get(f"/api/predictions/{run_id}.p1/track").json()
         assert track["rows"] == 251 and track["live"] is False, track
         assert client.get(f"/api/predictions/{run_id}.p9/track").json()["header"] is None
@@ -291,7 +311,37 @@ def test_an_instructor_predicts_a_flying_run_and_reads_the_track(tmp_path: Path)
         late = client.post(f"/api/runs/{run_id}/predictions", json={"horizon_s": 60})
         assert late.status_code == 409, f"a stopped run predicted: {late.text}"
         kept = client.get(f"/api/runs/{run_id}/predictions").json()["predictions"]
-        assert [p["id"] for p in kept] == ["p1", "p2"], "the kept predictions outlive the flight"
+        assert [p["id"] for p in kept] == ["p1", "p2", "p3"], (
+            "the kept predictions outlive the flight"
+        )
+
+
+def test_an_instructor_deletes_a_prediction_with_its_plans(tmp_path: Path) -> None:
+    """A coast goes with its plans, an id is never reused, and kept copies go after the flight."""
+    backend = FakeBackend(hold=True)
+    with _app(tmp_path, backend) as client:
+        run_id = client.post("/api/runs", json=_body()).json()["id"]
+        _wait_status(client, run_id, {"flying"})
+        url = f"/api/runs/{run_id}/predictions"
+        burn = {"spacecraft": "chief", "t": 90.0, "dv_mps": [0, 0.5, 0]}
+        for body in (
+            {"horizon_s": 600},
+            {"horizon_s": 600, "from": "p1", "maneuvers": [burn]},
+            {"horizon_s": 600},
+        ):
+            assert client.post(url, json=body).status_code == 200
+        gone = client.delete(f"{url}/p1")
+        assert gone.status_code == 200 and gone.json() == {"deleted": ["p1", "p2"]}, gone.text
+        assert [p["id"] for p in client.get(url).json()["predictions"]] == ["p3"]
+        assert not (_settings(tmp_path).runs_dir / run_id / "predictions" / "p1").exists()
+        missing = client.delete(f"{url}/p1")
+        assert missing.status_code == 404, f"a deleted prediction was deleted twice: {missing.text}"
+        client.delete(f"{url}/p3")
+        assert client.post(url, json={"horizon_s": 60}).json()["id"] == "p4", "an id was reused"
+        client.post(f"/api/runs/{run_id}/stop")
+        _wait_status(client, run_id, {"stopped"})
+        assert client.delete(f"{url}/p4").json() == {"deleted": ["p4"]}
+        assert client.get(url).json()["predictions"] == []
 
 
 def test_a_flying_world_blocks_a_launch(tmp_path: Path) -> None:
