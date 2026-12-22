@@ -334,6 +334,24 @@ def test_a_frame_passes_through_as_an_image(client: TestClient) -> None:
     assert frame.content == PNG and frame.headers["content-type"] == "image/png"
 
 
+def test_an_uploaded_record_reaches_control_whole(tmp_path: Path) -> None:
+    """The console streams a flight record's zip to control byte for byte."""
+    sent = bytes(range(256)) * 4096
+    got: list[bytes] = []
+
+    async def control(request: httpx.Request) -> httpx.Response:
+        got.append(await request.aread())
+        return httpx.Response(201, json={"name": "drill-20261217T000000Z"})
+
+    upstream = httpx.AsyncClient(
+        transport=httpx.MockTransport(control), base_url="http://control.invalid:8400"
+    )
+    with TestClient(create_app(_settings(tmp_path), upstream, NoFirmware())) as client:
+        answer = client.post("/api/flights", content=sent)
+    assert answer.status_code == 201, answer.text
+    assert got == [sent]
+
+
 def test_control_down_is_a_502_that_names_it(tmp_path: Path) -> None:
     """When control does not answer, the console says so instead of failing blankly."""
     with _console(tmp_path, FakeControl(down=True)) as client:

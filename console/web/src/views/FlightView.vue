@@ -88,7 +88,7 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
         </div>
       </div>
       <div class="actions">
-        <button class="btn" :disabled="downloading" title="Every file of the record as one zip" @click="download">
+        <button v-if="session.can('instructor')" class="btn" :disabled="downloading" title="Every file of the record as one zip" @click="download">
           <component :is="downloading ? LoaderCircle : Download" :class="{ spin: downloading }" />Download
         </button>
         <span v-if="downloadError" class="faint" role="alert">{{ downloadError }}</span>

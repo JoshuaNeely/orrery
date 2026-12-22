@@ -264,6 +264,78 @@ def test_a_finished_run_downloads_as_one_zip(client: TestClient) -> None:
     assert sum(n.startswith("run/frames/") for n in names) == 3, names
 
 
+def _zip(files: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return out.getvalue()
+
+
+FLIGHT = "drill-20261217T000000Z"
+
+
+def test_a_downloaded_record_uploads_to_another_orrery(tmp_path: Path) -> None:
+    """A record's zip adds the same files elsewhere, once; run/ files beside it are ignored."""
+    here, there = tmp_path / "here", tmp_path / "there"
+    flight = _settings(here).flights_dir / FLIGHT
+    (flight / "store" / "cam_store_1_abc").mkdir(parents=True)
+    (flight / "report.json").write_text('{"flight": {"run_status": "ok"}}', encoding="utf-8")
+    (flight / "store" / "cam_store_1_abc" / "4.0.png").write_bytes(PNG)
+    sent = _app(here, FakeBackend()).get(f"/api/flights/{FLIGHT}/archive").content
+    beside = io.BytesIO(sent)
+    with zipfile.ZipFile(beside, "a") as archive:
+        archive.writestr("run/run.json", "{}")
+    client = _app(there, FakeBackend())
+    added = client.post("/api/flights", content=beside.getvalue())
+    assert added.status_code == 201, added.text
+    assert added.json()["cameras"] == {"1": 1}, added.json()
+    assert client.get("/api/flights").json()["flights"] == [added.json()]
+    assert client.get(f"/api/flights/{FLIGHT}/archive").content == sent
+    assert client.post("/api/flights", content=sent).status_code == 409
+    assert [p.name for p in _settings(there).flights_dir.iterdir()] == [FLIGHT]
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "why"),
+    [
+        (b"", 400, "body"),
+        (b"not a zip", 422, "does not read"),
+        (_zip({"notes.txt": b""}), 422, "found none"),
+        (_zip({f"{FLIGHT}/a": b"", "b-20261218T000000Z/a": b""}), 422, "one flight record"),
+        (_zip({f"{FLIGHT}/../../escape": b""}), 422, "unsafe path"),
+        (_zip({"/etc/x": b"", f"{FLIGHT}/report.json": b"{}"}), 422, "unsafe path"),
+        (_zip({f"{FLIGHT}/world.log": b""}), 422, "report.json"),
+        (_zip({f"{FLIGHT}/report.json": b"[]"}), 422, "report.json"),
+        (_zip({f"{FLIGHT}/report.json": b"{"}), 422, "report.json"),
+        (
+            _zip({f"{FLIGHT}/report.json": b"{}", f"{FLIGHT}/track/track.json": b"{}\n"}),
+            422,
+            "does not read",
+        ),
+        (_zip({f"{FLIGHT}/a": b"", f"{FLIGHT}/a/b": b""}), 422, "does not unpack"),
+    ],
+)
+def test_a_bad_upload_adds_nothing(tmp_path: Path, body: bytes, status: int, why: str) -> None:
+    """Control refuses a zip that is not one safe, readable record, and leaves no files."""
+    client = _app(tmp_path, FakeBackend())
+    got = client.post("/api/flights", content=body)
+    assert got.status_code == status and why in got.text, got.text
+    assert list(_settings(tmp_path).flights_dir.iterdir()) == []
+    assert not list(tmp_path.rglob("escape"))
+
+
+def test_an_upload_stops_at_its_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A zip over the sent or the unpacked limit is refused with 413."""
+    client = _app(tmp_path, FakeBackend())
+    bomb = _zip({f"{FLIGHT}/report.json": b"{}", f"{FLIGHT}/big": bytes(100_000)})
+    monkeypatch.setattr("control.archive.MAX_UNPACKED_BYTES", 50_000)
+    assert client.post("/api/flights", content=bomb).status_code == 413
+    monkeypatch.setattr("control.api.MAX_UPLOAD_BYTES", 10)
+    assert client.post("/api/flights", content=bomb).status_code == 413
+    assert list(_settings(tmp_path).flights_dir.iterdir()) == []
+
+
 def test_a_flight_record_downloads_without_what_its_links_lead_to(tmp_path: Path) -> None:
     """/archive packs the record's files under its name and leaves out symlinks."""
     settings = _settings(tmp_path)

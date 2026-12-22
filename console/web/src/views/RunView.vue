@@ -317,7 +317,7 @@ async function showSnapshot(): Promise<void> {
           <RouterLink :to="`/runs/${encodeURIComponent(run.id)}/visualize`" class="btn btn-primary"><Orbit />Visualize</RouterLink>
           <button class="btn" @click="showSnapshot"><FileCode2 />Flown scenario</button>
           <button
-            v-if="!active"
+            v-if="!active && session.can('instructor')"
             class="btn"
             :disabled="downloading"
             title="The run's files, frames and flight record as one zip"

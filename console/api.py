@@ -308,13 +308,13 @@ def create_app(
 
     # ---- runs: validated here, flown by control -------------------------------------
 
-    async def forward(request: Request, path: str) -> Response:
-        """Pass a request to control and stream its answer back."""
+    async def forward(request: Request, path: str, *, stream: bool = False) -> Response:
+        """Pass a request to control and stream its answer back; ``stream`` streams its body too."""
         sent = upstream.build_request(
             request.method,
             path,
             params=request.query_params,
-            content=await request.body(),
+            content=request.stream() if stream else await request.body(),
             headers={k: v for k, v in request.headers.items() if k.lower() in _FORWARD_HEADERS},
         )
         try:
@@ -518,6 +518,10 @@ def create_app(
     @app.api_route("/api/flights", methods=["GET"], dependencies=[SIGNED_IN])
     async def list_flights(request: Request) -> Response:
         return await forward(request, "/api/flights")
+
+    @app.post("/api/flights", dependencies=[INSTRUCTOR])
+    async def upload_flight(request: Request) -> Response:
+        return await forward(request, "/api/flights", stream=True)
 
     @app.api_route("/api/flights/{rest:path}", methods=["GET"], dependencies=[SIGNED_IN])
     async def flight_routes(request: Request, rest: str) -> Response:
