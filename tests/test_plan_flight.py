@@ -186,8 +186,8 @@ def test_flying_a_plan_schedules_its_burns_in_run_seconds(
                     "at": 200.0,
                     "vehicle": "chief",
                     "dv_N": [0.0, 0.2, 0.0],
-                    "max_force_n": float(limits["BurnMaxForceN"]),
-                    "max_duration_s": float(limits["BurnMaxDurationS"]),
+                    "max_force_n": limits["BurnMaxForceN"],
+                    "max_duration_s": limits["BurnMaxDurationS"],
                     "maneuver": 1,
                 }
             ],
@@ -233,6 +233,6 @@ def test_withdrawing_or_deleting_a_flying_plan_drops_its_burns(
     assert twice.value.status == 404, twice.value
     flight = world.runs["r1"].predictions / "p2" / FLIGHT_FILE
     flight.write_text(json.dumps({"state": "flying"}))
-    world.runs["r1"].world = type("Flying", (), {"running": True})()
+    monkeypatch.setattr(world.runs["r1"], "world", type("Flying", (), {"running": True})())
     assert world.delete_prediction("r1", "p1") == ["p1", "p2"]
     assert sent[-1] == {"kind": "withdraw", "plan": "p2"}, sent
