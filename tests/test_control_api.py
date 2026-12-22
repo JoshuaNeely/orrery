@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import time
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
@@ -248,6 +250,41 @@ def test_a_run_flies_the_text_it_was_given_and_serves_its_frames(
         listed = [f["name"] for f in newest["frames"]]
         assert newest["count"] == 3, f"last={last} changes the count: {newest}"
         assert listed == want, f"last={last} lists {listed}, want {want}"
+
+
+def test_a_finished_run_downloads_as_one_zip(client: TestClient) -> None:
+    """/archive packs the run's scenario and frames under run/ in a zip named for the run."""
+    run_id = client.post("/api/runs", json=_body()).json()["id"]
+    record = _wait_status(client, run_id, {"succeeded", "failed"})
+    got = client.get(f"/api/runs/{run_id}/archive")
+    assert got.status_code == 200, got.text
+    assert f'filename="{record["stem"]}-{run_id}.zip"' in got.headers["content-disposition"]
+    names = zipfile.ZipFile(io.BytesIO(got.content)).namelist()
+    assert f"run/{record['stem']}.toml" in names, names
+    assert sum(n.startswith("run/frames/") for n in names) == 3, names
+
+
+def test_a_flight_record_downloads_without_what_its_links_lead_to(tmp_path: Path) -> None:
+    """/archive packs the record's files under its name and leaves out symlinks."""
+    settings = _settings(tmp_path)
+    flight = settings.flights_dir / "drill-20261217T000000Z"
+    (flight / "store" / "cam_store_1_abc").mkdir(parents=True)
+    (flight / "report.json").write_text("{}", encoding="utf-8")
+    (flight / "store" / "cam_store_1_abc" / "4.0.png").write_bytes(PNG)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("not the record's", encoding="utf-8")
+    (flight / "leak.txt").symlink_to(secret)
+    (flight / "elsewhere").symlink_to(tmp_path)
+    client = _app(tmp_path, FakeBackend())
+    got = client.get(f"/api/flights/{flight.name}/archive")
+    assert got.status_code == 200, got.text
+    archive = zipfile.ZipFile(io.BytesIO(got.content))
+    assert sorted(archive.namelist()) == [
+        f"{flight.name}/report.json",
+        f"{flight.name}/store/cam_store_1_abc/4.0.png",
+    ], archive.namelist()
+    assert archive.read(f"{flight.name}/store/cam_store_1_abc/4.0.png") == PNG
+    assert client.get("/api/flights/nope-20261217T000000Z/archive").status_code == 404
 
 
 @pytest.mark.parametrize(

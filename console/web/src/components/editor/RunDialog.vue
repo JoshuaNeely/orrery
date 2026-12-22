@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CircleCheck, Download, Hammer, LoaderCircle, PlaneTakeoff } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { api, ApiError } from '@/api/client'
+import { api, ApiError, saveBlob } from '@/api/client'
 import type { FirmwareBuild, Reservation, RunRecord } from '@/api/types'
 import Modal from '@/components/ui/Modal.vue'
 import { useEditorStore } from '@/stores/editor'
@@ -180,12 +180,7 @@ async function downloadPlugin(): Promise<void> {
   error.value = null
   try {
     const blob = await api.cosmosPlugin(editor.text, editor.stem, cosmosTruth.value, reservation.value?.base ?? 0)
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${editor.stem}-cosmos.zip`
-    a.click()
-    URL.revokeObjectURL(url)
+    saveBlob(blob, `${editor.stem}-cosmos.zip`)
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
   } finally {

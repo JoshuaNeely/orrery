@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { session } from '@/auth/session'
-import { ArrowLeft, CircleAlert, FileCode2, FolderOpen, LoaderCircle, Orbit, Square, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, CircleAlert, Download, FileCode2, FolderOpen, LoaderCircle, Orbit, Square, Trash2 } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { api } from '@/api/client'
+import { api, saveBlob } from '@/api/client'
 import type { FirmwarePlan, Frame, LogLine, RunComponents, RunRecord, RunTimeline } from '@/api/types'
 import FirmwarePanel from '@/components/editor/FirmwarePanel.vue'
 import CameraGrid, { type CameraTile } from '@/components/run/CameraGrid.vue'
@@ -156,6 +156,21 @@ watch(
 )
 
 const active = computed(() => (run.value ? isActive(run.value.status) : false))
+const downloading = ref(false)
+const downloadError = ref<string | null>(null)
+
+async function download(): Promise<void> {
+  if (!run.value) return
+  downloading.value = true
+  downloadError.value = null
+  try {
+    saveBlob(await api.runArchive(run.value.id), `${run.value.stem}-${run.value.id}.zip`)
+  } catch (err) {
+    downloadError.value = `Download failed: ${err instanceof Error ? err.message : String(err)}`
+  } finally {
+    downloading.value = false
+  }
+}
 const hasDevices = computed(() => Object.values(run.value?.devices ?? {}).some((names) => names.length > 0))
 const flight = computed(() => flightName(run.value?.flight_dir))
 
@@ -301,7 +316,17 @@ async function showSnapshot(): Promise<void> {
         <div class="actions">
           <RouterLink :to="`/runs/${encodeURIComponent(run.id)}/visualize`" class="btn btn-primary"><Orbit />Visualize</RouterLink>
           <button class="btn" @click="showSnapshot"><FileCode2 />Flown scenario</button>
+          <button
+            v-if="!active"
+            class="btn"
+            :disabled="downloading"
+            title="The run's files, frames and flight record as one zip"
+            @click="download"
+          >
+            <component :is="downloading ? LoaderCircle : Download" :class="{ spin: downloading }" />Download
+          </button>
           <RouterLink v-if="session.can('author')" :to="`/scenarios/${run.scenario_id}`" class="btn">Open in editor</RouterLink>
+          <span v-if="downloadError" class="faint" role="alert">{{ downloadError }}</span>
           <TimeControls v-if="active && session.can('instructor')" :run="run" @updated="updated" />
           <button v-if="active && session.can('instructor')" class="btn btn-danger" :disabled="stopping || run.status === 'finishing'" @click="stop">
             <Square />Stop

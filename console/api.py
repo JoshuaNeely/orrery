@@ -37,7 +37,12 @@ from sim.parts import load_registry
 #: Request headers the console passes on to control.
 _FORWARD_HEADERS = ("authorization", "content-type", "accept", "last-event-id")
 #: Response headers the console passes back from control; the body is passed decoded.
-_RETURN_HEADERS = ("content-type", "cache-control", "x-accel-buffering")
+_RETURN_HEADERS = (
+    "content-type",
+    "cache-control",
+    "x-accel-buffering",
+    "content-disposition",
+)
 #: Built asset folders: a missing file there is a 404, never the app page.
 _STATIC_DIRS = ("assets/", "cesium/")
 #: Route guards; control checks each forwarded request's role again.

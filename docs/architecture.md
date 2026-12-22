@@ -283,6 +283,12 @@ A record, `flights/<scenario>-<time>/` in `control`'s volume, holds:
 | `downlink/<vehicle>/` | files the ground station received over CFDP |
 | track, world log, frames | the flight track, the world's log, camera frames |
 
+`GET /api/flights/<name>/archive` returns the whole record as one zip, and
+`GET /api/runs/<id>/archive` a finished run's files (scenario snapshot, rendered
+frames, track, logs) with its record under `flight/`; the Flight and Run pages
+offer both as Download. Symlinks are left out, so an archive holds only the
+record's own files.
+
 `control` grades the record against the scenario's `[[objectives]]`
 (`sim/objectives.py`, `sim/grading.py`); the grade reads only the record, so
 the same record always gets the same grade. `sim/debrief.py` builds the

@@ -23,11 +23,13 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.background import BackgroundTask
 
 from auth.api import ANY_ROLE, Auth, install, loopback_or, require
 from auth.tokens import Principal
 from control import crew as crews
 from control.agents import AgentError
+from control.archive import write_archive
 from control.backend import ServicesBackend
 from control.builds import Builds
 from control.config import Settings
@@ -613,6 +615,17 @@ def create_app(
         runs.get(run_id)
         return _frame_file(runs.run_dir(run_id) / "frames", name)
 
+    @app.get("/api/runs/{run_id}/archive", dependencies=[OBSERVER])
+    def run_archive(run_id: str) -> FileResponse:
+        """Return the run's files, and its flight record under ``flight/``, as one zip."""
+        record = runs.get(run_id)
+        if record.active:
+            raise HTTPException(409, f"run {run_id} is still flying; download it once it ends")
+        parts = [("run", runs.run_dir(run_id))]
+        if record.flight_dir and Path(record.flight_dir).is_dir():
+            parts.append(("flight", Path(record.flight_dir)))
+        return _zip_response(parts, f"{record.stem}-{run_id}.zip")
+
     def run_base(run_id: str) -> Path:
         runs.get(run_id)
         return runs.run_dir(run_id)
@@ -808,6 +821,11 @@ def create_app(
     def flight_frame(name: str, frame: str) -> FileResponse:
         return _frame_file(flight_dir(name) / "store", frame)
 
+    @app.get("/api/flights/{name}/archive", dependencies=[OBSERVER])
+    def flight_archive(name: str) -> FileResponse:
+        """Return the flight record's files as one zip."""
+        return _zip_response([(name, flight_dir(name))], f"{name}.zip")
+
     _track_routes(app, "/api/flights/{key}/track", flight_dir, lambda _key: False)
     _device_trace_route(app, "/api/flights/{key}/devices", flight_dir)
 
@@ -953,6 +971,17 @@ def _frames_json(cameras: dict[str, list[Any]], last: int | None = None) -> dict
             for camera, frames in sorted(cameras.items(), key=lambda kv: kv[0])
         }
     }
+
+
+def _zip_response(parts: list[tuple[str, Path]], filename: str) -> FileResponse:
+    """Serve a zip of ``parts`` (see ``write_archive``) and delete it once sent."""
+    path = write_archive(parts)
+    return FileResponse(
+        path,
+        media_type="application/zip",
+        filename=filename,
+        background=BackgroundTask(path.unlink, missing_ok=True),
+    )
 
 
 def _frame_file(root: Path, name: str) -> FileResponse:
