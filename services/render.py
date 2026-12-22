@@ -37,7 +37,9 @@ from services.models import ModelStore, Resolved, build_assets, decode_upload
 
 log = logging.getLogger("orrery.render")
 
-FRAME = re.compile(r"^\d+(?:-t\d+(?:\.\d+)?)?-cam-?\d+\.png$")
+#: A dumped frame's file name, both in the frame directory and in a path.
+FRAME_NAME = r"\d+(?:-t\d+(?:\.\d+)?)?-cam-?\d+\.png"
+FRAME = re.compile(rf"^{FRAME_NAME}$")
 #: A model name in a path; the store refuses names its own rule does not allow.
 MODEL = r"(?P<model>[A-Za-z0-9_-]{1,64})"
 #: A file of a model's set in a path.
@@ -326,7 +328,7 @@ def build_server(service: RenderService) -> Server:
     def frames(request: Request) -> Reply:
         return Reply(json={"frames": service.get(request.params["run"]).frame_names()})
 
-    @server.route("GET", f"{base}/frames/(?P<name>\\d+-cam-?\\d+\\.png)")
+    @server.route("GET", f"{base}/frames/(?P<name>{FRAME_NAME})")
     def frame(request: Request) -> Reply:
         path = service.get(request.params["run"]).frames / request.params["name"]
         if not path.is_file():

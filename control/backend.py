@@ -724,25 +724,28 @@ class ServicesBackend:
                         )
             await asyncio.sleep(1)
 
-    async def _mirror_frames(self, ctx: RunContext) -> None:
-        """Copy frames the renderer has dumped since the last look into the run's frames."""
+    async def _mirror_frames(self, ctx: RunContext) -> list[str]:
+        """Copy the renderer's new frames into the run's frames; return those it did not serve."""
         target = ctx.frames_dir
         target.mkdir(parents=True, exist_ok=True)
         try:
             names = await self._render(ctx).frames()
         except AgentError:
-            return
+            return []
+        missing: list[str] = []
         for name in names:
             path = target / name
             if path.exists():
                 continue
             try:
                 data = await self._render(ctx).frame(name)
-            except AgentError:
+            except AgentError as exc:
+                missing.append(f"{name}: {exc}")
                 continue
             partial = path.with_name(f".{name}")
             partial.write_bytes(data)
             partial.rename(path)
+        return missing
 
     async def _mirror_track(self, ctx: RunContext) -> None:
         """Append the world's new track records to the run's copy, until it has no more."""
@@ -882,7 +885,12 @@ class ServicesBackend:
                 await self._link(ctx).stop()
         if flight.render_started:
             with contextlib.suppress(AgentError):
-                await self._mirror_frames(ctx)
+                missing = await self._mirror_frames(ctx)
+                if missing:
+                    ctx.log(
+                        "control",
+                        f"{len(missing)} camera frames were not collected; first: {missing[0]}",
+                    )
                 await self._render(ctx).stop()
         await asyncio.sleep(1)  # let the followers read the last lines
         for task in flight.followers:
