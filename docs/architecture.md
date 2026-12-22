@@ -283,6 +283,16 @@ A record, `flights/<scenario>-<time>/` in `control`'s volume, holds:
 | `downlink/<vehicle>/` | files the ground station received over CFDP |
 | track, world log, frames | the flight track, the world's log, camera frames |
 
+`GET /api/flights/<name>/archive` returns the whole record as one zip, and
+`GET /api/runs/<id>/archive` a finished run's files (scenario snapshot, rendered
+frames, track, logs) under `run/` with its record beside it; the Flight and Run
+pages offer both to instructors as Download. Symlinks are left out, so an archive holds only the
+record's own files. `POST /api/flights` takes either zip back, on this orrery or
+another (Upload a record, on the Runs page). It adds the one record folder in the
+zip once its paths, size and `report.json` pass, and refuses a name it already
+holds; the `run/` files are not kept. An uploaded record's stored grade is as sent:
+`GET /api/flights/<name>/grade?fresh=true` grades it from its own data.
+
 `control` grades the record against the scenario's `[[objectives]]`
 (`sim/objectives.py`, `sim/grading.py`); the grade reads only the record, so
 the same record always gets the same grade. `sim/debrief.py` builds the

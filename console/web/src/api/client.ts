@@ -147,6 +147,22 @@ function scenarioUrl(id: string): string {
   return `/api/scenarios/${enc(library)}/${enc(stem)}`
 }
 
+async function archive(url: string): Promise<Blob> {
+  const response = await authFetch(url)
+  if (!response.ok) throw await failure(response)
+  return response.blob()
+}
+
+/** Save `blob` as a file named `filename` through the browser's download. */
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 export const api = {
   schema: () => request<JsonSchema>('GET', '/api/schema'),
   registry: () => request<Registry>('GET', '/api/registry'),
@@ -338,6 +354,20 @@ export const api = {
   flightFrames: (name: string, last?: number) =>
     request<FrameIndex>('GET', `/api/flights/${enc(name)}/frames${lastQuery(last)}`),
   flightFrameUrl: (name: string, frame: string) => `/api/flights/${enc(name)}/frames/${frame}`,
+  /** The flight record's files as one zip. */
+  /** Add the flight record in a downloaded zip; control refuses a name it already holds. */
+  uploadFlight: async (file: File): Promise<FlightRecord> => {
+    const response = await authFetch('/api/flights', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/zip' },
+      body: file,
+    })
+    if (!response.ok) throw await failure(response)
+    return (await response.json()) as FlightRecord
+  },
+  flightArchive: (name: string) => archive(`/api/flights/${enc(name)}/archive`),
+  /** A finished run's files, with its flight record beside them, as one zip. */
+  runArchive: (id: string) => archive(`/api/runs/${enc(id)}/archive`),
   flightLog: (name: string) => request<{ text: string }>('GET', `/api/flights/${enc(name)}/log`),
   flightGrade: (name: string) => request<FlightGrade>('GET', `/api/flights/${enc(name)}/grade`),
   /** The flight's debrief timeline, plotted series and limits, built from its record. */

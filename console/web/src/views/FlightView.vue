@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { session } from '@/auth/session'
-import { ArrowLeft, CircleAlert, ClipboardList, LoaderCircle, Orbit } from 'lucide-vue-next'
+import { ArrowLeft, CircleAlert, ClipboardList, Download, LoaderCircle, Orbit } from 'lucide-vue-next'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
-import { api } from '@/api/client'
+import { api, saveBlob } from '@/api/client'
 import type { FlightRecord, Frame, FrameIndex, LogLine } from '@/api/types'
 import CameraGrid, { type CameraTile } from '@/components/run/CameraGrid.vue'
 import FrameViewer from '@/components/run/FrameViewer.vue'
@@ -19,6 +19,20 @@ const error = ref<string | null>(null)
 const open = ref<string | null>(null)
 const openFrames = ref<Frame[]>([])
 const traced = ref(true)
+const downloading = ref(false)
+const downloadError = ref<string | null>(null)
+
+async function download(): Promise<void> {
+  downloading.value = true
+  downloadError.value = null
+  try {
+    saveBlob(await api.flightArchive(props.name), `${props.name}.zip`)
+  } catch (err) {
+    downloadError.value = `Download failed: ${err instanceof Error ? err.message : String(err)}`
+  } finally {
+    downloading.value = false
+  }
+}
 
 async function openCamera(camera: string): Promise<void> {
   open.value = camera
@@ -73,9 +87,15 @@ const urlFor = (frame: string) => api.flightFrameUrl(props.name, frame)
           </p>
         </div>
       </div>
-      <div v-if="record?.track" class="actions">
-        <RouterLink :to="`/flights/${name}/visualize?debrief=1`" class="btn"><ClipboardList />Debrief</RouterLink>
-        <RouterLink :to="`/flights/${name}/visualize`" class="btn btn-primary"><Orbit />Visualize</RouterLink>
+      <div class="actions">
+        <button v-if="session.can('instructor')" class="btn" :disabled="downloading" title="Every file of the record as one zip" @click="download">
+          <component :is="downloading ? LoaderCircle : Download" :class="{ spin: downloading }" />Download
+        </button>
+        <span v-if="downloadError" class="faint" role="alert">{{ downloadError }}</span>
+        <template v-if="record?.track">
+          <RouterLink :to="`/flights/${name}/visualize?debrief=1`" class="btn"><ClipboardList />Debrief</RouterLink>
+          <RouterLink :to="`/flights/${name}/visualize`" class="btn btn-primary"><Orbit />Visualize</RouterLink>
+        </template>
       </div>
     </div>
     <div v-if="error" class="empty"><CircleAlert />{{ error }}</div>

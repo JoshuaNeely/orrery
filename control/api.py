@@ -23,11 +23,19 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.background import BackgroundTask
 
 from auth.api import ANY_ROLE, Auth, install, loopback_or, require
 from auth.tokens import Principal
 from control import crew as crews
 from control.agents import AgentError
+from control.archive import (
+    FLIGHT_NAME,
+    MAX_UPLOAD_BYTES,
+    ArchiveError,
+    import_flight,
+    write_archive,
+)
 from control.backend import ServicesBackend
 from control.builds import Builds
 from control.config import Settings
@@ -62,7 +70,7 @@ from sim.pack_devices import TRACE_FILE as DEVICE_TRACE_FILE
 from sim.playback import recorded, summary
 from sim.predict import MAX_HORIZON_S
 
-_FLIGHT = re.compile(r"^[A-Za-z0-9_-]+-\d{8}T\d{6}Z$")
+_FLIGHT = FLIGHT_NAME
 STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 OBSERVER = require("observer")
 AUTHOR = require("author")
@@ -613,6 +621,17 @@ def create_app(
         runs.get(run_id)
         return _frame_file(runs.run_dir(run_id) / "frames", name)
 
+    @app.get("/api/runs/{run_id}/archive", dependencies=[INSTRUCTOR])
+    def run_archive(run_id: str) -> FileResponse:
+        """Return the run's files under ``run/``, and its flight record beside them, as one zip."""
+        record = runs.get(run_id)
+        if record.active:
+            raise HTTPException(409, f"run {run_id} is still flying; download it once it ends")
+        parts = [("run", runs.run_dir(run_id))]
+        if record.flight_dir and Path(record.flight_dir).is_dir():
+            parts.append((Path(record.flight_dir).name, Path(record.flight_dir)))
+        return _zip_response(parts, f"{record.stem}-{run_id}.zip")
+
     def run_base(run_id: str) -> Path:
         runs.get(run_id)
         return runs.run_dir(run_id)
@@ -782,6 +801,16 @@ def create_app(
             raise HTTPException(404, f"no flight record {name!r}")
         return flights_root / name
 
+    def describe_flight(entry: Path) -> dict[str, Any]:
+        """Return a record's row in the flight list."""
+        cameras = store_frames(entry / "store")
+        return {
+            "name": entry.name,
+            "flight": read_flight_summary(str(entry)),
+            "cameras": {cam: len(frames) for cam, frames in cameras.items()},
+            "track": has_track(entry),
+        }
+
     @app.get("/api/flights", dependencies=[OBSERVER])
     def list_flights() -> dict[str, Any]:
         out = []
@@ -789,16 +818,34 @@ def create_app(
             for entry in sorted(flights_root.iterdir(), key=_flight_order, reverse=True):
                 if not _FLIGHT.match(entry.name) or not entry.is_dir():
                     continue
-                cameras = store_frames(entry / "store")
-                out.append(
-                    {
-                        "name": entry.name,
-                        "flight": read_flight_summary(str(entry)),
-                        "cameras": {cam: len(frames) for cam, frames in cameras.items()},
-                        "track": has_track(entry),
-                    }
-                )
+                out.append(describe_flight(entry))
         return {"flights": out}
+
+    def check_record(entry: Path) -> None:
+        """Read what the flight list and Visualize read of a record; raise if either cannot."""
+        describe_flight(entry)
+        open_track(entry)
+
+    @app.post("/api/flights", status_code=201, dependencies=[INSTRUCTOR])
+    async def upload_flight(request: Request) -> dict[str, Any]:
+        """Add the flight record in the zip sent as the body; a record held here is kept."""
+        with tempfile.NamedTemporaryFile(prefix="orrery-", suffix=".zip") as upload:
+            size = 0
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, f"the zip is over {MAX_UPLOAD_BYTES} bytes")
+                await asyncio.to_thread(upload.write, chunk)
+            if not size:
+                raise HTTPException(400, "send the flight record's zip as the request body")
+            upload.flush()
+            try:
+                name = await asyncio.to_thread(
+                    import_flight, Path(upload.name), flights_root, check_record
+                )
+            except ArchiveError as exc:
+                raise HTTPException(exc.status, str(exc)) from exc
+        return describe_flight(flights_root / name)
 
     @app.get("/api/flights/{name}/frames", dependencies=[OBSERVER])
     def flight_frames(name: str, last: int | None = Query(None, ge=0)) -> dict[str, Any]:
@@ -807,6 +854,11 @@ def create_app(
     @app.get("/api/flights/{name}/frames/{frame:path}", dependencies=[OBSERVER])
     def flight_frame(name: str, frame: str) -> FileResponse:
         return _frame_file(flight_dir(name) / "store", frame)
+
+    @app.get("/api/flights/{name}/archive", dependencies=[INSTRUCTOR])
+    def flight_archive(name: str) -> FileResponse:
+        """Return the flight record's files as one zip."""
+        return _zip_response([(name, flight_dir(name))], f"{name}.zip")
 
     _track_routes(app, "/api/flights/{key}/track", flight_dir, lambda _key: False)
     _device_trace_route(app, "/api/flights/{key}/devices", flight_dir)
@@ -953,6 +1005,17 @@ def _frames_json(cameras: dict[str, list[Any]], last: int | None = None) -> dict
             for camera, frames in sorted(cameras.items(), key=lambda kv: kv[0])
         }
     }
+
+
+def _zip_response(parts: list[tuple[str, Path]], filename: str) -> FileResponse:
+    """Serve a zip of ``parts`` (see ``write_archive``) and delete it once sent."""
+    path = write_archive(parts)
+    return FileResponse(
+        path,
+        media_type="application/zip",
+        filename=filename,
+        background=BackgroundTask(path.unlink, missing_ok=True),
+    )
 
 
 def _frame_file(root: Path, name: str) -> FileResponse:
