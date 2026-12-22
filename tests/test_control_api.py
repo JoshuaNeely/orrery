@@ -141,6 +141,24 @@ class FakeBackend:
         """Delete a kept prediction and the plans based on it."""
         return delete_kept(ctx.run_dir, ident)
 
+    async def fly_plan(self, ctx: RunContext, ident: str) -> dict[str, Any]:
+        """Mark a kept plan as flying."""
+        entry = next(e for e in read_entries(ctx.run_dir) if e["id"] == ident)
+        entry["flight"] = {"state": "flying", "t": 30.0, "burns": []}
+        write_entry(ctx.run_dir, entry)
+        return entry
+
+    async def withdraw_plan(self, ctx: RunContext, ident: str) -> dict[str, Any]:
+        """Mark a kept plan as withdrawn."""
+        entry = next(e for e in read_entries(ctx.run_dir) if e["id"] == ident)
+        entry["flight"] = {**(entry.get("flight") or {}), "state": "withdrawn"}
+        write_entry(ctx.run_dir, entry)
+        return entry
+
+    async def deviation(self, ctx: RunContext, ident: str) -> dict[str, Any] | None:
+        """Report the live run 3 m in-track of every plan."""
+        return {"t": 40.0, "spacecraft": [{"spacecraft": "chief", "ric_m": [0, 3, 0]}]}
+
     async def describe(self) -> dict[str, Any]:
         """Name the backend."""
         return {"backend": self.name, "services": {}, "flight_computers": [], "slots": []}
@@ -342,6 +360,30 @@ def test_an_instructor_deletes_a_prediction_with_its_plans(tmp_path: Path) -> No
         _wait_status(client, run_id, {"stopped"})
         assert client.delete(f"{url}/p4").json() == {"deleted": ["p4"]}
         assert client.get(url).json()["predictions"] == []
+
+
+def test_an_instructor_flies_a_plan_and_withdraws_it(tmp_path: Path) -> None:
+    """Flying, withdrawing and the deviation reach the backend while the run flies, not after."""
+    backend = FakeBackend(hold=True)
+    with _app(tmp_path, backend) as client:
+        run_id = client.post("/api/runs", json=_body()).json()["id"]
+        _wait_status(client, run_id, {"flying"})
+        url = f"/api/runs/{run_id}/predictions"
+        made = client.post(url, json={"horizon_s": 600, "start": "estimate"})
+        assert made.status_code == 200, made.text
+        assert backend.predicted[-1]["start"] == "estimate", backend.predicted
+        bad = client.post(url, json={"horizon_s": 600, "start": "guess"})
+        assert bad.status_code == 422, f"an unknown start was accepted: {bad.text}"
+        flown = client.post(f"{url}/p1/fly")
+        assert flown.status_code == 200 and flown.json()["flight"]["state"] == "flying", flown.text
+        off = client.get(f"{url}/p1/deviation").json()["deviation"]
+        assert off["spacecraft"][0]["ric_m"] == [0, 3, 0], off
+        back = client.delete(f"{url}/p1/fly")
+        assert back.json()["flight"]["state"] == "withdrawn", back.text
+        client.post(f"/api/runs/{run_id}/stop")
+        _wait_status(client, run_id, {"stopped"})
+        late = client.post(f"{url}/p1/fly")
+        assert late.status_code == 409, f"a stopped run flew a plan: {late.text}"
 
 
 def test_a_flying_world_blocks_a_launch(tmp_path: Path) -> None:

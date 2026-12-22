@@ -306,6 +306,23 @@ class World:
         reply = await _call(self.client, "DELETE", f"{self.base}/predictions/{ident}", timeout=30)
         return [str(i) for i in reply.get("deleted", [])] if isinstance(reply, dict) else []
 
+    async def fly(self, ident: str) -> dict[str, Any]:
+        """Schedule a finished plan's burns on the flying run."""
+        return await _call(self.client, "POST", f"{self.base}/predictions/{ident}/fly", timeout=45)
+
+    async def withdraw(self, ident: str) -> dict[str, Any]:
+        """Drop a flying plan's burns that have not fired."""
+        return await _call(
+            self.client, "DELETE", f"{self.base}/predictions/{ident}/fly", timeout=45
+        )
+
+    async def deviation(self, ident: str) -> dict[str, Any] | None:
+        """How far the live run is from one finished prediction now."""
+        reply = await _call(
+            self.client, "GET", f"{self.base}/predictions/{ident}/deviation", timeout=30
+        )
+        return reply.get("deviation") if isinstance(reply, dict) else None
+
     async def prediction_track(self, ident: str, name: str, offset: int) -> bytes:
         """Return whole records of one prediction's track file ``name`` from byte ``offset``."""
         raw = await _call(

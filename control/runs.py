@@ -315,6 +315,18 @@ class Backend(Protocol):
         """Delete a prediction and the plans based on it; return their ids."""
         ...
 
+    async def fly_plan(self, ctx: RunContext, ident: str) -> dict[str, Any]:
+        """Schedule a finished plan's burns on the flying world; return its entry."""
+        ...
+
+    async def withdraw_plan(self, ctx: RunContext, ident: str) -> dict[str, Any]:
+        """Drop a flying plan's burns that have not fired; return its entry."""
+        ...
+
+    async def deviation(self, ctx: RunContext, ident: str) -> dict[str, Any] | None:
+        """How far the live run is from one finished prediction now."""
+        ...
+
     async def describe(self) -> dict[str, Any]:
         """Report the backend's name, every service's health and every slot's state."""
         ...
@@ -657,12 +669,13 @@ class RunManager:
         sample_s: float,
         source: str | None = None,
         maneuvers: list[dict[str, Any]] | None = None,
+        start: str | None = None,
     ) -> dict[str, Any]:
-        """Start a prediction of a flying run, from its next tick or ``source``'s snapshot."""
-        record = self.get(run_id)
-        ctx = self._contexts.get(run_id)
-        if record.status != "flying" or ctx is None or ctx.stopping.is_set():
-            raise RunNotFlying(f"run {run_id} is {record.status}, not flying")
+        """Start a prediction of a flying run, from its next tick or ``source``'s snapshot.
+
+        ``start`` is ``truth`` or ``estimate`` for a new snapshot; a plan takes its source's.
+        """
+        ctx = self._flying(run_id)
         known = await self.backend.predictions(ctx)
         ident = next_id(known, self.run_dir(run_id))
         body: dict[str, Any] = {"id": ident, "horizon_s": horizon_s, "sample_s": sample_s}
@@ -670,9 +683,31 @@ class RunManager:
             body["from"] = source
         if maneuvers:
             body["maneuvers"] = maneuvers
+        if start is not None:
+            body["start"] = start
         made = await self.backend.predict(ctx, body)
         issue(self.run_dir(run_id), ident)
         return made
+
+    def _flying(self, run_id: str) -> RunContext:
+        """The context of a flying run; RunNotFlying otherwise."""
+        record = self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        if record.status != "flying" or ctx is None or ctx.stopping.is_set():
+            raise RunNotFlying(f"run {run_id} is {record.status}, not flying")
+        return ctx
+
+    async def fly_plan(self, run_id: str, ident: str) -> dict[str, Any]:
+        """Schedule a finished plan's burns on the flying run as FCS burn commands."""
+        return await self.backend.fly_plan(self._flying(run_id), ident)
+
+    async def withdraw_plan(self, run_id: str, ident: str) -> dict[str, Any]:
+        """Drop a flying plan's burns that have not fired."""
+        return await self.backend.withdraw_plan(self._flying(run_id), ident)
+
+    async def deviation(self, run_id: str, ident: str) -> dict[str, Any] | None:
+        """How far the flying run is from one finished prediction now."""
+        return await self.backend.deviation(self._flying(run_id), ident)
 
     async def delete_prediction(self, run_id: str, ident: str) -> list[str]:
         """Delete a prediction of the run and every plan based on it; return their ids."""

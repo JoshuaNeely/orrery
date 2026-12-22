@@ -11,6 +11,19 @@ vi.mock('@/api/client', () => ({
       deleted: [id, ...listed.filter((p) => p.base === id).map((p) => p.id)],
     })),
     predict: vi.fn(),
+    flyPlan: vi.fn(async (_run: string, id: string) => {
+      const p = listed.find((q) => q.id === id)!
+      p.flight = { state: 'flying', t: 70, burns: [{ t: 120, vehicle: 'chief' }] }
+      return { ...p }
+    }),
+    withdrawPlan: vi.fn(async (_run: string, id: string) => {
+      const p = listed.find((q) => q.id === id)!
+      p.flight = { state: 'withdrawn', t: 70, burns: [{ t: 120, vehicle: 'chief' }], withdrawn: 1 }
+      return { ...p }
+    }),
+    deviation: vi.fn(async () => ({
+      deviation: { t: 80, spacecraft: [{ spacecraft: 'chief', range_m: 3, speed_mps: 0, ric_m: [0, 3, 0] }] },
+    })),
   },
 }))
 
@@ -90,7 +103,24 @@ describe('a run’s predictions and plans', () => {
     expect(plans.draft.value?.[0]).toMatchObject({ spacecraft: 'deputy', at: 'T+11:00', method: 'impulse' })
     plans.draft.value![0].at = 'soon'
     expect(plans.draftError.value).toMatch(/Maneuver 1: write its time/)
-    await plans.flyPlan()
+    await plans.predictPlan()
     expect(api.predict).not.toHaveBeenCalled()
+  })
+
+  it('flies a finished plan on the live run, follows how far the run is from it, and withdraws it', async () => {
+    const plans = await load()
+    plans.choice.value = 'p1'
+    expect(plans.canFly.value).toBe(false)
+    plans.choice.value = 'p2'
+    expect(plans.canFly.value).toBe(true)
+    await plans.commit()
+    expect(api.flyPlan).toHaveBeenCalledWith('r1', 'p2')
+    expect(plans.flying.value?.id).toBe('p2')
+    expect(plans.canFly.value).toBe(false)
+    await flushPromises()
+    expect(plans.deviation.value?.spacecraft[0].ric_m).toEqual([0, 3, 0])
+    await plans.withdraw()
+    expect(plans.shown.value?.flight?.state).toBe('withdrawn')
+    expect(plans.flying.value).toBeNull()
   })
 })

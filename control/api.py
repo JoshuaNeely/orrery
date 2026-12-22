@@ -164,6 +164,7 @@ class PredictBody(BaseModel):
     sample_s: float = Field(1.0, gt=0, le=600)
     from_: str | None = Field(None, alias="from", pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     maneuvers: list[ManeuverBody] = Field(default_factory=list, max_length=MAX_MANEUVERS)
+    start: Literal["truth", "estimate"] | None = None
 
 
 class PaceBody(BaseModel):
@@ -626,7 +627,20 @@ def create_app(
             body.sample_s,
             source=body.from_,
             maneuvers=[m.model_dump() for m in body.maneuvers],
+            start=body.start,
         )
+
+    @app.post("/api/runs/{run_id}/predictions/{prediction_id}/fly", dependencies=[INSTRUCTOR])
+    async def fly_plan(run_id: str, prediction_id: str) -> dict[str, Any]:
+        return await runs.fly_plan(run_id, prediction_id)
+
+    @app.delete("/api/runs/{run_id}/predictions/{prediction_id}/fly", dependencies=[INSTRUCTOR])
+    async def withdraw_plan(run_id: str, prediction_id: str) -> dict[str, Any]:
+        return await runs.withdraw_plan(run_id, prediction_id)
+
+    @app.get("/api/runs/{run_id}/predictions/{prediction_id}/deviation", dependencies=[OBSERVER])
+    async def plan_deviation(run_id: str, prediction_id: str) -> dict[str, Any]:
+        return {"deviation": await runs.deviation(run_id, prediction_id)}
 
     @app.delete("/api/runs/{run_id}/predictions/{prediction_id}", dependencies=[INSTRUCTOR])
     async def delete_prediction(run_id: str, prediction_id: str) -> dict[str, Any]:

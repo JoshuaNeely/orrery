@@ -30,7 +30,9 @@ import type {
   RunOptions,
   RunRecord,
   Maneuver,
+  PlanDeviation,
   Prediction,
+  PredictionStart,
   RunTimeline,
   ScenarioFile,
   ScenarioSummary,
@@ -275,8 +277,21 @@ export const api = {
    * Fly a copy of the run `horizon_s` ahead: from a snapshot at its next tick, or from an
    * earlier prediction's (`from`), flying `maneuvers` if given.
    */
-  predict: (id: string, horizon_s: number, plan?: { from: string; maneuvers: Maneuver[] }) =>
-    request<Prediction>('POST', `/api/runs/${enc(id)}/predictions`, { horizon_s, ...plan }),
+  predict: (
+    id: string,
+    horizon_s: number,
+    plan?: { from: string; maneuvers: Maneuver[] },
+    start?: PredictionStart,
+  ) => request<Prediction>('POST', `/api/runs/${enc(id)}/predictions`, { horizon_s, ...plan, ...(start ? { start } : {}) }),
+  /** Schedule a finished plan's burns on the live run as FCS commands. */
+  flyPlan: (id: string, predictionId: string) =>
+    request<Prediction>('POST', `/api/runs/${enc(id)}/predictions/${enc(predictionId)}/fly`),
+  /** Drop a flying plan's burns that have not fired. */
+  withdrawPlan: (id: string, predictionId: string) =>
+    request<Prediction>('DELETE', `/api/runs/${enc(id)}/predictions/${enc(predictionId)}/fly`),
+  /** How far the live run is from a finished prediction now; null before it starts or after. */
+  deviation: (id: string, predictionId: string) =>
+    request<{ deviation: PlanDeviation | null }>('GET', `/api/runs/${enc(id)}/predictions/${enc(predictionId)}/deviation`),
   /** Delete a prediction and every plan based on it; returns the ids deleted. */
   deletePrediction: (id: string, predictionId: string) =>
     request<{ deleted: string[] }>('DELETE', `/api/runs/${enc(id)}/predictions/${enc(predictionId)}`),

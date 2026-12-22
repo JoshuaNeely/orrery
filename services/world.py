@@ -41,6 +41,7 @@ from services.agent import (
 )
 from services.mjcf import MjcfStore
 from services.pack_files import PACK_REF, PackFileError, WheelStore
+from sim.fsw_tables import scenario_defaults
 from sim.maneuvers import PlanError, parse
 from sim.pack_devices import ENV as DEVICES_ENV
 from sim.pack_devices import TRACE_FILE
@@ -48,15 +49,19 @@ from sim.predict import (
     MAX_HORIZON_S,
     PLAN_FILE,
     PREDICTION_ID,
+    STARTS,
     STATE_FILE,
     SUMMARY_FILE,
     TRACK_DIR,
+    deviation,
 )
 from sim.run_control import EVENTS_FILE, send_command
 from sim.samples import SAMPLES_FILE, last_sample, link_delays
 from sim.track import ACCESS_FILE, HEADER_FILE, ROWS_FILE
 
 log = logging.getLogger("orrery.world")
+#: A flown plan's record inside its prediction's directory.
+FLIGHT_FILE = "flight.json"
 
 STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 #: A run id, as control names runs.
@@ -445,6 +450,12 @@ class World:
             raise HttpError(HTTPStatus.BAD_REQUEST, "sample_s is a positive number of seconds")
         source = body.get("from")
         maneuvers = body.get("maneuvers") or []
+        start = body.get("start")
+        if start is not None and (source is not None or start not in STARTS):
+            raise HttpError(
+                HTTPStatus.BAD_REQUEST,
+                f"start is {' or '.join(STARTS)}, and a plan takes its prediction's",
+            )
         with self.lock:
             if any(p.running for p in run.forecasts.values()):
                 raise HttpError(HTTPStatus.CONFLICT, "a prediction of this run is running")
@@ -453,12 +464,20 @@ class World:
                 raise HttpError(HTTPStatus.CONFLICT, f"prediction {ident} exists")
             if source is None:
                 base = None
+                start = start or "truth"
                 self.control(run_id, {"kind": "snapshot", "id": ident})
                 snapshot = json.loads((out / STATE_FILE).read_text(encoding="utf-8"))
+                if start == "estimate" and not any(v.get("fix_r_N") for v in snapshot["vehicles"]):
+                    shutil.rmtree(out, ignore_errors=True)
+                    raise HttpError(
+                        HTTPStatus.BAD_REQUEST,
+                        "no spacecraft of this scenario carries a GNSS receiver to estimate from",
+                    )
             else:
                 earlier = self._earlier(run, source)
                 snapshot = json.loads((earlier / STATE_FILE).read_text(encoding="utf-8"))
                 base = _plan(earlier).get("base") or source
+                start = _plan(earlier).get("start", "truth")
             names = [v["name"] for v in snapshot["vehicles"]]
             try:
                 plan = [m.to_dict() for m in parse(maneuvers, names, snapshot["t"], horizon)]
@@ -470,10 +489,10 @@ class World:
             if source is not None:
                 (out / STATE_FILE).write_text(json.dumps(snapshot) + "\n", encoding="utf-8")
             planned = source is not None or bool(plan)
-            if planned:
-                (out / PLAN_FILE).write_text(
-                    json.dumps({"maneuvers": plan, "base": base}) + "\n", encoding="utf-8"
-                )
+            (out / PLAN_FILE).write_text(
+                json.dumps({"maneuvers": plan, "base": base, "start": start}) + "\n",
+                encoding="utf-8",
+            )
             proc = Process(
                 f"predict-{ident}",
                 [
@@ -491,6 +510,8 @@ class World:
                     "--out",
                     str(out),
                     *(["--plan", str(out / PLAN_FILE)] if planned else []),
+                    "--start",
+                    start,
                 ],
                 cwd=Path.cwd(),
                 env=run.env,
@@ -524,12 +545,18 @@ class World:
             state = "failed"
         snapshot = json.loads((out / STATE_FILE).read_text(encoding="utf-8"))
         plan = _plan(out)
+        flight = out / FLIGHT_FILE
+        flown = json.loads(flight.read_text(encoding="utf-8")) if flight.is_file() else None
+        if flown is not None:
+            flown["fired"] = _fired(run, ident, float(snapshot["t"]) - float(snapshot["elapsed_s"]))
         return {
             "id": ident,
             "state": state,
             "from": {"tick": snapshot["tick"], "t": snapshot["t"]},
             "base": plan.get("base"),
+            "start": plan.get("start", "truth"),
             "plan": plan.get("maneuvers") or [],
+            "flight": flown,
             "snapshot": snapshot,
             "summary": json.loads(summary.read_text(encoding="utf-8")) if state == "done" else None,
             "error": _last_lines(out / "predict.log") if state == "failed" else None,
@@ -550,12 +577,80 @@ class World:
             plans = (p.name for p in run.predictions.glob("*") if _plan(p).get("base") == ident)
             doomed = [ident, *sorted(plans)]
             for name in doomed:
+                if _flying(run.predictions / name) and run.world is not None and run.world.running:
+                    self.control(run_id, {"kind": "withdraw", "plan": name})
                 proc = run.forecasts.pop(name, None)
                 if proc is not None and proc.running:
                     proc.stop(5)
                 shutil.rmtree(run.predictions / name, ignore_errors=True)
         log.info("world: deleted predictions %s of %s", ", ".join(doomed), run.stem)
         return doomed
+
+    def fly(self, run_id: str, ident: str) -> dict[str, Any]:
+        """Schedule a finished plan's burns on the flying run, as FCS burn commands."""
+        run = self.get(run_id)
+        out = run.predictions / ident
+        if not PREDICTION_ID.match(ident) or not (out / STATE_FILE).is_file():
+            raise HttpError(HTTPStatus.NOT_FOUND, f"no prediction {ident}")
+        with self.lock:
+            entry = self._forecast(run, ident)
+            if entry["state"] != "done" or not entry["plan"]:
+                raise HttpError(HTTPStatus.BAD_REQUEST, f"{ident} is not a finished plan")
+            if entry["flight"] is not None:
+                raise HttpError(HTTPStatus.CONFLICT, f"{ident} has been flown")
+            other = next((p.name for p in run.predictions.glob("*") if _flying(p)), None)
+            if other is not None:
+                raise HttpError(HTTPStatus.CONFLICT, f"{other} is flying; withdraw it first")
+            snapshot = entry["snapshot"]
+            offset = float(snapshot["t"]) - float(snapshot["elapsed_s"])
+            burns = []
+            for n, flown in enumerate(entry["summary"]["maneuvers"], start=1):
+                limits = scenario_defaults(run.scenario, flown["spacecraft"])["FCS.Limits"]
+                force, longest = limits["BurnMaxForceN"], limits["BurnMaxDurationS"]
+                assert isinstance(force, (int, float)) and isinstance(longest, (int, float))
+                burns.append(
+                    {
+                        "at": float(flown["t"]) - offset,
+                        "vehicle": flown["spacecraft"],
+                        "dv_N": flown["dv_N"],
+                        "max_force_n": float(force),
+                        "max_duration_s": float(longest),
+                        "maneuver": n,
+                    }
+                )
+            reply = self.control(run_id, {"kind": "schedule", "plan": ident, "burns": burns})
+            flight = {
+                "state": "flying",
+                "tick": reply.get("tick"),
+                "t": float(reply.get("sim_time_s", 0.0)) + offset,
+                "burns": [{"t": b["at"] + offset, "vehicle": b["vehicle"]} for b in burns],
+            }
+            (out / FLIGHT_FILE).write_text(json.dumps(flight) + "\n", encoding="utf-8")
+        log.info("world: flying plan %s of %s", ident, run.stem)
+        return self._forecast(run, ident)
+
+    def withdraw(self, run_id: str, ident: str) -> dict[str, Any]:
+        """Drop a flying plan's burns that have not fired."""
+        run = self.get(run_id)
+        out = run.predictions / ident
+        if not PREDICTION_ID.match(ident) or not _flying(out):
+            raise HttpError(HTTPStatus.NOT_FOUND, f"{ident} is not flying")
+        with self.lock:
+            reply = self.control(run_id, {"kind": "withdraw", "plan": ident})
+            flight = json.loads((out / FLIGHT_FILE).read_text(encoding="utf-8"))
+            flight.update(state="withdrawn", withdrawn=reply.get("withdrawn", 0))
+            (out / FLIGHT_FILE).write_text(json.dumps(flight) + "\n", encoding="utf-8")
+        return self._forecast(run, ident)
+
+    def deviation(self, run_id: str, ident: str) -> dict[str, Any] | None:
+        """How far the live run is from a finished prediction at the live run's newest row."""
+        run = self.get(run_id)
+        planned = run.predictions / ident / TRACK_DIR
+        if not PREDICTION_ID.match(ident) or not (planned / HEADER_FILE).is_file():
+            raise HttpError(HTTPStatus.NOT_FOUND, f"no finished prediction {ident}")
+        if not (run.track / HEADER_FILE).is_file():
+            return None
+        return deviation(planned, run.track)
 
     def prediction_track(self, run_id: str, ident: str) -> Path:
         """A prediction's track directory."""
@@ -574,6 +669,36 @@ class World:
         with tarfile.open(fileobj=buffer, mode="w") as tar:
             tar.add(source, arcname=name)
         return buffer.getvalue()
+
+
+def _fired(run: Run, ident: str, offset: float) -> list[dict[str, Any]]:
+    """The burns of plan ``ident`` the world has applied or refused, at run time."""
+    if not run.events.is_file():
+        return []
+    fired = []
+    for line in run.events.read_text(encoding="utf-8", errors="replace").splitlines():
+        record = json.loads(line) if line.strip() else {}
+        args = record.get("args") or {}
+        if record.get("source") != "plan" or args.get("plan") != ident:
+            continue
+        result = record.get("result") or {}
+        fired.append(
+            {
+                "maneuver": args.get("maneuver"),
+                "vehicle": args.get("vehicle"),
+                "t": float(record.get("sim_time_s", 0.0)) + offset,
+                "refused": record.get("refused"),
+                "force_n": result.get("force_n"),
+                "duration_s": result.get("duration_s"),
+            }
+        )
+    return fired
+
+
+def _flying(directory: Path) -> bool:
+    """Whether a prediction's burns are scheduled on the run and not withdrawn."""
+    path = directory / FLIGHT_FILE
+    return path.is_file() and json.loads(path.read_text(encoding="utf-8"))["state"] == "flying"
 
 
 def _plan(directory: Path) -> dict[str, Any]:
@@ -730,6 +855,20 @@ def build_server(world: World) -> Server:
     def delete_prediction(request: Request) -> Reply:
         deleted = world.delete_prediction(request.params["run"], request.params["id"])
         return Reply(json={"deleted": deleted})
+
+    @server.route("POST", f"{base}/predictions/(?P<id>[a-z0-9_-]+)/fly")
+    def fly(request: Request) -> Reply:
+        return Reply(json=world.fly(request.params["run"], request.params["id"]))
+
+    @server.route("DELETE", f"{base}/predictions/(?P<id>[a-z0-9_-]+)/fly")
+    def withdraw(request: Request) -> Reply:
+        return Reply(json=world.withdraw(request.params["run"], request.params["id"]))
+
+    @server.route("GET", f"{base}/predictions/(?P<id>[a-z0-9_-]+)/deviation")
+    def deviation(request: Request) -> Reply:
+        return Reply(
+            json={"deviation": world.deviation(request.params["run"], request.params["id"])}
+        )
 
     @server.route("GET", f"{base}/predictions/(?P<id>[a-z0-9_-]+)/track/(?P<name>[a-z0-9.]+)")
     def prediction_track(request: Request) -> Reply:

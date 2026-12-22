@@ -231,6 +231,9 @@ export interface PredictionSummary {
   base?: string | null
   plan?: Maneuver[]
   maneuvers?: FlownManeuver[]
+  /** Where the copy's orbits started: the truth, or the GNSS fixes of `estimated`. */
+  start?: PredictionStart
+  estimated?: string[]
   wall_s: number
   passes: PredictedPass[]
   eclipses: PredictedEclipse[]
@@ -244,9 +247,36 @@ export interface Prediction {
   from: { tick: number; t: number }
   /** For a plan, the coast prediction whose snapshot it starts from. */
   base: string | null
+  start?: PredictionStart
   plan: Maneuver[]
+  /** A plan flown on the live run: its burns scheduled as FCS commands, or withdrawn. */
+  flight?: PlanFlight | null
   summary: PredictionSummary | null
   error: string | null
+}
+
+export type PredictionStart = 'truth' | 'estimate'
+
+export interface PlanFlight {
+  state: 'flying' | 'withdrawn'
+  /** Run time the plan was committed. */
+  t: number
+  burns: { t: number; vehicle: string }[]
+  withdrawn?: number
+  /** Burns the world has sent or refused, in run time. */
+  fired?: {
+    maneuver: number
+    t: number
+    refused: string | null
+    force_n: number | null
+    duration_s: number | null
+  }[]
+}
+
+/** The live run less a plan at the live run's newest row; RIC in the planned vehicle's frame. */
+export interface PlanDeviation {
+  t: number
+  spacecraft: { spacecraft: string; range_m: number; speed_mps: number; ric_m: [number, number, number] }[]
 }
 
 export interface RunTimeline {

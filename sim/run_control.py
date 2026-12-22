@@ -60,7 +60,10 @@ class RunControl:
         due = self.timeline.due(elapsed_s, self.measure)
         for index, command in due:
             self.apply(command, tick, sim_time_s, source="scenario", event=index)
-        return len(due)
+        planned = self.timeline.due_scheduled(elapsed_s)
+        for entry in planned:
+            self.apply({**entry.command, "plan": entry.tag}, tick, sim_time_s, source="plan")
+        return len(due) + len(planned)
 
     def serve(self, tick: int, sim_time_s: float, timeout_s: float = 0.0) -> int:
         """Answer every waiting request, waiting up to ``timeout_s`` for the first one.
@@ -108,28 +111,43 @@ class RunControl:
             result = handler(command)
         except (ValueError, TypeError, KeyError) as exc:
             print(f"control: tick {tick} {source} refused: {exc}", flush=True)
+            if source == "plan":
+                # Nobody waits on a plan's reply, so its refusal is kept with the applied.
+                self._log(command, source, {"refused": str(exc)}, where, event)
             return {"ok": False, "error": str(exc), **where}
         self.applied += 1
         args = {k: v for k, v in command.items() if k != "kind"}
-        record = {
-            "kind": kind,
-            "source": source,
-            "args": args,
-            "result": result,
-            **where,
-            "wall_utc": time.time(),
-        }
-        if event is not None:
-            record["event"] = event
         detail = " ".join(f"{k}={v}" for k, v in {**args, **result}.items())
         print(
             f"control: tick {tick} t={sim_time_s:.3f} s {source} {kind} {detail}".rstrip(),
             flush=True,
         )
-        if self.events is not None:
-            with self.events.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(record, separators=(",", ":")) + "\n")
+        self._log(command, source, {"result": result}, where, event)
         return {"ok": True, "kind": kind, **result, **where}
+
+    def _log(
+        self,
+        command: dict[str, Any],
+        source: str,
+        outcome: dict[str, Any],
+        where: dict[str, Any],
+        event: int | None,
+    ) -> None:
+        """Append one command and its result or refusal to the events file."""
+        if self.events is None:
+            return
+        record = {
+            "kind": command.get("kind"),
+            "source": source,
+            "args": {k: v for k, v in command.items() if k != "kind"},
+            **outcome,
+            **where,
+            "wall_utc": time.time(),
+        }
+        if event is not None:
+            record["event"] = event
+        with self.events.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, separators=(",", ":")) + "\n")
 
     def close(self) -> None:
         """Release the socket."""

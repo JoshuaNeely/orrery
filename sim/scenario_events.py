@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -335,6 +336,16 @@ def load_config(path: str | Path) -> tuple[ScenarioConfig, list[ScenarioEvent]]:
     return validate_scenario(rest, source=str(path)), parse(raw)
 
 
+@dataclass
+class Scheduled:
+    """A command added to a flying run's timeline, under the plan that added it."""
+
+    tag: str
+    at: float
+    command: dict[str, Any]
+    fired: bool = False
+
+
 class Timeline:
     """A scenario's events, each fired at the first tick boundary that meets it."""
 
@@ -342,6 +353,7 @@ class Timeline:
         """Keep ``events`` in file order; that is their order within one boundary."""
         self.events = list(events)
         self.fired = [False] * len(self.events)
+        self.scheduled: list[Scheduled] = []
 
     def due(
         self, elapsed_s: float, measure: Callable[[str, str], float | None]
@@ -364,6 +376,27 @@ class Timeline:
             if ready:
                 self.fired[index] = True
                 out.append((index, event.command()))
+        return out
+
+    def schedule(self, tag: str, at: float, command: dict[str, Any]) -> None:
+        """Add ``command`` to fire at ``at`` simulated seconds, under ``tag`` (a plan's id)."""
+        self.scheduled.append(Scheduled(tag, at, command))
+
+    def withdraw(self, tag: str) -> int:
+        """Drop the commands under ``tag`` that have not fired; return how many."""
+        kept = [s for s in self.scheduled if s.fired or s.tag != tag]
+        dropped = len(self.scheduled) - len(kept)
+        self.scheduled = kept
+        return dropped
+
+    def due_scheduled(self, elapsed_s: float) -> list[Scheduled]:
+        """Return the scheduled commands that fire at this boundary, in time order."""
+        out = sorted(
+            (s for s in self.scheduled if not s.fired and elapsed_s >= s.at - 1e-9),
+            key=lambda s: s.at,
+        )
+        for entry in out:
+            entry.fired = True
         return out
 
     def pending(self) -> list[dict[str, Any]]:

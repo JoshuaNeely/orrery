@@ -1,11 +1,11 @@
 <script setup lang="ts">
 // The Plans panel beside the Visualize views: a run's predictions, the plan being written, and
 // a plan set beside its coast (`docs/forward-prediction.md`).
-import { LoaderCircle, Trash2, X } from 'lucide-vue-next'
+import { LoaderCircle, Rocket, Trash2, Undo2, X } from 'lucide-vue-next'
 import { ref } from 'vue'
 import Modal from '@/components/ui/Modal.vue'
 import SelectBox from '@/components/ui/SelectBox.vue'
-import { FRAMES, HORIZONS, MAX_MANEUVERS, METHODS, type Predictions } from '@/composables/usePredictions'
+import { FRAMES, HORIZONS, MAX_MANEUVERS, METHODS, STARTS, type Predictions } from '@/composables/usePredictions'
 import { flownLine, when } from '@/globe/prediction'
 import { formatElapsed } from '@/globe/time'
 
@@ -30,6 +30,7 @@ const {
   coastOfPlan,
   comparison,
   horizon,
+  start,
   busy,
   error,
   predictNow,
@@ -40,9 +41,25 @@ const {
   startPlan,
   addManeuver,
   draftError,
-  flyPlan,
+  predictPlan,
+  flying,
+  canFly,
+  commit,
+  withdraw,
+  deviation,
 } = props.plans
 const confirming = ref(false)
+const committing = ref(false)
+
+function confirmCommit(): void {
+  committing.value = false
+  void commit()
+}
+
+/** Metres to one decimal, or kilometres past 10 km. */
+function distance(m: number): string {
+  return Math.abs(m) >= 10_000 ? `${(m / 1000).toFixed(2)} km` : `${m.toFixed(1)} m`
+}
 const craftChoices = () => props.craft.map((n) => ({ value: n, label: n }))
 
 function toggleStepping(): void {
@@ -74,6 +91,12 @@ function confirmDelete(): void {
 
     <div v-if="canPredict" class="row">
       <SelectBox v-model="horizon" :options="HORIZONS" aria-label="How far ahead to predict" />
+      <SelectBox
+        v-model="start"
+        :options="STARTS"
+        aria-label="Where the copy starts"
+        title="Truth: the simulation's state. GNSS fix: each receiver's fix, what the ground knows."
+      />
       <button class="btn btn-sm" :disabled="busy" title="Snapshot the run now and coast a copy ahead" @click="predictNow">
         <LoaderCircle v-if="busy" class="spin" />
         Predict
@@ -103,8 +126,45 @@ function confirmDelete(): void {
           Coasting from {{ formatElapsed(shown.summary.from.t) }} to {{ formatElapsed(shown.summary.until) }}: no
           commands, wheels hold their speed.
         </template>
+        <template v-if="shown.summary.start === 'estimate'">
+          Started from the GNSS fix of {{ shown.summary.estimated?.join(', ') }}.
+        </template>
         {{ stepping ? 'The views show the predicted future; the run flies on.' : 'Dashed on the globe and in RIC 3D.' }}
       </p>
+      <section v-if="shown.flight" class="flight">
+        <div class="panel-title">
+          {{ shown.flight.state === 'flying' ? 'Flying on the live run' : 'Withdrawn from the live run' }}
+        </div>
+        <p class="hint faint">
+          Committed at {{ formatElapsed(shown.flight.t) }}; burns at
+          {{ shown.flight.burns.map((b) => `${formatElapsed(b.t)} (${b.vehicle})`).join(', ') }}<template
+            v-if="shown.flight.state === 'withdrawn'"
+            >; {{ shown.flight.withdrawn ?? 0 }} not yet fired were dropped</template
+          >.
+        </p>
+        <ul v-if="shown.flight.fired?.length" class="list">
+          <li v-for="b in shown.flight.fired" :key="`${b.maneuver}-${b.t}`" class="mono" :class="{ 'error-text': b.refused }">
+            {{ formatElapsed(b.t) }} burn {{ b.maneuver }}:
+            {{ b.refused ? `refused, ${b.refused}` : `sent ${b.force_n?.toFixed(2)} N for ${b.duration_s?.toFixed(1)} s` }}
+          </li>
+        </ul>
+        <table v-if="deviation" class="compare">
+          <thead>
+            <tr><th>live less plan at {{ formatElapsed(deviation.t) }}</th><th>range</th><th>R</th><th>I</th><th>C</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="c in deviation.spacecraft" :key="c.spacecraft">
+              <th>{{ c.spacecraft }}</th>
+              <td class="mono">{{ distance(c.range_m) }}</td>
+              <td v-for="(part, k) in c.ric_m" :key="k" class="mono faint">{{ distance(part) }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else class="hint faint">The live run is outside the plan's window.</p>
+        <button v-if="canPredict && shown.flight.state === 'flying'" class="btn btn-sm" :disabled="busy" @click="withdraw">
+          <Undo2 />Withdraw burns not yet fired
+        </button>
+      </section>
       <label class="toggle">
         <span>Step through it</span>
         <button
@@ -145,6 +205,15 @@ function confirmDelete(): void {
         {{ shown.plan.length ? 'Change this plan' : 'Plan a maneuver' }}
       </button>
       <button
+        v-if="canPredict && canFly"
+        class="btn btn-sm btn-primary"
+        :disabled="busy"
+        title="Command these burns on the live run through its flight software"
+        @click="committing = true"
+      >
+        <Rocket />Fly on the live run
+      </button>
+      <button
         v-if="canDelete && shown.state !== 'running'"
         class="btn btn-ghost btn-sm"
         :title="`Delete ${shown.id}`"
@@ -179,9 +248,9 @@ function confirmDelete(): void {
       <p v-if="draftError" class="hint error-text">{{ draftError }}</p>
       <div class="row">
         <button class="btn btn-sm" :disabled="draft.length >= MAX_MANEUVERS" @click="addManeuver">Add maneuver</button>
-        <button class="btn btn-sm btn-primary" :disabled="busy || !draft.length || !!draftError" @click="flyPlan">
+        <button class="btn btn-sm btn-primary" :disabled="busy || !draft.length || !!draftError" @click="predictPlan">
           <LoaderCircle v-if="busy" class="spin" />
-          Fly plan
+          Predict plan
         </button>
         <button class="btn btn-ghost btn-sm" @click="cancelDraft">Cancel</button>
       </div>
@@ -190,6 +259,19 @@ function confirmDelete(): void {
         attitude held by an ideal controller; RIC is the vehicle's own frame at the maneuver.
       </p>
     </section>
+
+    <Modal :open="committing" :title="`Fly ${shown?.id ?? ''} on the live run`" @close="committing = false">
+      <p>
+        At each burn's time the ground arms propulsion and sends <span class="mono">FCS_BURN</span> to the vehicle:
+        the plan's Δv along the body axis it points at that moment, at the force its thrusters give along it. The
+        flight software flies the burn; contact, limits and attitude decide what it delivers.
+      </p>
+      <p v-if="flying" class="error-text">{{ flying.id }} is flying; withdraw it first.</p>
+      <template #footer>
+        <button class="btn" @click="committing = false">Cancel</button>
+        <button class="btn btn-primary" :disabled="!!flying" @click="confirmCommit"><Rocket />Fly it</button>
+      </template>
+    </Modal>
 
     <Modal :open="confirming" :title="`Delete ${shown?.id ?? ''}`" @close="confirming = false">
       <p>
@@ -258,13 +340,21 @@ header {
   padding: 2px 4px;
   font-weight: normal;
 }
+.compare td {
+  white-space: nowrap;
+}
 .compare thead th {
   color: var(--text-faint);
   font-size: 11px;
 }
-.plan {
+.plan,
+.flight {
   display: grid;
   gap: 8px;
+}
+.flight {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
 }
 .maneuver {
   display: grid;
