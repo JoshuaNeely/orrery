@@ -1,8 +1,10 @@
 """Forward prediction: a copy of a flying world, started from its state at a tick and run ahead.
 
 A snapshot (``state.json``) is every vehicle's truth at a tick boundary, taken by the world's
-``snapshot`` run-control command. The copy is the run's scenario with its epoch moved to the
-snapshot and each vehicle starting from it. Only a plan (``plan.json``, ``sim/maneuvers.py``)
+``snapshot`` run-control command, with the fix of each vehicle's GNSS receiver. A copy starts
+from the truth or, with ``start = "estimate"``, from the fixes: what the ground knows. The
+copy is the run's scenario with its epoch moved to the snapshot and each vehicle starting
+from it. Only a plan (``plan.json``, ``sim/maneuvers.py``)
 commands the copy; without one it coasts: wheels keep their speed, thrusters stay off and the
 scenario's ``[[events]]`` do not fire. Cameras, the renderer interface and the
 flight-software link are not built.
@@ -12,7 +14,7 @@ The copy writes a track (``sim/track.py``) whose time column continues the run's
 closest approach.
 
     uv run python -m sim.predict --scenario S.toml --state DIR/state.json --horizon 5400 --out DIR \
-        [--plan DIR/plan.json]
+        [--plan DIR/plan.json] [--start estimate]
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import re
 import sys
 import time
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -40,11 +42,13 @@ from sim.maneuvers import (
     along,
     inertial_dv,
     parse,
+    ric_basis,
     strongest_axis,
     turned_toward,
 )
 from sim.track import (
     ACCESS_FILE,
+    HEADER_FILE,
     LEADING,
     PER_SPACECRAFT,
     ROWS_FILE,
@@ -64,6 +68,8 @@ SUMMARY_FILE = "prediction.json"
 TRACK_DIR = "track"
 #: A prediction id: it names a directory, so it is a plain slug.
 PREDICTION_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+#: Where a copy's orbits start: the simulation's truth, or each receiver's fix.
+STARTS = ("truth", "estimate")
 #: The longest look ahead one prediction may take [s].
 MAX_HORIZON_S = 7 * 86400.0
 #: Simulated seconds run between draining the recorders into the track.
@@ -91,6 +97,9 @@ class VehicleState:
     omega_BN_B: list[float]
     wheel_speeds_rads: list[float] | None = None
     fuel_kg: float | None = None
+    #: The GNSS receiver's position and velocity fix, in the frame of ``r_N`` and ``v_N``.
+    fix_r_N: list[float] | None = None
+    fix_v_N: list[float] | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +119,19 @@ class Snapshot:
     def to_dict(self) -> dict[str, Any]:
         """Return the snapshot as JSON-ready data."""
         return asdict(self)
+
+    def estimated(self) -> tuple[Snapshot, list[str]]:
+        """Return the snapshot with each fixed orbit in place of the truth, and whose they are."""
+        fixed = [v for v in self.vehicles if v.fix_r_N is not None and v.fix_v_N is not None]
+        if not fixed:
+            raise PredictError("no spacecraft of this scenario carries a GNSS receiver")
+        vehicles = [
+            replace(v, r_N=list(v.fix_r_N), v_N=list(v.fix_v_N))
+            if v.fix_r_N is not None and v.fix_v_N is not None
+            else v
+            for v in self.vehicles
+        ]
+        return replace(self, vehicles=vehicles), [v.name for v in fixed]
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Snapshot:
@@ -132,6 +154,7 @@ def capture(world: Any) -> Snapshot:  # noqa: ANN401 - ForgeScenario or ForgeFle
     for body in world.track_bodies():
         truth = body.truth()
         speeds = body.wheel_speeds
+        fix = body.gnss_fix()
         vehicles.append(
             VehicleState(
                 name=body.name,
@@ -141,6 +164,8 @@ def capture(world: Any) -> Snapshot:  # noqa: ANN401 - ForgeScenario or ForgeFle
                 omega_BN_B=list(truth.omega_bn_b),
                 wheel_speeds_rads=None if speeds is None else [float(s) for s in speeds],
                 fuel_kg=body.fuel_remaining_kg(),
+                fix_r_N=None if fix is None else (fix[0] - center_r).tolist(),
+                fix_v_N=None if fix is None else (fix[1] - center_v).tolist(),
             )
         )
     elapsed = world.ctx.sim.TotalSim.CurrentNanos * 1e-9
@@ -316,6 +341,47 @@ def _pass(
     return {"station": stations[pair[0]], "spacecraft": vehicles[pair[1]], "aos": aos, "los": los}
 
 
+def deviation(planned: Path, live: Path) -> dict[str, Any] | None:
+    """Return how far the live track's newest row is from the planned track at its time.
+
+    Per spacecraft: the live state less the planned one, as a range, a speed and RIC
+    components in the planned vehicle's frame. None until the live run reaches the plan.
+    """
+    head = json.loads((planned / HEADER_FILE).read_text(encoding="utf-8"))
+    flying = json.loads((live / HEADER_FILE).read_text(encoding="utf-8"))
+    if flying["spacecraft"] != head["spacecraft"]:
+        return None
+    width = int(head["row"]["width"])
+    rows = np.fromfile(planned / ROWS_FILE, dtype="<f8").reshape(-1, width)
+    size = (live / ROWS_FILE).stat().st_size // (8 * width)
+    if size == 0 or len(rows) < 2:
+        return None
+    with (live / ROWS_FILE).open("rb") as handle:
+        handle.seek((size - 1) * 8 * width)
+        now = np.frombuffer(handle.read(8 * width), dtype="<f8")
+    t = float(now[0])
+    if not rows[0, 0] <= t <= rows[-1, 0]:
+        return None
+    k = min(int(np.searchsorted(rows[:, 0], t, side="right")) - 1, len(rows) - 2)
+    w = (t - rows[k, 0]) / (rows[k + 1, 0] - rows[k, 0])
+    at = (1.0 - w) * rows[k] + w * rows[k + 1]
+    craft = []
+    for n, name in enumerate(head["spacecraft"]):
+        first = LEADING + PER_SPACECRAFT * n
+        r, v = at[first : first + 3], at[first + 3 : first + 6]
+        dr = now[first : first + 3] - r
+        dv = now[first + 3 : first + 6] - v
+        craft.append(
+            {
+                "spacecraft": name,
+                "range_m": float(np.linalg.norm(dr)),
+                "speed_mps": float(np.linalg.norm(dv)),
+                "ric_m": (ric_basis(r, v) @ dr).tolist(),
+            }
+        )
+    return {"t": t, "spacecraft": craft}
+
+
 def summarize(directory: Path) -> dict[str, Any]:
     """Return the events a predicted track holds: passes, eclipses and closest approaches."""
     head = json.loads((directory / "track.json").read_text(encoding="utf-8"))
@@ -435,12 +501,13 @@ def predict(
     sample_s: float = SAMPLE_S,
     plan: Sequence[dict[str, Any]] | None = None,
     base: str | None = None,
+    start: str = "truth",
 ) -> dict[str, Any]:
     """Fly the copy of ``scenario`` from ``snapshot`` for ``horizon_s`` into ``out``.
 
     ``plan`` is maneuvers as ``sim/maneuvers.py`` reads them; ``base`` names the coast
-    prediction they are compared with. The track keeps one row per ``sample_s``, at least
-    one per dynamics step.
+    prediction they are compared with; ``start`` is one of ``STARTS``. The track keeps one
+    row per ``sample_s``, at least one per dynamics step.
     """
     from Basilisk.utilities import macros
     from bskforge import ScenarioRunner
@@ -450,6 +517,11 @@ def predict(
 
     if not 0.0 < horizon_s <= MAX_HORIZON_S:
         raise PredictError(f"a horizon is more than 0 and at most {MAX_HORIZON_S:.0f} s")
+    if start not in STARTS:
+        raise PredictError(f"a prediction starts from {' or '.join(STARTS)}, not {start!r}")
+    estimated: list[str] = []
+    if start == "estimate":
+        snapshot, estimated = snapshot.estimated()
     rest, _orrery = split(load_document(scenario))
     config = validate_scenario(derive(rest, snapshot, horizon_s), source=f"{scenario} (copy)")
     started = time.monotonic()
@@ -531,6 +603,8 @@ def predict(
         "horizon_s": horizon_s,
         "coast": not maneuvers,
         "base": base,
+        "start": start,
+        "estimated": estimated,
         "plan": [m.to_dict() for m in maneuvers],
         "maneuvers": flown,
         "wall_s": round(time.monotonic() - started, 3),
@@ -658,6 +732,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True, help="the prediction's directory")
     parser.add_argument("--sample", type=float, default=SAMPLE_S, help="seconds between track rows")
     parser.add_argument("--plan", type=Path, default=None, help="a plan.json of maneuvers")
+    parser.add_argument(
+        "--start", choices=STARTS, default="truth", help="start from the truth or the GNSS fixes"
+    )
     args = parser.parse_args(argv)
     snapshot = Snapshot.from_dict(json.loads(args.state.read_text(encoding="utf-8")))
     plan = json.loads(args.plan.read_text(encoding="utf-8")) if args.plan else {}
@@ -670,6 +747,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.sample,
             plan=plan.get("maneuvers") or [],
             base=plan.get("base"),
+            start=args.start,
         )
     except (PredictError, PlanError) as exc:
         print(f"prediction refused: {exc}", file=sys.stderr)

@@ -2,7 +2,7 @@
 // plan being written, and the actions on them. The Plans panel and the views share one.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '@/api/client'
-import type { Maneuver, ManeuverMethod, Prediction } from '@/api/types'
+import type { Maneuver, ManeuverMethod, PlanDeviation, Prediction, PredictionStart } from '@/api/types'
 import { compare, outlook, parseRunTime } from '@/globe/prediction'
 import { formatElapsed } from '@/globe/time'
 
@@ -16,6 +16,10 @@ export const METHODS: { value: ManeuverMethod; label: string }[] = [
   { value: 'impulse', label: 'Impulse' },
   { value: 'thrusters', label: 'Thrusters at attitude' },
   { value: 'point', label: 'Point, then burn' },
+]
+export const STARTS: { value: PredictionStart; label: string }[] = [
+  { value: 'truth', label: 'From truth' },
+  { value: 'estimate', label: 'From GNSS fix' },
 ]
 export const FRAMES = [
   { value: 'ric', label: 'RIC' },
@@ -45,12 +49,16 @@ export function usePredictions(runId: () => string | undefined, craft: () => str
   /** Whether the views show the shown prediction in place of the live run. */
   const stepping = ref(false)
   const horizon = ref(HORIZONS[0].value)
+  const start = ref<PredictionStart>('truth')
   const busy = ref(false)
   const error = ref<string | null>(null)
   /** The plan being written, and the prediction whose snapshot it starts from. */
   const draft = ref<DraftManeuver[] | null>(null)
   const draftFrom = ref<string | null>(null)
+  /** How far the live run is from the shown plan once it is flown on the run. */
+  const deviation = ref<PlanDeviation | null>(null)
   let poll = 0
+  let follow = 0
 
   const byId = (id: string | null | undefined) => predictions.value.find((p) => p.id === id) ?? null
   const shown = computed(() => byId(shownId.value))
@@ -95,7 +103,7 @@ export function usePredictions(runId: () => string | undefined, craft: () => str
     } catch {
       /* the next look retries */
     }
-    if (!predictions.value.some((p) => p.state === 'running')) {
+    if (!predictions.value.some((p) => p.state === 'running' || p.flight?.state === 'flying')) {
       window.clearInterval(poll)
       poll = 0
     } else if (!poll) poll = window.setInterval(() => void refresh(), POLL_MS)
@@ -111,7 +119,67 @@ export function usePredictions(runId: () => string | undefined, craft: () => str
     },
     { immediate: true },
   )
-  onBeforeUnmount(() => window.clearInterval(poll))
+  onBeforeUnmount(() => {
+    window.clearInterval(poll)
+    window.clearInterval(follow)
+  })
+
+  /** The plan flying on the live run, if any. */
+  const flying = computed(() => predictions.value.find((p) => p.flight?.state === 'flying') ?? null)
+  /** Whether the shown prediction is a finished plan the live run can fly now. */
+  const canFly = computed(() => {
+    const p = shown.value
+    return !!p && p.state === 'done' && p.plan.length > 0 && !p.flight && !flying.value
+  })
+
+  async function measure(): Promise<void> {
+    const id = runId()
+    const p = shown.value
+    if (!id || !p?.flight) return
+    try {
+      deviation.value = (await api.deviation(id, p.id)).deviation
+    } catch {
+      /* the next look retries */
+    }
+  }
+  watch(
+    () => (shown.value?.flight ? shown.value.id : null),
+    (id) => {
+      window.clearInterval(follow)
+      follow = 0
+      deviation.value = null
+      if (!id) return
+      void measure()
+      follow = window.setInterval(() => void measure(), POLL_MS)
+    },
+  )
+
+  async function act(make: (id: string, predictionId: string) => Promise<Prediction>): Promise<void> {
+    const id = runId()
+    const p = shown.value
+    if (!id || !p) return
+    busy.value = true
+    error.value = null
+    try {
+      const changed = await make(id, p.id)
+      predictions.value = predictions.value.map((q) => (q.id === changed.id ? changed : q))
+      await refresh()
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : String(err)
+    } finally {
+      busy.value = false
+    }
+  }
+
+  /** Schedule the shown plan's burns on the live run as FCS commands. */
+  function commit(): Promise<void> {
+    return act((id, predictionId) => api.flyPlan(id, predictionId))
+  }
+
+  /** Drop the shown plan's burns that have not fired. */
+  function withdraw(): Promise<void> {
+    return act((id, predictionId) => api.withdrawPlan(id, predictionId))
+  }
 
   async function launch(make: (id: string) => Promise<Prediction>): Promise<boolean> {
     const id = runId()
@@ -134,7 +202,7 @@ export function usePredictions(runId: () => string | undefined, craft: () => str
 
   /** Snapshot the run now and coast a copy `horizon` ahead. */
   function predictNow(): void {
-    void launch((id) => api.predict(id, horizon.value))
+    void launch((id) => api.predict(id, horizon.value, undefined, start.value))
   }
 
   /** The plans that go when the shown prediction is deleted. */
@@ -190,8 +258,8 @@ export function usePredictions(runId: () => string | undefined, craft: () => str
     return null
   })
 
-  /** Fly the draft from its prediction's snapshot, over that prediction's horizon. */
-  async function flyPlan(): Promise<void> {
+  /** Predict the draft from its prediction's snapshot, over that prediction's horizon. */
+  async function predictPlan(): Promise<void> {
     const from = byId(draftFrom.value)
     if (!from || !draft.value || draftError.value) return
     const maneuvers: Maneuver[] = draft.value.map((m) => ({
@@ -218,6 +286,7 @@ export function usePredictions(runId: () => string | undefined, craft: () => str
     comparison,
     overlay,
     horizon,
+    start,
     busy,
     error,
     predictNow,
@@ -228,7 +297,12 @@ export function usePredictions(runId: () => string | undefined, craft: () => str
     startPlan,
     addManeuver,
     draftError,
-    flyPlan,
+    predictPlan,
+    flying,
+    canFly,
+    commit,
+    withdraw,
+    deviation,
   }
 }
 

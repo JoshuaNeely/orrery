@@ -275,6 +275,34 @@ class EffectorMixin(VehicleBase):
             },
         )
 
+    def burn_order(self, dv_N: np.ndarray, max_force_n: float) -> tuple[float, float, list[float]]:
+        """Return the force, duration and body axis of a burn for ``dv_N`` at the attitude now.
+
+        The force is the most the thrusters give exactly along the axis, capped at
+        ``max_force_n``; the duration delivers ``|dv_N|`` at the mass now.
+        """
+        from Basilisk.utilities import RigidBodyKinematics as rbk
+
+        from sim.maneuvers import along
+
+        if self._thruster_dirs is None or self._thruster_umax is None:
+            raise ForgeError(f"{self.name} has no thrusters to burn with")
+        size = float(np.linalg.norm(dv_N))
+        if not np.isfinite(size) or size <= 0.0:
+            raise ForgeError("a burn needs a non-zero Δv")
+        state = self._state_sub()
+        C_BN = np.asarray(rbk.MRP2C(np.asarray(state.sigma_BN, dtype=float).reshape(3)))
+        axis_B = C_BN @ (np.asarray(dv_N, dtype=float) / size)
+        reach, _ = along(self._thruster_dirs, self._thruster_umax, axis_B, self.control_period_s)
+        force = min(reach, float(max_force_n))
+        if force <= 0.0:
+            axis = ", ".join(f"{c:.2f}" for c in axis_B)
+            raise ForgeError(
+                f"{self.name}'s thrusters cannot push along body [{axis}] at its attitude now"
+            )
+        mass = float(self.bundle.sc.scMassOutMsg.read().massSC)
+        return force, size * mass / force, axis_B.tolist()
+
     def apply_burn(self, cmd: BurnCommand) -> None:
         """Apply one tick of a burn command; with no fresh command the next tick does not thrust.
 

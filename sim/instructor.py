@@ -1,4 +1,4 @@
-"""The world's instructor commands: faults, clears, link modes, notes, uplinks and pointing.
+"""The world's instructor commands: faults, clears, link modes, notes, uplinks, pointing, burns.
 
 Registered on the run-control channel (``sim/run_control.py``), so each applies at a tick
 boundary and is logged with its tick, whether the instructor sent it or the scenario's
@@ -7,7 +7,8 @@ cFS app and a ``memory_upset`` flips a bit of a table through the vehicle's simu
 ``processor_reset`` or ``power_on_reset``
 is logged here and carried out by control, which owns the flight computers. Each tick the
 world times every flight computer's watchdog, and an expired one logs a processor reset
-with source ``watchdog``.
+with source ``watchdog``. ``schedule`` adds a plan's burns to the timeline (``sim/predict.py``)
+and ``withdraw`` drops those not yet fired.
 """
 
 from __future__ import annotations
@@ -135,6 +136,9 @@ class Instructor:
             "note": self._note,
             "uplink": self._uplink,
             "pointing": self._pointing,
+            "burn": self._burn,
+            "schedule": self._schedule,
+            "withdraw": self._withdraw,
         }
         for kind, handler in handlers.items():
             control.register(kind, handler)
@@ -248,6 +252,73 @@ class Instructor:
         packet = ground_commands.packets()["FCS_SET_POINTING"]
         sent = self._send(body.name, packet.msgid, 0, set_pointing_payload(mode.id, values))
         return {**sent, "mode_id": mode.id, "values": values}
+
+    def _burn(self, command: dict[str, Any]) -> dict[str, Any]:
+        """Arm propulsion and command a burn that gives ``dv_N`` at the vehicle's attitude now."""
+        vehicle = command.get("vehicle")
+        if vehicle not in self.index:
+            raise Refused(f"no spacecraft {vehicle!r}; this scenario has {', '.join(self.index)}")
+        dv = command.get("dv_N")
+        if not isinstance(dv, list) or len(dv) != 3:
+            raise Refused("a burn's dv_N is three numbers [m/s]")
+        cap = float(command.get("max_force_n", math.inf))
+        longest = float(command.get("max_duration_s", math.inf))
+        try:
+            force, duration, axis = self.bodies[self.index[vehicle]].burn_order(
+                np.asarray(dv, dtype=float), cap
+            )
+        except ForgeError as exc:
+            raise Refused(str(exc)) from exc
+        if duration > longest:
+            raise Refused(
+                f"{vehicle}'s burn needs {duration:.1f} s at {force:.2f} N; "
+                f"FCS accepts at most {longest:.0f} s"
+            )
+        arm = self._uplink({"kind": "uplink", "vehicle": vehicle, "packet": "FCS_CMD", "fc": 8})
+        burn = self._uplink(
+            {
+                "kind": "uplink",
+                "vehicle": vehicle,
+                "packet": "FCS_BURN",
+                "args": {"ForceN": force, "DurationS": duration, "AxisB": axis},
+            }
+        )
+        return {
+            "force_n": force,
+            "duration_s": duration,
+            "axis_B": axis,
+            "sent": [arm.get("sent"), burn.get("sent")],
+        }
+
+    def _schedule(self, command: dict[str, Any]) -> dict[str, Any]:
+        """Add a plan's burns to the timeline, each at its simulated second from the start."""
+        tag = command.get("plan")
+        burns = command.get("burns")
+        if not isinstance(tag, str) or not tag:
+            raise Refused("a schedule names its plan")
+        if not isinstance(burns, list) or not burns:
+            raise Refused("a schedule carries at least one burn")
+        if any(s.tag == tag and not s.fired for s in self.timeline.scheduled):
+            raise Refused(f"{tag} is already scheduled")
+        now = self.bodies[0].sim_time_s
+        for n, burn in enumerate(burns, start=1):
+            if burn.get("vehicle") not in self.index:
+                raise Refused(f"burn {n}: no spacecraft {burn.get('vehicle')!r}")
+            if not self.bodies[self.index[burn["vehicle"]]].has_thrusters:
+                raise Refused(f"burn {n}: {burn['vehicle']} has no thrusters")
+            if float(burn.get("at", -1.0)) <= now:
+                raise Refused(f"burn {n} is due at or before the run's time now")
+        for burn in burns:
+            order = {k: v for k, v in burn.items() if k != "at"}
+            self.timeline.schedule(tag, float(burn["at"]), {"kind": "burn", **order})
+        return {"plan": tag, "burns": len(burns)}
+
+    def _withdraw(self, command: dict[str, Any]) -> dict[str, Any]:
+        """Drop a plan's burns that have not fired."""
+        tag = command.get("plan")
+        if not isinstance(tag, str) or not tag:
+            raise Refused("a withdrawal names its plan")
+        return {"plan": tag, "withdrawn": self.timeline.withdraw(tag)}
 
     def _send(self, vehicle: str, msgid: int, fc: int, payload: bytes) -> dict[str, Any]:
         """Uplink one command through ``vehicle``'s ground station, which numbers it."""

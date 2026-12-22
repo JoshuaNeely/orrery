@@ -322,6 +322,31 @@ class ServicesBackend:
             shutil.rmtree(prediction_dir(ctx.run_dir, name), ignore_errors=True)
         return sorted({*deleted, *delete_kept(ctx.run_dir, ident)}, key=lambda i: (len(i), i))
 
+    async def fly_plan(self, ctx: RunContext, ident: str) -> dict[str, Any]:
+        """Schedule a finished plan's burns on the flying world."""
+        try:
+            entry = await self._world(ctx).fly(ident)
+        except AgentError as exc:
+            raise _refusal(exc, "the world refused to fly the plan") from exc
+        write_entry(ctx.run_dir, entry)
+        return entry
+
+    async def withdraw_plan(self, ctx: RunContext, ident: str) -> dict[str, Any]:
+        """Drop a flying plan's burns that have not fired."""
+        try:
+            entry = await self._world(ctx).withdraw(ident)
+        except AgentError as exc:
+            raise _refusal(exc, "the world refused the withdrawal") from exc
+        write_entry(ctx.run_dir, entry)
+        return entry
+
+    async def deviation(self, ctx: RunContext, ident: str) -> dict[str, Any] | None:
+        """How far the live run is from one finished prediction now."""
+        try:
+            return await self._world(ctx).deviation(ident)
+        except AgentError as exc:
+            raise _refusal(exc, "the world has no deviation") from exc
+
     async def _mirror_prediction(self, ctx: RunContext, ident: str) -> None:
         """Copy a finished prediction's track, once."""
         target = track_dir(ctx.run_dir, ident)

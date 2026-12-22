@@ -542,6 +542,16 @@ class FrameMixin(VehicleBase):
             },
         )
 
+    def gnss_fix(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """Return the receiver's position and velocity fix before faults, or None without one."""
+        if self._gps_sub is None:
+            return None
+        msg = self._gps_sub()
+        return (
+            np.asarray(msg.r_BN_N, dtype=float).reshape(3),
+            np.asarray(msg.v_BN_N, dtype=float).reshape(3),
+        )
+
     def nav_state_bytes(self, sim_time_s: float, frame: int) -> bytes | list[bytes]:
         """Pack one ``NavState`` from the GPS receiver's output message; none in a dropout."""
         assert self._gps_sub is not None, "nav_state_bytes without a installed receiver"

@@ -186,6 +186,11 @@ them with the events not yet fired. bskforge never sees `[[events]]` or
 `[[objectives]]`: a scenario lists them in `external_sections`, and orrery
 removes them before validating the rest.
 
+A plan flown on the run ([forward prediction](forward-prediction.md#flying-a-plan-on-the-run))
+adds `burn` commands to the same timeline with `schedule`, after the boundary's events;
+`withdraw` drops those not yet due. They are logged with source `plan`, and a refused one
+is logged with its reason.
+
 ### Spacecraft models
 
 `[spacecraft.viz] model_key` names the model a spacecraft's cameras see it as.
