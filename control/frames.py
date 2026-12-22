@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _DUMP = re.compile(r"^(\d+)(?:-t(\d+(?:\.\d+)?))?-cam(-?\d+)\.png$")
-_STORE_DIR = re.compile(r"^cam_store_(\w+?)_[A-Za-z0-9]+$")
+#: The suffix is ``mkdtemp``'s, which may hold underscores; the camera id is a whole number.
+_STORE_DIR = re.compile(r"^cam_store_(-?\d+)_\w+$")
 _STORE_FILE = re.compile(r"^(\d+(?:\.\d+)?)\.png$")
 
 

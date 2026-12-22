@@ -29,3 +29,12 @@ def test_store_frames_take_the_sim_time_from_the_file_name(tmp_path: Path) -> No
     (store / "30.5.png").write_bytes(b"")
     frames = store_frames(tmp_path)["1"]
     assert [(f.name, f.sim_time) for f in frames] == [("cam_store_1_abc/30.5.png", 30.5)]
+
+
+def test_a_store_suffix_with_an_underscore_keeps_the_camera_id(tmp_path: Path) -> None:
+    """``cam_store_1_8_ab12cd`` is camera 1: the random suffix may hold underscores."""
+    store = tmp_path / "cam_store_1_8_ab12cd"
+    store.mkdir()
+    (store / "5.0.png").write_bytes(b"")
+    assert list(store_frames(tmp_path)) == ["1"]
+    assert resolve_frame(tmp_path, "cam_store_1_8_ab12cd/5.0.png") == store / "5.0.png"
