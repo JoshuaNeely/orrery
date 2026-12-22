@@ -37,7 +37,7 @@ from services.models import ModelStore, Resolved, build_assets, decode_upload
 
 log = logging.getLogger("orrery.render")
 
-FRAME = re.compile(r"^\d+-cam-?\d+\.png$")
+FRAME = re.compile(r"^\d+(?:-t\d+(?:\.\d+)?)?-cam-?\d+\.png$")
 #: A model name in a path; the store refuses names its own rule does not allow.
 MODEL = r"(?P<model>[A-Za-z0-9_-]{1,64})"
 #: A file of a model's set in a path.

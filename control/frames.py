@@ -1,7 +1,8 @@
 """Index camera frames on disk: scryer's live dumps and the onboard stores a flight record keeps.
 
-scryer's ``--dump-images`` names files ``<n>-cam<id>.png`` with one counter across all
-cameras; a flight record's store holds ``cam_store_<id>_<suffix>/<sim seconds>.png``.
+scryer's ``--dump-images`` names files ``<n>-t<sim seconds>-cam<id>.png`` with one counter
+across all cameras, and ``<n>-cam<id>.png`` when it carries no time; a flight record's store
+holds ``cam_store_<id>_<suffix>/<sim seconds>.png``.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-_DUMP = re.compile(r"^(\d+)-cam(-?\d+)\.png$")
+_DUMP = re.compile(r"^(\d+)(?:-t(\d+(?:\.\d+)?))?-cam(-?\d+)\.png$")
 _STORE_DIR = re.compile(r"^cam_store_(\w+?)_[A-Za-z0-9]+$")
 _STORE_FILE = re.compile(r"^(\d+(?:\.\d+)?)\.png$")
 
@@ -38,7 +39,8 @@ def dump_frames(root: Path) -> dict[str, list[Frame]]:
         match = _DUMP.match(entry.name)
         if match is None:
             continue
-        frame = Frame(match.group(2), float(match.group(1)), entry.name, None)
+        seconds = float(match.group(2)) if match.group(2) is not None else None
+        frame = Frame(match.group(3), float(match.group(1)), entry.name, seconds)
         cameras.setdefault(frame.camera, []).append(frame)
     for frames in cameras.values():
         frames.sort(key=lambda f: f.order)
