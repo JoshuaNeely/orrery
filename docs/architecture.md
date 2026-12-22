@@ -303,8 +303,10 @@ recorders on the dynamics task, one row per dynamics step: each spacecraft's
 inertial state and attitude, the Earth's orientation, the Sun and, when the
 ephemeris has it, the Moon. Visualize asks `control` for exact rows around the
 time it shows, and for trails reduced to the steps a line needs to stay within
-half a pixel. Agents return logs, reports and frames over HTTP, so no two
-services share a volume.
+half a pixel. Its Cameras panel plays each camera on the same clock: the renderer
+names every frame `<n>-t<seconds>-cam<id>.png` with the sim time it shows, and the
+panel shows each camera's last frame at or before the time shown. Agents return
+logs, reports and frames over HTTP, so no two services share a volume.
 
 ## Flight software
 

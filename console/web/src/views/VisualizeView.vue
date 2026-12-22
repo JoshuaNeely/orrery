@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ArrowLeft,
+  Camera,
   CircleAlert,
   ClipboardList,
   Crosshair,
@@ -19,11 +20,13 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '@/api/client'
+import type { FrameIndex } from '@/api/types'
 import { session } from '@/auth/session'
 import DebriefPanel from '@/components/debrief/DebriefPanel.vue'
 import PlansPanel from '@/components/plans/PlansPanel.vue'
 import { usePredictions } from '@/composables/usePredictions'
 import AxesLegend from '@/components/globe/AxesLegend.vue'
+import CameraPanel, { type CameraFeed } from '@/components/globe/CameraPanel.vue'
 import RicChart from '@/components/globe/RicChart.vue'
 import RicPlot from '@/components/globe/RicPlot.vue'
 import RunChip from '@/components/run/RunChip.vue'
@@ -576,6 +579,48 @@ function onKey(event: KeyboardEvent): void {
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
+// ---- cameras --------------------------------------------------------------------------
+
+/** Whether the camera feeds show beside the views, played on the views' clock. */
+const camerasOpen = ref(false)
+const cameraIndex = shallowRef<FrameIndex | null>(null)
+/** A live run's frame list is refetched this often while the cameras show. */
+const CAMERA_REFRESH_MS = 2000
+let cameraTimer: number | undefined
+async function loadCameras(): Promise<void> {
+  try {
+    cameraIndex.value = props.id ? await api.runFrames(props.id) : await api.flightFrames(props.name ?? '')
+  } catch {
+    cameraIndex.value = null
+  }
+}
+watch(
+  camerasOpen,
+  (open) => {
+    window.clearInterval(cameraTimer)
+    cameraTimer = undefined
+    if (!open) return
+    void loadCameras()
+    cameraTimer = window.setInterval(() => {
+      if (live.value) void loadCameras()
+    }, CAMERA_REFRESH_MS)
+  },
+)
+onBeforeUnmount(() => window.clearInterval(cameraTimer))
+const cameraFeeds = computed<CameraFeed[]>(() => {
+  const cameras = cameraIndex.value?.cameras ?? {}
+  const parents = new Map((run.value?.cameras ?? []).map((c) => [String(c.camera_id ?? 1), c.parent]))
+  return Object.keys(cameras)
+    .sort((a, b) => Number(a) - Number(b))
+    .map((id) => ({
+      id,
+      label: parents.get(id) ? `camera ${id} · ${parents.get(id)}` : `camera ${id}`,
+      frames: cameras[id].frames,
+    }))
+})
+const cameraUrl = (frame: string) =>
+  props.id ? api.runFrameUrl(props.id, frame) : api.flightFrameUrl(props.name ?? '', frame)
+
 // ---- panels ---------------------------------------------------------------------------
 
 type Row = { name: string; index: number; color: string; altitude: number; speed: number; lat: number; lon: number }
@@ -820,6 +865,15 @@ const planeTitle = computed(() => PLANES.find((p) => p.value === planeView.value
         <Route />Plans
       </button>
       <button
+        class="btn btn-ghost btn-sm"
+        :class="{ active: camerasOpen }"
+        :aria-pressed="camerasOpen"
+        title="The camera feeds, played on the time shown"
+        @click="camerasOpen = !camerasOpen"
+      >
+        <Camera />Cameras
+      </button>
+      <button
         class="btn btn-ghost btn-icon"
         :aria-label="panelOpen ? 'Hide the panel' : 'Show the panel'"
         @click="panelOpen = !panelOpen"
@@ -998,6 +1052,15 @@ const planeTitle = computed(() => PLANES.find((p) => p.value === planeView.value
       :can-delete="session.can('instructor')"
       @close="plansOpen = false"
     />
+    <CameraPanel
+      v-if="camerasOpen && !plansOpen && track"
+      class="camera-panel"
+      :class="{ short: debriefOpen }"
+      :feeds="cameraFeeds"
+      :time="slowT"
+      :url-for="cameraUrl"
+      @close="camerasOpen = false"
+    />
     <DebriefPanel
       v-if="debriefOpen && name && track && hasSamples"
       class="glass debrief-panel"
@@ -1018,7 +1081,7 @@ const planeTitle = computed(() => PLANES.find((p) => p.value === planeView.value
       @close="showLegend = false"
     />
     <RicPlot
-      v-if="track && hasSamples && multi && showRic && activeView === 'globe' && !debriefOpen && !plansOpen"
+      v-if="track && hasSamples && multi && showRic && activeView === 'globe' && !debriefOpen && !plansOpen && !camerasOpen"
       v-model:hidden="ricHidden"
       v-model:collapsed="ricCollapsed"
       class="ric-panel"
@@ -1456,6 +1519,17 @@ h1 {
   left: var(--space-3);
   bottom: 76px;
   width: min(340px, calc(100% - 2 * var(--space-3)));
+}
+.camera-panel {
+  position: absolute;
+  z-index: 2;
+  top: 68px;
+  left: var(--space-3);
+  width: min(300px, calc(100% - 2 * var(--space-3)));
+  max-height: calc(100% - 152px);
+}
+.camera-panel.short {
+  max-height: calc(100% - 152px - min(46vh, 460px) - var(--space-3));
 }
 .debrief-panel {
   left: var(--space-3);
