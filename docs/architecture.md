@@ -31,7 +31,7 @@ flowchart TB
 | `fsw-<i>` | `orrery-fsw` | A flight computer: up to `ORRERY_FSW_SLOTS` cFS cores, each in its own workspace. |
 | `world` | `orrery-app` | The Basilisk world of each run, and one truth gateway per spacecraft. |
 | `link` | `orrery-app` | One link emulator per spacecraft (`sim/link_emulator.py`): the space link between COSMOS and the spacecraft's `gs_tcp` and `cf_tcp`. |
-| `render` | `orrery-render` | One scryer per run with cameras, each on its own scene port. |
+| `render` | `orrery-render` | One scryer per run with cameras, each on its own scene port; keeps the spacecraft model store. |
 
 Every service except `console` and `control` runs an agent (`services/`): a
 small stdlib HTTP server that starts, supervises and stops that service's
@@ -186,6 +186,88 @@ them with the events not yet fired. bskforge never sees `[[events]]` or
 `[[objectives]]`: a scenario lists them in `external_sections`, and orrery
 removes them before validating the rest.
 
+A plan flown on the run ([forward prediction](forward-prediction.md#flying-a-plan-on-the-run))
+adds `burn` commands to the same timeline with `schedule`, after the boundary's events;
+`withdraw` drops those not yet due. They are logged with source `plan`, and a refused one
+is logged with its reason.
+
+### Spacecraft models
+
+`[spacecraft.viz] model_key` names the model a spacecraft's cameras see it as.
+A hinge or body stage with its own `viz` table (`model`, `offset`,
+`rotation_deg`, `scale`, `color`) is drawn as a part of its spacecraft, at the
+pose the simulation gives it; a part without one is not drawn. Its `model` is
+a name from the same store.
+The render service keeps a model store (`services/models.py`) in its volume:
+
+- **Uploads** come from the console's Models page or the block form, as one
+  `.obj` with the `.mtl` files and textures it names, or one glTF 2.0 model
+  (`.glb`, or `.gltf` with its `.bin` and images), side by side. The store
+  refuses a set scryer cannot draw (a path in `mtllib` or `map_Kd`, a file the
+  set lacks, bad faces, more than 64 MiB) and warns of a size that suggests
+  millimetres. It keeps each set by content hash, with a name pointing at it.
+- **glTF is converted to OBJ on upload** (`services/gltf.py`), and the glTF
+  stays in the set beside the result. Node transforms are applied, and glTF's
+  +Y up becomes body +Z. Base colour, metal, roughness, normal and emissive
+  maps go into the MTL. Compressed meshes (Draco, meshopt) are refused;
+  occlusion maps, animations and skins are left out with a warning.
+- **Examples** are the `.obj` files in `docker/render-assets/`, built into the
+  render image and listed read-only; scryer's own `bsksat`, `6usat`, `3usat`
+  and the `cube`, `cylinder` and `sphere` primitives need no file.
+- **A run pins its models.** `control` sends the scenario's model keys and part
+  models when it starts the renderer. A key the store lacks refuses the run. A run naming an
+  upload gets its own assets directory holding copies of those sets, with a
+  `MANIFEST` written for them, so replacing an upload mid-run changes nothing.
+  The flight record's `renderer.json` names scryer's build and each model's
+  library and hash.
+
+Coordinates are metres in body axes. scryer mirrors every OBJ through `y = 0`
+when it loads it, and the console's preview draws it the same way.
+
+scryer draws each material with its `Kd` colour or `map_Kd` image. A material
+declaring `Pr` or `Pm` (roughness, metalness) or their maps is shaded with
+glTF's metal-roughness model under the sun. A `norm` map, or a colour
+`map_Bump`, bends the surface normal. `Ke` and `map_Ke` glow, even in eclipse.
+A material with none of these is lit by its diffuse colour alone.
+
+`GET /api/models` lists the store; `GET /api/models/<name>` and
+`/api/models/<name>/files/<file>` serve one model and its files;
+`PUT /api/models/<name>` with `{"files": {name: base64}}` stores a set, and
+`DELETE` removes it. Changing the store needs the author role.
+
+### MuJoCo models
+
+A `[[mujoco]]` block flies a multi-body MuJoCo model. Its `model` names a model
+from the MuJoCo model library as `"<name>.xml"`; a path is refused when the run
+is planned and marked in the editor. The world service keeps the library
+(`services/mjcf.py`) in its volume, because the world loads the files and its
+image carries Basilisk's MuJoCo:
+
+- **Uploads** come from the Models page or the scenario form, as one MJCF file
+  holding the whole model. The library refuses an `<include>`, any element
+  naming another file (a mesh, texture or height field), a DOCTYPE, and files
+  over 4 MiB. It then loads the model with Basilisk's MuJoCo in a child process
+  (`sim/mjcf_layout.py`) and refuses one MuJoCo rejects, with MuJoCo's message.
+  A file that crashes MuJoCo is refused the same way.
+- **The layout** MuJoCo gives the model at its starting pose is kept with it:
+  every body, and every geom's place, shape, size and colour in the model's
+  frame. The console's preview draws that layout. Boxes, spheres, cylinders,
+  capsules and ellipsoids are drawn in camera images; capsules lose their
+  rounded ends there. Other geoms, and geoms on the world body, fly but are not
+  drawn, and the library warns of them.
+- **Examples** are the `.xml` files in `sim/mujoco_examples/`, listed read-only.
+- **A run pins its models.** `control` sends the scenes' model names when it
+  starts the world. A name the library lacks refuses the run. The world copies
+  each model beside the scenario as `<name>.xml`, where bskforge's relative
+  path finds it, so the same scenario runs under bskforge alone with the file
+  beside it. The flight record's `mujoco.json` names each model's library and
+  hash.
+
+`GET /api/mujoco` lists the library; `GET /api/mujoco/<name>`,
+`/api/mujoco/<name>/layout` and `/api/mujoco/<name>/model.xml` serve one model,
+its layout and its file; `PUT /api/mujoco/<name>` with `{"xml": text}` stores a
+model, and `DELETE` removes it. Changing the library needs the author role.
+
 ### Flight records
 
 A record, `flights/<scenario>-<time>/` in `control`'s volume, holds:
@@ -196,6 +278,8 @@ A record, `flights/<scenario>-<time>/` in `control`'s volume, holds:
 | `events.jsonl` | every instructor and scenario command, with its tick |
 | `samples.jsonl` | each spacecraft's truth, FCS and pointing mode, pointing error, momentum, module telemetry, every tick (`sim/samples.py`) |
 | `onboard/<vehicle>.log`, `link/<vehicle>.log` | flight software and link logs |
+| `firmware.json`, `renderer.json` | each spacecraft's firmware stamp; scryer's build and the spacecraft models the run pinned |
+| `mujoco.json` | the library and hash of each MuJoCo model the run flew, when it flew any |
 | `downlink/<vehicle>/` | files the ground station received over CFDP |
 | track, world log, frames | the flight track, the world's log, camera frames |
 
@@ -219,7 +303,11 @@ tree. A request names a spacecraft and carries its generated inputs: app list,
 store sizes and table defaults from the scenario. The service computes the
 provenance stamp (`scripts/firmware.sh`) over those inputs, the cFS source and pin,
 and the compiler's target and version, builds only when its store has no
-build with that stamp, and answers with the stamp. Builds run one at a time.
+build with that stamp, and answers with the stamp. A build is named by its
+inputs, not by the spacecraft, so spacecraft with the same app list and table
+defaults share one build; the flight slot gives each its name at boot.
+`ORRERY_FIRMWARE_WORKERS` builds (default 2) run at once, each against its own
+copy of the mission sources.
 
 The store holds installed flight software only (`exe/`), never a tree that has
 flown. A slot downloads `GET /firmware/<stamp>.tar.gz` into a fresh workspace,
@@ -473,9 +561,11 @@ delivered file in the flight record, and `python -m sim.playback` (or
 `control recorded`) decodes them, so the debrief shows telemetry from out of
 contact at its onboard time.
 
-`[payload.<vehicle>]` flies an imager: a Basilisk `simpleInstrument` writing a
-`partitionedStorageUnit` with one partition per target, powered through a PDU
-switch of kind `payload`. The `payload` app collects on `PAYLOAD_COLLECT` only
+`[payload.<vehicle>]` flies an imager: the world gives the vehicle a bskforge
+`[spacecraft.data]` section, a `simpleInstrument` named `payload` writing a
+`partitionedStorageUnit` with one partition per target, and the payload switches
+that instrument. It draws power through a PDU switch of kind `payload`, so the
+vehicle declares no `[spacecraft.data]` of its own. The `payload` app collects on `PAYLOAD_COLLECT` only
 while FCS holds the target's pointing mode with an attitude error within
 `max_error_deg`, and stops on pointing lost, full storage, power lost,
 `max_collect_s` or `PAYLOAD_CMD` STOP. Each collection becomes
@@ -495,6 +585,16 @@ scenario adds by class; each set travels as one `BSK_LINK/ModuleTelemetry`
 frame per tick (at most 32 values, 8 sets per spacecraft). The firmware does
 not change with the sets; the scenario's COSMOS plugin names the values
 ([adding a scenario](adding_a_scenario.md#telemetry-from-a-module-added-by-class)).
+
+### Module commands
+
+A `[[commands.<vehicle>]]` set names an input message of the same modules and
+parts. The ground sends `BSK_LINK_MODULE_COMMAND` with the set's id and values;
+bsk_link checks its shape and forwards it as one `BSK_LINK/ModuleCommand` frame,
+stamped with the newest sensor frame, and the world writes it to the input at the
+next tick boundary. The firmware does not change with the sets; the scenario's
+COSMOS plugin has one `MODULE_<SET>` command per set
+([adding a scenario](adding_a_scenario.md#commands-to-a-module-input)).
 
 ## Ground link
 

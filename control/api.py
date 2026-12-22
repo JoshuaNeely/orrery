@@ -7,6 +7,7 @@ given. Routes live under ``/api`` so the console can forward them unchanged.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import re
@@ -17,10 +18,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from auth.api import ANY_ROLE, Auth, install, loopback_or, require
 from auth.tokens import Principal
@@ -29,9 +31,15 @@ from control.agents import AgentError
 from control.backend import ServicesBackend
 from control.builds import Builds
 from control.config import Settings
+from control.device_trace import KINDS as TRACE_KINDS
+from control.device_trace import PAGE as TRACE_PAGE
+from control.device_trace import trace_page
 from control.events import Channel, Event
 from control.frames import dump_frames, resolve_frame, store_frames
+from control.packs import PackStoreError
 from control.plan import PlanError, RunPlan, plan_scenario, summarize
+from control.predictions import TRACK_KEY
+from control.predictions import directory as prediction_dir
 from control.runs import RunError, RunManager, RunOptions, read_flight_summary, strip_ansi
 from control.slots import UnknownReservation
 from control.track import (
@@ -45,10 +53,14 @@ from control.track import (
     path_bytes,
     rows_bytes,
 )
+from packs.manifest import cosmos_target
 from sim.debrief import flight_timeline
 from sim.faults import catalogue_json
 from sim.grading import grade_flight
+from sim.maneuvers import MAX_MANEUVERS
+from sim.pack_devices import TRACE_FILE as DEVICE_TRACE_FILE
 from sim.playback import recorded, summary
+from sim.predict import MAX_HORIZON_S
 
 _FLIGHT = re.compile(r"^[A-Za-z0-9_-]+-\d{8}T\d{6}Z$")
 STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -127,6 +139,34 @@ class DelayBody(BaseModel):
     scale: float | None = Field(default=None, ge=0, le=3600)
 
 
+class ManeuverBody(BaseModel):
+    """One planned Δv (``sim/maneuvers.py``): run time, vector [m/s], frame and method."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    spacecraft: str
+    t: float
+    dv_mps: list[float] = Field(min_length=3, max_length=3)
+    frame: Literal["ric", "inertial"] = "ric"
+    method: Literal["impulse", "thrusters", "point"] = "impulse"
+
+
+class PredictBody(BaseModel):
+    """Look ahead ``horizon_s`` seconds, one track row per ``sample_s``.
+
+    From the run's next tick, or from an earlier prediction's snapshot (``from``); with
+    ``maneuvers`` the copy flies that plan.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    horizon_s: float = Field(gt=0, le=MAX_HORIZON_S)
+    sample_s: float = Field(1.0, gt=0, le=600)
+    from_: str | None = Field(None, alias="from", pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    maneuvers: list[ManeuverBody] = Field(default_factory=list, max_length=MAX_MANEUVERS)
+    start: Literal["truth", "estimate"] | None = None
+
+
 class PaceBody(BaseModel):
     """Set the world's pace in simulated seconds per wall second; None runs unpaced."""
 
@@ -184,6 +224,35 @@ async def _sse(
             with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
                 await pending
         await stream.aclose()
+
+
+def _device_trace_route(app: FastAPI, prefix: str, base: Callable[[str], Path]) -> None:
+    """The pack device trace route at ``prefix``, reading the trace under ``base(key)``."""
+
+    @app.get(prefix, dependencies=[OBSERVER])
+    def device_trace(
+        key: str,
+        vehicle: str | None = None,
+        device: str | None = None,
+        kind: str | None = None,
+        faulted: bool = False,
+        after: int = Query(0, ge=0),
+        limit: int = Query(TRACE_PAGE, ge=1, le=TRACE_PAGE),
+    ) -> dict[str, Any]:
+        if kind is not None and kind not in TRACE_KINDS:
+            raise HTTPException(422, f"kind is one of {', '.join(sorted(TRACE_KINDS))}")
+        path = base(key) / DEVICE_TRACE_FILE
+        if not path.is_file():
+            raise HTTPException(404, "no device trace recorded")
+        return trace_page(
+            path,
+            vehicle=vehicle,
+            device=device,
+            kind=kind,
+            faulted=faulted,
+            after=after,
+            limit=limit,
+        )
 
 
 def _track_routes(
@@ -280,11 +349,15 @@ def create_app(
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         yield
         await runs.shutdown()
+        await app.state.models_client.aclose()
+        await app.state.mujoco_client.aclose()
 
     app = FastAPI(title="orrery control", lifespan=lifespan)
     install(app, auth=auth)
     app.state.settings = settings
     app.state.runs = runs
+    app.state.models_client = httpx.AsyncClient(base_url=settings.render_url, timeout=120)
+    app.state.mujoco_client = httpx.AsyncClient(base_url=settings.world_url, timeout=180)
 
     @app.exception_handler(RunError)
     async def _run_error(_request: Request, exc: RunError) -> JSONResponse:
@@ -293,6 +366,105 @@ def create_app(
     @app.get("/api/health", dependencies=[loopback_or(*ANY_ROLE)])
     def health() -> dict[str, Any]:
         return {"ok": True, "service": "control", "backend": services.name}
+
+    # ---- the spacecraft model store, kept by the render service ----------------------
+
+    async def relay_models(request: Request, path: str) -> Response:
+        """Pass a model request to the render service and return its answer."""
+        client: httpx.AsyncClient = app.state.models_client
+        try:
+            answer = await client.request(request.method, path, content=await request.body())
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"the render service does not answer: {exc}") from exc
+        kind = answer.headers.get("content-type", "application/json")
+        if kind.startswith("application/json") and answer.status_code >= 400:
+            detail = answer.json().get("error", answer.text)
+            return JSONResponse({"detail": detail}, status_code=answer.status_code)
+        return Response(answer.content, status_code=answer.status_code, media_type=kind)
+
+    @app.get("/api/models", dependencies=[OBSERVER])
+    async def list_models(request: Request) -> Response:
+        return await relay_models(request, "/models")
+
+    @app.get("/api/models/{rest:path}", dependencies=[OBSERVER])
+    async def read_model(request: Request, rest: str) -> Response:
+        return await relay_models(request, f"/models/{rest}")
+
+    @app.api_route("/api/models/{name}", methods=["PUT", "DELETE"], dependencies=[AUTHOR])
+    async def change_model(request: Request, name: str) -> Response:
+        return await relay_models(request, f"/models/{name}")
+
+    # ---- the MuJoCo model library, kept by the world service --------------------------
+
+    async def relay_mujoco(request: Request, path: str) -> Response:
+        """Pass a MuJoCo model request to the world service and return its answer."""
+        client: httpx.AsyncClient = app.state.mujoco_client
+        try:
+            answer = await client.request(request.method, path, content=await request.body())
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"the world service does not answer: {exc}") from exc
+        kind = answer.headers.get("content-type", "application/json")
+        if kind.startswith("application/json") and answer.status_code >= 400:
+            detail = answer.json().get("error", answer.text)
+            return JSONResponse({"detail": detail}, status_code=answer.status_code)
+        return Response(answer.content, status_code=answer.status_code, media_type=kind)
+
+    @app.get("/api/mujoco", dependencies=[OBSERVER])
+    async def list_mujoco(request: Request) -> Response:
+        return await relay_mujoco(request, "/mujoco")
+
+    @app.get("/api/mujoco/{rest:path}", dependencies=[OBSERVER])
+    async def read_mujoco(request: Request, rest: str) -> Response:
+        return await relay_mujoco(request, f"/mujoco/{rest}")
+
+    @app.api_route("/api/mujoco/{name}", methods=["PUT", "DELETE"], dependencies=[AUTHOR])
+    async def change_mujoco(request: Request, name: str) -> Response:
+        return await relay_mujoco(request, f"/mujoco/{name}")
+
+    # ---- mission packs: control keeps each and gives the services their parts ---------
+
+    @app.exception_handler(PackStoreError)
+    async def _pack_error(_request: Request, exc: PackStoreError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.get("/api/packs", dependencies=[OBSERVER])
+    def list_packs() -> dict[str, Any]:
+        return {"packs": [r.describe() for r in services.packs.records()]}
+
+    @app.get("/api/packs/{ref}", dependencies=[OBSERVER])
+    def read_pack(ref: str) -> dict[str, Any]:
+        record = services.packs.get(ref)
+        pack = services.packs.pack(ref)
+        return {
+            **record.describe(),
+            "mapping": pack.link_map,
+            "warnings": pack.warnings,
+        }
+
+    @app.get("/api/packs/{ref}/ground", dependencies=[OBSERVER])
+    def read_pack_ground(ref: str) -> dict[str, Any]:
+        found = cosmos_target(services.packs.pack(ref).files)
+        if found is None:
+            raise HTTPException(404, f"{ref} has no COSMOS target")
+        name, files = found
+        return {
+            "target": name,
+            "files": {rel: base64.b64encode(data).decode() for rel, data in files.items()},
+        }
+
+    @app.put("/api/packs")
+    async def install_pack(request: Request, caller: Principal | None = ADMIN) -> dict[str, Any]:
+        body = await request.body()
+        if not body:
+            raise HTTPException(400, "send the pack zip as the request body")
+        actor = caller.actor if caller else "local"
+        record = await services.packs.install(body, services.pack_services, actor)
+        return record.describe()
+
+    @app.delete("/api/packs/{ref}", dependencies=[ADMIN])
+    async def remove_pack(ref: str) -> dict[str, Any]:
+        await services.packs.remove(ref, services.pack_services)
+        return {"removed": ref}
 
     # ---- runs ----------------------------------------------------------------------
 
@@ -447,6 +619,47 @@ def create_app(
 
     _track_routes(app, "/api/runs/{key}/track", run_base, lambda key: runs.get(key).active)
 
+    @app.post("/api/runs/{run_id}/predictions", dependencies=[INSTRUCTOR])
+    async def predict_run(run_id: str, body: PredictBody) -> dict[str, Any]:
+        return await runs.predict(
+            run_id,
+            body.horizon_s,
+            body.sample_s,
+            source=body.from_,
+            maneuvers=[m.model_dump() for m in body.maneuvers],
+            start=body.start,
+        )
+
+    @app.post("/api/runs/{run_id}/predictions/{prediction_id}/fly", dependencies=[INSTRUCTOR])
+    async def fly_plan(run_id: str, prediction_id: str) -> dict[str, Any]:
+        return await runs.fly_plan(run_id, prediction_id)
+
+    @app.delete("/api/runs/{run_id}/predictions/{prediction_id}/fly", dependencies=[INSTRUCTOR])
+    async def withdraw_plan(run_id: str, prediction_id: str) -> dict[str, Any]:
+        return await runs.withdraw_plan(run_id, prediction_id)
+
+    @app.get("/api/runs/{run_id}/predictions/{prediction_id}/deviation", dependencies=[OBSERVER])
+    async def plan_deviation(run_id: str, prediction_id: str) -> dict[str, Any]:
+        return {"deviation": await runs.deviation(run_id, prediction_id)}
+
+    @app.delete("/api/runs/{run_id}/predictions/{prediction_id}", dependencies=[INSTRUCTOR])
+    async def delete_prediction(run_id: str, prediction_id: str) -> dict[str, Any]:
+        return {"deleted": await runs.delete_prediction(run_id, prediction_id)}
+
+    @app.get("/api/runs/{run_id}/predictions", dependencies=[OBSERVER])
+    async def run_predictions(run_id: str) -> dict[str, Any]:
+        return {"predictions": await runs.predictions(run_id)}
+
+    def prediction_base(key: str) -> Path:
+        found = TRACK_KEY.match(key)
+        if found is None:
+            raise HTTPException(404, f"no prediction {key!r}")
+        runs.get(found["run"])
+        return prediction_dir(runs.run_dir(found["run"]), found["id"])
+
+    _track_routes(app, "/api/predictions/{key}/track", prediction_base, lambda _key: False)
+    _device_trace_route(app, "/api/runs/{key}/devices", run_base)
+
     # ---- the caller's own runs: what a crew member may see ---------------------------
 
     def mine(run_id: str, caller: Principal | None) -> tuple[dict[str, Any], list[str]]:
@@ -596,6 +809,7 @@ def create_app(
         return _frame_file(flight_dir(name) / "store", frame)
 
     _track_routes(app, "/api/flights/{key}/track", flight_dir, lambda _key: False)
+    _device_trace_route(app, "/api/flights/{key}/devices", flight_dir)
 
     @app.get("/api/flights/{name}/log", dependencies=[OBSERVER])
     def flight_log(name: str) -> dict[str, Any]:
@@ -699,12 +913,25 @@ async def _plan_json(
                 "downlink": v.ports.downlink,
                 "uplink": v.ports.uplink,
                 "apps": v.apps,
-                "firmware": await services.firmware.stamp(
-                    v.name, v.applist, plan.store_header, v.tables_header
+                "pack": v.pack,
+                "firmware": (
+                    _pack_stamp(services, v.pack)
+                    if v.pack
+                    else await services.firmware.stamp(
+                        v.name, v.applist, plan.store_header, v.tables_header
+                    )
                 ),
             }
         )
     return {"stem": plan.stem, "cameras": plan.cameras, "vehicles": vehicles}
+
+
+def _pack_stamp(services: ServicesBackend, ref: str) -> dict[str, Any] | None:
+    """The flight image of an installed pack, or None when it is not installed."""
+    try:
+        return {"stamp": services.packs.get(ref).flight_stamp, "stored": True}
+    except PackStoreError:
+        return None
 
 
 def _flight_order(entry: Path) -> tuple[str, str]:

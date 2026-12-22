@@ -30,10 +30,6 @@ epoch = "2026-03-20 12:00:00.0 TDB"
 [world.spice]
 enabled = true
 
-[world.sun]
-# The kernels' Sun position at the epoch.
-position = [1.489772e11, -1.139155e9, -4.944177e8]
-
 [[world.gravities]]
 name = "earth"
 central = true

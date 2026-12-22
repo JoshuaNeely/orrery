@@ -345,6 +345,13 @@ def applied_entries(
             entry = _entry(t, None, "time", "info", title, "events")
         elif kind == "note":
             entry = _entry(t, vehicle, "note", "info", str(args.get("text", "")), "events")
+        elif kind == "burn":
+            refused = record.get("refused")
+            title = f"plan {args.get('plan')} burn {args.get('maneuver', '')}".rstrip()
+            if refused:
+                entry = _entry(t, vehicle, "command", "warning", f"{title} refused", "events")
+            else:
+                entry = _entry(t, vehicle, "command", "info", title, "events")
         else:
             entry = _entry(t, vehicle, "command", "info", kind, "events")
         entry["detail"] = f"{who}: {kind} {_args_text(args)}".rstrip()

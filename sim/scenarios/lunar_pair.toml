@@ -8,8 +8,7 @@
 #   hundreds of metres over days but the separation by under a metre.
 #   tests/test_lunar_pair.py checks these effects by propagation.
 # - Non-central gravity bodies require [world.spice]. Listing the Sun in
-#   [[world.gravities]] publishes its ephemeris (and adds its pull);
-#   [world.sun] holds the kernels' value at the epoch, pinned by the test.
+#   [[world.gravities]] publishes its ephemeris (and adds its pull).
 #   The Sun is also the renderer's light source.
 # - The epoch sets power: here the Sun is 1.35 deg off inertial -X and the run
 #   is eclipse-free (both arrays ~756 W); other dates put the arc in shadow.
@@ -48,10 +47,6 @@ name = "moon"
 # Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
 [[world.gravities]]
 name = "sun"
-
-[world.sun]
-# Used only when the Sun is not in [[world.gravities]]; set to the kernels' value at the epoch.
-position = [-1.501336e11, 3.251692e9, 1.410326e9]
 
 [environment]
 

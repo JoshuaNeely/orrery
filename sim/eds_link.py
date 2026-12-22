@@ -21,6 +21,8 @@ DIST = Path(os.environ.get("EDSLINK_DIST") or REPO / "edslink" / "dist")
 DB_NAME = "orrery"
 #: ``Params`` slots of ``BSK_LINK/PointingCommand``.
 POINTING_SLOTS = 6
+#: ``Values`` slots of ``BSK_LINK/ModuleCommand`` (``BSK_LINK_MAX_MODULE_VALUES``).
+MODULE_COMMAND_SLOTS = 32
 
 __all__ = [
     "BurnCommand",
@@ -30,6 +32,7 @@ __all__ = [
     "DownlinkState",
     "EquipmentManifest",
     "HingeState",
+    "ModuleCommand",
     "NavState",
     "OnboardState",
     "OpNavState",
@@ -49,6 +52,7 @@ __all__ = [
     "decode_equipment_manifest",
     "decode_hinge_state",
     "decode_mode_command",
+    "decode_module_command",
     "decode_nav_state",
     "decode_onboard_state",
     "decode_opnav_state",
@@ -65,6 +69,7 @@ __all__ = [
     "encode_dipole_command",
     "encode_equipment_manifest",
     "encode_mode_command",
+    "encode_module_command",
     "encode_pdu_command",
     "encode_pointing_command",
     "encode_sensor_frame",
@@ -117,7 +122,8 @@ class TorqueCommand:
 class StepAck:
     """A decoded ``BSK_LINK/StepAck`` frame (the lockstep barrier).
 
-    ``mode`` is the fcs mode (0 disabled, 1 enabled, 2 safe).
+    ``mode`` is the fcs mode (0 disabled, 1 enabled, 2 safe, 3 detumble), or 255 from a
+    flight image without fcs.
     """
 
     sim_time_s: float
@@ -847,6 +853,49 @@ def encode_payload_command(
     obj["Action"] = action
     obj["Target"] = target
     obj["Bits"] = bits
+    return lib.PackedObject(obj)
+
+
+@dataclass(frozen=True)
+class ModuleCommand:
+    """A decoded ``BSK_LINK/ModuleCommand`` frame: values for one ``[[commands.<vehicle>]]`` set.
+
+    ``frame`` is the newest sensor frame bsk_link had seen; ``set_id`` is 1-based.
+    """
+
+    sim_time_s: float
+    frame: int
+    set_id: int
+    values: tuple[float, ...]
+
+
+def decode_module_command(payload: bytes) -> ModuleCommand:
+    """Decode the body of a ``BSK_LINK/ModuleCommand`` frame."""
+    lib = _lib()
+    obj = entry("BSK_LINK/ModuleCommand")(lib.PackedObject(payload))
+    count = int(obj["ValueCount"]())
+    if count > MODULE_COMMAND_SLOTS:
+        raise ValueError(f"ModuleCommand ValueCount {count} exceeds {MODULE_COMMAND_SLOTS} slots")
+    return ModuleCommand(
+        sim_time_s=float(obj["SimTimeS"]()),
+        frame=int(obj["Frame"]()),
+        set_id=int(obj["SetId"]()),
+        values=tuple(float(obj["Values"][i]()) for i in range(count)),
+    )
+
+
+def encode_module_command(
+    sim_time_s: float, frame: int, set_id: int, values: Sequence[float]
+) -> Any:  # noqa: ANN401 - stub-less C extension
+    """Build a packed ``BSK_LINK/ModuleCommand`` for tests; bsk_link sends the real ones."""
+    lib = _lib()
+    obj = entry("BSK_LINK/ModuleCommand")()
+    obj["SimTimeS"] = sim_time_s
+    obj["Frame"] = frame
+    obj["SetId"] = set_id
+    obj["ValueCount"] = len(values)
+    for index, value in enumerate(values):
+        obj["Values"][index] = float(value)
     return lib.PackedObject(obj)
 
 

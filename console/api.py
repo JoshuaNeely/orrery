@@ -1,12 +1,13 @@
 """HTTP API and static web app for the orrery console.
 
-The console owns scenario editing and validation; it forwards runs, flight records and
-system requests to the control service.
+The console owns scenario editing and validation; it forwards runs, flight records,
+predictions and system requests to the control service.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import tempfile
 import tomllib
 from collections.abc import AsyncGenerator, Mapping
@@ -29,6 +30,8 @@ from console.scenarios import BLANK_TEMPLATE, STEM, LibraryError, ScenarioStore
 from console.schema import SchemaIndex, scenario_schema
 from console.tomledit import EditError, Op, apply_ops, parse_ops
 from console.validation import validate_text
+from sim.pack_section import PackSectionError
+from sim.pack_section import sections as pack_sections
 from sim.parts import load_registry
 
 #: Request headers the console passes on to control.
@@ -109,13 +112,20 @@ def _spacecraft(text: str) -> list[str]:
     return names
 
 
-def _cosmos_zip(text: str, stem: str, truth: bool, slot_base: int, scratch: Path) -> bytes:
+def _cosmos_zip(
+    text: str,
+    stem: str,
+    truth: bool,
+    slot_base: int,
+    scratch: Path,
+    packs: dict[str, emit_plugin.PackTarget] | None = None,
+) -> bytes:
     """Write ``text`` as ``<stem>.toml`` in a scratch directory and bundle its COSMOS setup."""
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="cosmos-", dir=scratch) as tmp:
         path = Path(tmp) / f"{stem}.toml"
         path.write_text(text, encoding="utf-8")
-        return cosmos_bundle.bundle(path, truth, slot_base)
+        return cosmos_bundle.bundle(path, truth, slot_base, packs)
 
 
 def _split_id(scenario_id: str) -> tuple[str, str]:
@@ -389,17 +399,90 @@ def create_app(
     async def release(request: Request, rest: str) -> Response:
         return await forward(request, f"/api/reservations/{rest}")
 
+    @app.api_route("/api/models", methods=["GET"], dependencies=[SIGNED_IN])
+    async def list_models(request: Request) -> Response:
+        return await forward(request, "/api/models")
+
+    @app.api_route("/api/models/{rest:path}", methods=["GET"], dependencies=[SIGNED_IN])
+    async def read_model(request: Request, rest: str) -> Response:
+        return await forward(request, f"/api/models/{rest}")
+
+    @app.api_route("/api/mujoco", methods=["GET"], dependencies=[SIGNED_IN])
+    async def list_mujoco(request: Request) -> Response:
+        return await forward(request, "/api/mujoco")
+
+    @app.api_route("/api/mujoco/{rest:path}", methods=["GET"], dependencies=[SIGNED_IN])
+    async def read_mujoco(request: Request, rest: str) -> Response:
+        return await forward(request, f"/api/mujoco/{rest}")
+
+    @app.api_route("/api/mujoco/{name}", methods=["PUT", "DELETE"], dependencies=[AUTHOR])
+    async def change_mujoco(request: Request, name: str) -> Response:
+        return await forward(request, f"/api/mujoco/{name}")
+
+    @app.api_route("/api/models/{name}", methods=["PUT", "DELETE"], dependencies=[AUTHOR])
+    async def change_model(request: Request, name: str) -> Response:
+        return await forward(request, f"/api/models/{name}")
+
+    @app.api_route("/api/packs", methods=["GET"], dependencies=[SIGNED_IN])
+    async def list_packs(request: Request) -> Response:
+        return await forward(request, "/api/packs")
+
+    @app.api_route("/api/packs/{ref}", methods=["GET"], dependencies=[SIGNED_IN])
+    async def read_pack(request: Request, ref: str) -> Response:
+        return await forward(request, f"/api/packs/{ref}")
+
+    @app.api_route("/api/packs", methods=["PUT"], dependencies=[ADMIN])
+    async def install_pack(request: Request) -> Response:
+        return await forward(request, "/api/packs")
+
+    @app.api_route("/api/packs/{ref}", methods=["DELETE"], dependencies=[ADMIN])
+    async def remove_pack(request: Request, ref: str) -> Response:
+        return await forward(request, f"/api/packs/{ref}")
+
     @app.api_route("/api/ports", methods=["GET"], dependencies=[SIGNED_IN])
     async def ground_ports(request: Request) -> Response:
         return await forward(request, "/api/ports")
 
+    async def pack_targets(text: str, request: Request) -> dict[str, emit_plugin.PackTarget]:
+        """The COSMOS target of each pack the scenario's spacecraft fly, from control."""
+        try:
+            named = pack_sections(tomllib.loads(text))
+        except (tomllib.TOMLDecodeError, PackSectionError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        headers = {k: v for k, v in request.headers.items() if k.lower() == "authorization"}
+        found: dict[str, emit_plugin.PackTarget] = {}
+        for vehicle, ref in named.items():
+            try:
+                answer = await upstream.get(f"/api/packs/{ref}/ground", headers=headers)
+            except httpx.HTTPError as exc:
+                raise HTTPException(502, f"control does not answer: {exc}") from exc
+            if answer.status_code == 404:
+                raise HTTPException(
+                    422, f"{vehicle} flies {ref}, which is not installed or has no COSMOS target"
+                )
+            if answer.status_code >= 400:
+                raise HTTPException(answer.status_code, answer.text)
+            ground = answer.json()
+            found[vehicle] = emit_plugin.PackTarget(
+                ground["target"],
+                {rel: base64.b64decode(data) for rel, data in ground["files"].items()},
+            )
+        return found
+
     @app.post("/api/cosmos/plugin", dependencies=[AUTHOR])
-    async def cosmos_plugin(body: PluginBody) -> Response:
+    async def cosmos_plugin(body: PluginBody, request: Request) -> Response:
         """Return the scenario's COSMOS setup: plugin gem, CFDP plugin.txt and README."""
         stem = body.stem if STEM.match(body.stem) else "scenario"
+        packs = await pack_targets(body.text, request)
         try:
             data = await asyncio.to_thread(
-                _cosmos_zip, body.text, stem, body.truth, body.slot_base, settings.scratch_dir
+                _cosmos_zip,
+                body.text,
+                stem,
+                body.truth,
+                body.slot_base,
+                settings.scratch_dir,
+                packs,
             )
         except (emit_plugin.PluginError, tomllib.TOMLDecodeError) as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -434,6 +517,10 @@ def create_app(
     @app.api_route("/api/flights/{rest:path}", methods=["GET"], dependencies=[SIGNED_IN])
     async def flight_routes(request: Request, rest: str) -> Response:
         return await forward(request, f"/api/flights/{rest}")
+
+    @app.api_route("/api/predictions/{rest:path}", methods=["GET"], dependencies=[SIGNED_IN])
+    async def prediction_routes(request: Request, rest: str) -> Response:
+        return await forward(request, f"/api/predictions/{rest}")
 
     @app.api_route("/api/system", methods=["GET"], dependencies=[SIGNED_IN])
     async def system(request: Request) -> Response:

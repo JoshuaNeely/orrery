@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 from bskforge import ScenarioRunner
+from bskforge.schema.data import DataSection
+from bskforge.schema.fsw import HillFrameRelativeTranslation
 from bskforge.schema.sensors import CameraConfig
 
 from sim.crosslinks import CrosslinkError, Link, geometry, pack_geometry
@@ -31,8 +33,17 @@ from sim.lockstep import (
 )
 from sim.memory import MemorySectionError
 from sim.memory import load as load_memory
+from sim.module_commands import CommandError
+from sim.module_commands import load as load_commands
 from sim.module_telemetry import TelemetryError
 from sim.module_telemetry import load as load_telemetry
+from sim.pack_devices import DeviceTrace, PackDeviceError
+from sim.pack_devices import declared as declared_devices
+from sim.pack_effectors import PackEffectorError
+from sim.pack_effectors import attach as attach_effectors
+from sim.pack_effectors import declared as declared_effectors
+from sim.pack_section import PackSectionError
+from sim.pack_section import load as load_packs
 from sim.payload import PayloadError
 from sim.payload import load as load_payloads
 from sim.pdu import Pdu, PduError
@@ -157,19 +168,33 @@ class _ForgeWorld:
             self.pdus: dict[str, Pdu] = load_pdus(scenario_path)
             self.payloads = load_payloads(scenario_path)
             self.telemetry = load_telemetry(scenario_path)
+            self.commands = load_commands(scenario_path)
             load_memory(scenario_path)
             self.crosslinks = load_crosslinks(scenario_path)
+            self.packs: dict[str, str] = load_packs(scenario_path)
+            self.devices: dict[str, list[str]] = declared_devices()
         except (
             CrosslinkError,
+            PackSectionError,
+            PackDeviceError,
             PduError,
             PayloadError,
             TelemetryError,
+            CommandError,
             MemorySectionError,
         ) as exc:
             raise ForgeError(f"{scenario_path}: {exc}") from exc
         check_count(config)
         for sc_cfg in config.spacecraft:
             _reject_fsw(sc_cfg, scenario_path)
+            payload = self.payloads.get(sc_cfg.name)
+            if payload is not None:
+                if sc_cfg.data is not None:
+                    raise ForgeError(
+                        f"{scenario_path}: [payload.{sc_cfg.name}] builds the vehicle's "
+                        "data storage; drop its [spacecraft.data]"
+                    )
+                sc_cfg.data = DataSection.model_validate(payload.data_section())
         control_period_s = _resolve_control_period(config, control_period_s, scenario_path)
         # Recording must be configured before the build reads the config.
         self.viz_recording: Path | None = (
@@ -177,6 +202,11 @@ class _ForgeWorld:
         )
 
         built = ScenarioRunner(config).build()
+        try:
+            for line in attach_effectors(built.context, config, declared_effectors()):
+                print(line)
+        except PackEffectorError as exc:
+            raise ForgeError(f"{scenario_path}: {exc}") from exc
         _aim_renderer(built.context)
         self.ctx = built.context
         self.config = config
@@ -274,6 +304,16 @@ class _ForgeWorld:
         """Return (labelled sim time, frame) of the most recent tick."""
         return self._driver.sim_time_s, self._driver.frame
 
+    def record_device_trace(self, path: Path) -> DeviceTrace:
+        """Write every pack device's bus traffic to ``path`` (``sim/pack_devices.py``)."""
+        self.device_trace = DeviceTrace(path, self.devices)
+        return self.device_trace
+
+    def _device_traced(self, vehicle: str, frame: bytes) -> None:
+        trace = getattr(self, "device_trace", None)
+        if trace is not None:
+            trace.write(vehicle, self._clock()[0], frame)
+
     def _channel_callbacks(
         self,
         body: ForgeBody,
@@ -300,8 +340,17 @@ class _ForgeWorld:
             "burn_sink": body.apply_burn if body.has_thrusters else None,
             "pointing_sink": body.apply_pointing if body.has_sim_guidance else None,
             "dipole_sink": body.apply_dipoles if body.has_torquers else None,
+            "actuator_sink": body.apply_actuators,
+            "step_marker": body.name in self.packs,
+            "device_fault_provider": body.device_faults_frame if body.devices else None,
+            "device_trace_sink": (
+                (lambda frame: self._device_traced(body.name, frame)) if body.devices else None
+            ),
             "pdu_sink": body.apply_pdu_command if body.has_pdu else None,
             "payload_sink": body.apply_payload_command if body.has_payload else None,
+            "module_command_sink": (
+                body.apply_module_command if body.has_module_commands else None
+            ),
             "equipment_provider": equipment_provider(
                 body,
                 self._clock,
@@ -420,6 +469,8 @@ class ForgeScenario(_ForgeWorld):
             pdu=self.pdus.get(sc_cfg.name),
             payload=self.payloads.get(sc_cfg.name),
             telemetry=self.telemetry.get(sc_cfg.name),
+            commands=self.commands.get(sc_cfg.name),
+            devices=self.devices.get(sc_cfg.name),
         )
         self.bundle = self.body.bundle
 
@@ -556,6 +607,8 @@ class ForgeFleet(_ForgeWorld):
                 pdu=self.pdus.get(sc_cfg.name),
                 payload=self.payloads.get(sc_cfg.name),
                 telemetry=self.telemetry.get(sc_cfg.name),
+                commands=self.commands.get(sc_cfg.name),
+                devices=self.devices.get(sc_cfg.name),
             )
             for index, sc_cfg in enumerate(config.spacecraft)
         ]
@@ -662,7 +715,7 @@ class ForgeFleet(_ForgeWorld):
         None (no station-keeping algorithm, or target not in the fleet) refuses a handover.
         """
         fsw_cfg = body.bundle.config.fsw
-        if fsw_cfg is None or fsw_cfg.translation is None:
+        if fsw_cfg is None or not isinstance(fsw_cfg.translation, HillFrameRelativeTranslation):
             return None
         named = fsw_cfg.translation.target
         other = next((b for b in self.bodies if b.name == named), None)

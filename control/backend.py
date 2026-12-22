@@ -34,7 +34,11 @@ from control.agents import (
     follow_lines,
 )
 from control.config import Settings
+from control.packs import Installed, PackServices, PackStore, PackStoreError
 from control.plan import PlanError, RunPlan, VehiclePlan, plan_scenario
+from control.predictions import PREDICTIONS_DIR, track_dir, write_entry
+from control.predictions import delete as delete_kept
+from control.predictions import directory as prediction_dir
 from control.runs import BuildState, Outcome, RunBusy, RunContext, RunError, SlotMissing
 from control.track import TRACK_DIR
 from sim.flight_report import (
@@ -45,6 +49,7 @@ from sim.flight_report import (
     write_report,
 )
 from sim.grading import grade_flight
+from sim.pack_devices import TRACE_FILE as DEVICE_TRACE_FILE
 from sim.playback import DOWNLINK_DIR
 from sim.run_control import EVENTS_FILE
 from sim.samples import SAMPLES_FILE
@@ -55,6 +60,8 @@ FOLLOW_SETTLE_S = 1.0
 #: How long a core may take to report its scenario startup table and ground ports.
 BOOT_TIMEOUT = 120
 _TABLE = re.compile(r"startup table: scenario table")
+#: The link app's line once it is subscribed and connected to the world.
+_PACK_READY = re.compile(r"orrery_link: contract \d+ ready")
 #: cFE reset subtypes (cfe_psp_watchdog_api.h) by reset type, and for a watchdog's reset.
 RESET_SUBTYPES = {"power_on": 1, "processor": 5, "watchdog": 4}
 
@@ -73,10 +80,16 @@ class _Flight:
 
     plan: RunPlan | None = None
     stamps: dict[str, str] = field(default_factory=dict)
+    #: The installed packs the run's pack vehicles fly, by reference.
+    packs: dict[str, Installed] = field(default_factory=dict)
     computers: dict[str, FlightComputer] = field(default_factory=dict)
     world_started: bool = False
     link_started: bool = False
     render_started: bool = False
+    #: The renderer's record: scryer's identity and the models the run pinned.
+    renderer: dict[str, Any] = field(default_factory=dict)
+    #: The MuJoCo models the world pinned, by name: their library and hash.
+    mujoco: dict[str, Any] = field(default_factory=dict)
     followers: list[asyncio.Task[None]] = field(default_factory=list)
     #: Lines of the world's events file already acted on.
     events_seen: int = 0
@@ -96,6 +109,10 @@ class ServicesBackend:
         self.world = World(self.client, settings.world_url)
         self.render = Render(self.client, settings.render_url)
         self.link = Link(self.client, settings.link_url)
+        self.packs = PackStore(settings.state_dir / "packs")
+        self.pack_services = PackServices(
+            self.client, settings.firmware_url, settings.world_url, settings.render_url
+        )
         self._flights: dict[str, _Flight] = {}
 
     # ---- readiness -------------------------------------------------------------------
@@ -269,6 +286,90 @@ class ServicesBackend:
         except AgentError:
             return b""
 
+    async def predict(self, ctx: RunContext, body: dict[str, Any]) -> dict[str, Any]:
+        """Snapshot the flying world and start a prediction from it."""
+        flight = self._flights.get(ctx.record.id)
+        if flight is None or not flight.world_started:
+            raise RunError(f"run {ctx.record.id} is not flying")
+        try:
+            entry = await self._world(ctx).predict(body)
+        except AgentError as exc:
+            raise _refusal(exc, "the world refused the prediction") from exc
+        write_entry(ctx.run_dir, entry)
+        return entry
+
+    async def predictions(self, ctx: RunContext) -> list[dict[str, Any]]:
+        """Return the world's predictions of the run, keeping each and its finished track."""
+        try:
+            entries = await self._world(ctx).predictions()
+        except AgentError:
+            return []
+        for entry in entries:
+            if entry.get("state") == "done":
+                await self._mirror_prediction(ctx, str(entry["id"]))
+            write_entry(ctx.run_dir, entry)
+        return entries
+
+    async def delete_prediction(self, ctx: RunContext, ident: str) -> list[str]:
+        """Delete a prediction and its plans from the world and from the run's directory."""
+        try:
+            deleted = await self._world(ctx).delete_prediction(ident)
+        except AgentError as exc:
+            if exc.status != 404:
+                raise _refusal(exc, "the world refused the deletion") from exc
+            deleted = []
+        for name in deleted:
+            shutil.rmtree(prediction_dir(ctx.run_dir, name), ignore_errors=True)
+        return sorted({*deleted, *delete_kept(ctx.run_dir, ident)}, key=lambda i: (len(i), i))
+
+    async def fly_plan(self, ctx: RunContext, ident: str) -> dict[str, Any]:
+        """Schedule a finished plan's burns on the flying world."""
+        try:
+            entry = await self._world(ctx).fly(ident)
+        except AgentError as exc:
+            raise _refusal(exc, "the world refused to fly the plan") from exc
+        write_entry(ctx.run_dir, entry)
+        return entry
+
+    async def withdraw_plan(self, ctx: RunContext, ident: str) -> dict[str, Any]:
+        """Drop a flying plan's burns that have not fired."""
+        try:
+            entry = await self._world(ctx).withdraw(ident)
+        except AgentError as exc:
+            raise _refusal(exc, "the world refused the withdrawal") from exc
+        write_entry(ctx.run_dir, entry)
+        return entry
+
+    async def deviation(self, ctx: RunContext, ident: str) -> dict[str, Any] | None:
+        """How far the live run is from one finished prediction now."""
+        try:
+            return await self._world(ctx).deviation(ident)
+        except AgentError as exc:
+            raise _refusal(exc, "the world has no deviation") from exc
+
+    async def _mirror_prediction(self, ctx: RunContext, ident: str) -> None:
+        """Copy a finished prediction's track, once."""
+        target = track_dir(ctx.run_dir, ident)
+        if (target / HEADER_FILE).is_file():
+            return
+        partial = target.with_name(f".{target.name}")
+        shutil.rmtree(partial, ignore_errors=True)
+        partial.mkdir(parents=True)
+        for name in (HEADER_FILE, ROWS_FILE, ACCESS_FILE):
+            path = partial / name
+            path.touch()
+            while True:
+                try:
+                    data = await self._world(ctx).prediction_track(ident, name, path.stat().st_size)
+                except AgentError:
+                    shutil.rmtree(partial, ignore_errors=True)
+                    return
+                if not data:
+                    break
+                with path.open("ab") as handle:
+                    handle.write(data)
+        partial.rename(target)
+
     async def _act_on_events(self, ctx: RunContext, plan: RunPlan, flight: _Flight) -> None:
         """Carry out the timeline entries control owns: a reset restarts the core.
 
@@ -317,10 +418,11 @@ class ServicesBackend:
     def _plan(self, ctx: RunContext) -> RunPlan:
         plan = plan_scenario(ctx.scenario_path, ctx.record.slot_base)
         for v in plan.vehicles:
+            flies = f"pack {v.pack}" if v.pack else f"apps {' '.join(v.apps)}"
             ctx.log(
                 "control",
                 f"{v.name}: slot {v.slot}, downlink :{v.ports.downlink}"
-                f" uplink :{v.ports.uplink}, apps {' '.join(v.apps)}",
+                f" uplink :{v.ports.uplink}, {flies}",
             )
         return plan
 
@@ -341,6 +443,19 @@ class ServicesBackend:
             )
 
     async def _build_all(self, ctx: RunContext, plan: RunPlan, flight: _Flight) -> None:
+        for v in plan.vehicles:
+            if v.pack is None:
+                continue
+            try:
+                record = await self.packs.ensure(v.pack, self.pack_services)
+            except PackStoreError as exc:
+                ctx.build_state(v.name, "failed")
+                raise Failed(f"{v.name}: {exc}") from exc
+            flight.packs[v.pack] = record
+            flight.stamps[v.name] = record.flight_stamp
+            ctx.record.devices[v.name] = list(record.devices)
+            ctx.build_state(v.name, "stored")
+            ctx.log("build", f"{v.name}: flight image of {v.pack} ({record.flight_stamp[:12]})")
         flight.stamps.update(
             await self.build(
                 plan, lambda line: ctx.log("build", line), ctx.stopping, ctx.build_state
@@ -354,42 +469,61 @@ class ServicesBackend:
         stopping: asyncio.Event | None = None,
         progress: Callable[[str, BuildState], None] = lambda vehicle, state: None,
     ) -> dict[str, str]:
-        """Have the firmware service build every spacecraft's firmware; return the stamps."""
+        """Have the firmware service build every spacecraft's firmware; return the stamps.
+
+        Spacecraft with the same app list and table defaults share one build; a spacecraft
+        that flies a mission pack has nothing to build.
+        """
+        alike: dict[tuple[str, str], list[VehiclePlan]] = {}
+        for v in plan.vehicles:
+            if v.pack is not None:
+                continue
+            alike.setdefault((v.applist, v.tables_header), []).append(v)
+        groups = list(alike.values())
         results = await asyncio.gather(
-            *(self._build(log, v, plan.store_header, stopping, progress) for v in plan.vehicles),
+            *(self._build(log, group, plan.store_header, stopping, progress) for group in groups),
             return_exceptions=True,
         )
         stamps: dict[str, str] = {}
-        for v, result in zip(plan.vehicles, results, strict=True):
+        for group, result in zip(groups, results, strict=True):
             if isinstance(result, BaseException):
                 raise result
-            stamps[v.name] = result
-        return stamps
+            stamps.update({v.name: result for v in group})
+        return {v.name: stamps[v.name] for v in plan.vehicles if v.pack is None}
 
     async def _build(
         self,
         log: Callable[[str], None],
-        v: VehiclePlan,
+        group: list[VehiclePlan],
         store_header: str,
         stopping: asyncio.Event | None,
         progress: Callable[[str, BuildState], None],
     ) -> str:
+        first = group[0]
+        name = first.name if len(group) == 1 else f"{first.name} (+{len(group) - 1} alike)"
+
+        def report(state: BuildState) -> None:
+            for v in group:
+                progress(v.name, state)
+
         try:
-            job = await self.firmware.build(v.name, v.applist, store_header, v.tables_header)
+            job = await self.firmware.build(
+                first.name, first.applist, store_header, first.tables_header
+            )
         except Exception:
-            progress(v.name, "failed")
+            report("failed")
             raise
         stamp = str(job["stamp"])
         if job["state"] == "ready":
-            progress(v.name, "stored")
-            log(f"{v.name}: firmware {stamp[:12]} is in the store")
+            report("stored")
+            log(f"{name}: firmware {stamp[:12]} is in the store")
             return stamp
         state: BuildState = "building" if job["state"] == "building" else "queued"
-        progress(v.name, state)
-        log(f"{v.name}: {state} firmware {stamp[:12]}")
+        report(state)
+        log(f"{name}: {state} firmware {stamp[:12]}")
         follower = asyncio.create_task(
             follow_lines(
-                self.client, self.firmware.log_url(job["id"]), lambda line: log(f"{v.name}: {line}")
+                self.client, self.firmware.log_url(job["id"]), lambda line: log(f"{name}: {line}")
             )
         )
         try:
@@ -399,14 +533,14 @@ class ServicesBackend:
                 await asyncio.sleep(1)
                 job = await self.firmware.job(job["id"])
                 if job["state"] == "building":
-                    progress(v.name, "building")
+                    report("building")
         finally:
             follower.cancel()
         if job["state"] != "ready":
-            progress(v.name, "failed")
-            raise Failed(f"{v.name}: firmware build failed: {job.get('error')}")
-        progress(v.name, "built")
-        log(f"{v.name}: firmware {stamp[:12]} built")
+            report("failed")
+            raise Failed(f"{name}: firmware build failed: {job.get('error')}")
+        report("built")
+        log(f"{name}: firmware {stamp[:12]} built")
         return stamp
 
     def _follow(self, ctx: RunContext, flight: _Flight, url: str, source: str) -> None:
@@ -417,9 +551,10 @@ class ServicesBackend:
     async def _boot(self, ctx: RunContext, plan: RunPlan, flight: _Flight) -> None:
         renderer: dict[str, Any] | None = None
         if plan.cameras:
-            state = await self._render(ctx).start()
+            state = await self._render(ctx).start(plan.models)
             flight.render_started = True
             renderer = state.get("record") or {}
+            flight.renderer = renderer
             self._follow(ctx, flight, self._render(ctx).log_url(), "render")
             ctx.log(
                 "control",
@@ -437,6 +572,7 @@ class ServicesBackend:
                         "radio_host": flight.computers[v.name].host,
                     }
                     for v in plan.vehicles
+                    if self._has_ground(v, flight)
                 ],
                 "crosslinks": [
                     {"index": x.index, "name": x.name, "tx": x.tx_instance, "rx": x.rx_instance}
@@ -446,15 +582,30 @@ class ServicesBackend:
         )
         flight.link_started = True
         for v in plan.vehicles:
-            self._follow(ctx, flight, self._link(ctx).log_url(v.name), f"link-{v.name}")
+            if self._has_ground(v, flight):
+                self._follow(ctx, flight, self._link(ctx).log_url(v.name), f"link-{v.name}")
+            else:
+                ctx.log("control", f"{v.name}: no ground link; {v.pack} declares no [ground]")
         if plan.crosslinks:
             self._follow(ctx, flight, self._link(ctx).crosslink_log_url(), CROSSLINK_LOG)
         options = ctx.record.options
-        await self._world(ctx).start(
+        world = await self._world(ctx).start(
             {
                 "stem": plan.stem,
                 "scenario": ctx.scenario_path.read_text(encoding="utf-8"),
+                "mujoco_models": plan.mujoco_models,
                 "vehicles": [{"name": v.name, "instance": v.slot} for v in plan.vehicles],
+                "packs": sorted(ref for ref, r in flight.packs.items() if r.wheels),
+                "pack_effectors": {
+                    v.name: flight.packs[v.pack].effectors
+                    for v in plan.vehicles
+                    if v.pack and flight.packs[v.pack].effectors
+                },
+                "pack_devices": {
+                    v.name: flight.packs[v.pack].devices
+                    for v in plan.vehicles
+                    if v.pack and flight.packs[v.pack].devices
+                },
                 "duration": options.duration,
                 "pace": options.pace,
                 "renderer": renderer,
@@ -466,6 +617,9 @@ class ServicesBackend:
             }
         )
         flight.world_started = True
+        flight.mujoco = world.get("mujoco") or {}
+        for name, pin in flight.mujoco.items():
+            ctx.log("control", f"MuJoCo model {name}: {pin['library']} {pin['sha256'][:12]}")
         self._follow(ctx, flight, self._world(ctx).log_url(), "world")
         for v in plan.vehicles:
             self._check_stop(ctx)
@@ -475,18 +629,44 @@ class ServicesBackend:
                 {
                     "vehicle": v.name,
                     "stamp": flight.stamps[v.name],
-                    "startup_table": v.startup_table,
+                    "startup_table": None if v.pack else v.startup_table,
                     "env": v.core_env(self.settings.world_host),
+                    **self._radio(v, flight),
                 },
             )
             self._follow(ctx, flight, computer.log_url(v.slot), v.name)
         await asyncio.gather(*(self._await_boot(ctx, v, flight) for v in plan.vehicles))
         ctx.log("control", f"world up ({len(plan.vehicles)} spacecraft)")
 
+    @staticmethod
+    def _has_ground(v: VehiclePlan, flight: _Flight) -> bool:
+        """Whether the link service carries this spacecraft's space link."""
+        return v.pack is None or flight.packs[v.pack].ground is not None
+
+    @staticmethod
+    def _radio(v: VehiclePlan, flight: _Flight) -> dict[str, Any]:
+        """The radio bridge a pack spacecraft's flight computer runs beside its core."""
+        ground = flight.packs[v.pack].ground if v.pack else None
+        if ground is None:
+            return {}
+        enable = ground.get("enable_output")
+        return {
+            "radio": {
+                "tlm": ground["tlm_port"],
+                "cmd": ground["cmd_port"],
+                "enable": [enable["mid"], enable["code"]] if enable else None,
+            }
+        }
+
     async def _await_boot(self, ctx: RunContext, v: VehiclePlan, flight: _Flight) -> None:
         computer = flight.computers[v.name]
         ports = re.compile(
             rf"gs_tcp downlink :{v.ports.radio_downlink} uplink :{v.ports.radio_uplink}"
+        )
+        booted = (
+            (lambda text: _PACK_READY.search(text) is not None)
+            if v.pack
+            else (lambda text: _TABLE.search(text) is not None and ports.search(text) is not None)
         )
         loop = asyncio.get_running_loop()
         deadline = loop.time() + BOOT_TIMEOUT
@@ -495,7 +675,7 @@ class ServicesBackend:
             got = await self.client.get(computer.log_url(v.slot), params={"since": 0}, timeout=10)
             lines = got.json().get("lines", [])
             text = "\n".join(lines)
-            if _TABLE.search(text) and ports.search(text):
+            if booted(text):
                 return
             state = await computer.slot(v.slot)
             if state["state"] != "running":
@@ -504,10 +684,13 @@ class ServicesBackend:
                     f"{v.name}'s core exited during boot ({code}): " + " | ".join(lines[-3:])
                 )
             if loop.time() > deadline:
-                raise Failed(
-                    f"{v.name} did not report its scenario startup table and ports"
-                    f" :{v.ports.radio_downlink}/:{v.ports.radio_uplink} within {BOOT_TIMEOUT} s"
+                awaited = (
+                    f"its link app ready ({v.pack})"
+                    if v.pack
+                    else f"its scenario startup table and ports"
+                    f" :{v.ports.radio_downlink}/:{v.ports.radio_uplink}"
                 )
+                raise Failed(f"{v.name} did not report {awaited} within {BOOT_TIMEOUT} s")
             await asyncio.sleep(0.5)
 
     async def _fly(
@@ -524,6 +707,7 @@ class ServicesBackend:
             if plan.cameras:
                 await self._mirror_frames(ctx)
             await self._mirror_track(ctx)
+            await self._mirror_device_trace(ctx)
             await self._act_on_events(ctx, plan, flight)
             ticks += 1
             if ticks % 2 == 0:
@@ -577,6 +761,22 @@ class ServicesBackend:
                 with path.open("ab") as handle:
                     handle.write(data)
 
+    async def _mirror_device_trace(self, ctx: RunContext) -> None:
+        """Append the world's new pack device trace lines to the run's copy."""
+        if not any(ctx.record.devices.values()):
+            return
+        path = ctx.run_dir / DEVICE_TRACE_FILE
+        while True:
+            offset = path.stat().st_size if path.is_file() else 0
+            try:
+                data = await self._world(ctx).device_trace(offset)
+            except AgentError:
+                return
+            if not data:
+                return
+            with path.open("ab") as handle:
+                handle.write(data)
+
     async def _collect(
         self, ctx: RunContext, plan: RunPlan, flight: _Flight, exit_code: int | None
     ) -> str:
@@ -587,12 +787,20 @@ class ServicesBackend:
         await self._mirror_track(ctx)
         if (ctx.run_dir / TRACK_DIR).is_dir():
             shutil.copytree(ctx.run_dir / TRACK_DIR, out / TRACK_DIR, dirs_exist_ok=True)
+        await self.predictions(ctx)
+        if (ctx.run_dir / PREDICTIONS_DIR).is_dir():
+            shutil.copytree(
+                ctx.run_dir / PREDICTIONS_DIR, out / PREDICTIONS_DIR, dirs_exist_ok=True
+            )
         log = await self._world(ctx).full_log()
         (out / "world.log").write_text(log, encoding="utf-8")
         with contextlib.suppress(AgentError):
             (out / EVENTS_FILE).write_bytes(await self._world(ctx).events())
         with contextlib.suppress(AgentError):
             (out / SAMPLES_FILE).write_bytes(await self._world(ctx).samples())
+        await self._mirror_device_trace(ctx)
+        if (ctx.run_dir / DEVICE_TRACE_FILE).is_file():
+            shutil.copyfile(ctx.run_dir / DEVICE_TRACE_FILE, out / DEVICE_TRACE_FILE)
         await asyncio.sleep(FOLLOW_SETTLE_S)
         split_run_log(ctx.run_dir / "run.log", out, [v.name for v in plan.vehicles])
         scenario = out / f"{plan.stem}.toml"
@@ -647,6 +855,11 @@ class ServicesBackend:
             spacecraft=spacecraft,
         )
         (out / "firmware.json").write_text(json.dumps(flight.stamps, indent=2), encoding="utf-8")
+        if flight.renderer:
+            renderer = {k: v for k, v in flight.renderer.items() if k != "port"}
+            (out / "renderer.json").write_text(json.dumps(renderer, indent=2), encoding="utf-8")
+        if flight.mujoco:
+            (out / "mujoco.json").write_text(json.dumps(flight.mujoco, indent=2), encoding="utf-8")
         payload["grade"] = grade_flight(out)
         write_report(out, payload)
         ctx.log("control", f"flight record: {out}")
@@ -685,3 +898,12 @@ class ServicesBackend:
             if started:
                 with contextlib.suppress(AgentError):
                     await agent.remove()
+
+
+def _refusal(exc: AgentError, what: str) -> RunError:
+    """A service's refusal as a run error with the same HTTP status."""
+    reason = exc.detail if exc.detail else str(exc)
+    error = RunBusy(f"{what}: {reason}") if exc.status == 409 else RunError(f"{what}: {reason}")
+    if exc.status in (400, 404):
+        error.status = exc.status
+    return error

@@ -26,7 +26,14 @@ _LINK = re.compile(r"link: stale=(\d+) foreign=(\d+) bad=(\d+) retransmits=(\d+)
 _DIGEST = re.compile(r"^(?:(?P<vehicle>\S+) )?trajectory sha256 (?P<sha>[0-9a-f]{64})$")
 _PACE = re.compile(r"pace: declared (\S+), achieved (\S+) sim-s per wall-s")
 _STOPPED = re.compile(r"stopped on request at sim time (\d+) s")
-_MARKERS = ("FLEET RUN OK", "DETUMBLE OK", "DETUMBLE FAILED", "LOCKSTEP STALL")
+_MARKERS = (
+    "FLEET RUN OK",
+    "DETUMBLE OK",
+    "DETUMBLE FAILED",
+    "PACK RUN OK",
+    "PACK RUN FAILED",
+    "LOCKSTEP STALL",
+)
 _LINK_KEYS = ("stale", "foreign", "bad", "retransmits")
 #: Flight-record folders holding each spacecraft's flight software and space link logs.
 ONBOARD_DIR = "onboard"

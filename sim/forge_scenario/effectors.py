@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 from Basilisk.architecture import messaging
 from Basilisk.utilities import macros
+from bskforge.schema.fsw import HillFrameRelativeTranslation
 
 from sim.eds_link import BurnCommand, ControlModeCommand, encode_container
 from sim.forge_scenario.common import G0, ForgeError, VehicleBase, restore_effector_order
@@ -75,6 +76,9 @@ class EffectorMixin(VehicleBase):
     _burn_stats: dict[str, Any]
     _controller_source: dict[str, Any]
     _burn_written_ns: int
+    _wheel_pending: "np.ndarray | None"
+    _actuator_stats: dict[str, int]
+    _miscounted: set[str]
     _dipole_msg: Any
     _dipole_pending: Any
     _torquer_law: str | None
@@ -89,10 +93,20 @@ class EffectorMixin(VehicleBase):
         # The Basilisk FSW algorithms the scenario declared, if any.
         fsw = sc_cfg.fsw
         self._attitude_controller = fsw.control.type if fsw is not None and fsw.control else None
-        self._hold_controller = (
-            fsw.translation.type if fsw is not None and fsw.translation else None
-        )
+        # A dock approach applies its own force and leaves the nozzles to the ground.
+        hold = fsw.translation if fsw is not None else None
+        hold = hold if isinstance(hold, HillFrameRelativeTranslation) else None
+        self._hold_controller = hold.type if hold is not None else None
         self._torque_stats = {"refused_sim_controller": 0, "honoured": 0}
+        # Per-wheel motor torques from an ACTUATORS frame, written at the next torque boundary.
+        self._wheel_pending = None
+        self._miscounted = set()
+        self._actuator_stats = {
+            "frames": 0,
+            "refused_wheels": 0,
+            "refused_thrusters": 0,
+            "refused_rods": 0,
+        }
         # Owner of each installed effector; a declared FSW algorithm starts in charge, and a
         # mode command moves ownership at a tick boundary.
         self._authority = {
@@ -103,9 +117,7 @@ class EffectorMixin(VehicleBase):
             )
             if mounted
         }
-        self._hold_band_m = (
-            float(fsw.translation.outer_m) if fsw is not None and fsw.translation else None
-        )
+        self._hold_band_m = float(hold.outer_m) if hold is not None else None
         # Per-effector command counts for the authority frame; asks = honoured + refused.
         self._authority_table: dict[str, dict[str, int]] = {
             group: {"asks": 0, "honoured": 0, "refused": 0} for group in self._authority
@@ -134,8 +146,9 @@ class EffectorMixin(VehicleBase):
             )
 
         # With reaction wheels, torque goes through the wheel motors; otherwise as external
-        # body torque. A declared attitude algorithm keeps rwMotorCmdInMsg, so the cFS
-        # message is built but not subscribed.
+        # body torque. The motor torques enter at bskforge's torque_in, ahead of any voltage
+        # drive. A declared attitude algorithm keeps that input, so the cFS message is built
+        # but not subscribed.
         self._motor_msg = None
         self._wheel_sub = None
         self._num_wheels = 0
@@ -145,8 +158,10 @@ class EffectorMixin(VehicleBase):
         if bundle.rw is not None:
             restore_effector_order(ctx.sim, bundle.rw.effector)
             self._motor_msg = messaging.ArrayMotorTorqueMsg()
+            # A voltage drive reads its input before the first tick writes it.
+            self._motor_msg.write(messaging.ArrayMotorTorqueMsgPayload())
             if self._attitude_controller is None:
-                bundle.rw.effector.rwMotorCmdInMsg.subscribeTo(self._motor_msg)
+                bundle.rw.torque_in.subscribeTo(self._motor_msg)
             self._wheel_sub = bundle.rw.effector.rwSpeedOutMsg.addSubscriber()
             rw_cfg = sc_cfg.reaction_wheels()
             self._num_wheels = len(rw_cfg.wheels) if rw_cfg is not None else 0
@@ -260,6 +275,34 @@ class EffectorMixin(VehicleBase):
             },
         )
 
+    def burn_order(self, dv_N: np.ndarray, max_force_n: float) -> tuple[float, float, list[float]]:
+        """Return the force, duration and body axis of a burn for ``dv_N`` at the attitude now.
+
+        The force is the most the thrusters give exactly along the axis, capped at
+        ``max_force_n``; the duration delivers ``|dv_N|`` at the mass now.
+        """
+        from Basilisk.utilities import RigidBodyKinematics as rbk
+
+        from sim.maneuvers import along
+
+        if self._thruster_dirs is None or self._thruster_umax is None:
+            raise ForgeError(f"{self.name} has no thrusters to burn with")
+        size = float(np.linalg.norm(dv_N))
+        if not np.isfinite(size) or size <= 0.0:
+            raise ForgeError("a burn needs a non-zero Δv")
+        state = self._state_sub()
+        C_BN = np.asarray(rbk.MRP2C(np.asarray(state.sigma_BN, dtype=float).reshape(3)))
+        axis_B = C_BN @ (np.asarray(dv_N, dtype=float) / size)
+        reach, _ = along(self._thruster_dirs, self._thruster_umax, axis_B, self.control_period_s)
+        force = min(reach, float(max_force_n))
+        if force <= 0.0:
+            axis = ", ".join(f"{c:.2f}" for c in axis_B)
+            raise ForgeError(
+                f"{self.name}'s thrusters cannot push along body [{axis}] at its attitude now"
+            )
+        mass = float(self.bundle.sc.scMassOutMsg.read().massSC)
+        return force, size * mass / force, axis_B.tolist()
+
     def apply_burn(self, cmd: BurnCommand) -> None:
         """Apply one tick of a burn command; with no fresh command the next tick does not thrust.
 
@@ -325,6 +368,62 @@ class EffectorMixin(VehicleBase):
             # Record this tick's thruster duty for the visualization (one write per tick).
             self._plumes.order(alloc.on_times_s.tolist(), self.control_period_s)
 
+    def take_wheel_torques(self, torques: tuple[float, ...]) -> bool:
+        """Hold one motor torque per wheel [N m] for the coming tick; False when refused."""
+        if self._authority.get("wheels") == AUTHORITY_ONBOARD:
+            self._torque_stats["refused_sim_controller"] += 1
+            return False
+        values = np.asarray(torques, dtype=float)
+        if self._motor_msg is None or len(values) != self._num_wheels:
+            self._actuator_stats["refused_wheels"] += 1
+            return False
+        if not np.all(np.isfinite(values)):
+            self._actuator_stats["refused_wheels"] += 1
+            return False
+        self._wheel_pending = values
+        return True
+
+    def fire_on_times(self, on_times: tuple[float, ...]) -> bool:
+        """Fire each thruster for its on-time [s], clipped to the tick; False when refused.
+
+        A tank that cannot supply the whole demand scales every on-time down alike.
+        """
+        if self._authority.get("nozzles") == AUTHORITY_ONBOARD:
+            self._burn_stats["refused_hold_controller"] += 1
+            return False
+        if self._burn_msg is None or self._thruster_dirs is None or self._thruster_umax is None:
+            self._actuator_stats["refused_thrusters"] += 1
+            return False
+        on = np.asarray(on_times, dtype=float)
+        if len(on) != len(self._thruster_umax) or not np.all(np.isfinite(on)):
+            self._actuator_stats["refused_thrusters"] += 1
+            return False
+        on = np.clip(on, 0.0, self.control_period_s)
+        if not np.any(on > 0.0):
+            return True
+        if self._fuel_out is not None and self._fuel_per_ns_per_n is not None:
+            remaining = self._fuel_remaining()
+            demand = float(np.dot(self._thruster_umax * on, self._fuel_per_ns_per_n))
+            if remaining <= 0.0:
+                self._fuel_stats["starved"] += 1
+                return True
+            if demand > remaining:
+                on = on * (remaining / demand)
+                self._fuel_stats["throttled"] += 1
+        on = self.thruster_overrides(on)
+        # The type stub exposes this name as a module; at runtime it is the class.
+        payload = messaging.THRArrayOnTimeCmdMsgPayload()  # ty: ignore[not-callable]
+        payload.OnTimeRequest = on.tolist()
+        self._burn_msg.write(payload, macros.sec2nano(self.sim_time_s))
+        self._burn_written_ns = int(self._sim.TotalSim.CurrentNanos)
+        impulse_b = (self._thruster_dirs * (self._thruster_umax * on)[:, None]).sum(axis=0)
+        stats = self._burn_stats
+        stats["applied"] += 1
+        stats["impulse_applied_ns"] += float(np.linalg.norm(impulse_b))
+        if self._plumes is not None:
+            self._plumes.order(on.tolist(), self.control_period_s)
+        return True
+
     @property
     def has_thrusters(self) -> bool:
         """True when this vehicle's TOML declares a thruster effector."""
@@ -345,7 +444,7 @@ class EffectorMixin(VehicleBase):
     def _effector_inlet(self, group: str) -> Any:  # noqa: ANN401 - Basilisk message reader
         """Return the effector's command input message, which a handover re-points."""
         if group == "wheels":
-            return self.bundle.rw.effector.rwMotorCmdInMsg if self.bundle.rw is not None else None
+            return self.bundle.rw.torque_in if self.bundle.rw is not None else None
         if group == "torquers":
             return self.bundle.mtb.effector.mtbCmdInMsg if self.bundle.mtb is not None else None
         thruster = self.bundle.thruster

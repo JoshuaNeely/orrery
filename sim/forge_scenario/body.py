@@ -8,9 +8,11 @@ from typing import Any
 import numpy as np
 from Basilisk.architecture import messaging
 
+from sim.contract import Actuators
 from sim.detumble_scenario import GYRO_BIAS_RADS, GYRO_NOISE_SIGMA_RADS
-from sim.eds_link import encode_equipment_manifest
+from sim.eds_link import DipoleCommand, encode_equipment_manifest
 from sim.forge_scenario.camera import CameraMixin
+from sim.forge_scenario.commands import CommandMixin
 from sim.forge_scenario.common import ForgeError, restore_effector_order
 from sim.forge_scenario.effectors import AUTHORITY_ONBOARD, EffectorMixin
 from sim.forge_scenario.equipment import EQUIPMENT_HASH, EQUIPMENT_ROWS
@@ -22,6 +24,7 @@ from sim.forge_scenario.pdu import PduMixin
 from sim.forge_scenario.telemetry import TelemetryMixin
 from sim.forge_scenario.torquers import TorquerMixin
 from sim.lockstep import Truth
+from sim.module_commands import CommandSet
 from sim.module_telemetry import PART as TELEMETRY_PART
 from sim.module_telemetry import TelemetrySet
 from sim.parts import declared_id_masks, declared_mask, declared_types_mask, mount_rule_violations
@@ -39,6 +42,7 @@ class ForgeBody(
     PduMixin,
     PayloadMixin,
     TelemetryMixin,
+    CommandMixin,
 ):
     """One bskforge-built vehicle: commands in, sensor frames and truth out.
 
@@ -57,12 +61,15 @@ class ForgeBody(
         pdu: Pdu | None = None,
         payload: Payload | None = None,
         telemetry: list[TelemetrySet] | None = None,
+        commands: list[CommandSet] | None = None,
+        devices: list[str] | None = None,
     ) -> None:
         """Fix effector order and subscribe to the vehicle's messages.
 
-        The simulation must be built but not yet initialized. ``pdu``, ``payload`` and
-        ``telemetry`` are the vehicle's ``[pdu.<vehicle>]``, ``[payload.<vehicle>]`` and
-        ``[[telemetry.<vehicle>]]`` sections, if declared.
+        The simulation must be built but not yet initialized. ``pdu``, ``payload``,
+        ``telemetry`` and ``commands`` are the vehicle's ``[pdu.<vehicle>]``,
+        ``[payload.<vehicle>]``, ``[[telemetry.<vehicle>]]`` and ``[[commands.<vehicle>]]``
+        sections, if declared; ``devices`` its mission pack's devices, in mapping order.
         """
         bundle = ctx.bundles[sc_cfg.name]
         self.name = sc_cfg.name
@@ -127,7 +134,7 @@ class ForgeBody(
             raise ForgeError(f"{self.name}: {violations[0]}")
 
         self._wire_sensor_reads(sc_cfg)
-        self._wire_faults(ctx, sc_cfg, pdu, payload)
+        self._wire_faults(ctx, sc_cfg, pdu, payload, devices or [])
         self._bias = np.asarray(gyro_bias_rads, dtype=float)
         self._noise_sigma = gyro_noise_sigma_rads
         self._rng = np.random.default_rng(seed)
@@ -135,6 +142,7 @@ class ForgeBody(
         self._wire_pdu(ctx, sc_cfg, pdu)
         self._wire_payload(ctx, payload, pdu)
         self._wire_module_telemetry(ctx, sc_cfg, telemetry or [])
+        self._wire_module_commands(ctx, sc_cfg, commands or [])
         if self._telemetry:
             self._instance_ids[TELEMETRY_PART] = self.telemetry_set_ids
 
@@ -146,20 +154,64 @@ class ForgeBody(
         """
         self.pdu_boundary()
         self.payload_boundary()
+        self.module_command_boundary()
         values = torque.astype(float).tolist()
         if self._authority.get("wheels") == AUTHORITY_ONBOARD:
             # An onboard algorithm owns the wheels; count the ignored command.
             self._torque_stats["refused_sim_controller"] += 1
         else:
-            if self._motor_msg is not None:
+            if self._motor_msg is not None and self._wheel_pending is not None:
+                motor = self._wheel_pending.tolist()
+                self._motor_msg.write(messaging.ArrayMotorTorqueMsgPayload(motorTorque=motor))
+            elif self._motor_msg is not None:
                 motor = (self._wheel_alloc @ torque.astype(float)).tolist()
                 self._motor_msg.write(messaging.ArrayMotorTorqueMsgPayload(motorTorque=motor))
             else:
                 self._torque_msg.write(messaging.CmdTorqueBodyMsgPayload(torqueRequestBody=values))
             self._torque_stats["honoured"] += 1
+        self._wheel_pending = None
         self.write_dipoles()
         if self._cameras:
             self._feed_camera_attitude()
+
+    def actuator_counts(self) -> dict[str, int]:
+        """How many wheels, thrusters and rods an ACTUATORS frame must carry for this body."""
+        return {
+            "wheels": self._num_wheels if self._motor_msg is not None else 0,
+            "thrusters": 0 if self._thruster_umax is None else len(self._thruster_umax),
+            "rods": len(self._rod_max) if self.has_torquers else 0,
+        }
+
+    def apply_actuators(self, cmd: Actuators) -> None:
+        """Take one ACTUATORS frame: wheels and rods for the coming tick, thrusters now."""
+        self._actuator_stats["frames"] += 1
+        groups = {
+            "wheels": cmd.wheel_torques_nm,
+            "thrusters": cmd.thruster_on_times_s,
+            "rods": cmd.rod_dipoles_am2,
+        }
+        have = self.actuator_counts()
+        for group, values in groups.items():
+            if values is not None and len(values) != have[group] and group not in self._miscounted:
+                self._miscounted.add(group)
+                print(
+                    f"{self.name}: ACTUATORS carries {len(values)} {group}; this spacecraft has"
+                    f" {have[group]} - the flight image's mapping does not match the scenario"
+                )
+        if cmd.wheel_torques_nm is not None:
+            self.take_wheel_torques(cmd.wheel_torques_nm)
+        if cmd.thruster_on_times_s is not None:
+            self.fire_on_times(cmd.thruster_on_times_s)
+        if cmd.rod_dipoles_am2 is not None:
+            if len(cmd.rod_dipoles_am2) != have["rods"]:
+                self._actuator_stats["refused_rods"] += 1
+            else:
+                self.apply_dipoles(DipoleCommand(cmd.sim_time_s, cmd.frame, cmd.rod_dipoles_am2))
+
+    @property
+    def actuator_stats(self) -> dict[str, int]:
+        """ACTUATORS frames taken and the commands refused, by group."""
+        return dict(self._actuator_stats)
 
     def truth(self) -> Truth:
         """Return the simulation's truth state, which never reaches the sensor feed."""

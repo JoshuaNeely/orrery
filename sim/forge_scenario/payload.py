@@ -1,9 +1,10 @@
-"""The imaging payload: Basilisk's simpleInstrument writing into a partitionedStorageUnit.
+"""The imaging payload: the instrument and partitioned storage bskforge builds for it.
 
-One partition per ``[payload.<vehicle>]`` target. The payload app starts and stops collection
-and frees the data of each product the ground has; the instrument produces data only while
-collecting, its PDU switch (kind ``payload``) is closed and it carries no ``stuck_off``
-fault. A ``partition_fail`` fault on ``storage`` empties that partition and keeps it empty.
+One partition per ``[payload.<vehicle>]`` target; the world adds the data section. The
+payload app starts and stops collection and frees the data of each product the ground has;
+the instrument produces data only while collecting, its PDU switch (kind ``payload``) is
+closed and it carries no ``stuck_off`` fault. A ``partition_fail`` fault on ``storage``
+empties that partition and keeps it empty.
 
 Commands apply at tick boundaries, as PDU commands do: one stamped with frame F applies at
 the boundary after frame F + 1's barrier.
@@ -13,12 +14,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from Basilisk.architecture import messaging
-from Basilisk.simulation import partitionedStorageUnit, simpleInstrument
-
 from sim.eds_link import PayloadCommand, encode_container
 from sim.forge_scenario.common import ForgeError, VehicleBase
-from sim.payload import MAX_TARGETS, Payload, Target
+from sim.payload import INSTRUMENT, MAX_TARGETS, Payload, Target
 
 #: ``BSK_LINK/PayloadCommand`` actions.
 STOP, COLLECT, FREE = 0, 1, 2
@@ -32,7 +30,7 @@ class PayloadMixin(VehicleBase):
     _faults: dict[str, dict[str, dict[str, Any]]]
     _instrument: Any
     _storage: Any
-    _instrument_cmd: Any
+    _instrument_switch: Any
     _storage_sub: Any
     _payload_queue: list[PayloadCommand]
     _payload_frame: int
@@ -41,7 +39,7 @@ class PayloadMixin(VehicleBase):
     _payload_log: list[dict[str, Any]]
 
     def _wire_payload(self, ctx: Any, payload: Payload | None, pdu: Any) -> None:  # noqa: ANN401 - bskforge SimContext, Pdu
-        """Build the instrument and storage; refuse a payload without its PDU switch."""
+        """Take the built instrument and storage; refuse a payload without its PDU switch."""
         self._payload = payload
         self._payload_queue = []
         self._payload_frame = 0
@@ -55,24 +53,16 @@ class PayloadMixin(VehicleBase):
                 f"{self.name}: [payload.{self.name}] draws power through a [pdu.{self.name}] "
                 'switch of kind = "payload"; declare one'
             )
-        instrument = simpleInstrument.SimpleInstrument()
-        instrument.ModelTag = f"{self.name}_payload_instrument"
-        instrument.nodeBaudRate = float(payload.rate_bps)
-        instrument.nodeDataName = payload.target[0].name
-        self._instrument_cmd = messaging.DeviceCmdMsg()
-        self._instrument_cmd.write(messaging.DeviceCmdMsgPayload(deviceCmd=0))
-        instrument.nodeStatusInMsg.subscribeTo(self._instrument_cmd)
-        storage = partitionedStorageUnit.PartitionedStorageUnit()
-        storage.ModelTag = f"{self.name}_payload_storage"
-        storage.storageCapacity = float(payload.capacity_bits)
-        storage.addDataNodeToModel(instrument.nodeDataOutMsg)
-        for target in payload.target:
-            storage.addPartition(target.name)
-        ctx.add_dyn(instrument)
-        ctx.add_dyn(storage)
-        self._instrument = instrument
-        self._storage = storage
-        self._storage_sub = storage.storageUnitDataOutMsg.addSubscriber()
+        data = self.bundle.data
+        if data is None or INSTRUMENT not in data.devices:
+            raise ForgeError(
+                f"{self.name}: [payload.{self.name}] needs the data section the world "
+                "adds before the build"
+            )
+        self._instrument = data.devices[INSTRUMENT]
+        self._storage = data.storage
+        self._instrument_switch = data.switches[INSTRUMENT]
+        self._storage_sub = data.storage.storageUnitDataOutMsg.addSubscriber()
         print(
             f"{self.name}: payload at {payload.rate_bps:g} bit/s into "
             f"{payload.capacity_bits:g} bit over {len(payload.target)} targets "
@@ -190,8 +180,7 @@ class PayloadMixin(VehicleBase):
             held = float(stored[failed - 1]) if failed <= len(stored) else 0.0
             if held > 0.0:
                 self._storage.setDataBuffer([self._payload.target[failed - 1].name], [-held])
-        on = self._producing()
-        self._instrument_cmd.write(messaging.DeviceCmdMsgPayload(deviceCmd=int(on)))
+        self._instrument_switch.set(self._producing())
 
     # ---- telemetry -------------------------------------------------------------------
 

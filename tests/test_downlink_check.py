@@ -85,7 +85,7 @@ def _variant(
     """Copy contact_window.toml with one ``[[downlinks]]`` entry and optional overrides."""
     text = CHECK_BENCH.read_text()
     if station_long is not None:
-        text = _replace_once(text, "long = 2.5", f"long = {station_long}")
+        text = _replace_once(text, "long = 5.18", f"long = {station_long}")
     if tx_power_w is not None:
         text = _replace_once(text, "tx_power = 100.0", f"tx_power = {tx_power_w}")
     text += (

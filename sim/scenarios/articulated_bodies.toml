@@ -1,0 +1,465 @@
+# articulated_bodies: chief deploys a solar array on a hinge motor, turns a two-axis antenna
+# gimbal and extends a boom on a spring, all bskforge articulated bodies. Their states reach
+# cFS, COSMOS and the grade as [[telemetry.chief]] sets: COSMOS shows SAT_CHIEF
+# MODULE_ARRAY, MODULE_GIMBAL_AZ, MODULE_GIMBAL_EL and MODULE_BOOM. At t = 120 s the ground
+# commands new targets through [[commands.chief]] sets (BSK_LINK_MODULE_COMMAND). An
+# inspection camera mounted 5.4 m off the bus stores a frame every 2 s of the bus and its
+# moving parts, each drawn by its [...viz] model.
+#
+#   uv run python -m control run articulated_bodies   (the render service starts scryer)
+
+# [[events]], [[objectives]], [[telemetry]] and [[commands]] belong to orrery; bskforge skips them.
+external_sections = ["events", "objectives", "telemetry", "commands"]
+
+[simulation]
+name = "articulated bodies: array deployment, antenna gimbal and boom"
+duration = 180.0
+
+[simulation.dt]
+dynamics = 0.1
+# Flight software tick and lockstep rate; an integer multiple of dynamics.
+# Changing it changes every recorded digest.
+fsw = 1.0
+
+[world]
+central_body = "earth"
+epoch = "2026-09-22 00:00:00.0 TDB"
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+# Listing the Sun is what makes bskforge publish its ephemeris; it also adds its gravity.
+[[world.gravities]]
+name = "sun"
+
+[environment]
+
+[environment.magnetic_field]
+type = "centered_dipole"
+
+[[spacecraft]]
+name = "chief"  # COSMOS target SAT_CHIEF
+
+[spacecraft.viz]
+model_key = "CUBE"  # a 1 m bus, so the parts are not hidden in the default model
+
+[spacecraft.hub]
+mass = 300.0
+
+[spacecraft.hub.inertia]
+ixx = 750.0
+iyy = 620.0
+izz = 540.0
+
+[spacecraft.orbit]
+type = "rv"
+
+# On the Sun's side of Earth for the whole run, so the camera sees the parts lit.
+[spacecraft.orbit.rv]
+position = [-7.0e6, 0.0, 0.0]
+# m/s, not km/s: circular at r = 7000 km is sqrt(mu/r) = 7546 m/s.
+velocity = [0.0, -7546.1, 0.0]
+
+[spacecraft.attitude.initial]
+sigma_BN = [0.05, -0.08, 0.11]
+omega_BN_B = [0.05, -0.04, 0.03]
+
+# --- actuators: three orthogonal reaction wheels -----------------------------
+# Capacity J*omega_max = 0.2 * 628 = 125 N m s per axis; detumbling this rate
+# stores about 37 N m s.
+
+[[spacecraft.effectors]]
+type = "reactionWheels"
+inertia = 0.2
+
+[[spacecraft.effectors.wheels]]
+direction_B = [1.0, 0.0, 0.0]
+max_speed = 628.0      # rad/s (6000 rpm)
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 1.0, 0.0]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+[[spacecraft.effectors.wheels]]
+direction_B = [0.0, 0.0, 1.0]
+max_speed = 628.0
+max_torque = 2.0
+jitter_model = "none"
+
+# --- sensors -----------------------------------------------------------------
+# Gyro bias matches sim/detumble_scenario.GYRO_BIAS_RADS; bskforge seeds noise
+# from each ModelTag, so runs are deterministic.
+
+[[spacecraft.sensors]]
+type = "imuSensor"
+name = "imu"
+gyro_bias = [2.0e-5, -1.5e-5, 1.0e-5]
+gyro_walk = [1.0e-8, 1.0e-8, 1.0e-8]
+
+[[spacecraft.sensors]]
+type = "starTracker"
+name = "st"
+sigma_SB = [0.0, 0.0, 0.0]
+white_noise = 1.0e-4
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css1"
+boresight_B = [1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css2"
+boresight_B = [-1.0, 0.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css3"
+boresight_B = [0.0, 1.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "coarseSunSensor"
+name = "css4"
+boresight_B = [0.0, -1.0, 0.0]
+fov_deg = 60.0
+noise_sigma = 0.005
+
+[[spacecraft.sensors]]
+type = "magnetometer"
+name = "mag"
+noise_sigma = 1.0e-8
+
+# GNSS receiver: publishes NavState (0x08CF). Without it, no NavState is sent.
+[[spacecraft.sensors]]
+type = "gpsReceiver"
+name = "gnss"
+
+[spacecraft.logging.state]
+sample_time = 1.0
+
+# --- articulated bodies -------------------------------------------------------
+
+# Deploys from 0 to 90 deg between t = 20 s and t = 80 s. The panel lies along the hinge
+# frame's -s1 axis; sigma_HB turns s1 to body -x, so it starts out along body +x.
+[[spacecraft.hinge]]
+name = "array"
+mass_kg = 8.0
+hinge_location_B = [0.6, 0.0, 0.0]
+sigma_HB = [0.0, 0.0, 1.0]
+com_distance_m = 0.8
+inertia_kg_m2 = [0.5, 0.5, 0.5]
+
+# A 1.6 m x 0.6 m panel centred on its center of mass.
+[spacecraft.hinge.viz]
+model = "CUBE"
+scale = [1.6, 0.6, 0.03]
+color = [30, 50, 140, 255]
+
+[spacecraft.hinge.motor]
+kp_Nm_per_rad = 4.0
+kd_Nm_s_per_rad = 8.0
+max_torque_Nm = 1.0
+
+[spacecraft.hinge.motor.profile]
+start_s = 20.0
+end_s = 80.0
+start_deg = 0.0
+end_deg = 90.0
+
+# Azimuth then elevation; each spring pulls its stage to the reference angle.
+[[spacecraft.bodies]]
+type = "spinningBodyTwoDOF"
+name = "gimbal"
+
+[[spacecraft.bodies.axes]]
+mass_kg = 3.0
+inertia_kg_m2 = [0.1, 0.1, 0.1]
+location = [0.0, 0.0, 0.7]
+axis_S = [0.0, 0.0, 1.0]
+stiffness_Nm_per_rad = 0.5
+damping_Nm_s_per_rad = 1.0
+angle_ref_deg = 40.0
+
+[spacecraft.bodies.axes.viz]
+model = "CYLINDER"
+scale = [0.25, 0.25, 0.2]
+color = [190, 190, 190, 255]
+
+[[spacecraft.bodies.axes]]
+mass_kg = 1.0
+inertia_kg_m2 = [0.02, 0.02, 0.02]
+location = [0.0, 0.0, 0.1]
+axis_S = [0.0, 1.0, 0.0]
+stiffness_Nm_per_rad = 0.2
+damping_Nm_s_per_rad = 0.3
+angle_ref_deg = 25.0
+
+# The antenna dish face, normal along the stage's x axis.
+[spacecraft.bodies.axes.viz]
+model = "CUBE"
+scale = [0.05, 0.6, 0.6]
+color = [220, 180, 40, 255]
+
+[[spacecraft.bodies]]
+type = "linearTranslationOneDOF"
+name = "boom"
+
+[spacecraft.bodies.axis]
+mass_kg = 2.0
+inertia_kg_m2 = [0.05, 0.05, 0.05]
+location = [0.0, 0.0, -0.6]
+axis_P = [0.0, 0.0, -1.0]
+stiffness_N_per_m = 4.0
+damping_N_s_per_m = 4.0
+offset_ref_m = 0.4
+
+[spacecraft.bodies.axis.viz]
+model = "CUBE"
+scale = [0.08, 0.08, 0.8]
+color = [180, 60, 60, 255]
+
+# --- inspection camera ----------------------------------------------------------
+[visualization]
+enabled = true
+no_display = true
+
+# At body (-1.5, 4.5, 2.0) on the sunlit side, looking at (0.6, -0.2, 0.4), body +z up.
+[[camera]]
+parent = "chief"
+camera_id = 1
+render_rate = 2.0
+resolution = [512, 512]
+field_of_view = 0.8
+sky_box = "black"
+camera_pos_B = [-1.5, 4.5, 2.0]
+sigma_CB = [-0.149454, 0.700857, -0.516095]
+record_rate = 1
+
+[[store]]
+parent = "chief"
+payload = "cam"
+capacity_bytes = 67108864
+capacity_files = 512
+
+# --- ground commands ------------------------------------------------------------
+# BSK_LINK_MODULE_COMMAND carries a set's id and its values; COSMOS shows MODULE_<SET>.
+[[commands.chief]]
+name = "array_target"
+module = "array_motor"
+message = "hingedBodyStateReferenceInMsg"
+fields = ["theta"]
+
+[commands.chief.units]
+theta = "rad"
+
+[[commands.chief]]
+name = "gimbal_az_target"
+module = "gimbal"
+message = "spinningBodyRefInMsgs[0]"
+fields = ["theta"]
+
+[commands.chief.units]
+theta = "rad"
+
+[[commands.chief]]
+name = "gimbal_el_target"
+module = "gimbal"
+message = "spinningBodyRefInMsgs[1]"
+fields = ["theta"]
+
+[commands.chief.units]
+theta = "rad"
+
+[[commands.chief]]
+name = "boom_target"
+module = "boom"
+message = "translatingBodyRefInMsg"
+fields = ["rho"]
+
+[commands.chief.units]
+rho = "m"
+
+[[telemetry.chief]]
+name = "array"
+module = "array"
+message = "hingedRigidBodyOutMsg"
+fields = ["theta", "thetaDot"]
+
+[telemetry.chief.units]
+theta = "rad"
+thetaDot = "rad/s"
+
+[[telemetry.chief]]
+name = "gimbal_az"
+module = "gimbal"
+message = "spinningBodyOutMsgs[0]"
+fields = ["theta", "thetaDot"]
+
+[telemetry.chief.units]
+theta = "rad"
+thetaDot = "rad/s"
+
+[[telemetry.chief]]
+name = "gimbal_el"
+module = "gimbal"
+message = "spinningBodyOutMsgs[1]"
+fields = ["theta", "thetaDot"]
+
+[telemetry.chief.units]
+theta = "rad"
+thetaDot = "rad/s"
+
+[[telemetry.chief]]
+name = "boom"
+module = "boom"
+message = "translatingBodyOutMsg"
+fields = ["rho", "rhoDot"]
+
+[telemetry.chief.units]
+rho = "m"
+rhoDot = "m/s"
+
+[[events]]
+id = "fcs-enable"
+at = 5.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "FCS_CMD"
+fc = 1
+
+# The ground restows the array to 45 deg, swings the antenna to -20 deg azimuth and -15 deg
+# elevation, and draws the boom in to 0.15 m. SetId is the set's place in [[commands.chief]].
+[[events]]
+id = "restow-array"
+at = 120.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "BSK_LINK_MODULE_COMMAND"
+
+[events.action.args]
+SetId = 1
+ValueCount = 1
+Values = [0.7854]
+
+[[events]]
+id = "swing-gimbal-az"
+at = 120.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "BSK_LINK_MODULE_COMMAND"
+
+[events.action.args]
+SetId = 2
+ValueCount = 1
+Values = [-0.3491]
+
+[[events]]
+id = "swing-gimbal-el"
+at = 120.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "BSK_LINK_MODULE_COMMAND"
+
+[events.action.args]
+SetId = 3
+ValueCount = 1
+Values = [-0.2618]
+
+[[events]]
+id = "retract-boom"
+at = 120.0
+
+[events.action]
+kind = "uplink"
+vehicle = "chief"
+packet = "BSK_LINK_MODULE_COMMAND"
+
+[events.action.args]
+SetId = 4
+ValueCount = 1
+Values = [0.15]
+
+[[objectives]]
+id = "array-deployed"
+description = "The array is past 88 deg from t = 100 s to 115 s"
+kind = "limit"
+quantity = "module_value"
+item = "array.theta"
+at_least = 1.536
+from_s = 100.0
+until_s = 115.0
+required = true
+
+[[objectives]]
+id = "gimbal-pointed"
+description = "The gimbal azimuth is past 39 deg from t = 100 s to 115 s"
+kind = "limit"
+quantity = "module_value"
+item = "gimbal_az.theta"
+at_least = 0.681
+from_s = 100.0
+until_s = 115.0
+required = true
+
+[[objectives]]
+id = "boom-extended"
+description = "The boom is out past 0.39 m from t = 100 s to 115 s"
+kind = "limit"
+quantity = "module_value"
+item = "boom.rho"
+at_least = 0.39
+from_s = 100.0
+until_s = 115.0
+required = true
+
+[[objectives]]
+id = "array-restowed"
+description = "The array is back under 46 deg from t = 140 s on"
+kind = "limit"
+quantity = "module_value"
+item = "array.theta"
+at_most = 0.803
+from_s = 140.0
+required = true
+
+[[objectives]]
+id = "gimbal-repointed"
+description = "The gimbal azimuth is under -19 deg from t = 140 s on"
+kind = "limit"
+quantity = "module_value"
+item = "gimbal_az.theta"
+at_most = -0.332
+from_s = 140.0
+required = true
+
+[[objectives]]
+id = "boom-retracted"
+description = "The boom is in under 0.16 m from t = 140 s on"
+kind = "limit"
+quantity = "module_value"
+item = "boom.rho"
+at_most = 0.16
+from_s = 140.0
+required = true

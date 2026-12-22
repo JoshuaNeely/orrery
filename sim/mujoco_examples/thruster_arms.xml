@@ -1,0 +1,44 @@
+<mujoco model="thruster_arms">
+  <option><flag contact="disable"/></option>
+  <worldbody>
+    <body name="hub">
+      <freejoint/>
+      <geom type="box" size="0.7 0.6 0.5" mass="300"/>
+      <site name="hub_centre"/>
+      <body name="arm_1_boom" pos="0.7 0 0">
+        <joint name="arm_1_roll" axis="1 0 0"/>
+        <joint name="arm_1_pitch" axis="0 1 0"/>
+        <geom type="capsule" size="0.08" fromto="0 0 0 0.9 0 0" mass="6"/>
+        <body name="arm_1_tip" pos="0.9 0 0">
+          <joint name="arm_1_yaw" axis="0 0 1"/>
+          <joint name="arm_1_tilt" axis="0 1 0"/>
+          <geom type="capsule" size="0.04" fromto="0 0 0 0.12 0 0" mass="1.5"/>
+          <site name="nozzle_1" pos="0.12 0 0"/>
+        </body>
+      </body>
+      <body name="arm_2_boom" pos="-0.7 0 0" xyaxes="-1 0 0 0 -1 0">
+        <joint name="arm_2_roll" axis="1 0 0"/>
+        <joint name="arm_2_pitch" axis="0 1 0"/>
+        <geom type="capsule" size="0.08" fromto="0 0 0 0.9 0 0" mass="6"/>
+        <body name="arm_2_tip" pos="0.9 0 0">
+          <joint name="arm_2_yaw" axis="0 0 1"/>
+          <joint name="arm_2_tilt" axis="0 1 0"/>
+          <geom type="capsule" size="0.04" fromto="0 0 0 0.12 0 0" mass="1.5"/>
+          <site name="nozzle_2" pos="0.12 0 0"/>
+        </body>
+      </body>
+    </body>
+    <body name="station" pos="0 0 5">
+      <freejoint/>
+      <geom type="sphere" size="0.3" mass="50"/>
+      <site name="station_centre"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="thrust_1" site="nozzle_1" gear="-1 0 0 0 0 0"/>
+    <motor name="thrust_2" site="nozzle_2" gear="-1 0 0 0 0 0"/>
+    <motor name="hub_tx" site="hub_centre" gear="0 0 0 1 0 0"/>
+    <motor name="hub_ty" site="hub_centre" gear="0 0 0 0 1 0"/>
+    <motor name="hub_tz" site="hub_centre" gear="0 0 0 0 0 1"/>
+  </actuator>
+</mujoco>

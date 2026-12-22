@@ -87,6 +87,20 @@ fsw = 1.0
 
 [world]
 central_body = "earth"
+epoch = "2026-03-20 12:00:00.0 TDB"   # the date the kernels place the Sun and Moon for
+
+[world.spice]
+enabled = true
+
+[[world.gravities]]
+name = "earth"
+central = true
+
+[[world.gravities]]
+name = "moon"
+
+[[world.gravities]]
+name = "sun"
 
 [environment.magnetic_field]
 type = "centered_dipole"
@@ -171,7 +185,7 @@ and `TRUTH_WREN` with wren's screens, limits and procedures.
 [simulation]
 duration = 120.0        # seconds of simulated time
 
-[world]                 # central body and Sun
+[world]                 # central body, epoch, SPICE and gravity bodies
 [environment]           # magnetic field
 
 [[spacecraft]]
@@ -249,7 +263,7 @@ uv run python -m control grade
 
 While a run flies, `python -m control inject`, `pause`, `pace` and `contact`
 act as the instructor; the console's run page has the same controls. The
-[README](../README.md#training) lists the lessons and commands, and
+[README](../README.md#conducting-a-run) lists the lessons and commands, and
 [adding a scenario](adding_a_scenario.md#lessons-events-and-objectives) shows how
 to write one.
 

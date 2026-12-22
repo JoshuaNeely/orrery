@@ -23,11 +23,24 @@ import zmq
 from Basilisk.utilities import macros
 from bskforge import step_processes
 
+from sim.contract import (
+    CONTRACT_VERSION,
+    TOPIC_ACTUATORS,
+    TOPIC_DEVFAULTS,
+    TOPIC_DEVTRACE,
+    TOPIC_HELLO,
+    TOPIC_STEP,
+    Actuators,
+    pack_step,
+    unpack_actuators,
+    unpack_hello,
+)
 from sim.eds_link import (
     BurnCommand,
     CamConfig,
     ControlModeCommand,
     DipoleCommand,
+    ModuleCommand,
     PayloadCommand,
     PduCommand,
     PointingCommand,
@@ -36,6 +49,7 @@ from sim.eds_link import (
     decode_cam_config,
     decode_dipole_command,
     decode_mode_command,
+    decode_module_command,
     decode_payload_command,
     decode_pdu_command,
     decode_pointing_command,
@@ -71,6 +85,7 @@ TOPIC_POINTING = b"POINT"
 TOPIC_DIPOLE = b"DIPOLE"
 TOPIC_PDU = b"PDU"
 TOPIC_PAYLOAD = b"PAYLOAD"
+TOPIC_MODULE_COMMAND = b"MODULE_CMD"
 TOPIC_TRUTH = b"TRUTH"
 # Ground-station access truth, on the truth socket; the gateway maps TRUTH=1, TRUTH_CONTACT=2.
 TOPIC_TRUTH_CONTACT = b"TRUTH_CONTACT"
@@ -95,6 +110,9 @@ ACK_TIMEOUT_S = 10.0
 # Interval at which the barrier re-sends sensor{N}; fcs answers a repeat idempotently,
 # and a restarted FSW rejoins within the ack timeout.
 ACK_RETRY_S = 0.5
+
+# StepAck mode from a flight image without fcs: the tick records no fcs mode.
+ACK_MODE_NONE = 255
 
 # Maximum wait for the first subscriber (see _await_subscribers).
 SUBSCRIBER_WAIT_S = 90.0
@@ -206,7 +224,7 @@ def bind_link(
     """Bind the simulation sockets: PUB sensor/truth/echo, PULL commands.
 
     The PULL carries FSW torque commands and barrier acks; ``echo`` publishes the
-    torque actually applied.
+    torque actually applied; ``peers`` reports peers the sensor socket accepts.
     """
     context = zmq.Context.instance()
     bound = {
@@ -216,9 +234,18 @@ def bind_link(
         "echo": context.socket(zmq.PUB),
     }
     endpoints = (sensor_endpoint, cmd_endpoint, truth_endpoint, echo_endpoint)
+    # Watch before binding: an FSW already retrying its connect is accepted at once.
+    peers = watch_peers(bound["sensor"])
     for sock, endpoint in zip(bound.values(), endpoints, strict=True):
         sock.bind(endpoint)
-    return bound
+    return {**bound, "peers": peers}
+
+
+def watch_peers(sock: zmq.Socket) -> zmq.Socket:
+    """Return a monitor socket that receives an event for each peer ``sock`` accepts."""
+    return sock.get_monitor_socket(
+        events=zmq.EVENT_ACCEPTED, addr=f"inproc://orrery-peers-{id(sock)}"
+    )
 
 
 @dataclass
@@ -251,6 +278,14 @@ class LockstepChannel:
     dipole_sink: Callable[[DipoleCommand], None] | None = None
     pdu_sink: Callable[[PduCommand], None] | None = None
     payload_sink: Callable[[PayloadCommand], None] | None = None
+    module_command_sink: Callable[[ModuleCommand], None] | None = None
+    actuator_sink: Callable[[Actuators], None] | None = None
+    # Send STEP after a step's last frame: a flight image built on the link contract waits for it.
+    step_marker: bool = False
+    # A pack's DEVFAULTS body for a step's (time, frame), sent ahead of STEP.
+    device_fault_provider: Callable[[float, int], bytes] | None = None
+    # Takes each DEVTRACE body the flight image sends.
+    device_trace_sink: Callable[[bytes], None] | None = None
     # Takes the newest link emulator state received before a tick, at the start of that tick.
     link_state_sink: Callable[[bytes], None] | None = None
     sockets: dict[str, zmq.Socket] = field(default_factory=dict)
@@ -265,6 +300,10 @@ class LockstepChannel:
     sensor_retransmits: int = 0  # sensor frames re-sent while waiting
     foreign_frames: int = 0  # frames for a later frame number: a protocol error
     bad_frames: int = 0  # undecodable or malformed multipart frames
+    actuator_frames: int = 0  # ACTUATORS frames received
+    device_trace_frames: int = 0  # DEVTRACE frames received
+    contract_version: int | None = None  # the version the flight image's HELLO declared
+    flight_name: str | None = None  # the name the flight image's HELLO gave
     cam_configs: int = 0  # camera configs received
     burn_frames: int = 0  # burn frames received
     mode_frames: int = 0  # control-mode frames received
@@ -272,7 +311,8 @@ class LockstepChannel:
     dipole_frames: int = 0  # magnetorquer dipole frames received
     pdu_frames: int = 0  # PDU switch commands received
     payload_frames: int = 0  # payload commands received
-    fcs_mode: int | None = None  # FCS mode in the last step ack for the current frame
+    module_command_frames: int = 0  # ground module commands received
+    fcs_mode: int | None = None  # FCS mode in the last step ack; None without fcs
     rate_history: list[tuple[float, float]] = field(default_factory=list)
     torque_history: list[tuple[float, np.ndarray]] = field(default_factory=list)
     external_torque_history: list[tuple[float, np.ndarray | None]] = field(default_factory=list)
@@ -319,6 +359,11 @@ class LockstepDriver:
         dipole_sink: Callable[[DipoleCommand], None] | None = None,
         pdu_sink: Callable[[PduCommand], None] | None = None,
         payload_sink: Callable[[PayloadCommand], None] | None = None,
+        module_command_sink: Callable[[ModuleCommand], None] | None = None,
+        actuator_sink: Callable[[Actuators], None] | None = None,
+        step_marker: bool = False,
+        device_fault_provider: Callable[[float, int], bytes] | None = None,
+        device_trace_sink: Callable[[bytes], None] | None = None,
         link_state_sink: Callable[[bytes], None] | None = None,
         truth_contact_provider: Callable[[], bytes] | None = None,
         time_origin_s: float = 0.0,
@@ -360,6 +405,11 @@ class LockstepDriver:
                     dipole_sink=dipole_sink,
                     pdu_sink=pdu_sink,
                     payload_sink=payload_sink,
+                    module_command_sink=module_command_sink,
+                    actuator_sink=actuator_sink,
+                    step_marker=step_marker,
+                    device_fault_provider=device_fault_provider,
+                    device_trace_sink=device_trace_sink,
                     link_state_sink=link_state_sink,
                     truth_contact_provider=truth_contact_provider,
                 )
@@ -505,11 +555,11 @@ class LockstepDriver:
                     break
 
     def _await_subscribers(self, timeout_s: float = SUBSCRIBER_WAIT_S) -> list[str]:
-        """Wait up to ``timeout_s`` for every sensor socket to accept a peer.
+        """Wait up to ``timeout_s``, or until a stop request, for each sensor socket to get a peer.
 
-        Re-sending cannot reach an FSW that connected before the socket was bound, so
-        the first tick waits for a real accepted connection. Returns the names of the
-        channels no peer dialed; the barrier then raises if their ack never arrives.
+        A sensor socket from :func:`bind_link` counts peers accepted since its bind.
+        Returns the names of the channels no peer dialed; the barrier then raises if
+        their ack never arrives.
         """
         monitors: dict[zmq.Socket, tuple[str, zmq.Socket]] = {}
         poller = zmq.Poller()
@@ -518,13 +568,12 @@ class LockstepDriver:
                 sensor = ch.sockets.get("sensor")
                 if sensor is None:
                     continue
-                endpoint = f"inproc://orrery-peer-check-{id(ch)}"
-                monitor = sensor.get_monitor_socket(events=zmq.EVENT_ACCEPTED, addr=endpoint)
+                monitor = ch.sockets.pop("peers", None) or watch_peers(sensor)
                 monitors[monitor] = (ch.name, sensor)
                 poller.register(monitor, zmq.POLLIN)
             waiting = set(monitors)
             deadline = time.monotonic() + timeout_s
-            while waiting:
+            while waiting and not self._stop.is_set():
                 left_ms = int((deadline - time.monotonic()) * 1000)
                 if left_ms <= 0:
                     break
@@ -678,6 +727,11 @@ class LockstepDriver:
         next_shout = now + self.ack_retry_s
         torque_for_frame: np.ndarray | None = None
         while True:
+            if ch.contract_version not in (None, CONTRACT_VERSION):
+                raise LockStalled(
+                    f"flight image '{ch.flight_name}'{who} speaks link contract "
+                    f"{ch.contract_version}; this world runs {CONTRACT_VERSION}"
+                )
             try:
                 parts = sock.recv_multipart(flags=zmq.NOBLOCK)
             except zmq.Again:
@@ -741,8 +795,32 @@ class LockstepDriver:
                     if ch.payload_sink is not None:
                         ch.payload_sink(order)
                     continue
+                if topic == TOPIC_MODULE_COMMAND:
+                    command = decode_module_command(body)
+                    ch.module_command_frames += 1
+                    if ch.module_command_sink is not None:
+                        ch.module_command_sink(command)
+                    continue
                 if topic == TOPIC_WATCHDOG:
                     ch.watchdog.note(decode_watchdog(body), self.sim_time_s)
+                    continue
+                if topic == TOPIC_ACTUATORS:
+                    actuators = unpack_actuators(body)
+                    if actuators.frame < frame:
+                        ch.stale_torques += 1
+                        continue
+                    ch.actuator_frames += 1
+                    if ch.actuator_sink is not None:
+                        ch.actuator_sink(actuators)
+                    continue
+                if topic == TOPIC_DEVTRACE:
+                    ch.device_trace_frames += 1
+                    if ch.device_trace_sink is not None:
+                        ch.device_trace_sink(body)
+                    continue
+                if topic == TOPIC_HELLO:
+                    hello = unpack_hello(body)
+                    ch.contract_version, ch.flight_name = hello.version, hello.name
                     continue
                 if topic == TOPIC_CMD:
                     cmd = decode_torque_command(body)
@@ -756,7 +834,7 @@ class LockstepDriver:
                 continue
             if isinstance(cmd, StepAck):
                 if cmd.frame == frame:
-                    ch.fcs_mode = cmd.mode
+                    ch.fcs_mode = None if cmd.mode == ACK_MODE_NONE else cmd.mode
                     return torque_for_frame
                 if cmd.frame < frame:
                     ch.stale_torques += 1
@@ -948,6 +1026,14 @@ class LockstepDriver:
                     sampled = provider()
                     for payload in sampled if isinstance(sampled, list) else [sampled]:
                         ch.sockets["sensor"].send_multipart([topic.encode("ascii"), payload])
+                if ch.device_fault_provider is not None:
+                    ch.sockets["sensor"].send_multipart(
+                        [TOPIC_DEVFAULTS, ch.device_fault_provider(sim_time_s, self.frame)]
+                    )
+                if ch.step_marker:
+                    ch.sockets["sensor"].send_multipart(
+                        [TOPIC_STEP, pack_step(sim_time_s, self.frame)]
+                    )
             published.append((ch, omega_meas, sensor_bytes))
 
         gated: list[tuple[LockstepChannel, np.ndarray, np.ndarray]] = []

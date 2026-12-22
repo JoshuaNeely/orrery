@@ -12,7 +12,16 @@ import httpx
 
 
 class AgentError(RuntimeError):
-    """A service refused a request, or did not answer."""
+    """A service refused a request, or did not answer.
+
+    ``status`` is its HTTP status and ``detail`` its own reason, when it answered.
+    """
+
+    def __init__(self, message: str, status: int | None = None, detail: str | None = None) -> None:
+        """Keep the service's status and reason beside the message."""
+        super().__init__(message)
+        self.status = status
+        self.detail = detail
 
 
 async def _call(
@@ -33,7 +42,9 @@ async def _call(
             detail = response.json().get("error", response.text)
         except ValueError:
             detail = response.text
-        raise AgentError(f"{method} {url}: {response.status_code} {detail}")
+        raise AgentError(
+            f"{method} {url}: {response.status_code} {detail}", response.status_code, str(detail)
+        )
     if response.headers.get("content-type", "").startswith("application/json"):
         return response.json()
     return response.content
@@ -253,6 +264,13 @@ class World:
         raw = await _call(self.client, "GET", f"{self.base}/events.jsonl", timeout=30)
         return raw if isinstance(raw, bytes) else b""
 
+    async def device_trace(self, offset: int) -> bytes:
+        """Return whole lines of the pack device trace (``sim/pack_devices.py``) from ``offset``."""
+        raw = await _call(
+            self.client, "GET", f"{self.base}/devices.jsonl", params={"offset": offset}, timeout=60
+        )
+        return raw if isinstance(raw, bytes) else b""
+
     async def samples(self) -> bytes:
         """Return each spacecraft's per-tick samples (``sim/samples.py``)."""
         raw = await _call(self.client, "GET", f"{self.base}/samples.jsonl", timeout=120)
@@ -271,6 +289,48 @@ class World:
         """Return whole records of the track file ``name`` from byte ``offset``."""
         raw = await _call(
             self.client, "GET", f"{self.base}/track/{name}", params={"offset": offset}, timeout=60
+        )
+        return raw if isinstance(raw, bytes) else b""
+
+    async def predict(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Snapshot the flying world and start a prediction from it (``sim/predict.py``)."""
+        return await _call(self.client, "POST", f"{self.base}/predictions", json=body, timeout=45)
+
+    async def predictions(self) -> list[dict[str, Any]]:
+        """Return every prediction of the bound run, oldest first."""
+        reply = await _call(self.client, "GET", f"{self.base}/predictions", timeout=30)
+        return list(reply.get("predictions", [])) if isinstance(reply, dict) else []
+
+    async def delete_prediction(self, ident: str) -> list[str]:
+        """Delete one prediction of the bound run and the plans based on it; return their ids."""
+        reply = await _call(self.client, "DELETE", f"{self.base}/predictions/{ident}", timeout=30)
+        return [str(i) for i in reply.get("deleted", [])] if isinstance(reply, dict) else []
+
+    async def fly(self, ident: str) -> dict[str, Any]:
+        """Schedule a finished plan's burns on the flying run."""
+        return await _call(self.client, "POST", f"{self.base}/predictions/{ident}/fly", timeout=45)
+
+    async def withdraw(self, ident: str) -> dict[str, Any]:
+        """Drop a flying plan's burns that have not fired."""
+        return await _call(
+            self.client, "DELETE", f"{self.base}/predictions/{ident}/fly", timeout=45
+        )
+
+    async def deviation(self, ident: str) -> dict[str, Any] | None:
+        """How far the live run is from one finished prediction now."""
+        reply = await _call(
+            self.client, "GET", f"{self.base}/predictions/{ident}/deviation", timeout=30
+        )
+        return reply.get("deviation") if isinstance(reply, dict) else None
+
+    async def prediction_track(self, ident: str, name: str, offset: int) -> bytes:
+        """Return whole records of one prediction's track file ``name`` from byte ``offset``."""
+        raw = await _call(
+            self.client,
+            "GET",
+            f"{self.base}/predictions/{ident}/track/{name}",
+            params={"offset": offset},
+            timeout=60,
         )
         return raw if isinstance(raw, bytes) else b""
 
@@ -356,9 +416,9 @@ class Render:
         """Stop every scryer."""
         return await _call(self.client, "POST", f"{self.url}/reset", timeout=60)
 
-    async def start(self) -> dict[str, Any]:
-        """Start a fresh scryer for the bound run; returns once it listens."""
-        return await _call(self.client, "PUT", self.base, timeout=60)
+    async def start(self, models: list[str] | None = None) -> dict[str, Any]:
+        """Start the bound run's scryer with ``models`` pinned; returns once it listens."""
+        return await _call(self.client, "PUT", self.base, timeout=60, json={"models": models or []})
 
     async def stop(self) -> dict[str, Any]:
         """Stop the bound run's scryer."""

@@ -149,11 +149,25 @@ def _parser() -> argparse.ArgumentParser:
         help="append every applied run-control command to PATH as JSON lines",
     )
     ap.add_argument(
+        "--devices",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="write each mission pack device's bus traffic to PATH (sim/pack_devices.py)",
+    )
+    ap.add_argument(
         "--samples",
         type=Path,
         default=None,
         metavar="PATH",
         help="write each spacecraft's truth and FCS mode at every tick to PATH (sim/samples.py)",
+    )
+    ap.add_argument(
+        "--predictions",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="serve the snapshot command, writing DIR/<id>/state.json (sim/predict.py)",
     )
     ap.add_argument(
         "--clock-offset",
@@ -274,6 +288,12 @@ def _attach_control(
     control = RunControl(args.control or None, args.events)
     world.driver.attach_control(control)
     instructor.attach(control)
+    if args.predictions is not None:
+        from sim.predict import register
+
+        register(control, world, args.predictions)
+    if args.devices is not None and world.devices:
+        world.record_device_trace(args.devices)
     if args.samples is not None:
         driver = world.driver
         recorder = SampleRecorder(
@@ -386,6 +406,16 @@ def _main_fleet(args: argparse.Namespace) -> int:
             f"bad={fleet.bad_frames} retransmits={fleet.sensor_retransmits} "
             "(stale/foreign/bad must be 0 in a healthy lockstep run)"
         )
+    packs_ok = all(
+        [
+            _pack_report(b, fleet.packs[b.name], args.zmq)
+            for b in fleet.bodies
+            if b.name in fleet.packs
+        ]
+    )
+    if not packs_ok:
+        print("PACK RUN FAILED", flush=True)
+        return 1
     print("FLEET RUN OK", flush=True)
     return 0
 
@@ -467,5 +497,24 @@ def _main_single(args: argparse.Namespace) -> int:
     _dump_rates(scenario.name, scenario.rate_history)
     # Parsed by the parity and determinism checks; matches DetumbleScenario's output.
     print(f"trajectory sha256 {trajectory_sha256(scenario.rate_history)}")
+    pack = scenario.packs.get(scenario.name)
+    if pack is not None:
+        clean = scenario.stale_torques == scenario.foreign_frames == scenario.bad_frames == 0
+        ok = clean and _pack_report(scenario.body, pack, args.zmq)
+        print("PACK RUN OK" if ok else "PACK RUN FAILED", flush=True)
+        return 0 if ok else 1
     print("DETUMBLE OK" if ratio < CONVERGENCE_RATIO else "DETUMBLE FAILED", flush=True)
     return 0 if ratio < CONVERGENCE_RATIO else 1
+
+
+def _pack_report(body: Any, pack: str, lockstep: bool) -> bool:  # noqa: ANN401 - ForgeBody
+    """Print what a pack's flight image commanded; True when it commanded and nothing was refused.
+
+    A pack flies its own control law, so its run is judged by its link, not its attitude.
+    """
+    stats = body.actuator_stats
+    refused = {k: v for k, v in stats.items() if k.startswith("refused") and v}
+    print(
+        f"{body.name} flies {pack}: {stats['frames']} ACTUATORS frames, refused {refused or 'none'}"
+    )
+    return (stats["frames"] > 0 or not lockstep) and not refused

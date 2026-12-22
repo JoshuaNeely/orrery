@@ -27,6 +27,8 @@ from control.crew import CrewError
 from control.crew import check as check_crew
 from control.events import Channel
 from control.frames import dump_frames
+from control.predictions import delete as delete_kept
+from control.predictions import issue, next_id, read_entries
 from control.slots import (
     Block,
     NoSlots,
@@ -38,6 +40,7 @@ from control.slots import (
 )
 from sim.faults import Catalogue, catalogue, check_command
 from sim.grading import grade_summary
+from sim.pack_section import load as load_packs
 from sim.payload import load as load_payloads
 from sim.pdu import load as load_pdus
 from sim.run_control import EVENTS_FILE
@@ -91,6 +94,12 @@ class RunBusy(RunError):
 
 class RunNotFound(RunError):
     """No run by that id."""
+
+    status = 404
+
+
+class PredictionNotFound(RunError):
+    """The run has no prediction by that id."""
 
     status = 404
 
@@ -163,6 +172,8 @@ class RunRecord:
     crew: dict[str, list[str]] = field(default_factory=dict)
     #: The first flight slot; spacecraft *n* flies in slot ``slot_base + n``.
     slot_base: int = 0
+    #: Each pack spacecraft's devices, in mapping order, once its pack is resolved.
+    devices: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def block(self) -> Block:
@@ -290,6 +301,30 @@ class Backend(Protocol):
 
     async def timeline(self, ctx: RunContext) -> bytes:
         """Return the flying world's applied commands, one JSON line each."""
+        ...
+
+    async def predict(self, ctx: RunContext, body: dict[str, Any]) -> dict[str, Any]:
+        """Snapshot the flying world and start a prediction (``sim/predict.py``) from it."""
+        ...
+
+    async def predictions(self, ctx: RunContext) -> list[dict[str, Any]]:
+        """Return the world's predictions of the run, keeping each under the run directory."""
+        ...
+
+    async def delete_prediction(self, ctx: RunContext, ident: str) -> list[str]:
+        """Delete a prediction and the plans based on it; return their ids."""
+        ...
+
+    async def fly_plan(self, ctx: RunContext, ident: str) -> dict[str, Any]:
+        """Schedule a finished plan's burns on the flying world; return its entry."""
+        ...
+
+    async def withdraw_plan(self, ctx: RunContext, ident: str) -> dict[str, Any]:
+        """Drop a flying plan's burns that have not fired; return its entry."""
+        ...
+
+    async def deviation(self, ctx: RunContext, ident: str) -> dict[str, Any] | None:
+        """How far the live run is from one finished prediction now."""
         ...
 
     async def describe(self) -> dict[str, Any]:
@@ -566,17 +601,25 @@ class RunManager:
         return list(reply.get("vehicles", []))
 
     def components(self, run_id: str) -> Catalogue:
-        """Return every spacecraft's faultable components, from the run's scenario snapshot."""
+        """Return every spacecraft's faultable components, from the run's scenario snapshot.
+
+        A pack spacecraft's devices are its pack's once control has resolved the pack.
+        """
         record = self.get(run_id)
         cached = self._catalogues.get(run_id)
         if cached is None:
             path = self.run_dir(run_id) / f"{record.stem}.toml"
             try:
                 config, _events = load_config(path)
-                cached = catalogue(list(config.spacecraft), load_pdus(path), load_payloads(path))
+                packs = load_packs(path)
+                devices = {name: record.devices.get(name) for name in packs}
+                cached = catalogue(
+                    list(config.spacecraft), load_pdus(path), load_payloads(path), devices
+                )
             except (OSError, ValueError) as exc:
                 raise RunError(f"run {run_id}'s scenario does not load: {exc}") from exc
-            self._catalogues[run_id] = cached
+            if all(name in record.devices for name in packs):
+                self._catalogues[run_id] = cached
         return cached
 
     def apps(self, run_id: str) -> dict[str, list[str]]:
@@ -618,6 +661,75 @@ class RunManager:
         )
         self._publish(record, self._channels[run_id])
         return reply
+
+    async def predict(
+        self,
+        run_id: str,
+        horizon_s: float,
+        sample_s: float,
+        source: str | None = None,
+        maneuvers: list[dict[str, Any]] | None = None,
+        start: str | None = None,
+    ) -> dict[str, Any]:
+        """Start a prediction of a flying run, from its next tick or ``source``'s snapshot.
+
+        ``start`` is ``truth`` or ``estimate`` for a new snapshot; a plan takes its source's.
+        """
+        ctx = self._flying(run_id)
+        known = await self.backend.predictions(ctx)
+        ident = next_id(known, self.run_dir(run_id))
+        body: dict[str, Any] = {"id": ident, "horizon_s": horizon_s, "sample_s": sample_s}
+        if source is not None:
+            body["from"] = source
+        if maneuvers:
+            body["maneuvers"] = maneuvers
+        if start is not None:
+            body["start"] = start
+        made = await self.backend.predict(ctx, body)
+        issue(self.run_dir(run_id), ident)
+        return made
+
+    def _flying(self, run_id: str) -> RunContext:
+        """The context of a flying run; RunNotFlying otherwise."""
+        record = self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        if record.status != "flying" or ctx is None or ctx.stopping.is_set():
+            raise RunNotFlying(f"run {run_id} is {record.status}, not flying")
+        return ctx
+
+    async def fly_plan(self, run_id: str, ident: str) -> dict[str, Any]:
+        """Schedule a finished plan's burns on the flying run as FCS burn commands."""
+        return await self.backend.fly_plan(self._flying(run_id), ident)
+
+    async def withdraw_plan(self, run_id: str, ident: str) -> dict[str, Any]:
+        """Drop a flying plan's burns that have not fired."""
+        return await self.backend.withdraw_plan(self._flying(run_id), ident)
+
+    async def deviation(self, run_id: str, ident: str) -> dict[str, Any] | None:
+        """How far the flying run is from one finished prediction now."""
+        return await self.backend.deviation(self._flying(run_id), ident)
+
+    async def delete_prediction(self, run_id: str, ident: str) -> list[str]:
+        """Delete a prediction of the run and every plan based on it; return their ids."""
+        record = self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        if record.status == "flying" and ctx is not None and not ctx.stopping.is_set():
+            deleted = await self.backend.delete_prediction(ctx, ident)
+        else:
+            deleted = delete_kept(self.run_dir(run_id), ident)
+        if not deleted:
+            raise PredictionNotFound(f"run {run_id} has no prediction {ident!r}")
+        return deleted
+
+    async def predictions(self, run_id: str) -> list[dict[str, Any]]:
+        """Every prediction of a run: the world's while it flies, the kept ones after."""
+        self.get(run_id)
+        ctx = self._contexts.get(run_id)
+        if ctx is not None and not ctx.stopping.is_set():
+            entries = await self.backend.predictions(ctx)
+            if entries:
+                return entries
+        return read_entries(self.run_dir(run_id))
 
     async def timeline(self, run_id: str) -> dict[str, Any]:
         """Return a run's applied commands with their ticks, and its scenario's scheduled events."""

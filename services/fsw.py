@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import socket
+import sys
 import tarfile
 import threading
 import urllib.request
@@ -157,6 +158,8 @@ class Slot:
         self.vehicle: str | None = None
         self.stamp: str | None = None
         self.process: Process | None = None
+        #: A mission pack's radio bridge, beside its core.
+        self.radio: Process | None = None
         self.boots = 0
         self.self_restarts = 0
         self.restarting = False
@@ -184,6 +187,29 @@ class Slot:
             "process": self.process.describe() if self.process else None,
             "apps": apps,
         }
+
+
+def _radio_argv(raw: object, env: dict[str, str], slot: int) -> list[str] | None:
+    """The radio bridge a pack's ``radio`` asks for: its UDP bases offset by the slot."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not all(isinstance(raw.get(k), int) for k in ("tlm", "cmd")):
+        raise HttpError(HTTPStatus.BAD_REQUEST, "radio needs integer tlm and cmd ports")
+    downlink, uplink = env.get("ORRERY_TLM_PORT"), env.get("ORRERY_CMD_PORT")
+    if not (downlink and uplink and downlink.isdigit() and uplink.isdigit()):
+        raise HttpError(HTTPStatus.BAD_REQUEST, "a radio needs ORRERY_TLM_PORT and ORRERY_CMD_PORT")
+    argv = [sys.executable, "-m", "services.pack_radio", "--downlink", downlink, "--uplink", uplink]
+    argv += ["--tlm", str(raw["tlm"] + slot), "--cmd", str(raw["cmd"] + slot)]
+    enable = raw.get("enable")
+    if enable is not None:
+        if not (
+            isinstance(enable, list)
+            and len(enable) == 2
+            and all(isinstance(v, int) for v in enable)
+        ):
+            raise HttpError(HTTPStatus.BAD_REQUEST, "radio enable is [mid, code]")
+        argv += ["--enable", f"{enable[0]}:{enable[1]}"]
+    return argv
 
 
 class Firmware:
@@ -258,7 +284,10 @@ class FlightComputer:
         """Start a spacecraft's core in ``slot`` on a fresh workspace."""
         vehicle = require(body, "vehicle", str)
         stamp = require(body, "stamp", str)
-        table = require(body, "startup_table", str)
+        # None boots the image's own table: a mission pack's flight image carries one.
+        table = body.get("startup_table")
+        if table is not None and not isinstance(table, str):
+            raise HttpError(HTTPStatus.BAD_REQUEST, "startup_table must be text or null")
         env = body.get("env", {})
         if not VEHICLE.match(vehicle):
             raise HttpError(HTTPStatus.BAD_REQUEST, f"'{vehicle}' is not a spacecraft name")
@@ -268,9 +297,11 @@ class FlightComputer:
             isinstance(k, str) and CORE_ENV.match(k) and isinstance(v, str) for k, v in env.items()
         ):
             raise HttpError(HTTPStatus.BAD_REQUEST, "env must map ORRERY_* names to strings")
+        radio = _radio_argv(body.get("radio"), env, slot.number)
         build = self.firmware.unpacked(stamp)
         with slot.lock:
             self._stop(slot)
+            self._stop_radio(slot)
             kept = self._keep_store(slot) if body.get("keep_store") else None
             release_shared_memory(slot.cpu)
             shutil.rmtree(slot.root, ignore_errors=True)
@@ -282,7 +313,9 @@ class FlightComputer:
                     if (kept / name).exists():
                         (kept / name).rename(slot.cpu / "cf" / name)
                 shutil.rmtree(kept, ignore_errors=True)
-            (slot.cpu / "cf" / f"cfe_es_startup.{vehicle}.scr").write_text(table, encoding="utf-8")
+            if table is not None:
+                scenario_table = slot.cpu / "cf" / f"cfe_es_startup.{vehicle}.scr"
+                scenario_table.write_text(table, encoding="utf-8")
             slot.vehicle, slot.stamp = vehicle, stamp
             slot.process = Process(
                 vehicle,
@@ -300,6 +333,15 @@ class FlightComputer:
             )
             slot.process.on_exit = lambda process, code: self._exited(slot, process, code)
             slot.process.start()
+            if radio is not None:
+                slot.radio = Process(
+                    f"radio-{vehicle}",
+                    radio,
+                    cwd=Path.cwd(),
+                    env=dict(os.environ),
+                    log_path=slot.root / "radio.log",
+                )
+                slot.radio.start()
             slot.boots = 1
             slot.self_restarts = 0
             log.info("slot %d: %s on %s", slot.number, vehicle, stamp[:12])
@@ -406,10 +448,18 @@ class FlightComputer:
         if slot.process is not None and slot.process.running:
             slot.process.stop(grace=10)
 
+    @staticmethod
+    def _stop_radio(slot: Slot) -> None:
+        """Stop a pack's radio; a core reset leaves it up, as a reset leaves a radio powered."""
+        if slot.radio is not None and slot.radio.running:
+            slot.radio.stop(grace=5)
+        slot.radio = None
+
     def stop(self, slot: Slot) -> dict[str, Any]:
         """Stop the slot's core and leave its workspace for inspection."""
         with slot.lock:
             self._stop(slot)
+            self._stop_radio(slot)
             return slot.describe()
 
 

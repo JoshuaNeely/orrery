@@ -29,10 +29,19 @@ from sim.faults import catalogue
 from sim.fleet import scenario_vehicles
 from sim.memory import MemorySectionError
 from sim.memory import sections as memory_sections
+from sim.module_commands import SECTION as COMMANDS_SECTION
+from sim.module_commands import CommandError
+from sim.module_commands import sections as command_sections
+from sim.module_telemetry import SECTION as TELEMETRY_SECTION
+from sim.module_telemetry import TelemetryError
+from sim.module_telemetry import sections as telemetry_sections
+from sim.mujoco_library import scene_models
 from sim.objectives import SECTION as OBJECTIVES_SECTION
 from sim.objectives import Objective, raw_objectives
 from sim.objectives import check as check_objectives
 from sim.objectives import parse as parse_objectives
+from sim.pack_section import PackSectionError
+from sim.pack_section import sections as pack_sections
 from sim.parts import load_registry, mount_rule_violations
 from sim.payload import PayloadError
 from sim.payload import sections as payload_sections
@@ -44,6 +53,7 @@ from sim.scenario_events import ScenarioEvent
 from sim.scenario_events import check as check_events
 from sim.scenario_events import parse as parse_events
 from sim.scenario_events import split as split_events
+from sim.world_policy import world_problems
 
 Severity = Literal["error", "warning"]
 Source = Literal["toml", "schema", "orrery"]
@@ -128,6 +138,15 @@ _TAGS = {
 }
 
 
+def _without_external(doc: Mapping[str, Any]) -> dict[str, Any]:
+    """Drop the sections ``external_sections`` declares, as bskforge's loader does at launch."""
+    declared = doc.get("external_sections", [])
+    if not isinstance(declared, list):
+        return dict(doc)
+    skip = {n for n in declared if isinstance(n, str) and n not in ScenarioConfig.model_fields}
+    return {k: v for k, v in doc.items() if k not in skip}
+
+
 def _schema_message(
     error: Mapping[str, Any], path: list[PathPart], index: SchemaIndex, doc: object
 ) -> str:
@@ -189,6 +208,7 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
     index = SchemaIndex()
     schema_ok = True
     forge_doc, raw_events = split_events(doc)
+    forge_doc = _without_external(forge_doc)
     config: ScenarioConfig | None = None
     try:
         config = ScenarioConfig.model_validate(forge_doc)
@@ -230,10 +250,24 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
                 )
             )
 
+    # A file that extends a base takes its [world] from it, checked at launch.
+    if "extends" not in report.doc:
+        for at_world, message in world_problems(doc):
+            world_path: list[PathPart] = list(at_world)
+            report.diagnostics.append(
+                Diagnostic("error", "orrery", message, world_path, locate(world_path))
+            )
     pdu_problems = check_pdus(doc)
     for message in pdu_problems:
         where: list[PathPart] = [PDU_SECTION]
         report.diagnostics.append(Diagnostic("error", "orrery", message, where, locate(where)))
+    # Device names are the installed pack's; the world checks them when the run starts.
+    unresolved: dict[str, list[str] | None] = {}
+    try:
+        unresolved = dict.fromkeys(pack_sections(doc))
+    except PackSectionError as exc:
+        at_pack: list[PathPart] = ["pack"]
+        report.diagnostics.append(Diagnostic("error", "orrery", str(exc), at_pack, locate(at_pack)))
     if schema_ok and config is not None and not pdu_problems:
         report.diagnostics.extend(_orrery_checks(text, doc, stem, scratch, locate))
         try:
@@ -247,7 +281,16 @@ def validate_text(text: str, *, stem: str, scratch: Path) -> Report:
         except MemorySectionError as exc:
             at = ["memory"]
             report.diagnostics.append(Diagnostic("error", "orrery", str(exc), at, locate(at)))
-        found = catalogue(list(config.spacecraft), pdu_sections(doc), payloads)
+        for section, check, error in (
+            (TELEMETRY_SECTION, telemetry_sections, TelemetryError),
+            (COMMANDS_SECTION, command_sections, CommandError),
+        ):
+            try:
+                check(doc)
+            except error as exc:
+                at = [section]
+                report.diagnostics.append(Diagnostic("error", "orrery", str(exc), at, locate(at)))
+        found = catalogue(list(config.spacecraft), pdu_sections(doc), payloads, unresolved)
         for event_index, message in check_events(events, found):
             where: list[PathPart] = [EVENTS_SECTION, event_index]
             report.diagnostics.append(Diagnostic("error", "orrery", message, where, locate(where)))
@@ -327,6 +370,11 @@ def _orrery_checks(
                         locate(where),
                     )
                 )
+        for scene in scene_models(doc):
+            problem = scene.problem()
+            if problem is not None:
+                where = ["mujoco", scene.index, "model"]
+                out.append(Diagnostic("error", "orrery", problem, where, locate(where)))
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
     return out

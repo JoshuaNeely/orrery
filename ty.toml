@@ -4,4 +4,5 @@ python = ".venv"
 extra-paths = ["stubs"]
 
 [src]
-exclude = ["cfs_mission", "cosmos_plugin/targets/*/procedures"]
+# A pack's extension package imports modules its wheel build generates.
+exclude = ["cfs_mission", "cosmos_plugin/targets/*/procedures", "examples/packs/*/world"]

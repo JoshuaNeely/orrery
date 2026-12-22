@@ -1,5 +1,7 @@
 import type {
   Briefing,
+  PackDetail,
+  PackEntry,
   CrewRun,
   EditOp,
   FirmwareBuild,
@@ -12,16 +14,25 @@ import type {
   FrameIndex,
   InstructorCommand,
   DelayOverride,
+  DeviceTraceFilter,
+  DeviceTracePage,
   LinkMode,
   AccessEvent,
   PathQuery,
   TrackSummary,
   Library,
+  ModelEntry,
+  MujocoEntry,
+  MujocoLayout,
   Registry,
   Report,
   RunComponents,
   RunOptions,
   RunRecord,
+  Maneuver,
+  PlanDeviation,
+  Prediction,
+  PredictionStart,
   RunTimeline,
   ScenarioFile,
   ScenarioSummary,
@@ -123,6 +134,14 @@ async function float64s(url: string): Promise<{ values: Float64Array }> {
   return { values: new Float64Array(await response.arrayBuffer()) }
 }
 
+/** A file's contents as base64, for a JSON upload. */
+async function base64Of(file: Blob): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let text = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(text)
+}
+
 function scenarioUrl(id: string): string {
   const [library, stem] = id.split('/')
   return `/api/scenarios/${enc(library)}/${enc(stem)}`
@@ -160,6 +179,52 @@ export const api = {
     if (!response.ok) throw await failure(response)
     return response.blob()
   },
+
+  /** Every model a scenario may name: uploads, then examples, then scryer's own. */
+  models: () => request<{ models: ModelEntry[] }>('GET', '/api/models'),
+  modelFileUrl: (name: string, file: string) => `/api/models/${enc(name)}/files/${enc(file)}`,
+  /** Fetch one file of a model's set, for the preview. */
+  modelFile: async (name: string, file: string): Promise<Blob> => {
+    const response = await authFetch(`/api/models/${enc(name)}/files/${enc(file)}`)
+    if (!response.ok) throw await failure(response)
+    return response.blob()
+  },
+  /** Store an OBJ with its MTL and textures under `name`, replacing an upload of that name. */
+  uploadModel: async (name: string, files: File[]) => {
+    const body: Record<string, string> = {}
+    for (const file of files) body[file.name] = await base64Of(file)
+    return request<ModelEntry>('PUT', `/api/models/${enc(name)}`, { files: body })
+  },
+  deleteModel: (name: string) => request<{ removed: string }>('DELETE', `/api/models/${enc(name)}`),
+
+  /** Every MuJoCo model a `[[mujoco]]` scene may fly: uploads, then examples. */
+  mujocoModels: () => request<{ models: MujocoEntry[] }>('GET', '/api/mujoco'),
+  /** A MuJoCo model's geoms at its starting pose, as MuJoCo laid it out. */
+  mujocoLayout: (name: string) => request<MujocoLayout>('GET', `/api/mujoco/${enc(name)}/layout`),
+  /** A MuJoCo model's XML, as stored. */
+  mujocoFile: async (name: string): Promise<string> => {
+    const response = await authFetch(`/api/mujoco/${enc(name)}/model.xml`)
+    if (!response.ok) throw await failure(response)
+    return response.text()
+  },
+  /** Store one MuJoCo XML file under `name`; the world loads it with MuJoCo to check it. */
+  uploadMujoco: async (name: string, file: File) =>
+    request<MujocoEntry>('PUT', `/api/mujoco/${enc(name)}`, { xml: await file.text() }),
+  deleteMujoco: (name: string) => request<{ removed: string }>('DELETE', `/api/mujoco/${enc(name)}`),
+
+  packs: () => request<{ packs: PackEntry[] }>('GET', '/api/packs'),
+  pack: (ref: string) => request<PackDetail>('GET', `/api/packs/${enc(ref)}`),
+  /** Install a pack zip; control checks it whole and gives each service its part. */
+  installPack: async (file: File): Promise<PackEntry> => {
+    const response = await authFetch('/api/packs', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/zip' },
+      body: file,
+    })
+    if (!response.ok) throw await failure(response)
+    return (await response.json()) as PackEntry
+  },
+  removePack: (ref: string) => request<{ removed: string }>('DELETE', `/api/packs/${enc(ref)}`),
 
   runs: () => request<{ runs: RunRecord[] }>('GET', '/api/runs'),
   run: (id: string) => request<RunRecord>('GET', `/api/runs/${enc(id)}`),
@@ -206,6 +271,31 @@ export const api = {
       command,
     ),
   timeline: (id: string) => request<RunTimeline>('GET', `/api/runs/${enc(id)}/timeline`),
+  predictions: (id: string) =>
+    request<{ predictions: Prediction[] }>('GET', `/api/runs/${enc(id)}/predictions`),
+  /**
+   * Fly a copy of the run `horizon_s` ahead: from a snapshot at its next tick, or from an
+   * earlier prediction's (`from`), flying `maneuvers` if given.
+   */
+  predict: (
+    id: string,
+    horizon_s: number,
+    plan?: { from: string; maneuvers: Maneuver[] },
+    start?: PredictionStart,
+  ) => request<Prediction>('POST', `/api/runs/${enc(id)}/predictions`, { horizon_s, ...plan, ...(start ? { start } : {}) }),
+  /** Schedule a finished plan's burns on the live run as FCS commands. */
+  flyPlan: (id: string, predictionId: string) =>
+    request<Prediction>('POST', `/api/runs/${enc(id)}/predictions/${enc(predictionId)}/fly`),
+  /** Drop a flying plan's burns that have not fired. */
+  withdrawPlan: (id: string, predictionId: string) =>
+    request<Prediction>('DELETE', `/api/runs/${enc(id)}/predictions/${enc(predictionId)}/fly`),
+  /** How far the live run is from a finished prediction now; null before it starts or after. */
+  deviation: (id: string, predictionId: string) =>
+    request<{ deviation: PlanDeviation | null }>('GET', `/api/runs/${enc(id)}/predictions/${enc(predictionId)}/deviation`),
+  /** Delete a prediction and every plan based on it; returns the ids deleted. */
+  deletePrediction: (id: string, predictionId: string) =>
+    request<{ deleted: string[] }>('DELETE', `/api/runs/${enc(id)}/predictions/${enc(predictionId)}`),
+  predictionTrackBase: (runId: string, predictionId: string) => `/api/predictions/${enc(`${runId}.${predictionId}`)}/track`,
   components: (id: string) => request<RunComponents>('GET', `/api/runs/${enc(id)}/components`),
   deleteRun: (id: string) => request<void>('DELETE', `/api/runs/${enc(id)}`),
   runScenario: (id: string) => request<{ text: string }>('GET', `/api/runs/${enc(id)}/scenario`),
@@ -215,6 +305,19 @@ export const api = {
   runFrameUrl: (id: string, name: string) => `/api/runs/${enc(id)}/frames/${name}`,
 
   flights: () => request<{ flights: FlightRecord[] }>('GET', '/api/flights'),
+
+  /** A page of a run's or flight record's pack device trace, the lines after `after`. */
+  deviceTrace: (kind: 'run' | 'flight', key: string, filter: DeviceTraceFilter, after = 0) =>
+    request<DeviceTracePage>(
+      'GET',
+      `/api/${kind === 'run' ? 'runs' : 'flights'}/${enc(key)}/devices${query({
+        vehicle: filter.vehicle,
+        device: filter.device,
+        kind: filter.kind,
+        faulted: filter.faulted ? 'true' : undefined,
+        after,
+      })}`,
+    ),
 
   /** The track routes of a run (`runs/<id>`) or a flight record (`flights/<name>`). */
   trackBase: (kind: 'run' | 'flight', key: string) => `/api/${kind === 'run' ? 'runs' : 'flights'}/${enc(key)}/track`,

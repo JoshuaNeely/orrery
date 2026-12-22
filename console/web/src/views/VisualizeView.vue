@@ -13,6 +13,7 @@ import {
   Radio,
   Search,
   SkipBack,
+  Route,
   X,
 } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
@@ -20,6 +21,8 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '@/api/client'
 import { session } from '@/auth/session'
 import DebriefPanel from '@/components/debrief/DebriefPanel.vue'
+import PlansPanel from '@/components/plans/PlansPanel.vue'
+import { usePredictions } from '@/composables/usePredictions'
 import AxesLegend from '@/components/globe/AxesLegend.vue'
 import RicChart from '@/components/globe/RicChart.vue'
 import RicPlot from '@/components/globe/RicPlot.vue'
@@ -31,7 +34,7 @@ import { useWindowed } from '@/components/ui/windowed'
 import { arrowsFor } from '@/globe/arrows'
 import { asPlane, PLANES, type Plane } from '@/globe/chart'
 import { apply, geodetic, norm } from '@/globe/math'
-import { covers, PathFeed, type PathSet } from '@/globe/paths'
+import { covers, decodePaths, PathFeed, type PathSet } from '@/globe/paths'
 import { formatDistance, relativeTo } from '@/globe/relative'
 import type { RicHover, RicScene, RicSceneOptions } from '@/globe/ricScene'
 import { GlobeScene, SPACECRAFT_COLORS, type EarthStyle, type SceneOptions, type ViewFrame } from '@/globe/scene'
@@ -41,8 +44,20 @@ import { isActive, useRunsStore } from '@/stores/runs'
 
 const props = defineProps<{ id?: string; name?: string }>()
 
+/** The run's predictions and plans, shared by the Plans panel and the views. */
+const plans = usePredictions(
+  () => props.id,
+  () => track.value?.header.spacecraft ?? [],
+  () => selected.value ?? 0,
+)
+/** Whether the Plans panel is open beside the views. */
+const plansOpen = ref(false)
 const source = computed<TrackSource>(() =>
-  props.id ? { kind: 'run', id: props.id } : { kind: 'flight', name: props.name ?? '' },
+  props.id && plans.viewedId.value
+    ? { kind: 'prediction', run: props.id, id: plans.viewedId.value }
+    : props.id
+      ? { kind: 'run', id: props.id }
+      : { kind: 'flight', name: props.name ?? '' },
 )
 const back = computed(() => (props.id ? `/runs/${encodeURIComponent(props.id)}` : `/flights/${props.name}`))
 const { track, live, loading, error, revision, base, ensure } = useTrack(source)
@@ -298,6 +313,43 @@ function recenter(): void {
     dirty = true
   }
 }
+
+// ---- forward prediction and plans: drawing them -----------------------------------------
+
+/** Instructors predict and plan a run in flight; anyone who sees the run sees them. */
+const canPredict = computed(() => activeRun.value?.status === 'flying' && session.can('instructor'))
+
+/** Draw the overlay prediction dashed on the globe, in the frame shown. */
+let predictionAsk = 0
+watch(
+  [() => plans.overlay.value?.id ?? '', () => options.frame, track, scene],
+  async () => {
+    const mine = ++predictionAsk
+    const p = plans.overlay.value
+    const frame = options.frame
+    const globe = scene.value
+    if (!globe) return
+    if (!props.id || !p?.summary || frame === 'ric') {
+      globe.setPrediction(null, 'fixed')
+      dirty = true
+      return
+    }
+    try {
+      const values = await api.trackPath(api.predictionTrackBase(props.id, p.id), {
+        frame,
+        ref: 0,
+        since: p.summary.from.t,
+        until: p.summary.until,
+        tol: 200,
+      })
+      if (mine !== predictionAsk || scene.value !== globe || !track.value) return
+      globe.setPrediction(decodePaths(values, track.value.header.spacecraft.length), frame)
+      dirty = true
+    } catch (err) {
+      if (mine === predictionAsk) plans.error.value = err instanceof Error ? err.message : String(err)
+    }
+  },
+)
 
 // ---- time -----------------------------------------------------------------------------
 
@@ -569,6 +621,36 @@ watch(selected, async (index) => {
 const reference = computed(() => selected.value ?? 0)
 const referenceName = computed(() => track.value?.header.spacecraft[reference.value] ?? '')
 
+/** Draw the overlay prediction dashed in the RIC 3D view, about the reference. */
+let comparisonAsk = 0
+watch(
+  [() => plans.overlay.value?.id ?? '', reference, track, space],
+  async () => {
+    const mine = ++comparisonAsk
+    const p = plans.overlay.value
+    const view = space.value
+    if (!view) return
+    if (!props.id || !p?.summary || !track.value) {
+      view.setComparison(null)
+      return
+    }
+    try {
+      const values = await api.trackPath(api.predictionTrackBase(props.id, p.id), {
+        frame: 'ric',
+        ref: reference.value,
+        since: p.summary.from.t,
+        until: p.summary.until,
+        tol: 0.5,
+      })
+      if (mine !== comparisonAsk || space.value !== view || !track.value) return
+      view.setComparison(decodePaths(values, track.value.header.spacecraft.length))
+      dirty = true
+    } catch (err) {
+      if (mine === comparisonAsk) plans.error.value = err instanceof Error ? err.message : String(err)
+    }
+  },
+)
+
 /** The arrows the legend lists: those of the selected spacecraft, or the general ones. */
 const legendArrows = computed(() => {
   void revision.value
@@ -726,6 +808,16 @@ const planeTitle = computed(() => PLANES.find((p) => p.value === planeView.value
         @click="toggleDebrief"
       >
         <ClipboardList />Debrief
+      </button>
+      <button
+        v-if="props.id"
+        class="btn btn-ghost btn-sm"
+        :class="{ active: plansOpen }"
+        :aria-pressed="plansOpen"
+        title="Predict the run ahead and try maneuvers in a copy"
+        @click="plansOpen = !plansOpen"
+      >
+        <Route />Plans
       </button>
       <button
         class="btn btn-ghost btn-icon"
@@ -897,6 +989,15 @@ const planeTitle = computed(() => PLANES.find((p) => p.value === planeView.value
       </p>
     </aside>
 
+    <PlansPanel
+      v-if="plansOpen && props.id && track"
+      class="glass plans-panel"
+      :plans="plans"
+      :craft="track.header.spacecraft"
+      :can-predict="canPredict"
+      :can-delete="session.can('instructor')"
+      @close="plansOpen = false"
+    />
     <DebriefPanel
       v-if="debriefOpen && name && track && hasSamples"
       class="glass debrief-panel"
@@ -908,7 +1009,7 @@ const planeTitle = computed(() => PLANES.find((p) => p.value === planeView.value
       @close="toggleDebrief"
     />
     <AxesLegend
-      v-if="track && hasSamples && showLegend && activeView === 'globe' && !debriefOpen"
+      v-if="track && hasSamples && showLegend && activeView === 'globe' && !debriefOpen && !plansOpen"
       v-model:hidden="options.hiddenArrows"
       class="legend-panel"
       :class="{ wide: !panelOpen }"
@@ -917,7 +1018,7 @@ const planeTitle = computed(() => PLANES.find((p) => p.value === planeView.value
       @close="showLegend = false"
     />
     <RicPlot
-      v-if="track && hasSamples && multi && showRic && activeView === 'globe' && !debriefOpen"
+      v-if="track && hasSamples && multi && showRic && activeView === 'globe' && !debriefOpen && !plansOpen"
       v-model:hidden="ricHidden"
       v-model:collapsed="ricCollapsed"
       class="ric-panel"
@@ -1349,6 +1450,12 @@ h1 {
 }
 .legend-panel.wide {
   right: var(--space-3);
+}
+.plans-panel {
+  top: 68px;
+  left: var(--space-3);
+  bottom: 76px;
+  width: min(340px, calc(100% - 2 * var(--space-3)));
 }
 .debrief-panel {
   left: var(--space-3);

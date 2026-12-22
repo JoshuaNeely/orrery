@@ -1,11 +1,25 @@
 # orrery
 
-orrery is a spacecraft operations training simulator. You describe one or more
-spacecraft in a TOML scenario; orrery flies them with NASA cFS flight software
-in closed loop against a Basilisk physics simulation, with OpenC3 COSMOS as the
-ground station and scryer rendering what the cameras see. An instructor drives
-the run, injecting faults, changing the link and controlling time, and the
-flight is graded and debriefed afterwards.
+orrery flies a mission before it flies. You assemble one or more spacecraft
+from parts in a TOML scenario; orrery flies them with real flight software (NASA
+cFS, or a mission's own through a [mission pack](docs/mission-packs.md)) in
+closed loop against a Basilisk physics simulation, with scryer rendering what
+the cameras see and OpenC3 COSMOS as the supported ground system. Whoever
+conducts a run can inject faults, change the link, control time and look ahead,
+and every flight leaves a record that is checked against its objectives and
+replayed in a debrief.
+
+The same flight serves three uses:
+
+- **Mission analysis.** Rehearse an operations concept, a rendezvous and
+  proximity operations (RPOD) approach or a contingency with the flight
+  software that will fly it, and from any moment of a run predict what comes
+  next, try maneuvers against it, and fly the chosen plan through the flight
+  software.
+- **Training.** Crews fly scripted scenarios against faults and are graded
+  from the record.
+- **Wargaming.** Crews named per spacecraft fly in one shared world while the
+  conductor changes faults, links and time as they play.
 
 Two sibling projects do part of the work:
 
@@ -208,13 +222,13 @@ The trajectory digest, a hash of `(tick, |omega|)` defined in
 `sim/lockstep.py`, makes runs comparable: two runs of one scenario give the same
 digest, whatever their pace or pauses.
 
-## Training
+## Conducting a run
 
-### The instructor
+### Run control
 
-Instructor commands apply at the run's next tick and are logged with their tick
-and source in the record's `events.jsonl`. The console's run page has the same
-controls.
+Run-control commands come from whoever conducts the run (the `instructor` role).
+They apply at the run's next tick and are logged with their tick and source in
+the record's `events.jsonl`. The console's run page has the same controls.
 
 | Command (`python -m control …`) | Does |
 | --- | --- |
@@ -234,13 +248,23 @@ sensors, magnetometer, GNSS receiver, battery, solar array, PDU switches, the
 payload instrument and storage, and the flight software, named as the scenario
 names them ([fault list](docs/architecture.md#instructor-commands-and-scenario-events)).
 
-### Lessons
+A run can also look ahead and plan: Visualize on a flying run predicts the coming orbits
+from the run's state now, listing passes, eclipses and closest approaches, and flies
+planned maneuvers (impulses or burns on the vehicle's own thrusters) in a copy, set
+beside the coast, without touching the run. A copy can start from the vehicles' GNSS
+fixes in place of the truth, and a chosen plan can be flown on the run as FCS burn
+commands, with the run's offset from the plan shown as it flies
+([forward prediction and planning](docs/forward-prediction.md)).
 
-A lesson is a scenario file: `[[events]]` schedules faults, link modes, delays,
-uplinks and pointing commands at a time or on a condition, and `[[objectives]]`
-says what the trainee must achieve. Lessons in `sim/scenarios/`:
+### Scripted events and objectives
 
-| Lesson | Trains |
+A scenario can script its own flight: `[[events]]` schedules faults, link modes,
+delays, uplinks and pointing commands at a time or on a condition, and
+`[[objectives]]` says what the flight must achieve, whether that is a crew's task
+or an approach's pass criteria. The scenarios that script both are named
+`lesson_*` for their training use. In `sim/scenarios/`:
+
+| Scenario | Exercises |
 | --- | --- |
 | `lesson_wheel_failure`, `lesson_wheel_failure_pyramid` | Wheel failure, fault protection to safe mode, recovery |
 | `lesson_detumble` | Detumble after separation, then sun pointing |
@@ -253,8 +277,10 @@ says what the trainee must achieve. Lessons in `sim/scenarios/`:
 | `lesson_memory_upset` | A bit flip in a flight table: CS miscompares, MM inspection, table reload |
 | `lesson_crosslink_relay` | A spacecraft out of ground contact whose telemetry is relayed over a crosslink; a crosslink outage |
 | `fault_protection_overspeed`, `module_telemetry` | LC fault protection; telemetry from any Basilisk module |
+| `articulated_bodies` | An array deployed by a hinge motor, an antenna gimbal and a boom, commanded to new targets from the ground, graded from their telemetry and seen moving by an inspection camera |
+| `docking` | A chaser flying to a station's port and captured by the joint, then undocked and re-armed from the ground and captured again, graded from the joint's status and seen by a camera on each vehicle |
 
-### Grading and debrief
+### Objectives, grade and debrief
 
 ```mermaid
 flowchart LR
@@ -278,7 +304,7 @@ flowchart LR
   `control grade [flight]` prints it, and `control grade --regrade` gives the
   same grade again. The grade is separate from the run status, which says only
   how the run ended.
-- **Debrief.** One timeline per flight: instructor actions, FCS mode changes,
+- **Debrief.** One timeline per flight: run-control commands, FCS mode changes,
   safe-mode entries, LC actionpoints, RTS starts, table loads, command rejects,
   link changes, objectives where they were decided, and limit crossings. Plots
   cover wheel speed, momentum with unload spans, battery, fuel and module

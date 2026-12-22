@@ -24,6 +24,14 @@ dynamics = 1.0
 fsw = 1.0
 [world]
 central_body = "earth"
+epoch = "2026-03-20 12:00:00.0 TDB"
+[world.spice]
+enabled = true
+[[world.gravities]]
+name = "earth"
+central = true
+[[world.gravities]]
+name = "sun"
 [[spacecraft]]
 name = "{name}"
 [spacecraft.orbit]

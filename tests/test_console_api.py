@@ -163,6 +163,20 @@ def test_validation_locates_a_misspelt_field(client: TestClient) -> None:
     assert broken.splitlines()[errors[0]["line"] - 1].startswith("duraton"), errors[0]
 
 
+def test_sections_declared_external_pass_the_schema_check(client: TestClient) -> None:
+    """``docking`` validates with ``[[telemetry]]`` and ``[[commands]]`` in external_sections."""
+    text = client.get("/api/scenarios/examples/docking").json()["text"]
+    report = client.post("/api/validate", json={"text": text, "stem": "docking"}).json()
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert not errors, f"expected no errors for docking, saw {errors}"
+    bad = text.replace("[[telemetry.chaser]]", "[[telemetry.ghost]]", 1)
+    report = client.post("/api/validate", json={"text": bad, "stem": "docking"}).json()
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert errors and "ghost" in errors[0]["message"], (
+        f"expected a ghost-vehicle error, saw {errors}"
+    )
+
+
 def test_events_validate_and_a_misnamed_target_is_located(client: TestClient) -> None:
     """``[[events]]`` passes bskforge's check; an event naming a missing wheel is an error there."""
     text = client.get("/api/scenarios/examples/pair_cam").json()["text"]
@@ -297,14 +311,17 @@ def test_an_impossible_pace_is_refused(
         ("POST", "/api/runs/r1/stop"),
         ("GET", "/api/flights"),
         ("GET", "/api/flights/pair_cam-20261216T000000Z/log"),
+        ("POST", "/api/runs/r1/predictions"),
+        ("DELETE", "/api/runs/r1/predictions/p1"),
+        ("GET", "/api/predictions/r1.p1/track/path"),
         ("GET", "/api/system"),
         ("POST", "/api/system/reset"),
     ],
 )
-def test_runs_flights_and_system_are_control_s(
+def test_runs_flights_predictions_and_system_are_control_s(
     client: TestClient, control: FakeControl, method: str, path: str
 ) -> None:
-    """The console forwards run, flight and system requests to control unchanged."""
+    """The console forwards run, flight, prediction and system requests to control unchanged."""
     answer = client.request(method, path, params={"since": "3"})
     assert answer.status_code == 200, answer.text
     assert answer.json() == {"path": path, "query": "since=3"}

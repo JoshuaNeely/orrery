@@ -265,9 +265,12 @@ def limits_file(plugin: Path, target: str) -> Path:
 
 
 def render_scenario(
-    scenario: Path, plugin: Path = PLUGIN, registry: Path = REGISTRY
+    scenario: Path,
+    plugin: Path = PLUGIN,
+    registry: Path = REGISTRY,
+    skip: frozenset[str] = frozenset(),
 ) -> dict[Path, str]:
-    """Return {limits file: text} for every spacecraft of a scenario."""
+    """Return {limits file: text} for every spacecraft of a scenario not in ``skip``."""
     doc = tomllib.loads(scenario.read_text(encoding="utf-8"))
     _colors, rules = load_registry(registry)
     pdus = sections(doc)
@@ -275,6 +278,8 @@ def render_scenario(
     out: dict[Path, str] = {}
     for craft in doc.get("spacecraft", []):
         vehicle = str(craft.get("name"))
+        if vehicle in skip:
+            continue
         target = sat_target(vehicle)
         defs_dir = plugin / "targets" / target / "cmd_tlm"
         if not defs_dir.is_dir():

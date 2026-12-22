@@ -1,7 +1,8 @@
 """The imaging payload: the scenario's ``[payload.<vehicle>]`` instrument, storage and targets.
 
-A vehicle with this section flies Basilisk's ``simpleInstrument`` writing into a
-``partitionedStorageUnit`` with one partition per target, and runs the ``payload`` app.
+A vehicle with this section flies a bskforge ``[spacecraft.data]`` section: one
+``payload`` instrument writing into storage with one partition per target. It runs
+the ``payload`` app.
 The instrument draws power through the PDU switch of kind ``payload``. Each target names
 the pointing mode (``[[spacecraft.fsw.modes]]``) that points the boresight at it; those
 become the default PAYLOAD.Targets table.
@@ -27,6 +28,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 #: The scenario section that declares a payload, one table per vehicle.
 SECTION = "payload"
+#: The instrument's name in the vehicle's bskforge data section.
+INSTRUMENT = "payload"
 #: Partitions the wire carries (``BSK_LINK_MAX_PARTITIONS``), so targets per vehicle.
 MAX_TARGETS = 8
 
@@ -65,6 +68,21 @@ class Payload(_Strict):
     def index(self, name: str) -> int:
         """The 0-based partition of a target."""
         return next(i for i, t in enumerate(self.target) if t.name == name)
+
+    def data_section(self) -> dict[str, Any]:
+        """The bskforge ``[spacecraft.data]`` table: the instrument starts off."""
+        return {
+            "capacity_bits": self.capacity_bits,
+            "partitions": [t.name for t in self.target],
+            "instrument": [
+                {
+                    "name": INSTRUMENT,
+                    "data_name": self.target[0].name,
+                    "rate_bps": self.rate_bps,
+                    "on": False,
+                }
+            ],
+        }
 
 
 def _modes(doc: Mapping[str, Any], vehicle: str) -> list[str]:

@@ -25,9 +25,17 @@ import shutil
 import sys
 import tarfile
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
-from codegen import emit_commands, emit_limits, emit_module_tlm, emit_procedures, emit_screens
+from codegen import (
+    emit_commands,
+    emit_limits,
+    emit_module_cmd,
+    emit_module_tlm,
+    emit_procedures,
+    emit_screens,
+)
 from codegen.emit_screens import PLUGIN
 from sim.crosslinks import CrosslinkError, Relay, links
 from sim.fleet import (
@@ -37,6 +45,8 @@ from sim.fleet import (
     scenario_vehicles,
 )
 from sim.light_time import CfdpTimers, cfdp_timers, max_round_trip_s
+from sim.module_commands import CommandError
+from sim.module_commands import vehicle_layouts as command_layouts
 from sim.module_telemetry import TelemetryError, vehicle_layouts
 
 GEM_NAME = "openc3-cosmos-orrery"
@@ -289,29 +299,61 @@ def relay_block(tlm: str, source_target: str, target: str, relay: Relay) -> str:
     return "\n" + "\n".join(body).rstrip() + "\n"
 
 
+@dataclass(frozen=True)
+class PackTarget:
+    """A mission pack's own COSMOS target: its folder name and its files below that folder."""
+
+    name: str
+    files: dict[str, bytes]
+
+
+def write_pack_target(folder: Path, pack: PackTarget, target: str) -> None:
+    """Write a pack's target as ``target``, its own name replaced in every text file."""
+    for rel, data in sorted(pack.files.items()):
+        path = folder / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.suffix in ERB_SUFFIXES:
+            data = rename(data.decode("utf-8"), pack.name, target).encode("utf-8")
+        path.write_bytes(data)
+
+
 def write_plugin(
-    scenario: Path, out: Path, reference: Path = PLUGIN, truth: bool = True, port_base: int = 0
+    scenario: Path,
+    out: Path,
+    reference: Path = PLUGIN,
+    truth: bool = True,
+    port_base: int = 0,
+    packs: dict[str, PackTarget] | None = None,
 ) -> list[Vehicle]:
     """Write the scenario's plugin.txt and targets under ``out``; return its vehicles.
 
     Every target under ``out/targets`` is replaced, so ``out`` may be the reference plugin.
     Without ``truth`` no TRUTH_<NAME> target is written. Spacecraft *n* dials the ports of
-    slot ``port_base + n``.
+    slot ``port_base + n``. A spacecraft in ``packs`` gets its pack's target in place of
+    orrery's definitions, screens, limits and procedures.
     """
+    packs = packs or {}
     defs = reference_defs(reference)
     vehicles = scenario_vehicles(scenario, port_base)
     if not vehicles:
         raise PluginError(f"{scenario.name} names no spacecraft")
     doc = tomllib.loads(scenario.read_text(encoding="utf-8"))
+    flown = [v for v in vehicles if v.name not in packs]
     try:
-        layouts = {v.name: vehicle_layouts(doc, v.name) for v in vehicles}
-    except TelemetryError as exc:
+        layouts = {v.name: vehicle_layouts(doc, v.name) for v in flown}
+        commands = {v.name: command_layouts(doc, v.name) for v in flown}
+    except (TelemetryError, CommandError) as exc:
         raise PluginError(f"{scenario.name}: {exc}") from exc
     critical = emit_commands.load_registry()
     targets = out / "targets"
     if targets.exists():
         shutil.rmtree(targets)
     for v in vehicles:
+        if v.name in packs:
+            write_pack_target(targets / v.cosmos_target, packs[v.name], v.cosmos_target)
+            if truth:
+                write_truth(targets / v.truth_target, v, defs)
+            continue
         sat = targets / v.cosmos_target
         for folder in (sat / "cmd_tlm", sat / "screens", sat / "lib"):
             folder.mkdir(parents=True, exist_ok=True)
@@ -319,6 +361,10 @@ def write_plugin(
         sat_cmd = rename(defs["sat_cmd"], REFERENCE_SAT, v.cosmos_target)
         essential = emit_commands.essential_slots(doc, v.name)
         sat_cmd = emit_commands.apply_prerequisites(sat_cmd, critical, essential)
+        try:
+            sat_cmd = emit_module_cmd.apply(sat_cmd, v.cosmos_target, commands[v.name])
+        except emit_module_cmd.ModuleCmdError as exc:
+            raise PluginError(str(exc)) from exc
         (sat / "cmd_tlm" / f"{stem}_cmd_def.txt").write_text(sat_cmd, encoding="utf-8")
         for name, text in emit_commands.validator_files().items():
             (sat / "lib" / name).write_text(text, encoding="utf-8")
@@ -338,19 +384,25 @@ def write_plugin(
         raise PluginError(f"{scenario.name}: {exc}") from exc
     by_name = {v.name: v for v in vehicles}
     for link in crosslinks:
+        if link.transmitter in packs or link.receiver in packs:
+            raise PluginError(f"crosslink {link.name!r} names a spacecraft that flies a pack")
         tx, rx = by_name[link.transmitter], by_name[link.receiver]
         tx_tlm = targets / tx.cosmos_target / "cmd_tlm" / f"{tx.cosmos_target.lower()}_tlm_def.txt"
         rx_tlm = targets / rx.cosmos_target / "cmd_tlm" / f"{rx.cosmos_target.lower()}_tlm_def.txt"
         source = tx_tlm.read_text(encoding="utf-8")
         blocks = [relay_block(source, tx.cosmos_target, rx.cosmos_target, r) for r in link.relays]
         rx_tlm.write_text(rx_tlm.read_text(encoding="utf-8") + "".join(blocks), encoding="utf-8")
-    emit_screens.write_screens(scenario, plugin=out)
-    for path, text in emit_limits.render_scenario(scenario, plugin=out).items():
+    skip = frozenset(packs)
+    emit_screens.write_screens(scenario, plugin=out, skip=skip)
+    for path, text in emit_limits.render_scenario(scenario, plugin=out, skip=skip).items():
         path.write_text(text, encoding="utf-8")
-    for path, text in emit_procedures.render_scenario(scenario, plugin=out).items():
+    for path, text in emit_procedures.render_scenario(scenario, plugin=out, skip=skip).items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+    pack_dirs = [targets / v.cosmos_target for v in vehicles if v.name in packs]
     for path in sorted(targets.rglob("*")):
+        if any(path.is_relative_to(d) for d in pack_dirs):
+            continue
         if path.is_file() and path.suffix in ERB_SUFFIXES and path.parent.name != "cmd_tlm":
             text = path.read_text(encoding="utf-8")
             path.write_text(templatize(text, vehicles, truth), encoding="utf-8")
