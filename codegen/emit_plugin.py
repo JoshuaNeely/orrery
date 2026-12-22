@@ -60,9 +60,9 @@ SCREEN_TEMPLATES = Path(__file__).resolve().parent / "screens"
 SAT_SCREENS = ("command_count.txt", "equipment_report.txt")
 TRUTH_SCREENS = ("link_contact.txt", "truth_vs_flight.txt")
 #: Where COSMOS's SAT (link) interface reaches the link service by default.
-LINK_HOST = "link.orrery.svc.cluster.local"
+LINK_HOST = "host.docker.internal"
 #: Where COSMOS's TRUTH (world) interface reaches the truth gateway by default.
-TRUTH_HOST = "world.orrery.svc.cluster.local"
+TRUTH_HOST = "host.docker.internal"
 #: Bucket path the CFDP engines stage uploads in and write downlinked files to.
 CFDP_ROOT = "/DEFAULT/targets_modified/CFDP/tmp"
 #: Target files COSMOS runs through ERB at install.

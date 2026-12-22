@@ -69,7 +69,7 @@ names, give its targets new names, such as SAT_CHIEF_B.
 3. Fly
    Press Fly in the orrery console. COSMOS connects once the spacecraft boot.
 
-COSMOS dials these ports (link_host for SAT targets, truth_host for TRUTH and CFDP);
+COSMOS dials these ports (link_host for SAT and CFDP, truth_host for TRUTH);
 each must be reachable from COSMOS:
 {chr(10).join(rows)}
 

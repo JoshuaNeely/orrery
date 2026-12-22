@@ -8,8 +8,8 @@
 # Each target's name is a variable: give a target a name no other installed plugin
 # uses. cfdp_<name> names the spacecraft's engine in the CFDP plugin.
 
-VARIABLE link_host link.orrery.svc.cluster.local
-VARIABLE truth_host world.orrery.svc.cluster.local
+VARIABLE link_host host.docker.internal
+VARIABLE truth_host host.docker.internal
 VARIABLE sat_chief SAT_CHIEF
 VARIABLE truth_chief TRUTH_CHIEF
 VARIABLE cfdp_chief CFDP_CHIEF
