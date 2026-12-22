@@ -1,0 +1,103 @@
+# Grype exceptions: findings that are false positives in orrery's images.
+#
+# Every CVE below is already fixed in the package version named beside it. Grype still
+# reports them because it matches on upstream version numbers, which do not show that
+# Wolfi has patched the package (glibc) or built it from a later snapshot (Python).
+# Reviewed 2026-12-22 against the pipeline's vulnerability report.
+#
+# Rules for this file
+#   - Only false positives belong here. A real vulnerability without a fix stays in the
+#     report; it is listed under "Open" below.
+#   - Every rule names one exact package version. When a rebuild installs another version
+#     the finding returns: check that the new version has the fix, then update or delete
+#     the rule. Do not remove the version to silence it.
+#   - Every rule gives its evidence in `reason`.
+#
+# When to delete rules
+#   - glibc: when Grype honours Wolfi's fixed versions (2.44-r37 and 2.44-r38), or the
+#     images move to a glibc release later than 2.44.
+#   - Python: when the images install 3.12.17 or later, or move to Python 3.14.
+#
+# Open: NOT ignored, no fix available to us on 2026-12-22
+#   CVE-2026-147483  python-3.12  http.client accepts conflicting Content-Length headers.
+#                                 auth/ reaches it through urllib. Wolfi's python-3.14 has
+#                                 the fix; no 3.12 fix yet.
+#   CVE-2026-19552   python-3.12  ssl.get_server_certificate skips the hostname check.
+#                                 orrery does not call it. No 3.12 fix yet.
+#   CVE-2026-152923  sqlite-libs  FTS5 use-after-free; needs attacker-supplied SQL.
+#                                 orrery does not import sqlite3. No fixed Wolfi package yet.
+#   CVE-2026-137940  pillow       ImageMath crash; orrery does not use ImageMath. Fixed in
+#                                 13.1.0, not yet on PyPI: then update uv.lock.
+#
+# Where to check a fix
+#   Wolfi:  https://packages.wolfi.dev/os/security.json
+#   Python: https://github.com/python/cpython/commits/3.12
+
+ignore:
+  # ---- glibc 2.44-r38: the firmware image, from the pinned Wolfi base ----
+  - vulnerability: CVE-2026-146837
+    reason: "catopen path traversal through LANG. Wolfi's security data lists it fixed in 2.44-r38."
+    package:
+      name: glibc-2.44
+      version: 2.44-r38
+      type: apk
+  - vulnerability: CVE-2026-145112
+    reason: "regcomp/regexec double free. Wolfi's security data lists it fixed in 2.44-r37."
+    package:
+      name: glibc-2.44
+      version: 2.44-r38
+      type: apk
+
+  # ---- glibc 2.44-r39: the render, fsw and app images, installed at build time ----
+  - vulnerability: CVE-2026-146837
+    reason: "catopen path traversal through LANG. Wolfi's security data lists it fixed in 2.44-r38."
+    package:
+      name: glibc-2.44
+      version: 2.44-r39
+      type: apk
+  - vulnerability: CVE-2026-145112
+    reason: "regcomp/regexec double free. Wolfi's security data lists it fixed in 2.44-r37."
+    package:
+      name: glibc-2.44
+      version: 2.44-r39
+      type: apk
+
+  # ---- Python 3.12, all four images ----
+  # The package is a snapshot of CPython's 3.12 branch from 2026-12-16. The commits below
+  # reached that branch on 2026-12-09.
+  - vulnerability: CVE-2026-124249
+    reason: "http.cookiejar expired Set-Cookie. Fixed by cpython c43d8adf46, in this snapshot."
+    package:
+      name: python-3.12
+      version: 3.12.16_git20261216-r0
+      type: apk
+  - vulnerability: CVE-2026-116566
+    reason: "socket.getaddrinfo null bytes. Fixed by cpython e79b33bf34, in this snapshot."
+    package:
+      name: python-3.12
+      version: 3.12.16_git20261216-r0
+      type: apk
+  - vulnerability: CVE-2026-115559
+    reason: "imaplib STARTTLS injection. Fixed by cpython 712ab1d4ab, in this snapshot."
+    package:
+      name: python-3.12
+      version: 3.12.16_git20261216-r0
+      type: apk
+  - vulnerability: CVE-2026-115791
+    reason: "gzip/tarfile/zipfile CLI stdlib shadowing. Fixed by cpython 57d1e4ca9b, in this snapshot."
+    package:
+      name: python-3.12
+      version: 3.12.16_git20261216-r0
+      type: apk
+  - vulnerability: CVE-2026-103995
+    reason: "http.client lenient integer parsing. Fixed by cpython 2b773edee9, in this snapshot."
+    package:
+      name: python-3.12
+      version: 3.12.16_git20261216-r0
+      type: apk
+  - vulnerability: CVE-2026-16052
+    reason: "http.cookies attribute injection. Fixed by cpython f35432b254, in this snapshot."
+    package:
+      name: python-3.12
+      version: 3.12.16_git20261216-r0
+      type: apk
